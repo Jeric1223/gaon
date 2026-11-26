@@ -33,6 +33,8 @@ export interface ChatState {
   settings: ChatSettings;
   /** 마지막 턴 기준 컨텍스트 사용량 */
   context: { tokens: number; window?: number } | null;
+  /** 응답 중에 입력한 메시지. 응답이 끝나면(done) 하나씩 보낸다. */
+  queue: string[];
 }
 /** 열린 워크스페이스. id는 서버가 정한 workspaceId(폴더 실경로). */
 export interface WorkspaceView {
@@ -44,7 +46,7 @@ export interface WorkspaceView {
 }
 
 export const DEFAULT_CHAT = "main";
-const EMPTY_CHAT: ChatState = { requested: false, ready: false, streaming: false, messages: [], pendingPermissions: [], notice: null, options: null, settings: {}, context: null };
+const EMPTY_CHAT: ChatState = { requested: false, ready: false, streaming: false, messages: [], pendingPermissions: [], notice: null, options: null, settings: {}, context: null, queue: [] };
 export const chatKey = (workspaceId: string, chatId: string) => `${workspaceId}\n${chatId}`;
 
 export interface DataEntry {
@@ -99,6 +101,10 @@ export type LocalMsg =
   | { type: "local.chat.select"; workspaceId: string; chatId: string }
   | { type: "local.chat.closed"; workspaceId: string; chatId: string }
   | { type: "local.chat.configure"; workspaceId: string; chatId: string; settings: ChatSettings }
+  | { type: "local.queue.add"; workspaceId: string; chatId: string; text: string }
+  | { type: "local.queue.remove"; workspaceId: string; chatId: string; index: number }
+  /** 대기열 맨 앞을 사용자 메시지로 옮긴다. 실제 전송은 스토어 액션이 한다. */
+  | { type: "local.queue.send"; workspaceId: string; chatId: string }
   | { type: "local.approval.close" }
   | { type: "local.suggestion.dismiss" }
   | { type: "local.browse.clear" };
@@ -195,6 +201,14 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, workspaces: s.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.chatId) ? { ...w, activeChat: m.chatId } : w)) };
     case "local.chat.configure":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, settings: m.settings }));
+    case "local.queue.add":
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, queue: [...c.queue, m.text] }));
+    case "local.queue.remove":
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, queue: c.queue.filter((_, i) => i !== m.index) }));
+    case "local.queue.send":
+      return withChat(s, m.workspaceId, m.chatId, (c) =>
+        c.queue.length ? { ...c, streaming: true, queue: c.queue.slice(1), messages: [...c.messages, { role: "user", text: c.queue[0]! }] } : c,
+      );
     case "chat.options":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, options: { models: m.models, permissionModes: m.permissionModes } }));
     case "local.chat.closed": {
@@ -293,6 +307,9 @@ interface Actions {
   setSecret(name: string, value: string): void;
   openChat(): void;
   sendChat(text: string): void;
+  /** 응답 중인 채팅의 대기열에 넣는다. */
+  queueChat(text: string): void;
+  unqueueChat(index: number): void;
   interrupt(): void;
   answerPermission(id: string, allow: boolean): void;
   listApprovals(): void;
@@ -315,7 +332,16 @@ let socket: { send(m: ClientMsg): void } | undefined;
 let chatSeq = 0;
 
 export const useStore = create<State & Actions>((set, get) => {
-  const dispatch = (m: ServerMsg | LocalMsg) => set((s) => reduce(s, m));
+  const dispatch = (m: ServerMsg | LocalMsg) => {
+    set((s) => reduce(s, m));
+    // 응답이 끝난 채팅에 대기열이 있으면 다음 것을 보낸다. 오류로 끝나면 사용자가 보고 결정하도록 멈춘다.
+    if (m.type === "chat.event" && m.event.type === "done") {
+      const next = get().chats[chatKey(m.workspaceId, m.chatId)]?.queue[0];
+      if (next === undefined) return;
+      dispatch({ type: "local.queue.send", workspaceId: m.workspaceId, chatId: m.chatId });
+      socket?.send({ type: "chat.send", text: next, workspaceId: m.workspaceId, chatId: m.chatId });
+    }
+  };
   return {
     ...initialState(),
     connect() {
@@ -365,6 +391,14 @@ export const useStore = create<State & Actions>((set, get) => {
       if (!w) return;
       dispatch({ type: "local.user", text });
       socket?.send({ type: "chat.send", text, workspaceId: w.id, chatId: w.activeChat });
+    },
+    queueChat(text) {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.queue.add", workspaceId: w.id, chatId: w.activeChat, text });
+    },
+    unqueueChat(index) {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.queue.remove", workspaceId: w.id, chatId: w.activeChat, index });
     },
     interrupt() {
       const w = activeWorkspaceView(get());

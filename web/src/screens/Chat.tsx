@@ -16,8 +16,8 @@ const NOTICE_TITLE = {
 
 export function Chat() {
   const s = useStore();
-  const { sendChat, interrupt, answerPermission, configureChat } = s;
-  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context } = selectChat(s);
+  const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat } = s;
+  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue } = selectChat(s);
   const notice = selectChat(s).notice ?? s.notice;
   const [text, setText] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
@@ -26,8 +26,9 @@ export function Chat() {
   }, [messages, pendingPermissions.length, notice]);
   const submit = () => {
     const t = text.trim();
-    if (!t || streaming || !chatReady) return;
-    sendChat(t);
+    if (!t || !chatReady) return;
+    if (streaming) queueChat(t);
+    else sendChat(t);
     setText("");
   };
   return (
@@ -55,9 +56,19 @@ export function Chat() {
         <div ref={bottom} />
       </div>
       <div className="composer">
+        {queue.length > 0 && (
+          <ol className="queue" aria-label="대기 중인 메시지">
+            {queue.map((q, i) => (
+              <li key={i}>
+                <span>{q}</span>
+                <button className="secondary" aria-label="대기열에서 빼기" onClick={() => unqueueChat(i)}>×</button>
+              </li>
+            ))}
+          </ol>
+        )}
         <textarea
           value={text}
-          placeholder={chatReady ? "메시지를 입력하세요" : "채팅을 여는 중…"}
+          placeholder={!chatReady ? "채팅을 여는 중…" : streaming ? "응답이 끝나면 보낼 메시지를 입력하세요" : "메시지를 입력하세요"}
           disabled={!chatReady}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

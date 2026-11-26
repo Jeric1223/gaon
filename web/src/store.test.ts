@@ -265,3 +265,13 @@ test("local.chat.configure는 그 채팅의 설정을 통째로 바꾼다", () =
   s = reduce(s, { type: "local.chat.configure", workspaceId: "/w", chatId: "main", settings: { model: "haiku" } });
   expect(selectChat(s).settings).toEqual({ model: "haiku" });
 });
+
+test("대기열: 추가·삭제는 채팅별로, 꺼내면 사용자 메시지가 되고 응답 중으로 바뀐다", () => {
+  const q = (text: string): LocalMsg => ({ type: "local.queue.add", workspaceId: "/w", chatId: "main", text });
+  let s = inW([q("a"), q("b"), q("c"), { type: "local.queue.remove", workspaceId: "/w", chatId: "main", index: 1 }]);
+  expect(selectChat(s).queue).toEqual(["a", "c"]);
+  s = reduce(s, { type: "local.queue.send", workspaceId: "/w", chatId: "main" });
+  expect(selectChat(s).queue).toEqual(["c"]);
+  expect(selectChat(s).streaming).toBe(true);
+  expect(selectChat(s).messages.at(-1)).toEqual({ role: "user", text: "a" });
+});

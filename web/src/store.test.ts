@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ChatEvent, ServerMsg } from "../../shared/protocol";
-import { chatKey, initialState, reduce, selectChat, type LocalMsg } from "./store";
+import { chatKey, chatStatus, initialState, reduce, selectChat, workspaceStatus, type LocalMsg } from "./store";
 
 const apply = (msgs: (ServerMsg | LocalMsg)[]) => msgs.reduce(reduce, initialState());
 const open = (dir: string): ServerMsg => ({ type: "workspace.ready", dir, workspaceId: dir });
@@ -306,4 +306,23 @@ test("unread: 다른 워크스페이스의 채팅이 오류로 끝나도 표시�
   expect(s.chats[chatKey("/a", "main")]?.unread).toBe(true);
   s = reduce(s, { type: "local.workspace.select", id: "/a" });
   expect(s.chats[chatKey("/a", "main")]?.unread).toBe(false);
+});
+
+test("chatStatus: 승인 대기 > 응답 중 > 읽지 않음 > 완료 > 빈 채팅, 워크스페이스는 채팅 중 가장 급한 상태", () => {
+  let s = inW([{ type: "local.chatRequested" }]);
+  const st = () => chatStatus(s.chats[chatKey("/w", "main")]);
+  expect(st()).toBe("idle");
+  s = reduce(s, { type: "local.user", text: "hi" });
+  expect(st()).toBe("working");
+  s = reduce(s, { type: "permission.request", workspaceId: "/w", chatId: "main", id: "p", tool: "Bash" });
+  expect(st()).toBe("waiting");
+  s = reduce(s, { type: "local.permission.answered", id: "p" });
+  s = reduce(s, ev({ type: "done" }));
+  expect(st()).toBe("done");
+  s = reduce(s, { type: "local.chat.new", workspaceId: "/w", chatId: "c1" });
+  s = reduce(s, { type: "local.user", text: "x" });
+  expect(workspaceStatus(s, s.workspaces[0]!)).toBe("working");
+  s = reduce(s, { type: "local.chat.select", workspaceId: "/w", chatId: "main" });
+  s = reduce(s, ev({ type: "done" }, "/w", "c1"));
+  expect(workspaceStatus(s, s.workspaces[0]!)).toBe("unread");
 });

@@ -1,4 +1,5 @@
-import { activeWorkspaceView, chatKey, useStore } from "../store";
+import { activeWorkspaceView, chatKey, chatStatus, useStore } from "../store";
+import { StatusDot } from "./StatusDot";
 
 /** 활성 워크스페이스의 채팅 탭 줄. 마지막 탭은 닫을 수 없다(닫으면 곧바로 다시 열리므로). */
 export function ChatTabs() {
@@ -11,12 +12,10 @@ export function ChatTabs() {
     <div className="chat-tabs" role="tablist">
       {ids.map((id, i) => {
         const c = chats[chatKey(w.id, id)];
-        const busy = !!c && (c.streaming || c.pendingPermissions.length > 0);
         return (
           <div key={id} className={`chat-tab${id === w.activeChat ? " on" : ""}`}>
             <button role="tab" aria-selected={id === w.activeChat} onClick={() => selectChat(id)}>
-              {busy && <span className={`tool-dot ${c.pendingPermissions.length > 0 ? "failed" : "running"}`} />}
-              {!busy && c?.unread && <span className="tool-dot unread" aria-label="읽지 않음" />}
+              <StatusDot status={chatStatus(c)} />
               채팅 {i + 1}
             </button>
             {ids.length > 1 && (

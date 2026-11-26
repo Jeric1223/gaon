@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Activity, ChevronDown, Folder, FolderPlus, MessageSquare, ShieldAlert, X } from "lucide-react";
 import { cn } from "@/lib/class-names";
-import { chatKey, useStore, type WorkspaceView } from "../store";
+import { chatKey, useStore, workspaceStatus, type WorkspaceView } from "../store";
+import { StatusDot } from "./StatusDot";
 
 // 접이식 섹션 머리말 + 활성 워크스페이스만 카드로 펼치는 구성은 Orca 사이드바(SidebarSectionHeader, WorktreeCard)를 따랐다.
 export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
@@ -43,12 +44,13 @@ const nameOf = (dir: string) => dir.split("/").filter(Boolean).pop() ?? dir;
 
 function Row({ w }: { w: WorkspaceView }) {
   const { selectWorkspace, closeWorkspace } = useStore();
-  const busy = useBusy(w);
+  const status = useStore((s) => workspaceStatus(s, w));
   return (
     <div className="group/row relative flex h-8 items-center rounded-lg hover:bg-accent/60">
       <button data-slot="ws-row" className="flex min-w-0 flex-1 items-center gap-2 px-2 text-left text-[13px] font-semibold" title={w.dir} onClick={() => selectWorkspace(w.id)}>
-        {busy ? <Activity className="size-4 shrink-0 text-status-warning" /> : <Folder className="size-4 shrink-0 text-muted-foreground" />}
+        <Folder className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{nameOf(w.dir)}</span>
+        <StatusDot status={status} />
       </button>
       <CloseButton w={w} onClose={() => closeWorkspace(w.id)} className="invisible group-hover/row:visible" />
     </div>
@@ -62,7 +64,7 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
   return (
     <div className="group/row relative rounded-lg border border-foreground/40 bg-accent px-2 py-2 text-accent-foreground ring-1 ring-inset ring-ring/60">
       <div className="flex items-center gap-2">
-        {busy ? <Activity className="size-4 shrink-0 text-status-warning" /> : <Folder className="size-4 shrink-0" />}
+        <Folder className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{nameOf(w.dir)}</span>
         <CloseButton w={w} onClose={() => closeWorkspace(w.id)} />
       </div>

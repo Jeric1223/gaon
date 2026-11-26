@@ -101,6 +101,24 @@ export const isVisibleChat = (s: State, workspaceId: string, chatId: string) => 
   return w?.id === workspaceId && w.activeChat === chatId;
 };
 
+export type ChatStatus = "waiting" | "working" | "unread" | "done" | "idle";
+const STATUS_ORDER: ChatStatus[] = ["waiting", "working", "unread", "done", "idle"];
+
+/** 탭·사이드바의 상태 점. 급한 것부터: 승인 대기 > 응답 중 > 안 읽은 완료 > 완료 > 빈 채팅. */
+export function chatStatus(c: ChatState | undefined): ChatStatus {
+  if (!c) return "idle";
+  if (c.pendingPermissions.length > 0) return "waiting";
+  if (c.streaming) return "working";
+  if (c.unread) return "unread";
+  return c.messages.length > 0 ? "done" : "idle";
+}
+
+/** 워크스페이스의 채팅 중 가장 급한 상태. */
+export function workspaceStatus(s: State, w: WorkspaceView): ChatStatus {
+  const all = w.chats.map((id) => STATUS_ORDER.indexOf(chatStatus(s.chats[chatKey(w.id, id)])));
+  return STATUS_ORDER[Math.min(STATUS_ORDER.length - 1, ...all)]!;
+}
+
 /** 활성 워크스페이스의 활성 채팅에서 읽지 않음 표시를 지운다. */
 function markSeen(s: State): State {
   const w = activeWorkspaceView(s);

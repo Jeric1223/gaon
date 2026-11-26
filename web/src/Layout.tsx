@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Settings as SettingsIcon } from "lucide-react";
 import { BRAND } from "../../shared/brand";
+import { CommandPalette } from "./components/CommandPalette";
 import { FolderPicker } from "./components/FolderPicker";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
 import { useStore } from "./store";
@@ -69,6 +70,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       </aside>
       <main>{children}</main>
       <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />
+      <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} />
     </div>
   );
 }

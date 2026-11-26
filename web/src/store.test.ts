@@ -83,6 +83,42 @@ test("pack.json을 못 읽으면 error를 보관하고, 워크스페이스를 �
   expect(s.secretNames["/a"]).toBeUndefined();
 });
 
+const html = (ws: string, entry: string): ServerMsg => ({ type: "entry.result", workspaceId: ws, entry, html: "<p>x</p>" });
+
+test("같은 팩이 갱신되면 채팅은 두고 그 워크스페이스의 위젯 캐시만 비운다", () => {
+  let s = apply([open("/a"), { type: "pack", workspaceId: "/a", manifest: PM }, { type: "chat.ready", workspaceId: "/a", chatId: "main" }, html("/a", "w.html"), open("/b"), html("/b", "w.html")]);
+  s = reduce(s, { type: "pack", workspaceId: "/a", manifest: { ...PM, name: "새 이름" } });
+  expect(s.wsPacks["/a"]?.manifest?.name).toBe("새 이름");
+  expect(s.chats["/a\nmain"]?.ready).toBe(true);
+  expect(s.entries[entryKey("/a", "w.html")]).toBeUndefined();
+  expect(s.entries[entryKey("/b", "w.html")]).toBeDefined();
+});
+
+test("깨진 pack은 이전 정상본과 error를 같이 보관하고 위젯 캐시는 그대로 둔다", () => {
+  let s = apply([open("/a"), { type: "pack", workspaceId: "/a", manifest: PM }, html("/a", "w.html")]);
+  s = reduce(s, { type: "pack", workspaceId: "/a", manifest: PM, error: "깨짐" });
+  expect(s.wsPacks["/a"]).toEqual({ manifest: PM, error: "깨짐" });
+  expect(s.entries[entryKey("/a", "w.html")]).toBeDefined();
+});
+
+test("reset이 붙은 pack은 같은 팩이어도 그 워크스페이스의 채팅을 초기화한다", () => {
+  let s = apply([open("/a"), { type: "pack", workspaceId: "/a", manifest: PM }, { type: "chat.ready", workspaceId: "/a", chatId: "main" }]);
+  s = reduce(s, { type: "pack", workspaceId: "/a", manifest: PM, reset: true });
+  expect(s.chats["/a\nmain"]).toBeUndefined();
+});
+
+test("pack.confirm은 보관되고, 반영된 pack·닫기·무시로 지워진다", () => {
+  const confirm: ServerMsg = { type: "pack.confirm", workspaceId: "/a", diff: { mcp: true } };
+  let s = apply([open("/a"), confirm]);
+  expect(s.packConfirm["/a"]).toEqual({ mcp: true });
+  expect(reduce(s, { type: "pack", workspaceId: "/a", manifest: PM, reset: true }).packConfirm["/a"]).toBeUndefined();
+  expect(reduce(s, { type: "workspace.closed", workspaceId: "/a" }).packConfirm["/a"]).toBeUndefined();
+  expect(reduce(s, { type: "local.pack.confirm.dismiss", workspaceId: "/a" }).packConfirm["/a"]).toBeUndefined();
+  // 깨진 pack은 확인 요청을 지우지 않는다.
+  s = reduce(s, { type: "pack", workspaceId: "/a", manifest: null, error: "깨짐" });
+  expect(s.packConfirm["/a"]).toEqual({ mcp: true });
+});
+
 test("워크스페이스를 둘 열면 마지막 것이 활성이고, 선택하면 workspaceDir이 따라간다", () => {
   let s = apply([open("/a"), open("/b")]);
   expect(s.workspaces.map((w) => w.id)).toEqual(["/a", "/b"]);

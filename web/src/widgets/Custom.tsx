@@ -28,9 +28,10 @@ export function Custom({ widget, onOpenChat }: { widget: CustomWidget; onOpenCha
   const frame = useRef<HTMLIFrameElement>(null);
   const entry = useStore((s) => s.entries[entryKey(s.activeWorkspace ?? "", widget.entry)]);
   const getEntry = useStore((s) => s.getEntry);
+  // 팩이 갱신되면 캐시가 비워지므로(entry가 없어짐) 다시 받는다.
   useEffect(() => {
-    getEntry(widget.entry);
-  }, [widget.entry]);
+    if (!entry) getEntry(widget.entry);
+  }, [widget.entry, entry]);
 
   const handle = useMemo(
     () =>

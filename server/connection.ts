@@ -7,9 +7,11 @@ import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
 import { gitDiff, gitStatus } from "./git/status";
 import { loadPack } from "./packs/loader";
+import { mcpFingerprint, packDiff, TrustStore } from "./packs/trust";
+import { watchPack } from "./packs/watch";
 import { saveSkill } from "./skills/store";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
@@ -23,7 +25,7 @@ import { getGuard, type CommitRequest, type Read } from "./guards";
 import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
 import { Terminals } from "./terminal/terminals";
-import { attachPack, createWorkspace, openWorkspace, readWorkspacePack, type Workspace } from "./workspace/workspace";
+import { attachPack, createWorkspace, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
 
 export interface ConnectionDeps {
   packs: LoadedPack[];
@@ -45,6 +47,8 @@ export interface ConnectionDeps {
     list(cwd: string, strip: string): Promise<SessionSummary[]>;
     read(cwd: string, id: string, strip: string): Promise<{ items: TranscriptItem[] } | null>;
   };
+  /** 워크스페이스별로 승인한 팩 지문. 없으면 메모리에만 둔다(재시작하면 다시 확인받는다). */
+  trust?: TrustStore;
 }
 
 const DEFAULT_CHAT = "main";
@@ -63,6 +67,10 @@ interface OpenWorkspace {
   chats: Map<string, Chat>;
   /** 워크스페이스에 붙은 팩(dir = <ws>/.gaon/pack). */
   pack?: LoadedPack;
+  /** 승인을 기다리는 팩 변경(pack.confirm을 보냄). 승인 전에는 pack을 그대로 쓴다. */
+  pending?: LoadedPack;
+  /** .gaon/pack 감시를 멈춘다. */
+  unwatch?: () => void;
 }
 interface PendingPermission {
   resolve: (reply: PermissionReply) => void;
@@ -78,8 +86,10 @@ export class Connection {
   private active?: string;
   private permissions = new Map<string, PendingPermission>();
   private terminals: Terminals;
+  private trust: TrustStore;
 
   constructor(private send: (m: ServerMsg) => void, private deps: ConnectionDeps) {
+    this.trust = deps.trust ?? new TrustStore();
     this.terminals = new Terminals(
       {
         onData: (termId, data) => this.send({ type: "term.data", termId, data }),
@@ -157,13 +167,47 @@ export class Connection {
     this.active = ws.dir;
     this.send({ type: "workspace.ready", dir: ws.dir, workspaceId: ws.dir });
     if (known) return this.sendPack(ws.dir, w);
+    await this.reloadPack(ws.dir, w);
+    await this.watch(ws.dir, w);
+  }
+
+  /** .gaon/pack이 있으면 감시를 시작한다. 파일이 바뀌면 reloadPack. */
+  private async watch(id: string, w: OpenWorkspace): Promise<void> {
+    const dir = packDir(w.ws);
+    if (w.unwatch || !(await stat(dir).catch(() => null))) return;
+    w.unwatch = watchPack(dir, () => void this.reloadPack(id, w).catch((e) => this.send({ type: "error", message: String(e) })));
+  }
+
+  /**
+   * .gaon/pack을 다시 읽어 반영한다. 깨졌으면 이전 정상본을 유지하고 error를 보낸다.
+   * 승인이 필요한 부분(id·mcp·guard·secrets)이 승인본과 다르면 반영하지 않고 pack.confirm으로 묻는다.
+   * 지문을 워크스페이스 밖(TrustStore)에 두므로 에이전트가 pack.json만 고쳐서는 MCP·가드를 바꾸지 못한다.
+   */
+  private async reloadPack(id: string, w: OpenWorkspace): Promise<void> {
+    let next: LoadedPack | null;
     try {
-      w.pack = (await readWorkspacePack(ws)) ?? undefined;
+      next = await readWorkspacePack(w.ws);
     } catch (e) {
-      this.send({ type: "pack", workspaceId: ws.dir, manifest: null, error: e instanceof Error ? e.message : String(e) });
+      this.send({ type: "pack", workspaceId: id, manifest: w.pack?.manifest ?? null, error: e instanceof Error ? e.message : String(e) });
       return;
     }
-    return this.sendPack(ws.dir, w);
+    if (!next) return;
+    if (mcpFingerprint(next.manifest) !== (await this.trust.get(id))) {
+      w.pending = next;
+      this.send({ type: "pack.confirm", workspaceId: id, diff: packDiff(w.pack?.manifest, next.manifest) });
+      return;
+    }
+    const reset = !!w.pack && mcpFingerprint(w.pack.manifest) !== mcpFingerprint(next.manifest);
+    return this.applyPack(id, w, next, reset);
+  }
+
+  /** 팩을 반영한다. reset이면 MCP·게이트웨이가 바뀌므로 그 워크스페이스의 채팅을 닫는다. */
+  private async applyPack(id: string, w: OpenWorkspace, pack: LoadedPack, reset: boolean): Promise<void> {
+    w.pending = undefined;
+    if (reset) for (const chatId of [...w.chats.keys()]) await this.closeChat(id, chatId);
+    w.pack = pack;
+    this.send({ type: "pack", workspaceId: id, manifest: pack.manifest, ...(reset ? { reset: true as const } : {}) });
+    return this.sendSecrets(id, pack);
   }
 
   /** 팩이 붙은 워크스페이스면 매니페스트와 저장된 비밀 이름을 보낸다. */
@@ -181,11 +225,19 @@ export class Connection {
         const w = this.requireWorkspace(msg.workspaceId);
         const pack = this.findPack(msg.packId);
         await attachPack(w.ws, pack);
+        // 사용자가 고른 원본이므로 그 지문을 승인본으로 둔다.
+        await this.trust.set(w.id, mcpFingerprint(pack.manifest));
         // 게이트웨이·MCP가 바뀌므로 이 워크스페이스의 세션만 다시 열게 한다.
         for (const chatId of [...w.chats.keys()]) await this.closeChat(w.id, chatId);
         const open = this.workspaces.get(w.id)!;
-        open.pack = (await readWorkspacePack(w.ws)) ?? undefined;
-        return this.sendPack(w.id, open);
+        await this.reloadPack(w.id, open);
+        return this.watch(w.id, open);
+      }
+      case "pack.trust": {
+        const w = this.workspaces.get(msg.workspaceId);
+        if (!w?.pending) throw new Error("승인을 기다리는 팩 변경이 없습니다");
+        await this.trust.set(msg.workspaceId, mcpFingerprint(w.pending.manifest));
+        return this.applyPack(msg.workspaceId, w, w.pending, true);
       }
       case "workspace.open":
         return this.addWorkspace(await openWorkspace(msg.dir ?? (await this.defaultDir())));
@@ -193,6 +245,7 @@ export class Connection {
         const pack = this.findPack(msg.packId);
         const ws = await createWorkspace(msg.dir, pack);
         await attachPack(ws, pack);
+        await this.trust.set(ws.dir, mcpFingerprint(pack.manifest));
         return this.addWorkspace(ws);
       }
       case "workspace.close": {
@@ -200,6 +253,7 @@ export class Connection {
         if (!w) return;
         for (const chatId of [...w.chats.keys()]) await this.closeChat(msg.workspaceId, chatId);
         this.terminals.closeWorkspace(msg.workspaceId);
+        w.unwatch?.();
         this.workspaces.delete(msg.workspaceId);
         if (this.active === msg.workspaceId) this.active = [...this.workspaces.keys()].at(-1);
         this.send({ type: "workspace.closed", workspaceId: msg.workspaceId });
@@ -493,6 +547,7 @@ export class Connection {
 
   async close(): Promise<void> {
     this.terminals.closeAll();
+    for (const w of this.workspaces.values()) w.unwatch?.();
     await this.closeAllChats();
   }
 }

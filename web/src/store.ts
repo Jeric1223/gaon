@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
@@ -116,6 +116,8 @@ export interface State {
   packTab: Record<string, string>;
   /** 워크스페이스별로 붙은 팩. error는 pack.json을 못 읽은 경우. */
   wsPacks: Record<string, { manifest: PackManifest | null; error?: string }>;
+  /** 워크스페이스별로 승인을 기다리는 팩 변경(서버의 pack.confirm). */
+  packConfirm: Record<string, PackDiff>;
   workspaceDir: string | null;
   /** 워크스페이스별로 저장된 비밀 이름(값은 받지 않는다). */
   secretNames: Record<string, string[]>;
@@ -175,6 +177,7 @@ export type LocalMsg =
   | { type: "local.connected"; connected: boolean }
   | { type: "local.permission.answered"; id: string }
   | { type: "local.harness"; id: string }
+  | { type: "local.pack.confirm.dismiss"; workspaceId: string }
   | { type: "local.user"; text: string; images?: ChatImage[] }
   | { type: "local.chatRequested" }
   | { type: "local.workspace.select"; id: string }
@@ -204,6 +207,7 @@ export const initialState = (): State => ({
   harnesses: [],
   harness: null,
   wsPacks: {},
+  packConfirm: {},
   packTab: {},
   workspaceDir: null,
   secretNames: {},
@@ -311,6 +315,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     }
     case "local.harness":
       return { ...s, harness: m.id };
+    case "local.pack.confirm.dismiss":
+      return { ...s, packConfirm: omit(s.packConfirm, m.workspaceId) };
+    case "pack.confirm":
+      return { ...s, packConfirm: { ...s.packConfirm, [m.workspaceId]: m.diff } };
     case "local.chatRequested": {
       const w = activeWorkspaceView(s);
       return w ? withChat(s, w.id, w.activeChat, (c) => ({ ...c, requested: true })) : s;
@@ -367,12 +375,16 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, harnesses: m.list, harness: s.harness ?? m.list.find((h) => h.installed)?.id ?? null };
     case "pack": {
       const wsPacks = { ...s.wsPacks, [m.workspaceId]: m.error ? { manifest: m.manifest, error: m.error } : { manifest: m.manifest } };
-      // 재연결로 같은 팩을 다시 받으면 그대로 둔다. 새로 붙었으면 서버가 그 워크스페이스 세션만 닫았으므로 그 채팅만 새로 시작한다.
-      if (!m.manifest || s.wsPacks[m.workspaceId]?.manifest?.id === m.manifest.id) return { ...s, wsPacks };
+      // 깨진 pack.json: 이전 정상본을 계속 보여 주고 확인 요청·캐시도 그대로 둔다.
+      if (m.error || !m.manifest) return { ...s, wsPacks };
+      const packConfirm = omit(s.packConfirm, m.workspaceId);
       const prefix = `${m.workspaceId}\n`;
       const drop = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith(prefix)));
+      // 같은 팩의 갱신(위젯·탭 수정, 재연결): 채팅은 두고 위젯을 다시 받게 캐시만 비운다.
+      if (!m.reset && s.wsPacks[m.workspaceId]?.manifest?.id === m.manifest.id) return { ...s, wsPacks, packConfirm, entries: drop(s.entries) };
+      // 새로 붙었거나 서버가 세션을 닫았으면(reset) 그 워크스페이스의 채팅만 새로 시작한다.
       return {
-        ...s, wsPacks, approvals: [], dialog: null, entries: drop(s.entries), chats: drop(s.chats),
+        ...s, wsPacks, packConfirm, approvals: [], dialog: null, entries: drop(s.entries), chats: drop(s.chats),
         workspaces: s.workspaces.map((w) => (w.id === m.workspaceId ? { ...w, chats: [], activeChat: DEFAULT_CHAT } : w)),
       };
     }
@@ -385,7 +397,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "workspace.closed": {
       const workspaces = s.workspaces.filter((w) => w.id !== m.workspaceId);
       const chats = Object.fromEntries(Object.entries(s.chats).filter(([k]) => !k.startsWith(`${m.workspaceId}\n`)));
-      const gone = { wsPacks: omit(s.wsPacks, m.workspaceId), secretNames: omit(s.secretNames, m.workspaceId), packTab: omit(s.packTab, m.workspaceId) };
+      const gone = { wsPacks: omit(s.wsPacks, m.workspaceId), packConfirm: omit(s.packConfirm, m.workspaceId), secretNames: omit(s.secretNames, m.workspaceId), packTab: omit(s.packTab, m.workspaceId) };
       if (s.activeWorkspace !== m.workspaceId) return { ...s, workspaces, chats, ...gone };
       const next = workspaces.at(-1);
       return { ...s, ...resetWorkspaceViews, workspaces, chats, ...gone, activeWorkspace: next?.id ?? null, workspaceDir: next?.dir ?? null };
@@ -471,6 +483,9 @@ interface Actions {
   attachPack(packId: string): void;
   /** 활성 워크스페이스의 팩 탭을 고른다. null이면 채팅으로 돌아간다. */
   selectPackTab(tabId: string | null): void;
+  /** 활성 워크스페이스의 보류 중인 팩 변경을 승인한다 / 이번엔 무시한다(서버는 계속 이전 팩을 쓴다). */
+  trustPack(): void;
+  dismissPackConfirm(): void;
   chooseHarness(id: string): void;
   /** packId를 주면 빈 폴더에 그 팩 템플릿으로 새로 만들고 팩을 붙인다. */
   openWorkspace(dir: string, packId?: string): void;
@@ -581,6 +596,14 @@ export const useStore = create<State & Actions>((set, get) => {
     attachPack(packId) {
       const workspaceId = get().activeWorkspace;
       if (workspaceId) socket?.send({ type: "pack.attach", workspaceId, packId });
+    },
+    trustPack() {
+      const workspaceId = get().activeWorkspace;
+      if (workspaceId) socket?.send({ type: "pack.trust", workspaceId });
+    },
+    dismissPackConfirm() {
+      const workspaceId = get().activeWorkspace;
+      if (workspaceId) dispatch({ type: "local.pack.confirm.dismiss", workspaceId });
     },
     chooseHarness: (id) => dispatch({ type: "local.harness", id }),
     openWorkspace: (dir, packId) => socket?.send(packId ? { type: "workspace.create", dir, packId } : { type: "workspace.open", dir }),

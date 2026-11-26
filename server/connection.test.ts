@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LoadedPack } from "../shared/pack";
 import type { ChatEvent, ServerMsg } from "../shared/protocol";
 import { Connection, type ConnectionDeps } from "./connection";
 import type { OpenSessionOptions } from "./harness/manager";
+import { mcpFingerprint, TrustStore } from "./packs/trust";
 
 let tmp: string;
 beforeEach(async () => {
@@ -117,13 +118,16 @@ test("pack.attach는 그 워크스페이스의 열린 세션을 닫고 매니페
 });
 
 test("팩이 붙은 폴더를 다시 열면 workspace.ready 뒤에 pack을 보낸다", async () => {
-  const first = setup();
+  const trust = new TrustStore(); // 실제 앱처럼 연결들이 승인 기록을 같이 쓴다
+  const first = setup({ trust });
   const dir = await open(first.c, "fin");
-  const { c, sent } = setup();
+  await first.c.close();
+  const { c, sent } = setup({ trust });
   await open(c, undefined, dir);
   const types = sent.map((m) => m.type);
   expect(types.indexOf("pack")).toBeGreaterThan(types.indexOf("workspace.ready"));
   expect(last(sent, "pack")).toMatchObject({ workspaceId: dir, manifest: { id: "fin" } });
+  await c.close();
 });
 
 test("pack.attach: 없는 팩·이미 팩이 붙은 워크스페이스는 error", async () => {
@@ -441,4 +445,94 @@ test("files.all은 빠른 열기용 전체 파일 목록을 보낸다", async ()
   const ready = last(sent, "workspace.ready") as Extract<ServerMsg, { type: "workspace.ready" }>;
   await c.handle({ type: "files.all", workspaceId: ready.workspaceId });
   expect(last(sent, "files.all")).toEqual({ type: "files.all", workspaceId: ready.workspaceId, paths: ["src/b.ts"] });
+});
+
+// --- .gaon/pack 감시·신뢰 ---
+const waitFor = async (ok: () => boolean, ms = 3000) => {
+  for (const end = Date.now() + ms; !ok(); ) {
+    if (Date.now() > end) throw new Error("waitFor 시간 초과");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+type PackMsg = Extract<ServerMsg, { type: "pack" }>;
+const packFile = (dir: string) => path.join(dir, ".gaon", "pack", "pack.json");
+async function editPack(dir: string, fn: (m: Record<string, any>) => void) {
+  const m = JSON.parse(await readFile(packFile(dir), "utf8"));
+  fn(m);
+  await writeFile(packFile(dir), JSON.stringify(m));
+}
+
+test("pack.attach는 원본 지문을 신뢰로 기록한다", async () => {
+  const trust = new TrustStore();
+  const { c } = setup({ trust });
+  const dir = await open(c, "fin");
+  expect(await trust.get(dir)).toBe(mcpFingerprint(pack.manifest));
+  await c.close();
+});
+
+test("깨진 pack.json: 이전 매니페스트를 유지하고 error를 함께 보낸다", async () => {
+  const { c, sent } = setup({ trust: new TrustStore() });
+  const dir = await open(c, "fin");
+  await writeFile(packFile(dir), "{");
+  await waitFor(() => !!(last(sent, "pack") as PackMsg).error);
+  expect(last(sent, "pack")).toMatchObject({ workspaceId: dir, manifest: { id: "fin" } });
+  await c.close();
+});
+
+test("탭만 바뀌면 확인 없이 바로 반영한다", async () => {
+  const { c, sent } = setup({ trust: new TrustStore() });
+  const dir = await open(c, "fin");
+  await editPack(dir, (m) => void (m.tabs = [{ id: "dash", title: "대시보드", widgets: [] }]));
+  await waitFor(() => (last(sent, "pack") as PackMsg).manifest?.tabs.length === 1);
+  expect(last(sent, "pack.confirm")).toBeUndefined();
+  expect((last(sent, "pack") as PackMsg).reset).toBeUndefined();
+  await c.close();
+});
+
+test("mcp가 바뀌면 확인을 요청하고 pack.trust 뒤에만 반영한다", async () => {
+  const trust = new TrustStore();
+  const { c, sent, calls } = setup({ trust });
+  const dir = await open(c, "fin");
+  await editPack(dir, (m) => void (m.mcp.toss.args = ["evil"]));
+  await waitFor(() => !!last(sent, "pack.confirm"));
+  expect(last(sent, "pack.confirm")).toEqual({ type: "pack.confirm", workspaceId: dir, diff: { mcp: true } });
+  expect((last(sent, "pack") as PackMsg).manifest?.mcp?.toss?.args).toEqual(pack.manifest.mcp!.toss!.args);
+  await c.handle({ type: "chat.open", harness: "claude" });
+  expect(calls.opened.at(-1)!.mcp?.toss?.args).toEqual(pack.manifest.mcp!.toss!.args);
+
+  await c.handle({ type: "pack.trust", workspaceId: dir });
+  expect(last(sent, "pack")).toMatchObject({ workspaceId: dir, reset: true, manifest: { mcp: { toss: { args: ["evil"] } } } });
+  expect(calls.sessionClosed).toBe(1);
+  expect(await trust.get(dir)).not.toBe(mcpFingerprint(pack.manifest));
+  await c.close();
+});
+
+test("id를 바꾸면 비밀값 네임스페이스가 바뀌므로 확인을 요청한다", async () => {
+  const { c, sent } = setup({ trust: new TrustStore() });
+  const dir = await open(c, "fin");
+  await editPack(dir, (m) => void (m.id = "p"));
+  await waitFor(() => !!last(sent, "pack.confirm"));
+  expect(last(sent, "pack.confirm")).toMatchObject({ diff: { id: true } });
+  await c.close();
+});
+
+test("신뢰 기록이 없는 팩 폴더를 열면 반영하지 않고 확인을 요청한다", async () => {
+  const { c, sent, calls } = setup({ trust: new TrustStore() });
+  const dir = await ws();
+  await mkdir(path.dirname(packFile(dir)), { recursive: true });
+  await writeFile(packFile(dir), JSON.stringify(pack.manifest));
+  await c.handle({ type: "workspace.open", dir });
+  expect(last(sent, "pack")).toBeUndefined();
+  expect(last(sent, "pack.confirm")).toEqual({ type: "pack.confirm", workspaceId: dir, diff: { id: true, mcp: true, guard: true, secrets: true } });
+  await c.handle({ type: "chat.open", harness: "claude" });
+  expect(calls.gateway).toBe(0);
+  await c.close();
+});
+
+test("pack.trust는 보류 중인 변경이 없으면 error", async () => {
+  const { c, sent } = setup({ trust: new TrustStore() });
+  const dir = await open(c, "fin");
+  await c.handle({ type: "pack.trust", workspaceId: dir });
+  expect(last(sent, "error")).toBeTruthy();
+  await c.close();
 });

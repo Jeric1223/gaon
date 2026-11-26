@@ -2,6 +2,9 @@
 import type { PackConfirmation, SkillDraft } from "./maker";
 import type { PackManifest } from "./pack";
 
+/** 팩 변경 중 승인이 필요한 부분. 있는 키만 바뀌었다. */
+export interface PackDiff { id?: true; mcp?: true; guard?: true; secrets?: true }
+
 export interface HarnessInfo {
   id: string;
   label: string;
@@ -142,6 +145,8 @@ export type ClientMsg =
   | { type: "pack.write"; draft: PackManifest; confirmed: PackConfirmation }
   /** 팩을 워크스페이스에 붙인다(.gaon/pack/에 사본). 그 워크스페이스의 열린 채팅은 닫힌다. */
   | { type: "pack.attach"; workspaceId: string; packId: string }
+  /** 보류 중인 팩 변경(pack.confirm)을 승인해 반영한다. 그 워크스페이스의 열린 채팅은 닫힌다. */
+  | { type: "pack.trust"; workspaceId: string }
   /** dir 생략 = 기본 폴더(없으면 만든다). 앱을 켜자마자 폴더를 묻지 않고 시작하기 위한 것. */
   | { type: "workspace.open"; dir?: string }
   | { type: "workspace.create"; dir: string; packId: string }
@@ -181,8 +186,13 @@ export type ServerMsg =
   | { type: "hello"; version: 1 }
   | { type: "packs"; list: PackSummary[] }
   | { type: "harnesses"; list: HarnessInfo[] }
-  /** 워크스페이스에 붙은 팩. 팩이 붙은 워크스페이스를 열거나 붙였을 때 보낸다. error = pack.json을 읽지 못함. */
-  | { type: "pack"; workspaceId: string; manifest: PackManifest | null; error?: string }
+  /**
+   * 워크스페이스에 붙은 팩. 열거나 붙였을 때, 팩 파일이 바뀌어 반영했을 때 보낸다.
+   * error = pack.json을 읽지 못함(manifest는 이전 정상본). reset = 서버가 그 워크스페이스의 채팅을 닫았음.
+   */
+  | { type: "pack"; workspaceId: string; manifest: PackManifest | null; error?: string; reset?: true }
+  /** 승인이 필요한 팩 변경을 보류했다. diff = 이전 승인본과 다른 부분. */
+  | { type: "pack.confirm"; workspaceId: string; diff: PackDiff }
   /** workspaceId는 서버가 정한 식별자(열린 폴더의 실경로). 이후 메시지가 이 값을 돌려준다. */
   | { type: "workspace.ready"; dir: string; workspaceId: string }
   | { type: "workspace.closed"; workspaceId: string }

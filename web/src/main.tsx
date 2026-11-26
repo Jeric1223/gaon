@@ -4,6 +4,7 @@ import type { PackManifest } from "../../shared/pack";
 import { createRoot } from "react-dom/client";
 import { ApprovalDialog } from "./components/ApprovalDialog";
 import { ChatTabs } from "./components/ChatTabs";
+import { PackConfirmDialog } from "./components/PackConfirmDialog";
 import { SuggestionCard } from "./components/SuggestionCard";
 import { Layout } from "./Layout";
 import { pickLayout, saveLayout } from "./layoutSave";
@@ -35,6 +36,7 @@ function App() {
   // 고른 팩 탭이 없으면(또는 팩이 바뀌어 사라졌으면) 채팅을 보여 준다.
   const tab = pack?.tabs.find((t) => t.id === s.packTab[s.activeWorkspace ?? ""]);
   const openChatTab = () => s.selectPackTab(null);
+  const packError = s.wsPacks[s.activeWorkspace ?? ""]?.error;
   const [settingsOpen, setSettingsOpen] = useState(false);
   // ⌘, 로 설정을 열고 닫는다(macOS 앱 관례).
   useEffect(() => {
@@ -91,6 +93,7 @@ function App() {
             onAcceptSkill={() => setWizard({ kind: "skill", draft: s.suggestion?.skill })}
             onAcceptPack={() => setWizard({ kind: "pack", draft: s.suggestion!.pack! })}
           />
+          {packError && <div className="notice failed">팩 파일을 읽지 못해 이전 버전을 보여 줍니다: {packError}</div>}
           <div className="widgets">
             {tab.widgets.map((w, i) => <WidgetView key={i} widget={w} onOpenChat={openChatTab} />)}
           </div>
@@ -99,6 +102,7 @@ function App() {
         <Chat />
       )}
       <ApprovalDialog />
+      <PackConfirmDialog />
     </Layout>
   );
 }

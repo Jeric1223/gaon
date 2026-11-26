@@ -78,7 +78,7 @@ export async function createWorkspace(dir: string, pack: LoadedPack): Promise<Wo
 }
 
 /** 워크스페이스에 붙은 팩의 폴더. 에이전트가 고치는 사본이며 원본(packs/)과 따로 산다. */
-const packDir = (ws: Workspace) => path.join(ws.settingsDir, "pack");
+export const packDir = (ws: Workspace) => path.join(ws.settingsDir, "pack");
 
 /** 팩 매니페스트와 widgets/를 워크스페이스로 복사한다. 이미 붙어 있으면 사용자가 고친 것을 지키려고 거부한다. */
 export async function attachPack(ws: Workspace, pack: LoadedPack): Promise<void> {

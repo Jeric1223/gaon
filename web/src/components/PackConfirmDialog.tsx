@@ -1,0 +1,35 @@
+import type { PackDiff } from "../../../shared/protocol";
+import { useStore } from "../store";
+
+const LABELS: Record<keyof PackDiff, string> = {
+  id: "팩 id — 비밀값을 찾는 이름이 바뀝니다",
+  mcp: "MCP 서버 — 실행할 프로그램이나 도구 등급",
+  guard: "승인 가드 — 주문을 막는 규칙",
+  secrets: "요구하는 비밀값",
+};
+
+/** 팩 파일이 바뀌었는데 승인이 필요한 부분(MCP·가드 등)이 달라졌을 때 묻는다. 신뢰된 클릭만 승인으로 인정한다. */
+export function PackConfirmDialog() {
+  const diff = useStore((s) => (s.activeWorkspace ? s.packConfirm[s.activeWorkspace] : undefined));
+  const { trustPack, dismissPackConfirm } = useStore();
+  if (!diff) return null;
+  const click = (fn: () => void) => (e: React.MouseEvent) => {
+    if (!e.nativeEvent.isTrusted) return;
+    fn();
+  };
+
+  return (
+    <div className="dialog-backdrop">
+      <div className="dialog" role="dialog" aria-modal="true" aria-label="팩 변경 확인">
+        <h2>팩 변경 확인</h2>
+        <p>이 워크스페이스의 팩 파일에서 다음이 바뀌었습니다. 승인하기 전에는 이전 설정을 계속 씁니다.</p>
+        <ul>{(Object.keys(diff) as (keyof PackDiff)[]).map((k) => <li key={k}>{LABELS[k]}</li>)}</ul>
+        <p>승인하면 이 워크스페이스의 열린 채팅이 닫히고 새 설정으로 다시 열립니다.</p>
+        <div className="perm-actions">
+          <button onClick={click(trustPack)}>승인하고 적용</button>
+          <button className="secondary" onClick={click(dismissPackConfirm)}>지금은 안 함</button>
+        </div>
+      </div>
+    </div>
+  );
+}

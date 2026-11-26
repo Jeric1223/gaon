@@ -1,11 +1,13 @@
 // 개발용 진입점(`bun run dev`). Electron 쉘(Task 17)은 같은 조립을 실제 토큰·키체인으로 수행한다.
 import { randomBytes } from "node:crypto";
+import { homedir } from "node:os";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import { Connection } from "./connection";
 import { startGateway } from "./gateway/gateway";
 import { listHarnesses, openSession } from "./harness/manager";
 import { listPacks } from "./packs/loader";
+import { TrustStore } from "./packs/trust";
 import { fetchClaudeUsage } from "./usage/claude";
 import { claudeHistory } from "./history/claude";
 
@@ -17,13 +19,15 @@ const packs = await listPacks([path.resolve("packs"), userPacksDir]);
 // 개발 중에만 쓰는 메모리 비밀 저장소. 프로세스가 끝나면 사라진다.
 const memory = new Map<string, string>();
 const secrets = { get: async (n: string) => memory.get(n), set: async (n: string, v: string) => void memory.set(n, v) };
+// 승인한 팩 지문은 워크스페이스 밖(~/.gaon)에 둔다. 연결마다 새로 만들지 않고 하나를 같이 쓴다.
+const trust = new TrustStore(path.join(homedir(), BRAND.settingsDir, "trusted-packs.json"));
 
 const { startServer } = await import("./index");
 const s = await startServer({
   port: BRAND.serverPort,
   localToken: token,
   makeConnection: (send) =>
-    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, history: claudeHistory }),
+    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, history: claudeHistory, trust }),
 });
 console.log(`server on 127.0.0.1:${s.port} (packs: ${packs.map((p) => p.manifest.id).join(", ") || "없음"})`);
 console.log(`웹 접속: http://127.0.0.1:5173/#port=${s.port}&token=${token}`);

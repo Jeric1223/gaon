@@ -6,6 +6,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { FilePanel } from "./components/FilePanel";
 import { FolderPicker } from "./components/FolderPicker";
 import { GitPanel } from "./components/GitPanel";
+import { QuickOpen } from "./components/QuickOpen";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
@@ -19,6 +20,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   const [panel, setPanel] = useState<"git" | "files" | null>(null);
   const showGit = panel === "git" && !!activeWorkspace;
   const showFiles = panel === "files" && !!activeWorkspace;
+  const openFile = useStore((s) => s.openFile);
   const terminalOpen = useTerminals((s) => s.open && !!activeWorkspace && !!s.layouts[activeWorkspace]);
   const toggleTerminal = useTerminals((s) => s.toggle);
 
@@ -52,7 +54,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
           </Button>
         )}
         {activeWorkspace && (
-          <Button variant="ghost" size="icon-sm" className={showFiles ? "bg-accent" : undefined} title="파일" aria-label="파일" aria-pressed={showFiles} onClick={() => setPanel(showFiles ? null : "files")}>
+          <Button variant="ghost" size="icon-sm" className={showFiles ? "bg-accent" : undefined} title="파일 (⌘P로 찾기)" aria-label="파일" aria-pressed={showFiles} onClick={() => setPanel(showFiles ? null : "files")}>
             <FolderTree size={16} />
           </Button>
         )}
@@ -90,6 +92,12 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       {showGit && <GitPanel onClose={() => setPanel(null)} />}
       {showFiles && <FilePanel onClose={() => setPanel(null)} />}
       <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />
+      <QuickOpen
+        onOpen={(path) => {
+          setPanel("files");
+          openFile(path);
+        }}
+      />
       <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} />
     </div>
   );

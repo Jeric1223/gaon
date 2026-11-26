@@ -171,7 +171,9 @@ export type ClientMsg =
   | { type: "git.diff"; workspaceId: string; path: string }
   /** 파일 탐색기. dir·path는 워크스페이스 기준("" = 루트, 폴더는 끝에 "/"). */
   | { type: "tree.list"; workspaceId: string; dir: string }
-  | { type: "file.view"; workspaceId: string; path: string };
+  | { type: "file.view"; workspaceId: string; path: string }
+  /** ⌘P 빠른 열기용 전체 파일 목록. */
+  | { type: "files.all"; workspaceId: string };
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }
@@ -222,4 +224,6 @@ export type ServerMsg =
   | { type: "tree"; workspaceId: string; dir: string; names: string[]; error?: string }
   /** error가 있으면 view 없음. */
   | { type: "file.view"; workspaceId: string; path: string; view?: FileView; error?: string }
+  /** truncated: 파일이 많아 앞부분만(얕은 폴더 먼저). */
+  | { type: "files.all"; workspaceId: string; paths: string[]; truncated?: true }
   | { type: "error"; message: string };

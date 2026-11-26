@@ -418,3 +418,14 @@ test("tree.list는 폴더 목록을, file.view는 파일 내용을, 밖 경로�
   await c.handle({ type: "tree.list", workspaceId: ready.workspaceId, dir: "../" });
   expect(last(sent, "tree")).toMatchObject({ dir: "../", names: [], error: expect.stringContaining("워크스페이스 밖") });
 });
+
+test("files.all은 빠른 열기용 전체 파일 목록을 보낸다", async () => {
+  const { c, sent } = setup();
+  const dir = await ws();
+  await mkdir(path.join(dir, "src"));
+  await writeFile(path.join(dir, "src/b.ts"), "");
+  await c.handle({ type: "workspace.open", dir });
+  const ready = last(sent, "workspace.ready") as Extract<ServerMsg, { type: "workspace.ready" }>;
+  await c.handle({ type: "files.all", workspaceId: ready.workspaceId });
+  expect(last(sent, "files.all")).toEqual({ type: "files.all", workspaceId: ready.workspaceId, paths: ["src/b.ts"] });
+});

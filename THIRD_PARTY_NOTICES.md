@@ -10,6 +10,7 @@ MIT License, Copyright (c) 2026 justin06lee
 - `server/git/diff.ts`, `server/git/diff.test.ts`: ruri `server/diff.ts`(+테스트)를 복사(파일 읽기용 `readBefore`만 뺌)
 - `web/src/components/DiffView.tsx`: ruri `web/src/components/Diff.tsx`의 줄 번호 계산·줄 구조를 고쳐 씀
 - `server/git/status.ts`: ruri `server/gitState.ts`의 잠금 없는 git 조회 방식을 참고해 새로 씀
+- `server/files/view.ts`의 `listAllFiles`: ruri `server/finder.ts`의 건너뛸 폴더 목록(SKIP)을 참고해 새로 씀(코드 복사 없음)
 - `server/commands/list.ts`: ruri `server/commands.ts`의 "하네스가 프롬프트로 받는 명령을 / 메뉴에 함께 띄우기" 방식을 참고해 새로 씀(코드 복사 없음)
 
 ## yagami — https://github.com/justin06lee/yagami

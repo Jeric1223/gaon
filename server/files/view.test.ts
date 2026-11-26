@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { openWorkspace } from "../workspace/workspace";
-import { listTree, viewFile } from "./view";
+import { listAllFiles, listTree, viewFile } from "./view";
 
 async function ws() {
   const dir = await mkdtemp(path.join(tmpdir(), "view-"));
@@ -46,4 +46,18 @@ test("폴더 목록은 폴더 먼저, .git은 빼고 준다", async () => {
   await writeFile(path.join(dir, "b.txt"), "");
   await writeFile(path.join(dir, "A.md"), "");
   expect(await listTree(w, "")).toEqual(["src/", "A.md", "b.txt"]);
+});
+
+test("빠른 열기용 전체 목록은 node_modules·.git 같은 폴더와 밖을 가리키는 링크를 빼고, 한도를 넘으면 자른다", async () => {
+  const { dir, ws: w } = await ws();
+  const outside = await mkdtemp(path.join(tmpdir(), "out-"));
+  await writeFile(path.join(outside, "secret"), "s");
+  await symlink(outside, path.join(dir, "linkdir"));
+  for (const d of [".git", "node_modules/pkg", "src/deep"]) await mkdir(path.join(dir, d), { recursive: true });
+  await writeFile(path.join(dir, ".git/HEAD"), "");
+  await writeFile(path.join(dir, "node_modules/pkg/i.js"), "");
+  await writeFile(path.join(dir, "src/deep/b.ts"), "");
+  await writeFile(path.join(dir, "a.md"), "");
+  expect(await listAllFiles(w)).toEqual({ paths: ["a.md", "src/deep/b.ts"] });
+  expect(await listAllFiles(w, 1)).toEqual({ paths: ["a.md"], truncated: true });
 });

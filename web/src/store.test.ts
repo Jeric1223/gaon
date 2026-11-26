@@ -407,3 +407,8 @@ test("파일 뷰어는 마지막으로 연 파일의 응답만 받는다", () =>
   s = reduce(s, { type: "local.file.open", workspaceId: "/w", path: null });
   expect(s.fileView["/w"]).toBeUndefined();
 });
+
+test("빠른 열기 파일 목록을 워크스페이스별로 저장한다", () => {
+  const s = reduce(inW([]), { type: "files.all", workspaceId: "/w", paths: ["a"], truncated: true });
+  expect(s.allFiles["/w"]).toEqual({ paths: ["a"], truncated: true });
+});

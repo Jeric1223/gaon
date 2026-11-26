@@ -1,6 +1,6 @@
 import { listCommands } from "./commands/list";
 import { listDir, readSource } from "./data/source";
-import { listTree, viewFile } from "./files/view";
+import { listAllFiles, listTree, viewFile } from "./files/view";
 import { listBrowseDir } from "./fs/browse";
 import { MAKER_INSTRUCTION } from "./maker/instruction";
 import { parseMarkers } from "./maker/markers";
@@ -349,6 +349,11 @@ export class Connection {
         } catch (e) {
           this.send({ type: "file.view", workspaceId: w.id, path: msg.path, error: e instanceof Error ? e.message : String(e) });
         }
+        return;
+      }
+      case "files.all": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        this.send({ type: "files.all", workspaceId: w.id, ...(await listAllFiles(w.ws)) });
         return;
       }
       case "history.list": {

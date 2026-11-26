@@ -93,6 +93,8 @@ export interface State {
   tree: Record<string, Record<string, { names: string[]; error?: string }>>;
   /** 워크스페이스별 뷰어에 연 파일. view·error 둘 다 없으면 불러오는 중. */
   fileView: Record<string, { path: string; view?: FileView; error?: string }>;
+  /** 워크스페이스별 ⌘P 빠른 열기 파일 목록. */
+  allFiles: Record<string, { paths: string[]; truncated?: true }>;
   /** 컴포저에 넣을 글. n이 바뀔 때마다 Chat이 한 번 받아 간다. */
   composerFill: { text: string; n: number } | null;
   files: Record<string, { names: string[]; error?: string }>;
@@ -202,6 +204,7 @@ export const initialState = (): State => ({
   diffComments: {},
   tree: {},
   fileView: {},
+  allFiles: {},
   composerFill: null,
   data: {},
   files: {},
@@ -396,6 +399,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       // 응답이 오기 전에 다른 파일을 눌렀으면 늦게 온 이전 응답은 버린다.
       if (s.fileView[m.workspaceId]?.path !== m.path) return s;
       return { ...s, fileView: { ...s.fileView, [m.workspaceId]: m.error ? { path: m.path, error: m.error } : { path: m.path, view: m.view } } };
+    case "files.all":
+      return { ...s, allFiles: { ...s.allFiles, [m.workspaceId]: m.truncated ? { paths: m.paths, truncated: true } : { paths: m.paths } } };
     case "history":
       return { ...s, history: { ...s.history, [m.workspaceId]: m.sessions } };
     case "chat.transcript":
@@ -440,6 +445,8 @@ interface Actions {
   loadTree(dir: string): void;
   /** 활성 워크스페이스의 파일을 뷰어에 연다. null = 닫기. */
   openFile(path: string | null): void;
+  /** 활성 워크스페이스의 ⌘P용 전체 파일 목록을 받는다. */
+  loadAllFiles(): void;
   /** 지난 세션을 새 탭으로 이어 연다. */
   resumeSession(sessionId: string): void;
   selectChat(chatId: string): void;
@@ -546,6 +553,10 @@ export const useStore = create<State & Actions>((set, get) => {
       if (!w) return;
       dispatch({ type: "local.file.open", workspaceId: w.id, path });
       if (path !== null) socket?.send({ type: "file.view", workspaceId: w.id, path });
+    },
+    loadAllFiles() {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "files.all", workspaceId: w.id });
     },
     loadHistory() {
       const w = activeWorkspaceView(get());

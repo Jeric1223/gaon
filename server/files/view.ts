@@ -1,4 +1,4 @@
-import { open, stat } from "node:fs/promises";
+import { open, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { FileView } from "../../shared/protocol";
 import type { Workspace } from "../workspace/workspace";
@@ -51,4 +51,31 @@ export async function listTree(ws: Workspace, dir: string): Promise<string[]> {
   const names = (await ws.readdir(dir)).filter((n) => n !== ".git/");
   const isDir = (n: string) => n.endsWith("/");
   return names.sort((a, b) => Number(isDir(b)) - Number(isDir(a)) || a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
+
+// 참고: ruri(MIT) server/finder.ts의 SKIP 목록(사람이 찾지 않는 폴더)을 참고해 고름.
+const SKIP = new Set([".git", ".hg", ".svn", "node_modules", "dist", "build", "out", "target", "vendor", "coverage", "__pycache__", ".venv", ".next"]);
+const MAX_FILES = 20_000;
+
+/** ⌘P 빠른 열기용 워크스페이스 전체 파일(상대 경로). 링크는 따라가지 않는다. 한도를 넘으면 truncated. */
+export async function listAllFiles(ws: Workspace, max = MAX_FILES): Promise<{ paths: string[]; truncated?: true }> {
+  const root = await ws.resolve("");
+  const paths: string[] = [];
+  // 너비 우선: 한도에 걸려도 얕은(자주 여는) 파일이 먼저 남는다.
+  const queue = [""];
+  while (queue.length > 0) {
+    const rel = queue.shift()!;
+    const entries = await readdir(path.join(root, rel), { withFileTypes: true }).catch(() => []);
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      const p = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (!SKIP.has(e.name)) queue.push(p);
+      } else if (e.isFile()) {
+        if (paths.length >= max) return { paths, truncated: true };
+        paths.push(p);
+      }
+    }
+  }
+  return { paths };
 }

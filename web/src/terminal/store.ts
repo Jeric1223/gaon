@@ -1,0 +1,112 @@
+import { create } from "zustand";
+import type { ClientMsg, ServerMsg } from "../../../shared/protocol";
+import { type PaneNode, leaves, removeLeaf, setRatio, split } from "./layout";
+
+/**
+ * 하단 터미널 패널 상태. 워크스페이스마다 칸 배치가 따로 있고, 칸 id가 곧 서버 셸의 termId다.
+ * 출력은 상태에 쌓지 않고 칸을 그리는 xterm에 바로 흘린다(listen). 화면이 다시 붙으면 서버가 replay를 보낸다.
+ */
+export interface TerminalLayout {
+  root: PaneNode;
+  active: string;
+}
+
+type Listener = (data: string, replay: boolean) => void;
+
+interface TerminalState {
+  open: boolean;
+  /** 패널 높이(px). 위 경계를 끌어 바꾼다. */
+  height: number;
+  layouts: Record<string, TerminalLayout>;
+  toggle(workspaceId: string): void;
+  splitPane(workspaceId: string, direction: "vertical" | "horizontal"): void;
+  closePane(workspaceId: string, termId: string): void;
+  focusPane(workspaceId: string, termId: string): void;
+  resizeSplit(workspaceId: string, splitId: string, ratio: number): void;
+  setHeight(height: number): void;
+  forgetWorkspace(workspaceId: string): void;
+  listen(termId: string, cb: Listener): () => void;
+  send(m: ClientMsg): void;
+}
+
+let sender: ((m: ClientMsg) => void) | undefined;
+const listeners = new Map<string, Listener>();
+let seq = 0;
+const newId = (prefix: string) => `${prefix}${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+/** 메인 스토어가 소켓을 만든 뒤 연결한다(서로 import하지 않으려고). */
+export function bindTerminalSocket(send: (m: ClientMsg) => void): void {
+  sender = send;
+}
+
+/** 메인 스토어가 받은 term.* 메시지를 넘긴다. */
+export function routeTerminal(m: Extract<ServerMsg, { type: "term.data" | "term.exit" }>): void {
+  if (m.type === "term.data") return listeners.get(m.termId)?.(m.data, m.replay === true);
+  const ws = Object.entries(useTerminals.getState().layouts).find(([, l]) => leaves(l.root).includes(m.termId))?.[0];
+  if (ws) useTerminals.setState((s) => withoutPane(s, ws, m.termId));
+}
+
+function withoutPane(s: TerminalState, workspaceId: string, termId: string): Partial<TerminalState> {
+  const l = s.layouts[workspaceId];
+  if (!l) return {};
+  const root = removeLeaf(l.root, termId);
+  if (!root) {
+    const { [workspaceId]: _, ...rest } = s.layouts;
+    return { layouts: rest, open: false };
+  }
+  const active = l.active === termId ? leaves(root)[0]! : l.active;
+  return { layouts: { ...s.layouts, [workspaceId]: { root, active } } };
+}
+
+export const useTerminals = create<TerminalState>((set, get) => {
+  const update = (workspaceId: string, fn: (l: TerminalLayout) => TerminalLayout) =>
+    set((s) => {
+      const l = s.layouts[workspaceId];
+      return l ? { layouts: { ...s.layouts, [workspaceId]: fn(l) } } : {};
+    });
+  return {
+    open: false,
+    height: 260,
+    layouts: {},
+    toggle(workspaceId) {
+      set((s) => {
+        // 다른 워크스페이스에서 열어 둔 패널이면 닫지 않고 이 워크스페이스의 칸을 연다.
+        if (s.layouts[workspaceId]) return { open: !s.open };
+        const id = newId("t");
+        return { open: true, layouts: { ...s.layouts, [workspaceId]: { root: { type: "leaf", id }, active: id } } };
+      });
+    },
+    splitPane(workspaceId, direction) {
+      const id = newId("t");
+      update(workspaceId, (l) => ({ root: split(l.root, l.active, direction, id, newId("s")), active: id }));
+    },
+    closePane(workspaceId, termId) {
+      get().send({ type: "term.close", termId });
+      set((s) => withoutPane(s, workspaceId, termId));
+    },
+    focusPane(workspaceId, termId) {
+      update(workspaceId, (l) => (l.active === termId ? l : { ...l, active: termId }));
+    },
+    resizeSplit(workspaceId, splitId, ratio) {
+      update(workspaceId, (l) => ({ ...l, root: setRatio(l.root, splitId, ratio) }));
+    },
+    setHeight(height) {
+      set({ height: Math.round(Math.min(Math.max(height, 120), window.innerHeight - 160)) });
+    },
+    forgetWorkspace(workspaceId) {
+      set((s) => {
+        const { [workspaceId]: _, ...rest } = s.layouts;
+        return { layouts: rest };
+      });
+    },
+    listen(termId, cb) {
+      listeners.set(termId, cb);
+      return () => {
+        if (listeners.get(termId) === cb) listeners.delete(termId);
+      };
+    },
+    send(m) {
+      sender?.(m);
+    },
+  };
+});

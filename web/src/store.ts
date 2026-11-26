@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import type { ApprovalView, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SourceData } from "../../shared/protocol";
+import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { connectSocket } from "./ws";
 
 export type NoticeKind = "needs-login" | "not-installed" | "limit" | "refused" | "failed";
@@ -287,6 +288,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, notice: { kind: "failed", message: m.message } };
     case "chat.event":
       return withChat(s, m.workspaceId, m.chatId, (c) => onChatEvent(c, m.event));
+    // 터미널은 terminal/store가 따로 다룬다(dispatch가 넘겨준다).
+    case "term.data":
+    case "term.exit":
+      return s;
   }
 }
 
@@ -335,6 +340,8 @@ let chatSeq = 0;
 
 export const useStore = create<State & Actions>((set, get) => {
   const dispatch = (m: ServerMsg | LocalMsg) => {
+    if (m.type === "term.data" || m.type === "term.exit") return routeTerminal(m);
+    if (m.type === "workspace.closed") useTerminals.getState().forgetWorkspace(m.workspaceId);
     set((s) => reduce(s, m));
     // 응답이 끝난 채팅에 대기열이 있으면 다음 것을 보낸다. 오류로 끝나면 사용자가 보고 결정하도록 멈춘다.
     if (m.type === "chat.event" && m.event.type === "done") {
@@ -349,6 +356,7 @@ export const useStore = create<State & Actions>((set, get) => {
     connect() {
       if (socket) return;
       socket = connectSocket(dispatch, (connected) => dispatch({ type: "local.connected", connected }));
+      bindTerminalSocket(socket.send);
     },
     selectPack: (packId) => socket?.send({ type: "pack.select", packId }),
     chooseHarness: (id) => dispatch({ type: "local.harness", id }),

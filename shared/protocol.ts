@@ -83,7 +83,12 @@ export type ClientMsg =
   /** settings는 원하는 전체 설정(부분 갱신 아님). */
   | { type: "chat.configure"; settings: ChatSettings; workspaceId?: string; chatId?: string }
   /** answers: AskUserQuestion 같은 질문 도구에 대한 답(질문 → 고른 라벨). */
-  | { type: "permission.answer"; id: string; allow: boolean; answers?: Record<string, string> };
+  | { type: "permission.answer"; id: string; allow: boolean; answers?: Record<string, string> }
+  /** termId는 웹이 정한다. 이미 떠 있는 셸이면 크기만 맞추고 지난 출력을 replay로 돌려준다. */
+  | { type: "term.open"; termId: string; workspaceId: string; cols: number; rows: number }
+  | { type: "term.input"; termId: string; data: string }
+  | { type: "term.resize"; termId: string; cols: number; rows: number }
+  | { type: "term.close"; termId: string };
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }
@@ -116,4 +121,8 @@ export type ServerMsg =
   /** chat.ready 뒤에 보낸다. permissionModes가 비면 권한 모드를 고를 수 없는 하네스. */
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "permission.request"; workspaceId: string; chatId: string; id: string; tool: string; server?: string; input?: unknown }
+  /** replay = 다시 붙은 화면에 보내는 지난 출력 전체(화면을 비우고 그린다). */
+  | { type: "term.data"; termId: string; data: string; replay?: true }
+  /** 셸이 스스로 끝났다(exit, ^D). */
+  | { type: "term.exit"; termId: string }
   | { type: "error"; message: string };

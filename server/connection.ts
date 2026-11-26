@@ -19,6 +19,7 @@ import type { startGateway } from "./gateway/gateway";
 import { getGuard, type CommitRequest, type Read } from "./guards";
 import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
+import { Terminals } from "./terminal/terminals";
 import { createWorkspace, openWorkspace, type Workspace } from "./workspace/workspace";
 
 export interface ConnectionDeps {
@@ -32,6 +33,8 @@ export interface ConnectionDeps {
   defaultWorkspaceDir?: string;
   /** prepare 호출을 승인 요청으로 바꾸는 팩별 변환기(금액 환산). 없으면 게이트웨이 기본값(fail closed). */
   toRequest?: (tool: string, args: Record<string, unknown>, preview: unknown, read: Read) => CommitRequest | Promise<CommitRequest>;
+  /** 터미널 셸. 없으면 $SHELL. 테스트에서 rc 파일 영향 없는 셸을 쓰려고 받는다. */
+  shell?: string;
 }
 
 const DEFAULT_CHAT = "main";
@@ -63,8 +66,17 @@ export class Connection {
   /** 메시지가 workspaceId를 생략했을 때 쓰는, 마지막으로 연 워크스페이스. */
   private active?: string;
   private permissions = new Map<string, PendingPermission>();
+  private terminals: Terminals;
 
-  constructor(private send: (m: ServerMsg) => void, private deps: ConnectionDeps) {}
+  constructor(private send: (m: ServerMsg) => void, private deps: ConnectionDeps) {
+    this.terminals = new Terminals(
+      {
+        onData: (termId, data) => this.send({ type: "term.data", termId, data }),
+        onExit: (termId) => this.send({ type: "term.exit", termId }),
+      },
+      deps.shell,
+    );
+  }
 
   /** 열려 있는 채팅 중 첫 승인 대기열(팩 채팅이 하나일 때의 편의 접근자). */
   get queue(): ApprovalQueue | undefined {
@@ -146,6 +158,7 @@ export class Connection {
         const w = this.workspaces.get(msg.workspaceId);
         if (!w) return;
         for (const chatId of [...w.chats.keys()]) await this.closeChat(msg.workspaceId, chatId);
+        this.terminals.closeWorkspace(msg.workspaceId);
         this.workspaces.delete(msg.workspaceId);
         if (this.active === msg.workspaceId) this.active = [...this.workspaces.keys()].at(-1);
         this.send({ type: "workspace.closed", workspaceId: msg.workspaceId });
@@ -277,6 +290,19 @@ export class Connection {
         this.permissions.delete(msg.id);
         return;
       }
+      case "term.open": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        const replay = this.terminals.open(msg.termId, w.id, w.ws.dir, msg.cols, msg.rows);
+        if (replay) this.send({ type: "term.data", termId: msg.termId, data: replay, replay: true });
+        return;
+      }
+      case "term.input":
+        if (typeof msg.data === "string") this.terminals.write(msg.termId, msg.data);
+        return;
+      case "term.resize":
+        return this.terminals.resize(msg.termId, msg.cols, msg.rows);
+      case "term.close":
+        return this.terminals.close(msg.termId);
     }
   }
 
@@ -371,6 +397,7 @@ export class Connection {
   }
 
   async close(): Promise<void> {
+    this.terminals.closeAll();
     await this.closeAllChats();
   }
 }

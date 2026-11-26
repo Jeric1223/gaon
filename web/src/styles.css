@@ -161,7 +161,24 @@ aside.side .item { text-align: left; height: 28px; background: transparent; colo
 aside.side .item:hover:not(:disabled) { background: color-mix(in srgb, var(--foreground) 6%, transparent); opacity: 1; }
 aside.side .item.on { background: color-mix(in srgb, var(--foreground) 10%, transparent); font-weight: 500; }
 aside.side .settings-link { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); }
-main > .chat { flex: 1; }
+main > .chat { flex: 1; min-height: 0; }
+
+/* 하단 터미널 패널 */
+.term-panel { position: relative; flex-shrink: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border); background: var(--background); }
+.term-edge { position: absolute; top: -3px; left: 0; right: 0; height: 6px; cursor: row-resize; z-index: 1; }
+.term-head { display: flex; align-items: center; justify-content: space-between; height: var(--tab-row-height); padding: 0 6px 0 12px; font-size: 12px; color: var(--muted-foreground); border-bottom: 1px solid var(--border); }
+.term-actions { display: flex; gap: 2px; }
+.term-body { flex: 1; min-height: 0; display: flex; }
+.term-split { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.term-split-row { flex-direction: row; } .term-split-col { flex-direction: column; }
+.term-split-part { min-width: 0; min-height: 0; display: flex; flex-grow: 0; flex-shrink: 1; }
+.term-divider { flex: 0 0 1px; background: var(--border); position: relative; z-index: 1; }
+.term-divider::after { content: ""; position: absolute; inset: -3px 0; }
+.term-split-row > .term-divider { cursor: col-resize; } .term-split-row > .term-divider::after { inset: 0 -3px; }
+.term-split-col > .term-divider { cursor: row-resize; }
+.term-pane { flex: 1; min-width: 0; min-height: 0; display: flex; padding: 4px 0 0 8px; opacity: .72; }
+.term-pane.on { opacity: 1; }
+.term-view { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .tool-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 8px; background: var(--ok); vertical-align: middle; }
 .tool-dot.running { background: var(--warn); animation: pulse 1s ease-in-out infinite; } .tool-dot.failed { background: var(--bad); }
 @keyframes pulse { 50% { opacity: .3; } }

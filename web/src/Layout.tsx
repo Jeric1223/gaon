@@ -1,15 +1,20 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Settings as SettingsIcon } from "lucide-react";
+import { Settings as SettingsIcon, SquareTerminal } from "lucide-react";
 import { BRAND } from "../../shared/brand";
+import { Button } from "@/components/ui/button";
 import { CommandPalette } from "./components/CommandPalette";
 import { FolderPicker } from "./components/FolderPicker";
+import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
 import { useStore } from "./store";
+import { useTerminals } from "./terminal/store";
 
 export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
   const { pack, packs, selectPack, connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const terminalOpen = useTerminals((s) => s.open && !!activeWorkspace && !!s.layouts[activeWorkspace]);
+  const toggleTerminal = useTerminals((s) => s.toggle);
 
   // 폴더가 열리면(활성 워크스페이스가 바뀌면) 선택창을 닫는다.
   useEffect(() => {
@@ -30,6 +35,11 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       <nav className="rail" aria-label={BRAND.name}>
         <div className="mark">{BRAND.name.slice(0, 1)}</div>
         <span className={connected ? "dot on" : "dot"} title={connected ? "연결됨" : "서버에 연결 중…"} />
+        {activeWorkspace && (
+          <Button variant="ghost" size="icon-sm" className={terminalOpen ? "bg-accent" : undefined} title="터미널 (⌃`)" aria-label="터미널" aria-pressed={terminalOpen} onClick={() => toggleTerminal(activeWorkspace)}>
+            <SquareTerminal size={16} />
+          </Button>
+        )}
       </nav>
       <aside className="side">
         <h1>{BRAND.name}</h1>
@@ -57,7 +67,10 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
           </button>
         </div>
       </aside>
-      <main>{children}</main>
+      <main>
+        {children}
+        <TerminalPanel />
+      </main>
       <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />
       <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} />
     </div>

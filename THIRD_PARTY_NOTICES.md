@@ -2,7 +2,10 @@
 
 ## ruri — https://github.com/justin06lee/ruri
 MIT License, Copyright (c) 2026 justin06lee
-(구조·iOS 연결 방식·scope 설계만 참고했다. 저장소 안에서 ruri를 언급하는 파일은 README와 이 문서뿐이며, 직접 작성한 코드라 복사한 파일은 없다고 판단한다. 단 ruri 소스와의 줄 단위 비교는 하지 않았다. 복사 시 이 항목에 전문을 추가한다.)
+구조·iOS 연결 방식·scope 설계를 참고했다. 다음은 ruri 코드를 가져온 파일이다(각 파일 첫 줄에 출처 표기).
+- `server/terminal/scrollback.ts`, `server/terminal/scrollback.test.ts`: ruri `server/scrollback.ts`(+테스트)를 그대로 복사
+- `server/terminal/terminals.ts`: ruri `server/terminal.ts`의 expect pty 실행부(`expectScript`, `dimension`, 크기 변경 제어열, 시작 시 ^L)를 가져와 가온 연결 구조에 맞게 고쳐 씀
+- `web/src/components/terminal/TerminalView.tsx`: ruri `web/src/components/Terminal.tsx`의 xterm 연결부를 고쳐 씀
 
 ## yagami — https://github.com/justin06lee/yagami
 MIT License, Copyright (c) 2026 justin06lee

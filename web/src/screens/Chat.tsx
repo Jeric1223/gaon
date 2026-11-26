@@ -19,7 +19,9 @@ export function Chat() {
   const notice = selectChat(s).notice ?? s.notice;
   const [text, setText] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
-  useEffect(() => bottom.current?.scrollIntoView?.({ block: "end" }), [messages, pendingPermissions.length, notice]);
+  useEffect(() => {
+    bottom.current?.scrollIntoView?.({ block: "end" });
+  }, [messages, pendingPermissions.length, notice]);
   const submit = () => {
     const t = text.trim();
     if (!t || streaming || !chatReady) return;

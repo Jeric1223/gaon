@@ -28,7 +28,10 @@ export function connectSocket(onMessage: (m: ServerMsg) => void, onStatus: (conn
   };
   open();
   return {
-    send: (m: ClientMsg) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m)),
+    // 반환값을 비워 둔다: 스토어 액션이 useEffect 본문에서 그대로 반환되기 때문에 false가 새면 React가 cleanup으로 호출하려다 죽는다.
+    send(m: ClientMsg): void {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+    },
     close: () => {
       stopped = true;
       ws.close();

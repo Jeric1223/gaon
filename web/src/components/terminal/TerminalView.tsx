@@ -1,8 +1,10 @@
 // xterm 연결부(맞춤 크기로 open, ResizeObserver로 resize, replay 시 reset)는 ruri(MIT, justin06lee) web/src/components/Terminal.tsx를 고쳐 썼다.
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal as Xterm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTerminals } from "../../terminal/store";
 
 /** xterm은 실제 색 값을 원하므로 CSS 변수를 읽어 넘긴다. ANSI 16색은 xterm 기본값을 쓴다. */
@@ -18,10 +20,24 @@ function theme() {
   };
 }
 
+/** 선택한 글자, 없으면 지금 화면에 보이는 줄들(끝의 빈 줄 제외). 에이전트에게 붙여 넣을 맥락으로 쓴다. */
+function contextText(term: Xterm) {
+  const picked = term.getSelection();
+  if (picked) return picked;
+  const buf = term.buffer.active;
+  const lines: string[] = [];
+  for (let y = buf.viewportY; y < buf.viewportY + term.rows; y++) lines.push(buf.getLine(y)?.translateToString(true) ?? "");
+  return lines.join("\n").trimEnd();
+}
+
 /** 칸 하나의 셸 화면. 마운트되면 서버에 term.open을 보내고(이미 떠 있으면 replay를 받는다) 언마운트돼도 셸은 남는다. */
 export function TerminalView({ workspaceId, termId, focused }: { workspaceId: string; termId: string; focused: boolean }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Xterm | null>(null);
+  const searchRef = useRef<SearchAddon | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -38,7 +54,27 @@ export function TerminalView({ workspaceId, termId, focused }: { workspaceId: st
     termRef.current = term;
     const fit = new FitAddon();
     term.loadAddon(fit);
+    const search = new SearchAddon();
+    term.loadAddon(search);
+    searchRef.current = search;
+    // Electron은 window.open을 기본 브라우저로 넘긴다(desktop/main.ts setWindowOpenHandler).
+    term.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri, "_blank", "noopener")));
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type === "keydown" && e.metaKey && e.key === "f") {
+        setSearching(true);
+        return false;
+      }
+      return true;
+    });
     term.open(host);
+    const onMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      void navigator.clipboard.writeText(contextText(term)).then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1200);
+      });
+    };
+    host.addEventListener("contextmenu", onMenu);
 
     // 셸은 첫 fit 크기로 시작한다. 레이아웃 도중이라 실패하면 기본 크기로 연다.
     try {
@@ -72,6 +108,8 @@ export function TerminalView({ workspaceId, termId, focused }: { workspaceId: st
 
     return () => {
       observer.disconnect();
+      host.removeEventListener("contextmenu", onMenu);
+      searchRef.current = null;
       dark.removeEventListener("change", retheme);
       typing.dispose();
       stop();
@@ -84,5 +122,32 @@ export function TerminalView({ workspaceId, termId, focused }: { workspaceId: st
     if (focused) termRef.current?.focus();
   }, [focused]);
 
-  return <div ref={hostRef} className="term-view" />;
+  const closeSearch = () => {
+    setSearching(false);
+    searchRef.current?.clearDecorations();
+    termRef.current?.focus();
+  };
+
+  return (
+    <div className="term-wrap">
+      <div ref={hostRef} className="term-view" title="우클릭: 선택(없으면 보이는 화면)을 복사" />
+      {searching && (
+        <input
+          className="term-search"
+          autoFocus
+          placeholder="찾기 (Enter 다음, ⇧Enter 이전)"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            searchRef.current?.findNext(e.target.value, { incremental: true });
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") closeSearch();
+            else if (e.key === "Enter") (e.shiftKey ? searchRef.current?.findPrevious(query) : searchRef.current?.findNext(query));
+          }}
+        />
+      )}
+      {copied && <span className="term-toast">복사됨</span>}
+    </div>
+  );
 }

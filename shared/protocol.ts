@@ -49,7 +49,8 @@ export type ClientMsg =
   | { type: "skill.save"; draft: SkillDraft; workspaceId?: string }
   | { type: "pack.write"; draft: PackManifest; confirmed: PackConfirmation }
   | { type: "pack.select"; packId: string }
-  | { type: "workspace.open"; dir: string }
+  /** dir 생략 = 기본 폴더(없으면 만든다). 앱을 켜자마자 폴더를 묻지 않고 시작하기 위한 것. */
+  | { type: "workspace.open"; dir?: string }
   | { type: "workspace.create"; dir: string }
   | { type: "workspace.close"; workspaceId: string }
   | { type: "secret.set"; name: string; value: string }

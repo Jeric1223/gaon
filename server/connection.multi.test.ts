@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ChatEvent, ServerMsg } from "../shared/protocol";
@@ -12,7 +12,7 @@ beforeEach(async () => {
 });
 afterEach(() => rm(tmp, { recursive: true, force: true }));
 
-function setup() {
+function setup(defaultDir?: string) {
   const sent: ServerMsg[] = [];
   const opened: OpenSessionOptions[] = [];
   const closed: number[] = [];
@@ -36,6 +36,7 @@ function setup() {
     startGateway: async () => {
       throw new Error("게이트웨이는 이 테스트에서 쓰지 않는다");
     },
+    defaultWorkspaceDir: defaultDir,
   };
   return { c: new Connection((m) => sent.push(m), deps), sent, opened, closed };
 }
@@ -129,4 +130,12 @@ test("권한 요청은 어느 채팅의 것인지 싣고, 그 채팅을 닫으�
   const id2 = of(sent, "permission.request")[1]!.id;
   await c.handle({ type: "permission.answer", id: id2, allow: true });
   expect(await p2).toBe(true);
+});
+
+test("dir 없이 workspace.open하면 기본 폴더를 만들어 연다", async () => {
+  const { c, sent } = setup(path.join(tmp, "home", "gaon"));
+  await c.handle({ type: "workspace.open" });
+  const ready = of(sent, "workspace.ready")[0]!;
+  expect(path.basename(ready.dir)).toBe("gaon");
+  expect((await stat(ready.dir)).isDirectory()).toBe(true);
 });

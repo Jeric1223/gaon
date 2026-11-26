@@ -5,8 +5,10 @@ import { writePack } from "./maker/packWriter";
 import { loadPack } from "./packs/loader";
 import { saveSkill } from "./skills/store";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
+import { BRAND } from "../shared/brand";
 import type { LoadedPack } from "../shared/pack";
 import type { ClientMsg, HarnessInfo, ServerMsg } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
@@ -25,6 +27,8 @@ export interface ConnectionDeps {
   startGateway: typeof startGateway;
   /** 마법사로 만든 팩을 저장하는 폴더(팩 id별 하위 폴더). 없으면 pack.write를 거부한다. */
   userPacksDir?: string;
+  /** dir 없이 workspace.open할 때 여는 폴더. 없으면 홈 아래 BRAND.settingsDir 이름(`~/gaon`). */
+  defaultWorkspaceDir?: string;
   /** prepare 호출을 승인 요청으로 바꾸는 팩별 변환기(금액 환산). 없으면 게이트웨이 기본값(fail closed). */
   toRequest?: (tool: string, args: Record<string, unknown>, preview: unknown, read: Read) => CommitRequest | Promise<CommitRequest>;
 }
@@ -109,6 +113,12 @@ export class Connection {
     return { id: key, ...w };
   }
 
+  private async defaultDir(): Promise<string> {
+    const dir = this.deps.defaultWorkspaceDir ?? path.join(homedir(), BRAND.settingsDir.slice(1));
+    await mkdir(dir, { recursive: true });
+    return dir;
+  }
+
   private addWorkspace(ws: Workspace): void {
     if (!this.workspaces.has(ws.dir)) this.workspaces.set(ws.dir, { ws, chats: new Map() });
     this.active = ws.dir;
@@ -128,7 +138,7 @@ export class Connection {
         return this.sendSecrets();
       }
       case "workspace.open":
-        return this.addWorkspace(await openWorkspace(msg.dir));
+        return this.addWorkspace(await openWorkspace(msg.dir ?? (await this.defaultDir())));
       case "workspace.create":
         return this.addWorkspace(await createWorkspace(msg.dir, this.requirePack()));
       case "workspace.close": {

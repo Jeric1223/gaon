@@ -255,6 +255,8 @@ interface Actions {
   selectPack(packId: string): void;
   chooseHarness(id: string): void;
   openWorkspace(dir: string, create: boolean): void;
+  /** 폴더를 묻지 않고 기본 폴더로 시작한다. */
+  openDefaultWorkspace(): void;
   closeWorkspace(id: string): void;
   selectWorkspace(id: string): void;
   newChat(): void;
@@ -292,6 +294,7 @@ export const useStore = create<State & Actions>((set, get) => {
     selectPack: (packId) => socket?.send({ type: "pack.select", packId }),
     chooseHarness: (id) => dispatch({ type: "local.harness", id }),
     openWorkspace: (dir, create) => socket?.send({ type: create ? "workspace.create" : "workspace.open", dir }),
+    openDefaultWorkspace: () => socket?.send({ type: "workspace.open" }),
     closeWorkspace: (id) => socket?.send({ type: "workspace.close", workspaceId: id }),
     selectWorkspace: (id) => dispatch({ type: "local.workspace.select", id }),
     newChat() {

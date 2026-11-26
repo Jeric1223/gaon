@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import { createRoot } from "react-dom/client";
@@ -29,6 +29,13 @@ function App() {
     if (t) setTabId(t.id);
   };
   const tab = s.pack?.tabs.find((t) => t.id === tabId) ?? s.pack?.tabs[0];
+  // 처음 한 번만 폴더를 묻지 않고 기본 폴더로 연다. 이후에 모두 닫으면 사용자가 직접 고른다.
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (autoOpened.current || !s.connected || !s.harness || s.workspaces.length > 0) return;
+    autoOpened.current = true;
+    s.openDefaultWorkspace();
+  }, [s.connected, s.harness, s.workspaces.length]);
   useEffect(() => {
     if (ready && !needsSecrets && !requested) s.openChat();
   }, [ready, needsSecrets, requested, s.activeWorkspace]);

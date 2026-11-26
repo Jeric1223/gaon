@@ -131,11 +131,11 @@ export class Connection {
       case "ping":
         return;
       case "pack.select": {
-        const pack = this.deps.packs.find((p) => p.manifest.id === msg.packId);
-        if (!pack) throw new Error(`없는 팩: ${msg.packId}`);
+        const pack = msg.packId === null ? undefined : this.deps.packs.find((p) => p.manifest.id === msg.packId);
+        if (msg.packId !== null && !pack) throw new Error(`없는 팩: ${msg.packId}`);
         await this.closeAllChats();
         this.pack = pack;
-        this.send({ type: "pack", manifest: pack.manifest });
+        this.send({ type: "pack", manifest: pack?.manifest ?? null });
         return this.sendSecrets();
       }
       case "workspace.open":

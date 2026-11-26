@@ -115,6 +115,19 @@ test("pack.select는 매니페스트와 저장된 비밀 이름을 보낸다", a
   expect(last(sent, "secrets")).toEqual({ type: "secrets", names: ["TOSS_KEY"] });
 });
 
+test("pack.select null은 팩을 해제하고 열린 세션을 닫는다", async () => {
+  const { c, sent, calls } = setup();
+  await c.handle({ type: "workspace.open", dir: await ws() });
+  await c.handle({ type: "pack.select", packId: "fin" });
+  await c.handle({ type: "chat.open", harness: "claude" });
+  await c.handle({ type: "pack.select", packId: null });
+  expect(calls.sessionClosed).toBe(1);
+  expect(last(sent, "pack")).toEqual({ type: "pack", manifest: null });
+  expect(last(sent, "secrets")).toEqual({ type: "secrets", names: [] });
+  await c.handle({ type: "chat.open", harness: "claude" });
+  expect(calls.opened.at(-1)!.mcp).toBeUndefined();
+});
+
 test("secret.set은 선언된 이름만 받고 값은 응답에 싣지 않는다", async () => {
   const { c, sent, secretMap } = setup();
   await c.handle({ type: "pack.select", packId: "fin" });

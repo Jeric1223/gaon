@@ -68,7 +68,8 @@ export type ClientMsg =
   | { type: "approval.reject"; id: string }
   | { type: "skill.save"; draft: SkillDraft; workspaceId?: string }
   | { type: "pack.write"; draft: PackManifest; confirmed: PackConfirmation }
-  | { type: "pack.select"; packId: string }
+  /** null이면 팩을 해제하고 기본 채팅으로 돌아간다. */
+  | { type: "pack.select"; packId: string | null }
   /** dir 생략 = 기본 폴더(없으면 만든다). 앱을 켜자마자 폴더를 묻지 않고 시작하기 위한 것. */
   | { type: "workspace.open"; dir?: string }
   | { type: "workspace.create"; dir: string }
@@ -88,7 +89,7 @@ export type ServerMsg =
   | { type: "hello"; version: 1 }
   | { type: "packs"; list: PackSummary[] }
   | { type: "harnesses"; list: HarnessInfo[] }
-  | { type: "pack"; manifest: PackManifest }
+  | { type: "pack"; manifest: PackManifest | null }
   /** workspaceId는 서버가 정한 식별자(열린 폴더의 실경로). 이후 메시지가 이 값을 돌려준다. */
   | { type: "workspace.ready"; dir: string; workspaceId: string }
   | { type: "workspace.closed"; workspaceId: string }

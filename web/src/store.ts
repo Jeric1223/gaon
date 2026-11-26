@@ -292,7 +292,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
 
 interface Actions {
   connect(): void;
-  selectPack(packId: string): void;
+  /** null이면 팩을 해제한다. */
+  selectPack(packId: string | null): void;
   chooseHarness(id: string): void;
   openWorkspace(dir: string, create: boolean): void;
   /** 폴더를 묻지 않고 기본 폴더로 시작한다. */

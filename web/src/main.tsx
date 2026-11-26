@@ -59,6 +59,7 @@ function App() {
               <button key={t.id} className={t.id === tab.id ? "on" : "secondary"} onClick={() => setTabId(t.id)}>{t.title}</button>
             ))}
             <button className="secondary" onClick={() => setWizard({ kind: "skill" })}>스킬 만들기</button>
+            <button className="secondary" onClick={() => s.selectPack(null)}>팩 나가기</button>
           </nav>
           <SuggestionCard
             onAcceptSkill={() => setWizard({ kind: "skill", draft: s.suggestion?.skill })}

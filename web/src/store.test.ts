@@ -65,6 +65,14 @@ test("pack 선택 시 매니페스트가 저장되고 워크스페이스는 유�
   expect(selectChat(s).requested).toBe(false);
 });
 
+test("pack 해제(null) 시 팩이 비워지고 워크스페이스는 유지된다", () => {
+  let s = inW([]);
+  s = reduce(s, { type: "pack", manifest: { id: "p", name: "P", description: "", onboarding: [], tabs: [], summary: [] } });
+  s = reduce(s, { type: "pack", manifest: null });
+  expect(s.pack).toBeNull();
+  expect(s.workspaceDir).toBe("/w");
+});
+
 test("워크스페이스를 둘 열면 마지막 것이 활성이고, 선택하면 workspaceDir이 따라간다", () => {
   let s = apply([open("/a"), open("/b")]);
   expect(s.workspaces.map((w) => w.id)).toEqual(["/a", "/b"]);

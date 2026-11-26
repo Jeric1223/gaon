@@ -45,7 +45,10 @@ export function Layout({ children }: { children: ReactNode }) {
         ))}
         {packs.length > 0 && (
           <details className="packs">
-            <summary className="section">팩 (선택)</summary>
+            <summary className="section">팩{pack ? ` · ${pack.name}` : " (선택)"}</summary>
+            <button className={pack ? "item" : "item on"} onClick={() => selectPack(null)}>
+              팩 없이 (기본 채팅)
+            </button>
             {packs.map((p) => (
               <button key={p.id} className={p.id === pack?.id ? "item on" : "item"} title={p.description} onClick={() => selectPack(p.id)}>
                 {p.name}

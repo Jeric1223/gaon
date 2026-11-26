@@ -8,7 +8,7 @@ import { writePack } from "./maker/packWriter";
 import { gitDiff, gitStatus } from "./git/status";
 import { loadPack } from "./packs/loader";
 import { createPackReader, type Connect, type PackReader } from "./packs/reader";
-import { mcpFingerprint, packDiff, TrustStore } from "./packs/trust";
+import { mcpFingerprint, packDiff, trustFingerprint, TrustStore } from "./packs/trust";
 import { watchPack } from "./packs/watch";
 import { saveSkill } from "./skills/store";
 import { randomUUID } from "node:crypto";
@@ -197,9 +197,15 @@ export class Connection {
       return;
     }
     if (!next) return;
-    if (mcpFingerprint(next.manifest) !== (await this.trust.get(id))) {
+    // id는 비밀값을 찾는 이름이라, 열린 팩의 id를 바꿔 다른 팩의 비밀값을 받아 가지 못하게 아예 막는다.
+    if (w.pack && next.manifest.id !== w.pack.manifest.id) {
+      this.send({ type: "pack", workspaceId: id, manifest: w.pack.manifest, error: `팩 id는 바꿀 수 없습니다: ${w.pack.manifest.id} → ${next.manifest.id}` });
+      return;
+    }
+    const fingerprint = trustFingerprint(next.manifest);
+    if (fingerprint !== (await this.trust.get(id))) {
       w.pending = next;
-      this.send({ type: "pack.confirm", workspaceId: id, diff: packDiff(w.pack?.manifest, next.manifest) });
+      this.send({ type: "pack.confirm", workspaceId: id, fingerprint, diff: packDiff(w.pack?.manifest, next.manifest) });
       return;
     }
     const reset = !!w.pack && mcpFingerprint(w.pack.manifest) !== mcpFingerprint(next.manifest);
@@ -240,7 +246,7 @@ export class Connection {
         const pack = this.findPack(msg.packId);
         await attachPack(w.ws, pack);
         // 사용자가 고른 원본이므로 그 지문을 승인본으로 둔다.
-        await this.trust.set(w.id, mcpFingerprint(pack.manifest));
+        await this.trust.set(w.id, trustFingerprint(pack.manifest));
         // 게이트웨이·MCP가 바뀌므로 이 워크스페이스의 세션만 다시 열게 한다.
         for (const chatId of [...w.chats.keys()]) await this.closeChat(w.id, chatId);
         const open = this.workspaces.get(w.id)!;
@@ -250,7 +256,9 @@ export class Connection {
       case "pack.trust": {
         const w = this.workspaces.get(msg.workspaceId);
         if (!w?.pending) throw new Error("승인을 기다리는 팩 변경이 없습니다");
-        await this.trust.set(msg.workspaceId, mcpFingerprint(w.pending.manifest));
+        const fingerprint = trustFingerprint(w.pending.manifest);
+        if (fingerprint !== msg.fingerprint) throw new Error("확인 창을 띄운 뒤 팩이 다시 바뀌었습니다. 새 확인 창을 보고 승인하세요");
+        await this.trust.set(msg.workspaceId, fingerprint);
         return this.applyPack(msg.workspaceId, w, w.pending, true);
       }
       case "workspace.open":
@@ -259,7 +267,7 @@ export class Connection {
         const pack = this.findPack(msg.packId);
         const ws = await createWorkspace(msg.dir, pack);
         await attachPack(ws, pack);
-        await this.trust.set(ws.dir, mcpFingerprint(pack.manifest));
+        await this.trust.set(ws.dir, trustFingerprint(pack.manifest));
         return this.addWorkspace(ws);
       }
       case "workspace.close": {

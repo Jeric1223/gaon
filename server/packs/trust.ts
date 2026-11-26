@@ -17,11 +17,28 @@ export function mcpFingerprint(m: PackManifest): string {
   return createHash("sha256").update(JSON.stringify(sorted({ id, mcp, guard, secrets }))).digest("hex");
 }
 
-/** 승인이 필요한 부분 중 prev와 달라진 키. prev가 없으면 next에 있는 키가 모두 달라진 것이다. */
+/** tool.read로 MCP를 부를 수 있는 위젯과 그 도구 목록. 도구 없는 위젯은 MCP에 닿지 않아 승인 대상이 아니다. */
+function widgetGrants(m: PackManifest): { entry: string; tools: string[] }[] | undefined {
+  const grants = m.tabs.flatMap((t) => t.widgets).flatMap((w) => (w.type === "custom" && w.permissions.includes("tool.read") && w.tools?.length ? [{ entry: w.entry, tools: [...w.tools].sort() }] : []));
+  return grants.length ? grants.sort((a, b) => a.entry.localeCompare(b.entry)) : undefined;
+}
+
+function trusted(m: PackManifest) {
+  return { id: m.id, mcp: m.mcp, guard: m.guard, secrets: m.secrets, widgets: widgetGrants(m) };
+}
+
+/** 사용자가 승인한 내용의 지문. mcpFingerprint에 위젯의 도구 권한까지 더한다. */
+export function trustFingerprint(m: PackManifest): string {
+  return createHash("sha256").update(JSON.stringify(sorted(trusted(m)))).digest("hex");
+}
+
+/** 승인이 필요한 부분 중 prev와 달라진 항목의 이전 값과 새 값. prev가 없으면 next에 있는 항목이 모두 달라진 것이다. */
 export function packDiff(prev: PackManifest | undefined, next: PackManifest): PackDiff {
+  const before = prev && trusted(prev);
+  const after = trusted(next);
   const diff: PackDiff = {};
-  for (const k of ["id", "mcp", "guard", "secrets"] as const) {
-    if (JSON.stringify(sorted(prev?.[k])) !== JSON.stringify(sorted(next[k]))) diff[k] = true;
+  for (const k of ["id", "mcp", "guard", "secrets", "widgets"] as const) {
+    if (JSON.stringify(sorted(before?.[k])) !== JSON.stringify(sorted(after[k]))) diff[k] = { before: before?.[k], after: after[k] };
   }
   return diff;
 }

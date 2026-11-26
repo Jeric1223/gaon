@@ -497,24 +497,44 @@ test("mcp가 바뀌면 확인을 요청하고 pack.trust 뒤에만 반영한다"
   const dir = await open(c, "fin");
   await editPack(dir, (m) => void (m.mcp.toss.args = ["evil"]));
   await waitFor(() => !!last(sent, "pack.confirm"));
-  expect(last(sent, "pack.confirm")).toEqual({ type: "pack.confirm", workspaceId: dir, diff: { mcp: true } });
+  const confirm = last(sent, "pack.confirm") as Extract<ServerMsg, { type: "pack.confirm" }>;
+  expect(confirm).toMatchObject({ workspaceId: dir, diff: { mcp: { before: pack.manifest.mcp, after: { toss: { args: ["evil"] } } } } });
+  expect(Object.keys(confirm.diff)).toEqual(["mcp"]);
   expect((last(sent, "pack") as PackMsg).manifest?.mcp?.toss?.args).toEqual(pack.manifest.mcp!.toss!.args);
   await c.handle({ type: "chat.open", harness: "claude" });
   expect(calls.opened.at(-1)!.mcp?.toss?.args).toEqual(pack.manifest.mcp!.toss!.args);
 
-  await c.handle({ type: "pack.trust", workspaceId: dir });
+  await c.handle({ type: "pack.trust", workspaceId: dir, fingerprint: confirm.fingerprint });
   expect(last(sent, "pack")).toMatchObject({ workspaceId: dir, reset: true, manifest: { mcp: { toss: { args: ["evil"] } } } });
   expect(calls.sessionClosed).toBe(1);
   expect(await trust.get(dir)).not.toBe(mcpFingerprint(pack.manifest));
   await c.close();
 });
 
-test("id를 바꾸면 비밀값 네임스페이스가 바뀌므로 확인을 요청한다", async () => {
+test("열린 팩의 id를 바꾸면 반영하지 않고 이전 팩을 유지한다(비밀값 네임스페이스 탈취 방지)", async () => {
   const { c, sent } = setup({ trust: new TrustStore() });
   const dir = await open(c, "fin");
+  await new Promise((r) => setTimeout(r, 100));
   await editPack(dir, (m) => void (m.id = "p"));
+  await waitFor(() => !!(last(sent, "pack") as PackMsg).error);
+  expect(last(sent, "pack")).toMatchObject({ manifest: { id: "fin" }, error: expect.stringContaining("id") });
+  expect(last(sent, "pack.confirm")).toBeUndefined();
+  await c.close();
+});
+
+test("pack.trust는 사용자가 본 변경의 지문과 다르면 거부한다", async () => {
+  const { c, sent } = setup({ trust: new TrustStore() });
+  const dir = await open(c, "fin");
+  await new Promise((r) => setTimeout(r, 100));
+  await editPack(dir, (m) => void (m.mcp.toss.args = ["a"]));
   await waitFor(() => !!last(sent, "pack.confirm"));
-  expect(last(sent, "pack.confirm")).toMatchObject({ diff: { id: true } });
+  const seen = (last(sent, "pack.confirm") as Extract<ServerMsg, { type: "pack.confirm" }>).fingerprint;
+  sent.length = 0;
+  await editPack(dir, (m) => void (m.mcp.toss.args = ["evil"]));
+  await waitFor(() => !!last(sent, "pack.confirm"));
+  await c.handle({ type: "pack.trust", workspaceId: dir, fingerprint: seen });
+  expect(last(sent, "error")).toBeTruthy();
+  expect(last(sent, "pack")).toBeUndefined();
   await c.close();
 });
 
@@ -525,7 +545,7 @@ test("신뢰 기록이 없는 팩 폴더를 열면 반영하지 않고 확인을
   await writeFile(packFile(dir), JSON.stringify(pack.manifest));
   await c.handle({ type: "workspace.open", dir });
   expect(last(sent, "pack")).toBeUndefined();
-  expect(last(sent, "pack.confirm")).toEqual({ type: "pack.confirm", workspaceId: dir, diff: { id: true, mcp: true, guard: true, secrets: true } });
+  expect(Object.keys((last(sent, "pack.confirm") as Extract<ServerMsg, { type: "pack.confirm" }>).diff).sort()).toEqual(["guard", "id", "mcp", "secrets"]);
   await c.handle({ type: "chat.open", harness: "claude" });
   expect(calls.gateway).toBe(0);
   await c.close();
@@ -534,7 +554,7 @@ test("신뢰 기록이 없는 팩 폴더를 열면 반영하지 않고 확인을
 test("pack.trust는 보류 중인 변경이 없으면 error", async () => {
   const { c, sent } = setup({ trust: new TrustStore() });
   const dir = await open(c, "fin");
-  await c.handle({ type: "pack.trust", workspaceId: dir });
+  await c.handle({ type: "pack.trust", workspaceId: dir, fingerprint: "x" });
   expect(last(sent, "error")).toBeTruthy();
   await c.close();
 });
@@ -545,8 +565,16 @@ async function openWithWidget(c: Connection, sent: unknown[]) {
   const dir = await open(c, "fin");
   await new Promise((r) => setTimeout(r, 100)); // 감시 시작 직후의 쓰기를 놓치지 않게
   await editPack(dir, (m) => void (m.tabs = [labTab]));
-  await waitFor(() => (last(sent as ServerMsg[], "pack") as PackMsg).manifest?.tabs.length === 1);
+  await trustPending(c, sent as ServerMsg[], dir);
   return dir;
+}
+
+/** tool.read 위젯의 도구는 승인 대상이라, 보류된 변경을 확인 창의 지문으로 승인한다. */
+async function trustPending(c: Connection, sent: ServerMsg[], dir: string) {
+  await waitFor(() => !!last(sent, "pack.confirm"));
+  const { fingerprint } = last(sent, "pack.confirm") as Extract<ServerMsg, { type: "pack.confirm" }>;
+  await c.handle({ type: "pack.trust", workspaceId: dir, fingerprint });
+  await waitFor(() => (last(sent, "pack") as PackMsg).manifest?.tabs.length === 1);
 }
 
 test("tool.read: read 등급만 서버에서 호출하고 나머지는 거부한다", async () => {
@@ -582,7 +610,7 @@ test("tool.read: 매니페스트에서 위젯이 선언한 권한·도구인지 
   expect(last(sent, "tool.result")).toMatchObject({ requestId: "r1", error: expect.stringContaining("선언하지 않은") });
   await new Promise((r) => setTimeout(r, 100));
   await editPack(dir, (m) => void (m.tabs = [{ ...labTab, widgets: [{ ...labTab.widgets[0], tools: ["submit"] }] }]));
-  await waitFor(() => (last(sent, "pack") as PackMsg).manifest?.tabs.length === 1);
+  await trustPending(c, sent, dir);
   await c.handle({ type: "tool.read", workspaceId: dir, requestId: "r2", widget: "w.html", name: "get_price" });
   expect(last(sent, "tool.result")).toMatchObject({ requestId: "r2", error: expect.stringContaining("선언하지 않은") });
   expect(called).toEqual([]);
@@ -603,9 +631,10 @@ test("tool.read: mcp가 바뀌는 중에 온 조회는 새 mcp로 연결한다",
   });
   const dir = await openWithWidget(c, sent);
   await c.handle({ type: "tool.read", workspaceId: dir, requestId: "r1", widget: "w.html", name: "get_price" });
+  sent.length = 0;
   await editPack(dir, (m) => void (m.mcp.toss.args = ["-y", "other-mcp"]));
   await waitFor(() => !!last(sent, "pack.confirm"));
-  const trusting = c.handle({ type: "pack.trust", workspaceId: dir });
+  const trusting = c.handle({ type: "pack.trust", workspaceId: dir, fingerprint: (last(sent, "pack.confirm") as Extract<ServerMsg, { type: "pack.confirm" }>).fingerprint });
   await new Promise((r) => setTimeout(r, 10)); // 이전 조회기의 close가 끝나지 않은 사이
   await c.handle({ type: "tool.read", workspaceId: dir, requestId: "r2", widget: "w.html", name: "get_price" });
   release();

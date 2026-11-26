@@ -117,7 +117,7 @@ export interface State {
   /** 워크스페이스별로 붙은 팩. error는 pack.json을 못 읽은 경우. */
   wsPacks: Record<string, { manifest: PackManifest | null; error?: string }>;
   /** 워크스페이스별로 승인을 기다리는 팩 변경(서버의 pack.confirm). */
-  packConfirm: Record<string, PackDiff>;
+  packConfirm: Record<string, { fingerprint: string; diff: PackDiff }>;
   workspaceDir: string | null;
   /** 워크스페이스별로 저장된 비밀 이름(값은 받지 않는다). */
   secretNames: Record<string, string[]>;
@@ -321,7 +321,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.pack.confirm.dismiss":
       return { ...s, packConfirm: omit(s.packConfirm, m.workspaceId) };
     case "pack.confirm":
-      return { ...s, packConfirm: { ...s.packConfirm, [m.workspaceId]: m.diff } };
+      return { ...s, packConfirm: { ...s.packConfirm, [m.workspaceId]: { fingerprint: m.fingerprint, diff: m.diff } } };
     case "local.chatRequested": {
       const w = activeWorkspaceView(s);
       return w ? withChat(s, w.id, w.activeChat, (c) => ({ ...c, requested: true })) : s;
@@ -615,7 +615,8 @@ export const useStore = create<State & Actions>((set, get) => {
     },
     trustPack() {
       const workspaceId = get().activeWorkspace;
-      if (workspaceId) socket?.send({ type: "pack.trust", workspaceId });
+      const confirm = workspaceId ? get().packConfirm[workspaceId] : undefined;
+      if (workspaceId && confirm) socket?.send({ type: "pack.trust", workspaceId, fingerprint: confirm.fingerprint });
     },
     dismissPackConfirm() {
       const workspaceId = get().activeWorkspace;

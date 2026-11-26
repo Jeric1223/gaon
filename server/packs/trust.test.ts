@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { PackManifest } from "../../shared/pack";
-import { mcpFingerprint, TrustStore } from "./trust";
+import { mcpFingerprint, packDiff, trustFingerprint, TrustStore } from "./trust";
 
 let tmp: string;
 beforeEach(async () => {
@@ -42,4 +42,18 @@ test("파일 없이 만든 TrustStore는 메모리에만 둔다", async () => {
   const t = new TrustStore();
   await t.set("/ws", "abc");
   expect(await t.get("/ws")).toBe("abc");
+});
+
+test("신뢰 지문은 위젯의 tool.read 도구 목록이 바뀌면 바뀌고, 도구 없는 위젯 추가에는 그대로다", () => {
+  const w = (tools: string[]) => ({ ...base, tabs: [{ id: "t", title: "T", widgets: [{ type: "custom" as const, entry: "a.html", permissions: ["tool.read" as const], tools }] }] });
+  expect(trustFingerprint(w(["get"]))).not.toBe(trustFingerprint(w(["get", "submit"])));
+  expect(trustFingerprint(w(["get"]))).not.toBe(trustFingerprint(base));
+  const plain = { ...base, tabs: [{ id: "t", title: "T", widgets: [{ type: "custom" as const, entry: "b.html", permissions: ["workspace.read" as const] }] }] };
+  expect(trustFingerprint(plain)).toBe(trustFingerprint(base));
+});
+
+test("packDiff는 바뀐 항목의 이전 값과 새 값을 준다", () => {
+  const next = { ...base, mcp: { toss: { ...base.mcp!.toss!, args: ["y"] } } };
+  expect(packDiff(base, next)).toEqual({ mcp: { before: base.mcp, after: next.mcp } });
+  expect(packDiff(undefined, base).secrets).toEqual({ before: undefined, after: ["A"] });
 });

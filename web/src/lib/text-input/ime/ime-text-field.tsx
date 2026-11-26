@@ -1,0 +1,44 @@
+// Orca(stablyai/orca, MIT, Copyright (c) 2026 Lovecast Inc.)의 src/renderer/src/lib/text-input/ime/ime-text-field.tsx 를 그대로 복사했다. THIRD_PARTY_NOTICES.md 참조.
+import type { ComponentProps, HTMLAttributes } from 'react'
+import {
+  isImeOwnedKeyboardEvent,
+  useImeEnterGestureOwnership
+} from './ime-composition-keyboard-event'
+
+/** Keeps candidate keys out of field actions and bubbling form shortcuts. */
+export function useImeTextFieldProps<T extends HTMLInputElement | HTMLTextAreaElement>(
+  props: HTMLAttributes<T>
+): HTMLAttributes<T> {
+  const ime = useImeEnterGestureOwnership()
+  return {
+    onKeyDown(event) {
+      if (ime.ownsKeyDown(event) || ime.isComposing() || isImeOwnedKeyboardEvent(event)) {
+        event.stopPropagation()
+        return
+      }
+      props.onKeyDown?.(event)
+    },
+    onCompositionStart(event) {
+      ime.setComposing(true)
+      props.onCompositionStart?.(event)
+    },
+    onCompositionEnd(event) {
+      ime.setComposing(false)
+      props.onCompositionEnd?.(event)
+    },
+    onBlur(event) {
+      ime.reset()
+      props.onBlur?.(event)
+    }
+  }
+}
+
+export function ImeInput(props: ComponentProps<'input'>): React.JSX.Element {
+  const imeProps = useImeTextFieldProps<HTMLInputElement>(props)
+  return <input {...props} {...imeProps} />
+}
+
+export function ImeTextarea(props: ComponentProps<'textarea'>): React.JSX.Element {
+  const imeProps = useImeTextFieldProps<HTMLTextAreaElement>(props)
+  return <textarea {...props} {...imeProps} />
+}

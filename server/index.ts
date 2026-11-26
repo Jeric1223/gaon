@@ -19,6 +19,8 @@ function verifyDeviceKey(header: string | undefined, devices?: DeviceStore): boo
 
 export async function startServer(opts: {
   port: number;
+  /** 기본 127.0.0.1. 터미널이 있어 접속 = 셸이므로 외부 주소는 개발 중 Tailscale IP처럼 믿을 수 있는 망에만 쓴다. */
+  host?: string;
   localToken: string;
   workspace?: string;
   /** GET /status 응답 생성기. 없으면 /status는 404. */
@@ -76,7 +78,7 @@ export async function startServer(opts: {
     });
   });
 
-  await new Promise<void>((resolve) => http.listen(opts.port, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => http.listen(opts.port, opts.host ?? "127.0.0.1", resolve));
   const port = (http.address() as AddressInfo).port;
 
   return {

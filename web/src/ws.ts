@@ -12,7 +12,8 @@ export function connectSocket(onMessage: (m: ServerMsg) => void, onStatus: (conn
   let ws: WebSocket;
   let stopped = false;
   const open = () => {
-    ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
+    // 페이지를 연 호스트로 붙는다(폰에서 Tailscale IP로 열 때). Electron은 file://이라 hostname이 비어 127.0.0.1을 쓴다.
+    ws = new WebSocket(`ws://${location.hostname || "127.0.0.1"}:${port}/ws?token=${encodeURIComponent(token)}`);
     ws.onopen = () => onStatus(true);
     ws.onmessage = (e) => {
       try {

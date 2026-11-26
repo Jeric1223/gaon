@@ -12,24 +12,34 @@
     "TOSS_CLIENT_SECRET"
   ],
   "guard": "finance",
+  "records": [
+    {
+      "name": "networth",
+      "tool": "toss_get_holdings",
+      "every": "1d",
+      "at": "22:00",
+      "pick": {
+        "stock_krw": "totals.krw.marketValue",
+        "profit_krw": "totals.krw.profitLoss",
+        "stock_usd": "totals.usd.marketValue"
+      }
+    }
+  ],
   "tabs": [
     {
       "id": "dashboard",
       "title": "대시보드",
       "widgets": [
         {
-          "type": "table",
-          "source": "README.md#한눈에"
-        },
-        {
-          "type": "chart",
-          "source": "automation/networth.csv",
-          "x": "date",
-          "y": "net_worth_krw"
-        },
-        {
-          "type": "table",
-          "source": "README.md#자산 분배"
+          "type": "custom",
+          "entry": "widgets/dashboard.html",
+          "permissions": [
+            "tool.read",
+            "workspace.read"
+          ],
+          "tools": [
+            "toss_get_holdings"
+          ]
         }
       ]
     },

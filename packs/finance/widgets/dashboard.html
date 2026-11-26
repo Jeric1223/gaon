@@ -1,0 +1,60 @@
+<!-- 금융 대시보드. 에이전트가 이 파일을 고쳐 화면을 바꾼다. 데이터는 gaon 브리지로만 받는다. -->
+<style>
+  body { font: 13px/1.5 system-ui, sans-serif; margin: 0; padding: 12px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 16px; }
+  .card { border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent); border-radius: 8px; padding: 10px; }
+  .label { opacity: .65; font-size: 12px; }
+  .value { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .up { color: #d6455d; } .down { color: #3a7bd5; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid color-mix(in srgb, var(--fg) 10%, transparent); }
+  th:first-child, td:first-child { text-align: left; }
+  h3 { font-size: 13px; margin: 16px 0 6px; }
+  .muted { opacity: .6; }
+</style>
+<div class="cards" id="cards"></div>
+<h3>순자산 추이 <span class="muted">(매일 22시 기록)</span></h3>
+<div id="chart" class="muted">기록이 두 건 이상 쌓이면 그래프가 나옵니다.</div>
+<h3>보유 종목</h3>
+<table><thead><tr><th>종목</th><th>수량</th><th>평가액</th><th>손익</th><th>수익률</th></tr></thead><tbody id="rows"></tbody></table>
+<p class="muted" id="asof"></p>
+<script>
+  const fmt = (n, cur) => n == null ? "-" : (cur === "USD" ? "$" + n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : Math.round(n).toLocaleString("ko-KR") + "원");
+  const pct = (p) => p == null ? "-" : (p > 0 ? "+" : "") + p.toFixed(2) + "%";
+  const tone = (n) => n > 0 ? "up" : n < 0 ? "down" : "";
+  const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+  const card = (label, value, cls = "") => { const c = el("div", "card"); c.append(el("div", "label", label), el("div", "value " + cls, value)); return c; };
+
+  async function holdings() {
+    const h = await gaon.tool("toss_get_holdings", {});
+    const { krw, usd } = h.totals;
+    document.getElementById("cards").replaceChildren(
+      card("국내 평가액", fmt(krw.marketValue, "KRW")),
+      card("국내 손익", fmt(krw.profitLoss, "KRW") + " (" + pct(krw.profitLossPercent) + ")", tone(krw.profitLoss)),
+      card("해외 평가액", fmt(usd.marketValue, "USD")),
+      card("해외 손익", fmt(usd.profitLoss, "USD") + " (" + pct(usd.profitLossPercent) + ")", tone(usd.profitLoss)),
+    );
+    const items = [...h.items].sort((a, b) => (b.marketValue ?? 0) - (a.marketValue ?? 0));
+    document.getElementById("rows").replaceChildren(...items.map((i) => {
+      const tr = document.createElement("tr");
+      tr.append(el("td", "", i.name), el("td", "", String(i.quantity ?? "-")), el("td", "", fmt(i.marketValue, i.currency)),
+        el("td", tone(i.profitLoss), fmt(i.profitLoss, i.currency)), el("td", tone(i.profitLoss), pct(i.profitLossPercent)));
+      return tr;
+    }));
+    document.getElementById("asof").textContent = "기준 " + new Date(h.asOf).toLocaleString("ko-KR") + " · 현금은 포함하지 않습니다";
+  }
+
+  async function chart() {
+    const rows = await gaon.csv(".gaon/records/networth.csv").catch(() => []);
+    if (rows.length < 2) return;
+    const box = document.getElementById("chart");
+    box.textContent = "";
+    box.className = "";
+    const xs = rows.map((r) => Date.parse(r.ts) / 1000), ys = rows.map((r) => Number(r.stock_krw));
+    new uPlot({ width: box.clientWidth || 600, height: 200, series: [{}, { label: "국내 평가액", stroke: "#d6455d", width: 2 }],
+      axes: [{ stroke: "currentColor" }, { stroke: "currentColor", size: 70 }] }, [xs, ys], box);
+  }
+
+  holdings();
+  chart();
+</script>

@@ -32,7 +32,21 @@ test("금융 팩이 로드되고 guard·secrets·온보딩이 선언돼 있다",
   expect(m.guard).toBe("finance");
   expect(m.onboarding).toEqual(["harness", "workspace", "secrets"]);
   expect(m.secrets).toEqual(["TOSS_CLIENT_ID", "TOSS_CLIENT_SECRET"]);
-  expect(m.tabs.flatMap((t) => t.widgets.map((w) => w.type))).toEqual(expect.arrayContaining(["approvals", "chat", "files", "chart", "table"]));
+  expect(m.tabs.flatMap((t) => t.widgets.map((w) => w.type))).toEqual(expect.arrayContaining(["approvals", "chat", "files", "custom"]));
+});
+
+test("대시보드는 보유 종목만 조회하는 위젯 코드이고, 순자산은 매일 22시에 기록한다", async () => {
+  const { manifest: m } = await loadPack(DIR);
+  const dash = m.tabs.find((t) => t.id === "dashboard")!;
+  expect(dash.widgets).toEqual([{ type: "custom", entry: "widgets/dashboard.html", permissions: ["tool.read", "workspace.read"], tools: ["toss_get_holdings"] }]);
+  const html = await readFile(path.join(DIR, "widgets/dashboard.html"), "utf8");
+  expect(html).toContain('gaon.tool("toss_get_holdings"');
+  expect(html).toContain('gaon.csv(".gaon/records/networth.csv")');
+  expect(html).not.toMatch(/https?:\/\//);
+  // tossinvest-mcp 0.4.2 formatHoldings(dist/src/tools/holdings.js)의 응답 형태
+  expect(m.records).toEqual([
+    { name: "networth", tool: "toss_get_holdings", every: "1d", at: "22:00", pick: { stock_krw: "totals.krw.marketValue", profit_krw: "totals.krw.profitLoss", stock_usd: "totals.usd.marketValue" } },
+  ]);
 });
 
 test("toss 도구 29개가 모두 등급을 가지며 commit은 제출 도구 하나뿐이다", async () => {

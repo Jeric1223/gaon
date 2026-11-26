@@ -18,7 +18,7 @@ import type { GatewayInfo, SecretStore } from "./gateway/gateway";
 import type { startGateway } from "./gateway/gateway";
 import { getGuard, type CommitRequest, type Read } from "./guards";
 import { inspectMcpExposure } from "./harness/exposure";
-import type { ChatSession, OpenSessionOptions } from "./harness/manager";
+import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions } from "./harness/manager";
 import { createWorkspace, openWorkspace, type Workspace } from "./workspace/workspace";
 
 export interface ConnectionDeps {
@@ -262,6 +262,9 @@ export class Connection {
       }
       case "chat.configure": {
         const w = this.requireWorkspace(msg.workspaceId);
+        const mode = msg.settings.permissionMode;
+        // 웹소켓 값을 그대로 SDK에 넘기지 않는다.
+        if (mode && !PERMISSION_MODES.includes(mode)) throw new Error(`알 수 없는 권한 모드: ${mode}`);
         w.chats.get(msg.chatId ?? DEFAULT_CHAT)?.session.configure?.(msg.settings);
         return;
       }

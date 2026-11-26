@@ -68,7 +68,7 @@ const toErrorEvent = (e: unknown): ChatEvent => {
 
 type ModelInfo = Awaited<ReturnType<AgentSession["supportedModels"]>>[number];
 
-const PERMISSION_MODES: PermissionMode[] = ["default", "acceptEdits", "plan", "bypassPermissions"];
+export const PERMISSION_MODES: PermissionMode[] = ["default", "acceptEdits", "plan", "bypassPermissions"];
 
 type Usage = { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null };
 /** 마지막 응답 기준으로 대화가 차지한 토큰(ruri와 같은 계산). */

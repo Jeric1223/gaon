@@ -157,6 +157,15 @@ test("chat.configure는 그 채팅의 세션에만 설정을 넘긴다", async (
   expect(configured).toEqual([{ model: "m1", effort: "high", permissionMode: "plan" }]);
 });
 
+test("chat.configure의 알 수 없는 권한 모드는 세션에 넘기지 않고 error", async () => {
+  const { c, sent, configured } = setup();
+  await c.handle({ type: "workspace.open", dir: await mk("a") });
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c1" });
+  await c.handle({ type: "chat.configure", chatId: "c1", settings: { permissionMode: "yolo" as never } });
+  expect(configured).toEqual([]);
+  expect(of(sent, "error")).toHaveLength(1);
+});
+
 test("dir 없이 workspace.open하면 기본 폴더를 만들어 연다", async () => {
   const { c, sent } = setup(path.join(tmp, "home", "gaon"));
   await c.handle({ type: "workspace.open" });

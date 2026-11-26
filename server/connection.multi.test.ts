@@ -1,0 +1,132 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { ChatEvent, ServerMsg } from "../shared/protocol";
+import { Connection, type ConnectionDeps } from "./connection";
+import type { OpenSessionOptions } from "./harness/manager";
+
+let tmp: string;
+beforeEach(async () => {
+  tmp = await mkdtemp(path.join(tmpdir(), "conn-multi-"));
+});
+afterEach(() => rm(tmp, { recursive: true, force: true }));
+
+function setup() {
+  const sent: ServerMsg[] = [];
+  const opened: OpenSessionOptions[] = [];
+  const closed: number[] = [];
+  const deps: ConnectionDeps = {
+    packs: [],
+    secrets: { get: async () => undefined, set: async () => {} },
+    harness: {
+      list: () => [],
+      open: (o) => {
+        const n = opened.push(o);
+        return {
+          async *send(text: string): AsyncGenerator<ChatEvent> {
+            yield { type: "text", text: `s${n}:${text.slice(-1)}` };
+            yield { type: "done" };
+          },
+          interrupt: async () => {},
+          close: async () => void closed.push(n),
+        };
+      },
+    },
+    startGateway: async () => {
+      throw new Error("게이트웨이는 이 테스트에서 쓰지 않는다");
+    },
+  };
+  return { c: new Connection((m) => sent.push(m), deps), sent, opened, closed };
+}
+
+const mk = async (name: string) => {
+  const dir = path.join(tmp, name);
+  await mkdir(dir);
+  return dir;
+};
+const of = <T extends ServerMsg["type"]>(sent: ServerMsg[], type: T) =>
+  sent.filter((m): m is Extract<ServerMsg, { type: T }> => m.type === type);
+
+test("워크스페이스를 둘 열어도 서로의 채팅 세션을 닫지 않는다", async () => {
+  const { c, opened, closed } = setup();
+  const a = await mk("a");
+  const b = await mk("b");
+  await c.handle({ type: "workspace.open", dir: a });
+  await c.handle({ type: "chat.open", harness: "claude" });
+  await c.handle({ type: "workspace.open", dir: b });
+  await c.handle({ type: "chat.open", harness: "claude" });
+  expect(opened.map((o) => path.basename(o.cwd))).toEqual(["a", "b"]);
+  expect(closed).toEqual([]);
+});
+
+test("workspace.ready와 chat.ready는 자신의 id를 싣는다", async () => {
+  const { c, sent } = setup();
+  await c.handle({ type: "workspace.open", dir: await mk("a") });
+  const { workspaceId } = of(sent, "workspace.ready")[0]!;
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c1" });
+  expect(of(sent, "chat.ready")[0]).toMatchObject({ workspaceId, chatId: "c1" });
+});
+
+test("같은 워크스페이스의 채팅은 chatId별로 세션을 따로 갖고, 이벤트에 chatId가 붙는다", async () => {
+  const { c, sent, opened } = setup();
+  await c.handle({ type: "workspace.open", dir: await mk("a") });
+  const { workspaceId } = of(sent, "workspace.ready")[0]!;
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c1" });
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c2" });
+  expect(opened).toHaveLength(2);
+  await c.handle({ type: "chat.send", text: "x", chatId: "c2" });
+  const texts = of(sent, "chat.event").filter((m) => m.event.type === "text");
+  expect(texts).toEqual([{ type: "chat.event", workspaceId, chatId: "c2", event: { type: "text", text: "s2:x" } }]);
+});
+
+test("한 채팅이 응답 중이어도 다른 채팅은 보낼 수 있다", async () => {
+  const { c, sent } = setup();
+  await c.handle({ type: "workspace.open", dir: await mk("a") });
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c1" });
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c2" });
+  await Promise.all([c.handle({ type: "chat.send", text: "1", chatId: "c1" }), c.handle({ type: "chat.send", text: "2", chatId: "c2" })]);
+  expect(of(sent, "error")).toEqual([]);
+  expect(of(sent, "chat.event").filter((m) => m.event.type === "done")).toHaveLength(2);
+});
+
+test("chat.close는 그 채팅의 세션만 닫고, 닫은 채팅에 보내면 error", async () => {
+  const { c, sent, closed } = setup();
+  await c.handle({ type: "workspace.open", dir: await mk("a") });
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c1" });
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c2" });
+  await c.handle({ type: "chat.close", chatId: "c1" });
+  expect(closed).toEqual([1]);
+  await c.handle({ type: "chat.send", text: "x", chatId: "c1" });
+  expect(of(sent, "error")).toHaveLength(1);
+});
+
+test("workspace.close는 그 워크스페이스의 채팅만 모두 닫는다", async () => {
+  const { c, sent, closed } = setup();
+  const a = await mk("a");
+  await c.handle({ type: "workspace.open", dir: a });
+  const idA = of(sent, "workspace.ready")[0]!.workspaceId;
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c1" });
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c2" });
+  await c.handle({ type: "workspace.open", dir: await mk("b") });
+  await c.handle({ type: "chat.open", harness: "claude" });
+  await c.handle({ type: "workspace.close", workspaceId: idA });
+  expect(closed.sort()).toEqual([1, 2]);
+  expect(of(sent, "workspace.closed")).toEqual([{ type: "workspace.closed", workspaceId: idA }]);
+});
+
+test("권한 요청은 어느 채팅의 것인지 싣고, 그 채팅을 닫으면 거부로 해소된다", async () => {
+  const { c, sent, opened } = setup();
+  await c.handle({ type: "workspace.open", dir: await mk("a") });
+  const { workspaceId } = of(sent, "workspace.ready")[0]!;
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c1" });
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c2" });
+  const p1 = opened[0]!.askPermission({ tool: "Bash" });
+  const p2 = opened[1]!.askPermission({ tool: "Bash" });
+  expect(of(sent, "permission.request").map((m) => [m.workspaceId, m.chatId])).toEqual([[workspaceId, "c1"], [workspaceId, "c2"]]);
+  await c.handle({ type: "chat.close", chatId: "c1" });
+  expect(await p1).toBe(false);
+  const id2 = of(sent, "permission.request")[1]!.id;
+  await c.handle({ type: "permission.answer", id: id2, allow: true });
+  expect(await p2).toBe(true);
+});

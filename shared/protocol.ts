@@ -39,22 +39,25 @@ export type SourceData =
 
 export type ClientMsg =
   | { type: "ping" }
-  | { type: "data.get"; source: string }
-  | { type: "files.list"; dir: string }
+  | { type: "data.get"; source: string; workspaceId?: string }
+  | { type: "files.list"; dir: string; workspaceId?: string }
   | { type: "entry.get"; entry: string }
   | { type: "approval.list" }
   | { type: "approval.open"; id: string }
   | { type: "approval.approve"; id: string; nonce: string }
   | { type: "approval.reject"; id: string }
-  | { type: "skill.save"; draft: SkillDraft }
+  | { type: "skill.save"; draft: SkillDraft; workspaceId?: string }
   | { type: "pack.write"; draft: PackManifest; confirmed: PackConfirmation }
   | { type: "pack.select"; packId: string }
   | { type: "workspace.open"; dir: string }
   | { type: "workspace.create"; dir: string }
+  | { type: "workspace.close"; workspaceId: string }
   | { type: "secret.set"; name: string; value: string }
-  | { type: "chat.open"; harness: string }
-  | { type: "chat.send"; text: string }
-  | { type: "chat.interrupt" }
+  /** workspaceId 생략 = 마지막으로 연 워크스페이스, chatId 생략 = "main". */
+  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string }
+  | { type: "chat.send"; text: string; workspaceId?: string; chatId?: string }
+  | { type: "chat.interrupt"; workspaceId?: string; chatId?: string }
+  | { type: "chat.close"; workspaceId?: string; chatId?: string }
   | { type: "permission.answer"; id: string; allow: boolean };
 
 export type ServerMsg =
@@ -62,7 +65,9 @@ export type ServerMsg =
   | { type: "packs"; list: PackSummary[] }
   | { type: "harnesses"; list: HarnessInfo[] }
   | { type: "pack"; manifest: PackManifest }
-  | { type: "workspace.ready"; dir: string }
+  /** workspaceId는 서버가 정한 식별자(열린 폴더의 실경로). 이후 메시지가 이 값을 돌려준다. */
+  | { type: "workspace.ready"; dir: string; workspaceId: string }
+  | { type: "workspace.closed"; workspaceId: string }
   /** 저장된 비밀 이름 목록. 값은 절대 보내지 않는다. */
   | { type: "secrets"; names: string[] }
   /** data null = 파일 없음, error = 읽기 실패(워크스페이스 밖 등) */
@@ -79,7 +84,7 @@ export type ServerMsg =
   | { type: "maker.suggest"; skill?: SkillDraft; pack?: PackManifest }
   | { type: "skill.saved"; name: string }
   | { type: "pack.written"; id: string }
-  | { type: "chat.ready" }
-  | { type: "chat.event"; event: ChatEvent }
-  | { type: "permission.request"; id: string; tool: string; server?: string; input?: unknown }
+  | { type: "chat.ready"; workspaceId: string; chatId: string }
+  | { type: "chat.event"; workspaceId: string; chatId: string; event: ChatEvent }
+  | { type: "permission.request"; workspaceId: string; chatId: string; id: string; tool: string; server?: string; input?: unknown }
   | { type: "error"; message: string };

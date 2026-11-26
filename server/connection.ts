@@ -29,20 +29,54 @@ export interface ConnectionDeps {
   toRequest?: (tool: string, args: Record<string, unknown>, preview: unknown, read: Read) => CommitRequest | Promise<CommitRequest>;
 }
 
+const DEFAULT_CHAT = "main";
+
+/** 채팅 하나: 세션과 그 세션 전용 게이트웨이·승인 대기열. */
+interface Chat {
+  session: ChatSession;
+  gateway?: GatewayInfo;
+  queue?: ApprovalQueue;
+  spend?: SpendLedger;
+  busy: boolean;
+  instructed: boolean;
+}
+interface OpenWorkspace {
+  ws: Workspace;
+  chats: Map<string, Chat>;
+}
+interface PendingPermission {
+  resolve: (allow: boolean) => void;
+  workspaceId: string;
+  chatId: string;
+}
+
 /** WebSocket 한 연결의 상태와 메시지 처리. 전송 수단은 send 콜백으로 주입한다. */
 export class Connection {
   private pack?: LoadedPack;
-  private ws?: Workspace;
-  private session?: ChatSession;
-  private gateway?: GatewayInfo;
-  private busy = false;
-  private instructed = false;
-  private permissions = new Map<string, (allow: boolean) => void>();
-  /** Task 14가 승인 메시지에 연결한다. */
-  queue?: ApprovalQueue;
-  private spend?: SpendLedger;
+  /** 열린 워크스페이스. 키 = workspace.dir(= 프로토콜의 workspaceId). */
+  private workspaces = new Map<string, OpenWorkspace>();
+  /** 메시지가 workspaceId를 생략했을 때 쓰는, 마지막으로 연 워크스페이스. */
+  private active?: string;
+  private permissions = new Map<string, PendingPermission>();
 
   constructor(private send: (m: ServerMsg) => void, private deps: ConnectionDeps) {}
+
+  /** 열려 있는 채팅 중 첫 승인 대기열(팩 채팅이 하나일 때의 편의 접근자). */
+  get queue(): ApprovalQueue | undefined {
+    return this.queues()[0];
+  }
+
+  private queues(): ApprovalQueue[] {
+    const out: ApprovalQueue[] = [];
+    for (const w of this.workspaces.values()) for (const c of w.chats.values()) if (c.queue) out.push(c.queue);
+    return out;
+  }
+
+  /** 승인 id가 속한 채팅을 찾는다. 대기열마다 id를 따로 발급하므로 목록으로 찾는다. */
+  private chatOfApproval(id: string): Chat {
+    for (const w of this.workspaces.values()) for (const c of w.chats.values()) if (c.queue?.list().some((a) => a.id === id)) return c;
+    throw new Error("승인 대기열이 없습니다. 채팅을 먼저 여세요");
+  }
 
   /** 비밀값은 팩 id로 이름을 한정한다: 다른 팩이 같은 이름의 비밀을 읽거나 주입받지 못한다. */
   private packSecrets(pack: LoadedPack): SecretStore {
@@ -63,14 +97,22 @@ export class Connection {
     }
   }
 
-  private requireQueue(): ApprovalQueue {
-    if (!this.queue) throw new Error("승인 대기열이 없습니다. 채팅을 먼저 여세요");
-    return this.queue;
-  }
-
   private requirePack(): LoadedPack {
     if (!this.pack) throw new Error("팩을 먼저 선택하세요");
     return this.pack;
+  }
+
+  private requireWorkspace(id?: string): { id: string } & OpenWorkspace {
+    const key = id ?? this.active;
+    const w = key === undefined ? undefined : this.workspaces.get(key);
+    if (!key || !w) throw new Error("워크스페이스를 먼저 여세요");
+    return { id: key, ...w };
+  }
+
+  private addWorkspace(ws: Workspace): void {
+    if (!this.workspaces.has(ws.dir)) this.workspaces.set(ws.dir, { ws, chats: new Map() });
+    this.active = ws.dir;
+    this.send({ type: "workspace.ready", dir: ws.dir, workspaceId: ws.dir });
   }
 
   private async dispatch(msg: ClientMsg): Promise<void> {
@@ -80,16 +122,22 @@ export class Connection {
       case "pack.select": {
         const pack = this.deps.packs.find((p) => p.manifest.id === msg.packId);
         if (!pack) throw new Error(`없는 팩: ${msg.packId}`);
-        await this.closeSession();
+        await this.closeAllChats();
         this.pack = pack;
         this.send({ type: "pack", manifest: pack.manifest });
         return this.sendSecrets();
       }
       case "workspace.open":
-      case "workspace.create": {
-        await this.closeSession();
-        this.ws = await (msg.type === "workspace.open" ? openWorkspace(msg.dir) : createWorkspace(msg.dir, this.requirePack()));
-        this.send({ type: "workspace.ready", dir: this.ws.dir });
+        return this.addWorkspace(await openWorkspace(msg.dir));
+      case "workspace.create":
+        return this.addWorkspace(await createWorkspace(msg.dir, this.requirePack()));
+      case "workspace.close": {
+        const w = this.workspaces.get(msg.workspaceId);
+        if (!w) return;
+        for (const chatId of [...w.chats.keys()]) await this.closeChat(msg.workspaceId, chatId);
+        this.workspaces.delete(msg.workspaceId);
+        if (this.active === msg.workspaceId) this.active = [...this.workspaces.keys()].at(-1);
+        this.send({ type: "workspace.closed", workspaceId: msg.workspaceId });
         return;
       }
       case "secret.set": {
@@ -99,18 +147,18 @@ export class Connection {
         return this.sendSecrets();
       }
       case "data.get": {
-        if (!this.ws) throw new Error("워크스페이스를 먼저 여세요");
+        const { ws } = this.requireWorkspace(msg.workspaceId);
         try {
-          this.send({ type: "data.result", source: msg.source, data: await readSource(this.ws, msg.source) });
+          this.send({ type: "data.result", source: msg.source, data: await readSource(ws, msg.source) });
         } catch (e) {
           this.send({ type: "data.result", source: msg.source, data: null, error: e instanceof Error ? e.message : String(e) });
         }
         return;
       }
       case "files.list": {
-        if (!this.ws) throw new Error("워크스페이스를 먼저 여세요");
+        const { ws } = this.requireWorkspace(msg.workspaceId);
         try {
-          this.send({ type: "files.result", dir: msg.dir, names: await listDir(this.ws, msg.dir) });
+          this.send({ type: "files.result", dir: msg.dir, names: await listDir(ws, msg.dir) });
         } catch (e) {
           this.send({ type: "files.result", dir: msg.dir, names: [], error: e instanceof Error ? e.message : String(e) });
         }
@@ -131,21 +179,24 @@ export class Connection {
         }
         return;
       }
-      case "approval.list":
-        return this.send({ type: "approval.list", items: this.requireQueue().list() });
+      case "approval.list": {
+        if (this.queues().length === 0) throw new Error("승인 대기열이 없습니다. 채팅을 먼저 여세요");
+        return this.send({ type: "approval.list", items: this.queues().flatMap((q) => q.list()) });
+      }
       case "approval.open": {
-        const { nonce, approval } = this.requireQueue().openDialog(msg.id);
-        return this.send({ type: "approval.opened", id: msg.id, nonce, approval, weekSpentKrw: await this.spend!.weekTotal() });
+        const chat = this.chatOfApproval(msg.id);
+        const { nonce, approval } = chat.queue!.openDialog(msg.id);
+        return this.send({ type: "approval.opened", id: msg.id, nonce, approval, weekSpentKrw: await chat.spend!.weekTotal() });
       }
       case "approval.approve":
-        await this.requireQueue().approve(msg.id, msg.nonce);
+        await this.chatOfApproval(msg.id).queue!.approve(msg.id, msg.nonce);
         return;
       case "approval.reject":
-        this.requireQueue().reject(msg.id);
+        this.chatOfApproval(msg.id).queue!.reject(msg.id);
         return;
       case "skill.save": {
-        if (!this.ws) throw new Error("워크스페이스를 먼저 여세요");
-        await saveSkill(this.ws, msg.draft);
+        const { ws } = this.requireWorkspace(msg.workspaceId);
+        await saveSkill(ws, msg.draft);
         this.send({ type: "skill.saved", name: msg.draft.name });
         return;
       }
@@ -162,32 +213,42 @@ export class Connection {
         return;
       }
       case "chat.open":
-        return this.openChat(msg.harness);
+        return this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT);
       case "chat.send": {
-        if (!this.session) throw new Error("채팅이 열려 있지 않습니다");
-        if (this.busy) throw new Error("이전 응답이 끝나지 않았습니다");
-        this.busy = true;
+        const w = this.requireWorkspace(msg.workspaceId);
+        const chatId = msg.chatId ?? DEFAULT_CHAT;
+        const chat = w.chats.get(chatId);
+        if (!chat) throw new Error("채팅이 열려 있지 않습니다");
+        if (chat.busy) throw new Error("이전 응답이 끝나지 않았습니다");
+        chat.busy = true;
         try {
-          const text = this.instructed ? msg.text : MAKER_INSTRUCTION + msg.text;
-          this.instructed = true;
+          const text = chat.instructed ? msg.text : MAKER_INSTRUCTION + msg.text;
+          chat.instructed = true;
           let reply = "";
-          for await (const event of this.session.send(text)) {
+          for await (const event of chat.session.send(text)) {
             if (event.type === "text") reply += event.text;
-            this.send({ type: "chat.event", event });
+            this.send({ type: "chat.event", workspaceId: w.id, chatId, event });
           }
           for (const m of parseMarkers(reply)) this.send({ type: "maker.suggest", skill: m.skillSuggest, pack: m.packDraft });
         } finally {
-          this.busy = false;
+          chat.busy = false;
         }
         return;
       }
-      case "chat.interrupt":
-        await this.session?.interrupt();
+      case "chat.interrupt": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        await w.chats.get(msg.chatId ?? DEFAULT_CHAT)?.session.interrupt();
         return;
-      case "permission.answer":
-        this.permissions.get(msg.id)?.(msg.allow);
+      }
+      case "chat.close": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        return this.closeChat(w.id, msg.chatId ?? DEFAULT_CHAT);
+      }
+      case "permission.answer": {
+        this.permissions.get(msg.id)?.resolve(msg.allow);
         this.permissions.delete(msg.id);
         return;
+      }
     }
   }
 
@@ -198,28 +259,31 @@ export class Connection {
     this.send({ type: "secrets", names });
   }
 
-  private async openChat(harness: string): Promise<void> {
+  private async openChat(harness: string, workspaceId: string | undefined, chatId: string): Promise<void> {
     const pack = this.pack;
-    const ws = this.ws;
-    if (!ws) throw new Error("워크스페이스를 먼저 여세요");
-    await this.closeSession();
+    const w = this.requireWorkspace(workspaceId);
+    const { ws } = w;
+    await this.closeChat(w.id, chatId);
 
     const exposure = await inspectMcpExposure(ws, pack?.manifest.mcp);
     if (!exposure.ok) {
-      this.send({ type: "chat.event", event: { type: "error", kind: "refused", message: exposure.reasons.join("\n") } });
+      this.send({ type: "chat.event", workspaceId: w.id, chatId, event: { type: "error", kind: "refused", message: exposure.reasons.join("\n") } });
       return;
     }
 
+    let gateway: GatewayInfo | undefined;
+    let queue: ApprovalQueue | undefined;
+    let spend: SpendLedger | undefined;
     if (pack?.manifest.mcp) {
-      const spend = new SpendLedger(ws.settingsDir);
-      this.spend = spend;
+      spend = new SpendLedger(ws.settingsDir);
+      const ledger = spend;
       // 큐의 execute가 게이트웨이를, 게이트웨이가 큐를 필요로 하는 순환은 클로저로 푼다.
       let gw: GatewayInfo | undefined;
       const guard = getGuard(pack.manifest.guard);
-      const queue = new ApprovalQueue({
+      queue = new ApprovalQueue({
         guard,
         ws,
-        weekSpentKrw: async () => spend.weekTotal(),
+        weekSpentKrw: async () => ledger.weekTotal(),
         onChange: (approval) => this.send({ type: "approval.update", approval }),
         refresh: guard.refresh
           ? (req) => {
@@ -228,49 +292,55 @@ export class Connection {
             }
           : undefined,
         // 제출 전에 기록한다: 기록 실패면 주문하지 않고, 제출이 실패해도 예약분은 남겨 한도를 보수적으로 센다.
-        reserve: (req) => spend.record(req.amountKrw),
+        reserve: (req) => ledger.record(req.amountKrw),
         execute: async (req) => {
           if (!gw) throw new Error("게이트웨이가 닫혀 있습니다");
           return gw.commitExec(req);
         },
       });
       gw = await this.deps.startGateway({ mcp: pack.manifest.mcp, secrets: this.packSecrets(pack), queue, toRequest: this.deps.toRequest ?? guard.toRequest });
-      this.gateway = gw;
-      this.queue = queue;
+      gateway = gw;
     }
 
-    this.session = this.deps.harness.open({
+    const session = this.deps.harness.open({
       harness,
       cwd: ws.dir,
       mcp: pack?.manifest.mcp,
-      gateway: this.gateway && { url: this.gateway.url, headers: this.gateway.headers, allowedTools: this.gateway.allowedTools },
-      askPermission: (req) => this.askPermission(req),
+      gateway: gateway && { url: gateway.url, headers: gateway.headers, allowedTools: gateway.allowedTools },
+      askPermission: (req) => this.askPermission(w.id, chatId, req),
     });
-    this.send({ type: "chat.ready" });
+    w.chats.set(chatId, { session, gateway, queue, spend, busy: false, instructed: false });
+    this.send({ type: "chat.ready", workspaceId: w.id, chatId });
   }
 
-  private askPermission(req: { tool: string; server?: string; input?: unknown }): Promise<boolean> {
+  private askPermission(workspaceId: string, chatId: string, req: { tool: string; server?: string; input?: unknown }): Promise<boolean> {
     const id = randomUUID();
     return new Promise((resolve) => {
-      this.permissions.set(id, resolve);
-      this.send({ type: "permission.request", id, ...req });
+      this.permissions.set(id, { resolve, workspaceId, chatId });
+      this.send({ type: "permission.request", workspaceId, chatId, id, ...req });
     });
   }
 
-  private async closeSession(): Promise<void> {
-    for (const resolve of this.permissions.values()) resolve(false);
-    this.permissions.clear();
-    const { session, gateway } = this;
-    this.session = undefined;
-    this.instructed = false;
-    this.gateway = undefined;
-    this.queue = undefined;
-    this.busy = false;
-    await session?.close();
-    await gateway?.close();
+  private async closeChat(workspaceId: string, chatId: string): Promise<void> {
+    const w = this.workspaces.get(workspaceId);
+    const chat = w?.chats.get(chatId);
+    if (!w || !chat) return;
+    w.chats.delete(chatId);
+    for (const [id, p] of this.permissions) {
+      if (p.workspaceId === workspaceId && p.chatId === chatId) {
+        p.resolve(false);
+        this.permissions.delete(id);
+      }
+    }
+    await chat.session.close();
+    await chat.gateway?.close();
+  }
+
+  private async closeAllChats(): Promise<void> {
+    for (const [workspaceId, w] of this.workspaces) for (const chatId of [...w.chats.keys()]) await this.closeChat(workspaceId, chatId);
   }
 
   async close(): Promise<void> {
-    await this.closeSession();
+    await this.closeAllChats();
   }
 }

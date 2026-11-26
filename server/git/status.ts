@@ -1,0 +1,73 @@
+// 참고: ruri(MIT, justin06lee) server/gitState.ts — 잠금 없이 git을 묻는 방식(GIT_OPTIONAL_LOCKS=0)과 status 머리줄 해석.
+import { execFile } from "node:child_process";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import type { FileDiff, GitStatus } from "../../shared/protocol";
+import { buildDiff, parseUnifiedDiff } from "./diff";
+
+// 에이전트가 같은 저장소에서 git을 돌리고 있을 수 있다. index를 갱신하는 status가 잠금을 뺏지 않게 한다.
+const ENV = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
+const MAX_FILES = 500;
+// 새 파일을 diff로 보여 줄 때 읽는 한도.
+const MAX_NEW_FILE = 1024 * 1024;
+
+const run = (cwd: string, args: string[]) =>
+  new Promise<string>((resolve, reject) =>
+    execFile("git", ["-c", "core.quotePath=false", ...args], { cwd, env: ENV, timeout: 5000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (err, out) =>
+      err ? reject(err) : resolve(out),
+    ),
+  );
+
+const root = async (dir: string) => (await run(dir, ["rev-parse", "--show-toplevel"])).trim();
+
+/** dir이 속한 저장소의 상태. git 저장소가 아니면 null. */
+export async function gitStatus(dir: string): Promise<GitStatus | null> {
+  let out: string;
+  try {
+    out = await run(dir, ["status", "--porcelain=v1", "--branch", "--untracked-files=all", "-z"]);
+  } catch {
+    return null;
+  }
+  const parts = out.split("\0");
+  // "## main...origin/main [ahead 1, behind 2]", "## HEAD (no branch)", "## No commits yet on main"
+  const top = parts[0]?.startsWith("## ") ? parts.shift()!.slice(3) : "";
+  const [names = "", counts = ""] = top.split(" [");
+  const [branch = "", upstream] = names.replace(/^No commits yet on /, "").split("...");
+  const files: GitStatus["files"] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i]!;
+    if (!entry) continue;
+    const xy = entry.slice(0, 2);
+    files.push({ path: entry.slice(3), xy });
+    // 이름 바꾸기·복사는 다음 칸에 원래 이름이 온다.
+    if (xy[0] === "R" || xy[0] === "C") i++;
+  }
+  return {
+    branch: branch.startsWith("HEAD") ? "" : branch,
+    ...(upstream ? { upstream } : {}),
+    ahead: Number(/ahead (\d+)/.exec(counts)?.[1] ?? 0),
+    behind: Number(/behind (\d+)/.exec(counts)?.[1] ?? 0),
+    files: files.slice(0, MAX_FILES),
+    ...(files.length > MAX_FILES ? { truncated: true } : {}),
+  };
+}
+
+/** 파일 하나의 HEAD 대비 변경(스테이징 여부 무관). file은 저장소 루트 기준 경로. 바뀐 게 없거나 바이너리면 null. */
+export async function gitDiff(dir: string, file: string): Promise<FileDiff | null> {
+  const top = await root(dir);
+  const abs = path.resolve(top, file);
+  if (path.isAbsolute(file) || !abs.startsWith(top + path.sep)) throw new Error("저장소 밖 경로입니다");
+  const tracked = await run(top, ["ls-files", "--error-unmatch", "--", file]).then(
+    () => true,
+    () => false,
+  );
+  const hasHead = await run(top, ["rev-parse", "--verify", "HEAD"]).then(
+    () => true,
+    () => false,
+  );
+  if (tracked && hasHead) return parseUnifiedDiff(file, await run(top, ["diff", "HEAD", "--no-color", "--no-ext-diff", "-U3", "--", file]));
+  // 아직 추적하지 않는 파일(또는 첫 커밋 전): 전체가 추가.
+  if ((await stat(abs)).size > MAX_NEW_FILE) throw new Error("파일이 너무 커서 보여 줄 수 없습니다");
+  const text = await readFile(abs, "utf8");
+  return text.includes("\0") ? null : buildDiff(file, null, text);
+}

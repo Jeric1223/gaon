@@ -4,6 +4,7 @@ import { listBrowseDir } from "./fs/browse";
 import { MAKER_INSTRUCTION } from "./maker/instruction";
 import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
+import { gitDiff, gitStatus } from "./git/status";
 import { loadPack } from "./packs/loader";
 import { saveSkill } from "./skills/store";
 import { randomUUID } from "node:crypto";
@@ -319,6 +320,16 @@ export class Connection {
       case "commands.list": {
         const w = this.requireWorkspace(msg.workspaceId);
         this.send({ type: "commands", workspaceId: w.id, list: await listCommands(w.ws) });
+        return;
+      }
+      case "git.status": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        this.send({ type: "git", workspaceId: w.id, status: await gitStatus(w.ws.dir) });
+        return;
+      }
+      case "git.diff": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        this.send({ type: "git.diff", workspaceId: w.id, path: msg.path, diff: await gitDiff(w.ws.dir, msg.path) });
         return;
       }
       case "history.list": {

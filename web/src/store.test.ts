@@ -359,3 +359,10 @@ test("대기열 항목도 이미지를 들고 있다가 보낼 때 메시지에 
   s = reduce(s, { type: "local.queue.send", workspaceId: "/w", chatId: "main" });
   expect(selectChat(s).messages.at(-1)).toEqual({ role: "user", text: "봐", images });
 });
+
+test("git 상태와 열어 본 diff를 워크스페이스별로 저장한다", () => {
+  let s = reduce(inW([]), { type: "git", workspaceId: "/w", status: { branch: "main", ahead: 0, behind: 0, files: [{ path: "a", xy: " M" }] } });
+  expect(s.git["/w"]?.branch).toBe("main");
+  s = reduce(s, { type: "git.diff", workspaceId: "/w", path: "a", diff: { path: "a", added: 1, removed: 0, hunks: [] } });
+  expect(s.gitDiff["/w"]).toEqual({ path: "a", diff: { path: "a", added: 1, removed: 0, hunks: [] } });
+});

@@ -65,6 +65,39 @@ export interface ChatImage {
   mediaType: string;
 }
 
+/** diff 한 줄. 참고: ruri(MIT) shared/protocol.ts의 같은 이름 타입과 구조가 같다. */
+export interface DiffLine {
+  kind: "add" | "del" | "ctx";
+  text: string;
+}
+/** 바뀐 줄과 앞뒤 문맥. oldStart/newStart는 1부터(git의 @@ 머리). */
+export interface DiffHunk {
+  oldStart: number;
+  newStart: number;
+  lines: DiffLine[];
+}
+export interface FileDiff {
+  /** 저장소 루트 기준 경로. */
+  path: string;
+  added: number;
+  removed: number;
+  hunks: DiffHunk[];
+  /** 새로 생긴 파일. */
+  created?: boolean;
+  /** 너무 길어 뒷부분을 잘랐다. */
+  truncated?: boolean;
+}
+/** 워크스페이스가 속한 git 저장소의 상태. files의 xy는 git status --porcelain의 두 글자(예: " M", "??"). */
+export interface GitStatus {
+  branch: string;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+  files: { path: string; xy: string }[];
+  /** 파일이 너무 많아 목록을 잘랐다. */
+  truncated?: boolean;
+}
+
 export interface PackSummary {
   id: string;
   name: string;
@@ -126,7 +159,10 @@ export type ClientMsg =
   | { type: "usage.get" }
   /** 워크스페이스 폴더의 지난 Claude 세션 목록. */
   | { type: "history.list"; workspaceId: string }
-  | { type: "commands.list"; workspaceId: string };
+  | { type: "commands.list"; workspaceId: string }
+  | { type: "git.status"; workspaceId: string }
+  /** path: 저장소 루트 기준(GitStatus.files의 path). */
+  | { type: "git.diff"; workspaceId: string; path: string };
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }
@@ -169,4 +205,8 @@ export type ServerMsg =
   /** resume으로 연 채팅의 지난 대화. chat.ready 전에 보낸다. */
   | { type: "chat.transcript"; workspaceId: string; chatId: string; items: TranscriptItem[] }
   | { type: "commands"; workspaceId: string; list: CommandInfo[] }
+  /** status null = git 저장소가 아니다. */
+  | { type: "git"; workspaceId: string; status: GitStatus | null }
+  /** diff null = 바뀐 게 없거나 바이너리. */
+  | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null }
   | { type: "error"; message: string };

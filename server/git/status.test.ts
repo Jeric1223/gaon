@@ -1,0 +1,64 @@
+import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { gitDiff, gitStatus } from "./status";
+
+const git = (dir: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd: dir, stdio: "ignore" });
+
+async function repo() {
+  const dir = await mkdtemp(path.join(tmpdir(), "gitp-"));
+  git(dir, "init");
+  await writeFile(path.join(dir, "a.txt"), "1\n2\n3\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-m", "init");
+  return dir;
+}
+
+test("git 저장소가 아니면 null", async () => {
+  expect(await gitStatus(await mkdtemp(path.join(tmpdir(), "nogit-")))).toBeNull();
+});
+
+test("가지·바뀐 파일(새 파일·한글·공백 이름 포함)을 저장소 루트 기준으로 돌려준다", async () => {
+  const dir = await repo();
+  await writeFile(path.join(dir, "a.txt"), "1\ntwo\n3\n");
+  await mkdir(path.join(dir, "sub"));
+  await writeFile(path.join(dir, "sub", "새 파일.md"), "hi\n");
+  // 하위 폴더를 워크스페이스로 열어도 저장소 전체를 본다.
+  const s = await gitStatus(path.join(dir, "sub"));
+  expect(s?.branch).toBe("main");
+  expect(s?.ahead).toBe(0);
+  expect(s?.files).toEqual([
+    { path: "a.txt", xy: " M" },
+    { path: "sub/새 파일.md", xy: "??" },
+  ]);
+});
+
+test("이름을 바꾼 파일은 새 이름 하나로 나온다", async () => {
+  const dir = await repo();
+  git(dir, "mv", "a.txt", "b.txt");
+  expect((await gitStatus(dir))?.files).toEqual([{ path: "b.txt", xy: "R " }]);
+});
+
+test("gitDiff: 추적 중인 파일은 HEAD와 비교, 새 파일은 전부 추가", async () => {
+  const dir = await repo();
+  await writeFile(path.join(dir, "a.txt"), "1\ntwo\n3\n");
+  await writeFile(path.join(dir, "n.txt"), "x\ny\n");
+  const d = await gitDiff(dir, "a.txt");
+  expect(d).toMatchObject({ path: "a.txt", added: 1, removed: 1 });
+  expect(d!.hunks[0]!.lines).toEqual([
+    { kind: "ctx", text: "1" },
+    { kind: "del", text: "2" },
+    { kind: "add", text: "two" },
+    { kind: "ctx", text: "3" },
+  ]);
+  expect(await gitDiff(dir, "n.txt")).toMatchObject({ path: "n.txt", added: 2, removed: 0, created: true });
+});
+
+test("gitDiff: 저장소 밖 경로는 거절한다", async () => {
+  const dir = await repo();
+  await expect(gitDiff(dir, "../x")).rejects.toThrow();
+  await expect(gitDiff(dir, "/etc/hosts")).rejects.toThrow();
+});

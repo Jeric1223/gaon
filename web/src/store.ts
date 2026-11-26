@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { loadLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, GitStatus, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { connectSocket } from "./ws";
@@ -82,6 +82,10 @@ export interface State {
   history: Record<string, SessionSummary[]>;
   /** 워크스페이스별 컴포저 / 메뉴 항목. */
   commands: Record<string, CommandInfo[]>;
+  /** 워크스페이스별 git 상태. null = 저장소 아님, 키 없음 = 아직 모름. */
+  git: Record<string, GitStatus | null>;
+  /** 워크스페이스별 Git 패널에서 열어 본 파일 diff. diff null = 바뀐 게 없거나 바이너리. */
+  gitDiff: Record<string, { path: string; diff: FileDiff | null }>;
   files: Record<string, { names: string[]; error?: string }>;
   /** 폴더 선택창(브라우저) 현재 목록. null이면 닫힘. */
   browse: { path: string; parent: string | null; entries: { name: string; kind: "dir" }[]; error?: string } | null;
@@ -177,6 +181,8 @@ export const initialState = (): State => ({
   usage: null,
   history: {},
   commands: {},
+  git: {},
+  gitDiff: {},
   data: {},
   files: {},
   browse: null,
@@ -345,6 +351,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, usage: { claude: m.claude, at: Date.now() } };
     case "commands":
       return { ...s, commands: { ...s.commands, [m.workspaceId]: m.list } };
+    case "git":
+      return { ...s, git: { ...s.git, [m.workspaceId]: m.status } };
+    case "git.diff":
+      return { ...s, gitDiff: { ...s.gitDiff, [m.workspaceId]: { path: m.path, diff: m.diff } } };
     case "history":
       return { ...s, history: { ...s.history, [m.workspaceId]: m.sessions } };
     case "chat.transcript":
@@ -381,6 +391,10 @@ interface Actions {
   loadHistory(): void;
   /** 활성 워크스페이스의 / 메뉴 항목을 받는다. */
   loadCommands(): void;
+  /** 활성 워크스페이스의 git 상태를 받는다. */
+  loadGit(): void;
+  /** 활성 워크스페이스에서 파일 하나의 diff를 받는다. */
+  loadGitDiff(path: string): void;
   /** 지난 세션을 새 탭으로 이어 연다. */
   resumeSession(sessionId: string): void;
   selectChat(chatId: string): void;
@@ -462,6 +476,14 @@ export const useStore = create<State & Actions>((set, get) => {
     loadCommands() {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "commands.list", workspaceId: w.id });
+    },
+    loadGit() {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "git.status", workspaceId: w.id });
+    },
+    loadGitDiff(path) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "git.diff", workspaceId: w.id, path });
     },
     loadHistory() {
       const w = activeWorkspaceView(get());

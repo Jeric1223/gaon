@@ -380,3 +380,24 @@ test("commands.list는 워크스페이스의 / 메뉴 항목을 보낸다", asyn
   expect(m.workspaceId).toBe(ready.workspaceId);
   expect(m.list.some((x) => x.name === "compact" && x.kind === "harness")).toBe(true);
 });
+
+test("git.status는 저장소가 아니면 status null, git.diff는 파일 diff를 보낸다", async () => {
+  const { c, sent } = setup();
+  const dir = await ws();
+  await c.handle({ type: "workspace.open", dir });
+  const ready = last(sent, "workspace.ready") as Extract<ServerMsg, { type: "workspace.ready" }>;
+  await c.handle({ type: "git.status", workspaceId: ready.workspaceId });
+  expect(last(sent, "git")).toEqual({ type: "git", workspaceId: ready.workspaceId, status: null });
+
+  const run = (...a: string[]) => Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: ready.workspaceId });
+  run("init");
+  await Bun.write(path.join(ready.workspaceId, "a.txt"), "1\n");
+  run("add", ".");
+  run("commit", "-m", "i");
+  await Bun.write(path.join(ready.workspaceId, "a.txt"), "2\n");
+  await c.handle({ type: "git.status", workspaceId: ready.workspaceId });
+  const g = last(sent, "git") as Extract<ServerMsg, { type: "git" }>;
+  expect(g.status?.files).toEqual([{ path: "a.txt", xy: " M" }]);
+  await c.handle({ type: "git.diff", workspaceId: ready.workspaceId, path: "a.txt" });
+  expect(last(sent, "git.diff")).toMatchObject({ type: "git.diff", workspaceId: ready.workspaceId, path: "a.txt", diff: { added: 1, removed: 1 } });
+});

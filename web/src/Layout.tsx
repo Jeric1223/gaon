@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Settings as SettingsIcon, SquareTerminal } from "lucide-react";
+import { GitBranch, Settings as SettingsIcon, SquareTerminal } from "lucide-react";
 import { BRAND } from "../../shared/brand";
 import { Button } from "@/components/ui/button";
 import { CommandPalette } from "./components/CommandPalette";
 import { FolderPicker } from "./components/FolderPicker";
+import { GitPanel } from "./components/GitPanel";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
@@ -13,6 +14,8 @@ import { useTerminals } from "./terminal/store";
 export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
   const { pack, packs, selectPack, connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [gitOpen, setGitOpen] = useState(false);
+  const showGit = gitOpen && !!activeWorkspace;
   const terminalOpen = useTerminals((s) => s.open && !!activeWorkspace && !!s.layouts[activeWorkspace]);
   const toggleTerminal = useTerminals((s) => s.toggle);
 
@@ -31,13 +34,18 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   };
 
   return (
-    <div className="shell">
+    <div className={showGit ? "shell with-git" : "shell"}>
       <nav className="rail" aria-label={BRAND.name}>
         <div className="mark">{BRAND.name.slice(0, 1)}</div>
         <span className={connected ? "dot on" : "dot"} title={connected ? "연결됨" : "서버에 연결 중…"} />
         {activeWorkspace && (
           <Button variant="ghost" size="icon-sm" className={terminalOpen ? "bg-accent" : undefined} title="터미널 (⌃`)" aria-label="터미널" aria-pressed={terminalOpen} onClick={() => toggleTerminal(activeWorkspace)}>
             <SquareTerminal size={16} />
+          </Button>
+        )}
+        {activeWorkspace && (
+          <Button variant="ghost" size="icon-sm" className={showGit ? "bg-accent" : undefined} title="Git 변경" aria-label="Git 변경" aria-pressed={showGit} onClick={() => setGitOpen(!gitOpen)}>
+            <GitBranch size={16} />
           </Button>
         )}
       </nav>
@@ -71,6 +79,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
         {children}
         <TerminalPanel />
       </main>
+      {showGit && <GitPanel onClose={() => setGitOpen(false)} />}
       <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />
       <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} />
     </div>

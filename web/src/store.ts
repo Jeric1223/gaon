@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { loadLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, GitStatus, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
@@ -89,6 +89,10 @@ export interface State {
   gitDiff: Record<string, { path: string; diff: FileDiff | null }>;
   /** 워크스페이스별, 아직 채팅에 넣지 않은 diff 줄 코멘트. */
   diffComments: Record<string, DiffComment[]>;
+  /** 워크스페이스별 파일 탐색기 폴더 목록(키: 폴더 경로, "" = 루트). */
+  tree: Record<string, Record<string, { names: string[]; error?: string }>>;
+  /** 워크스페이스별 뷰어에 연 파일. view·error 둘 다 없으면 불러오는 중. */
+  fileView: Record<string, { path: string; view?: FileView; error?: string }>;
   /** 컴포저에 넣을 글. n이 바뀔 때마다 Chat이 한 번 받아 간다. */
   composerFill: { text: string; n: number } | null;
   files: Record<string, { names: string[]; error?: string }>;
@@ -174,7 +178,9 @@ export type LocalMsg =
   | { type: "local.comment.remove"; workspaceId: string; id: string }
   /** 코멘트를 묶어 컴포저에 채우고 목록을 비운다. 보내는 건 사용자가 한다. */
   | { type: "local.comment.toChat"; workspaceId: string }
-  | { type: "local.composerFill.taken" };
+  | { type: "local.composerFill.taken" }
+  /** path null = 뷰어 닫기. */
+  | { type: "local.file.open"; workspaceId: string; path: string | null };
 
 export const initialState = (): State => ({
   connected: false,
@@ -194,6 +200,8 @@ export const initialState = (): State => ({
   git: {},
   gitDiff: {},
   diffComments: {},
+  tree: {},
+  fileView: {},
   composerFill: null,
   data: {},
   files: {},
@@ -245,6 +253,10 @@ const resetWorkspaceViews: Pick<State, "data" | "files" | "approvals" | "dialog"
 
 export function reduce(s: State, m: ServerMsg | LocalMsg): State {
   switch (m.type) {
+    case "local.file.open": {
+      const { [m.workspaceId]: _, ...rest } = s.fileView;
+      return { ...s, fileView: m.path === null ? rest : { ...s.fileView, [m.workspaceId]: { path: m.path } } };
+    }
     case "local.comment.add":
       return { ...s, diffComments: { ...s.diffComments, [m.workspaceId]: [...(s.diffComments[m.workspaceId] ?? []), m.comment] } };
     case "local.comment.remove":
@@ -378,6 +390,12 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, git: { ...s.git, [m.workspaceId]: m.status } };
     case "git.diff":
       return { ...s, gitDiff: { ...s.gitDiff, [m.workspaceId]: { path: m.path, diff: m.diff } } };
+    case "tree":
+      return { ...s, tree: { ...s.tree, [m.workspaceId]: { ...s.tree[m.workspaceId], [m.dir]: m.error ? { names: m.names, error: m.error } : { names: m.names } } } };
+    case "file.view":
+      // 응답이 오기 전에 다른 파일을 눌렀으면 늦게 온 이전 응답은 버린다.
+      if (s.fileView[m.workspaceId]?.path !== m.path) return s;
+      return { ...s, fileView: { ...s.fileView, [m.workspaceId]: m.error ? { path: m.path, error: m.error } : { path: m.path, view: m.view } } };
     case "history":
       return { ...s, history: { ...s.history, [m.workspaceId]: m.sessions } };
     case "chat.transcript":
@@ -418,6 +436,10 @@ interface Actions {
   loadGit(): void;
   /** 활성 워크스페이스에서 파일 하나의 diff를 받는다. */
   loadGitDiff(path: string): void;
+  /** 활성 워크스페이스의 폴더 목록을 받는다("" = 루트). */
+  loadTree(dir: string): void;
+  /** 활성 워크스페이스의 파일을 뷰어에 연다. null = 닫기. */
+  openFile(path: string | null): void;
   /** 지난 세션을 새 탭으로 이어 연다. */
   resumeSession(sessionId: string): void;
   selectChat(chatId: string): void;
@@ -514,6 +536,16 @@ export const useStore = create<State & Actions>((set, get) => {
     loadGitDiff(path) {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "git.diff", workspaceId: w.id, path });
+    },
+    loadTree(dir) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "tree.list", workspaceId: w.id, dir });
+    },
+    openFile(path) {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      dispatch({ type: "local.file.open", workspaceId: w.id, path });
+      if (path !== null) socket?.send({ type: "file.view", workspaceId: w.id, path });
     },
     loadHistory() {
       const w = activeWorkspaceView(get());

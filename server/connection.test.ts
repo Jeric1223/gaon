@@ -401,3 +401,20 @@ test("git.status는 저장소가 아니면 status null, git.diff는 파일 diff�
   await c.handle({ type: "git.diff", workspaceId: ready.workspaceId, path: "a.txt" });
   expect(last(sent, "git.diff")).toMatchObject({ type: "git.diff", workspaceId: ready.workspaceId, path: "a.txt", diff: { added: 1, removed: 1 } });
 });
+
+test("tree.list는 폴더 목록을, file.view는 파일 내용을, 밖 경로는 error를 보낸다", async () => {
+  const { c, sent } = setup();
+  const dir = await ws();
+  await mkdir(path.join(dir, "src"));
+  await writeFile(path.join(dir, "a.md"), "hi");
+  await c.handle({ type: "workspace.open", dir });
+  const ready = last(sent, "workspace.ready") as Extract<ServerMsg, { type: "workspace.ready" }>;
+  await c.handle({ type: "tree.list", workspaceId: ready.workspaceId, dir: "" });
+  expect(last(sent, "tree")).toEqual({ type: "tree", workspaceId: ready.workspaceId, dir: "", names: ["src/", "a.md"] });
+  await c.handle({ type: "file.view", workspaceId: ready.workspaceId, path: "a.md" });
+  expect(last(sent, "file.view")).toEqual({ type: "file.view", workspaceId: ready.workspaceId, path: "a.md", view: { kind: "text", text: "hi", size: 2 } });
+  await c.handle({ type: "file.view", workspaceId: ready.workspaceId, path: "../x" });
+  expect(last(sent, "file.view")).toMatchObject({ path: "../x", error: expect.stringContaining("워크스페이스 밖") });
+  await c.handle({ type: "tree.list", workspaceId: ready.workspaceId, dir: "../" });
+  expect(last(sent, "tree")).toMatchObject({ dir: "../", names: [], error: expect.stringContaining("워크스페이스 밖") });
+});

@@ -1,5 +1,6 @@
 import { listCommands } from "./commands/list";
 import { listDir, readSource } from "./data/source";
+import { listTree, viewFile } from "./files/view";
 import { listBrowseDir } from "./fs/browse";
 import { MAKER_INSTRUCTION } from "./maker/instruction";
 import { parseMarkers } from "./maker/markers";
@@ -330,6 +331,24 @@ export class Connection {
       case "git.diff": {
         const w = this.requireWorkspace(msg.workspaceId);
         this.send({ type: "git.diff", workspaceId: w.id, path: msg.path, diff: await gitDiff(w.ws.dir, msg.path) });
+        return;
+      }
+      case "tree.list": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        try {
+          this.send({ type: "tree", workspaceId: w.id, dir: msg.dir, names: await listTree(w.ws, msg.dir) });
+        } catch (e) {
+          this.send({ type: "tree", workspaceId: w.id, dir: msg.dir, names: [], error: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      case "file.view": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        try {
+          this.send({ type: "file.view", workspaceId: w.id, path: msg.path, view: await viewFile(w.ws, msg.path) });
+        } catch (e) {
+          this.send({ type: "file.view", workspaceId: w.id, path: msg.path, error: e instanceof Error ? e.message : String(e) });
+        }
         return;
       }
       case "history.list": {

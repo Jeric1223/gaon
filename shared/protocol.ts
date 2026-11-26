@@ -98,6 +98,12 @@ export interface GitStatus {
   truncated?: boolean;
 }
 
+/** 파일 뷰어 내용. size는 파일 전체 바이트. 텍스트가 길면 앞부분만(truncated), 이미지는 base64. */
+export type FileView =
+  | { kind: "text"; text: string; size: number; truncated?: boolean }
+  | { kind: "image"; mediaType: string; data: string; size: number }
+  | { kind: "binary"; size: number };
+
 export interface PackSummary {
   id: string;
   name: string;
@@ -162,7 +168,10 @@ export type ClientMsg =
   | { type: "commands.list"; workspaceId: string }
   | { type: "git.status"; workspaceId: string }
   /** path: 저장소 루트 기준(GitStatus.files의 path). */
-  | { type: "git.diff"; workspaceId: string; path: string };
+  | { type: "git.diff"; workspaceId: string; path: string }
+  /** 파일 탐색기. dir·path는 워크스페이스 기준("" = 루트, 폴더는 끝에 "/"). */
+  | { type: "tree.list"; workspaceId: string; dir: string }
+  | { type: "file.view"; workspaceId: string; path: string };
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }
@@ -209,4 +218,8 @@ export type ServerMsg =
   | { type: "git"; workspaceId: string; status: GitStatus | null }
   /** diff null = 바뀐 게 없거나 바이너리. */
   | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null }
+  /** names: 폴더(끝에 "/") 먼저. error가 있으면 names는 []. */
+  | { type: "tree"; workspaceId: string; dir: string; names: string[]; error?: string }
+  /** error가 있으면 view 없음. */
+  | { type: "file.view"; workspaceId: string; path: string; view?: FileView; error?: string }
   | { type: "error"; message: string };

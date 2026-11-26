@@ -389,3 +389,21 @@ test("컴포저가 받아 간 글은 비운다(다시 마운트돼도 두 번 �
   s = reduce(s, { type: "local.composerFill.taken" });
   expect(s.composerFill).toBeNull();
 });
+
+test("파일 탐색기 폴더 목록을 워크스페이스·폴더별로 저장한다", () => {
+  let s = reduce(inW([]), { type: "tree", workspaceId: "/w", dir: "", names: ["src/", "a.md"] });
+  s = reduce(s, { type: "tree", workspaceId: "/w", dir: "src/", names: [], error: "x" });
+  expect(s.tree["/w"]).toEqual({ "": { names: ["src/", "a.md"] }, "src/": { names: [], error: "x" } });
+});
+
+test("파일 뷰어는 마지막으로 연 파일의 응답만 받는다", () => {
+  let s = reduce(inW([]), { type: "local.file.open", workspaceId: "/w", path: "a.md" });
+  expect(s.fileView["/w"]).toEqual({ path: "a.md" });
+  s = reduce(s, { type: "local.file.open", workspaceId: "/w", path: "b.md" });
+  s = reduce(s, { type: "file.view", workspaceId: "/w", path: "a.md", view: { kind: "text", text: "A", size: 1 } });
+  expect(s.fileView["/w"]).toEqual({ path: "b.md" });
+  s = reduce(s, { type: "file.view", workspaceId: "/w", path: "b.md", view: { kind: "text", text: "B", size: 1 } });
+  expect(s.fileView["/w"]).toEqual({ path: "b.md", view: { kind: "text", text: "B", size: 1 } });
+  s = reduce(s, { type: "local.file.open", workspaceId: "/w", path: null });
+  expect(s.fileView["/w"]).toBeUndefined();
+});

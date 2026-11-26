@@ -249,7 +249,11 @@ aside.side details.packs[open] summary::before { transform: rotate(90deg); }
 .chat.dragging .composer { outline: 2px dashed var(--ring); outline-offset: 2px; }
 
 /* Git 패널(오른쪽). diff 줄 구조·색은 ruri(MIT) styles.css의 .diff-* 를 참고. */
-.shell.with-git { grid-template-columns: 48px 232px 1fr 340px; }
+.shell.with-side { grid-template-columns: 48px 232px 1fr 340px; }
+.tree-sub { list-style: none; margin: 0; padding: 0; }
+.tree-chev { width: 12px; flex-shrink: 0; align-self: center; display: inline-flex; color: var(--muted-foreground); }
+.file-image { flex: 1; overflow: auto; padding: 12px; }
+.file-image img { max-width: 100%; height: auto; background: repeating-conic-gradient(var(--accent) 0 25%, transparent 0 50%) 0 0 / 12px 12px; }
 .git-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--card); font-size: 12px; }
 .git-head { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 4px 0 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .git-branch { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }

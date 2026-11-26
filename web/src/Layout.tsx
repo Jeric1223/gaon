@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { GitBranch, Settings as SettingsIcon, SquareTerminal } from "lucide-react";
+import { FolderTree, GitBranch, Settings as SettingsIcon, SquareTerminal } from "lucide-react";
 import { BRAND } from "../../shared/brand";
 import { Button } from "@/components/ui/button";
 import { CommandPalette } from "./components/CommandPalette";
+import { FilePanel } from "./components/FilePanel";
 import { FolderPicker } from "./components/FolderPicker";
 import { GitPanel } from "./components/GitPanel";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
@@ -14,8 +15,10 @@ import { useTerminals } from "./terminal/store";
 export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
   const { pack, packs, selectPack, connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [gitOpen, setGitOpen] = useState(false);
-  const showGit = gitOpen && !!activeWorkspace;
+  // 오른쪽 패널은 하나만 연다.
+  const [panel, setPanel] = useState<"git" | "files" | null>(null);
+  const showGit = panel === "git" && !!activeWorkspace;
+  const showFiles = panel === "files" && !!activeWorkspace;
   const terminalOpen = useTerminals((s) => s.open && !!activeWorkspace && !!s.layouts[activeWorkspace]);
   const toggleTerminal = useTerminals((s) => s.toggle);
 
@@ -34,7 +37,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   };
 
   return (
-    <div className={showGit ? "shell with-git" : "shell"}>
+    <div className={showGit || showFiles ? "shell with-side" : "shell"}>
       <nav className="rail" aria-label={BRAND.name}>
         <div className="mark">{BRAND.name.slice(0, 1)}</div>
         <span className={connected ? "dot on" : "dot"} title={connected ? "연결됨" : "서버에 연결 중…"} />
@@ -44,8 +47,13 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
           </Button>
         )}
         {activeWorkspace && (
-          <Button variant="ghost" size="icon-sm" className={showGit ? "bg-accent" : undefined} title="Git 변경" aria-label="Git 변경" aria-pressed={showGit} onClick={() => setGitOpen(!gitOpen)}>
+          <Button variant="ghost" size="icon-sm" className={showGit ? "bg-accent" : undefined} title="Git 변경" aria-label="Git 변경" aria-pressed={showGit} onClick={() => setPanel(showGit ? null : "git")}>
             <GitBranch size={16} />
+          </Button>
+        )}
+        {activeWorkspace && (
+          <Button variant="ghost" size="icon-sm" className={showFiles ? "bg-accent" : undefined} title="파일" aria-label="파일" aria-pressed={showFiles} onClick={() => setPanel(showFiles ? null : "files")}>
+            <FolderTree size={16} />
           </Button>
         )}
       </nav>
@@ -79,7 +87,8 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
         {children}
         <TerminalPanel />
       </main>
-      {showGit && <GitPanel onClose={() => setGitOpen(false)} />}
+      {showGit && <GitPanel onClose={() => setPanel(null)} />}
+      {showFiles && <FilePanel onClose={() => setPanel(null)} />}
       <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />
       <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} />
     </div>

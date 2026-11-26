@@ -10,6 +10,8 @@ export interface Workspace {
   stat(rel: string): Promise<{ mtimeMs: number } | null>;
   /** 폴더의 하위 항목. 폴더는 이름 끝에 "/". 없는 폴더는 []. */
   readdir(rel: string): Promise<string[]>;
+  /** 워크스페이스 안의 절대 경로. 밖(.., 절대 경로, 밖을 가리키는 링크)이면 throw. */
+  resolve(rel: string): Promise<string>;
   /** 앱 상태 폴더. 지연 생성되며 열기만으로는 만들지 않는다. */
   settingsDir: string;
 }
@@ -41,6 +43,7 @@ function makeWorkspace(dir: string): Workspace {
       const s = await stat(await resolveInside(rel)).catch(() => null);
       return s ? { mtimeMs: s.mtimeMs } : null;
     },
+    resolve: resolveInside,
     async readdir(rel) {
       const entries = await readdir(await resolveInside(rel), { withFileTypes: true }).catch(() => []);
       return entries.map((e) => (e.isDirectory() ? `${e.name}/` : e.name)).sort();

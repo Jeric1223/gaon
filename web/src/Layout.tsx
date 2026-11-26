@@ -3,11 +3,12 @@ import { Settings as SettingsIcon } from "lucide-react";
 import { BRAND } from "../../shared/brand";
 import { CommandPalette } from "./components/CommandPalette";
 import { FolderPicker } from "./components/FolderPicker";
+import { WorkspaceList } from "./components/WorkspaceList";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
 import { useStore } from "./store";
 
 export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
-  const { pack, packs, selectPack, connected, notice, workspaces, activeWorkspace, selectWorkspace, closeWorkspace, openWorkspace } = useStore();
+  const { pack, packs, selectPack, connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
 
   // 폴더가 열리면(활성 워크스페이스가 바뀌면) 선택창을 닫는다.
@@ -32,19 +33,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       </nav>
       <aside className="side">
         <h1>{BRAND.name}</h1>
-        <div className="section-row">
-          <small className="section">워크스페이스</small>
-          <button className="icon" aria-label="폴더 열기" title="폴더 열기" onClick={() => void onAdd()}>+</button>
-        </div>
-        {workspaces.length === 0 && <small className="ws">폴더를 열어 시작하세요</small>}
-        {workspaces.map((w) => (
-          <div key={w.id} className={w.id === activeWorkspace ? "ws-row on" : "ws-row"}>
-            <button className={w.id === activeWorkspace ? "item on" : "item"} title={w.dir} onClick={() => selectWorkspace(w.id)}>
-              {w.dir.split("/").filter(Boolean).pop() ?? w.dir}
-            </button>
-            <button className="x" aria-label={`${w.dir} 닫기`} title="워크스페이스 닫기" onClick={() => closeWorkspace(w.id)}>×</button>
-          </div>
-        ))}
+        <WorkspaceList onAdd={() => void onAdd()} />
         <div className="side-foot">
           {packs.length > 0 && (
             <details className="packs">

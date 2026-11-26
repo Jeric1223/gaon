@@ -184,14 +184,9 @@ aside.side details.packs summary::before { content: "›"; display: inline-block
 aside.side details.packs[open] summary::before { transform: rotate(90deg); }
 
 /* 워크스페이스 행 · 채팅 탭 */
-.section-row { display: flex; align-items: center; justify-content: space-between; height: 32px; margin-top: 8px; padding-left: 8px; }
 .icon, .x { background: none; border: 0; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; width: 24px; height: 24px; padding: 0; font-size: 15px; line-height: 1; display: grid; place-items: center; }
 .icon:hover, .x:hover { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 8%, transparent); }
 .ws-input { width: 100%; box-sizing: border-box; margin: 4px 0; }
-.ws-row { display: flex; align-items: center; }
-.ws-row .item { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.ws-row .x { visibility: hidden; }
-.ws-row:hover .x, .ws-row.on .x { visibility: visible; }
 .chat-tabs { display: flex; align-items: center; gap: 2px; padding: 6px 12px 0; border-bottom: 1px solid var(--border, #2a2a2a); overflow-x: auto; }
 .chat-tab { display: flex; align-items: center; border-radius: 6px 6px 0 0; }
 .chat-tab > button:first-child { background: none; border: 0; color: var(--muted, #888); cursor: pointer; padding: 6px 8px; font-size: 13px; }

@@ -208,6 +208,26 @@ test("chat.send는 세션 이벤트를 chat.event로 중계한다", async () => 
   expect(ev[1]).toEqual({ type: "done" });
 });
 
+test("팩 워크스페이스의 첫 메시지에만 팩 편집 규약을 붙인다", async () => {
+  const { c, sent } = setup();
+  const texts = () => sent.filter((m) => m.type === "chat.event").map((m) => (m as { event: { text?: string } }).event.text).filter(Boolean) as string[];
+  const dir = await open(c, "fin");
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: dir });
+  await c.handle({ type: "chat.send", text: "1번", workspaceId: dir });
+  await c.handle({ type: "chat.send", text: "2번", workspaceId: dir });
+  expect(texts()[0]).toContain(".gaon/pack/pack.json");
+  expect(texts()[0]).toContain("gaon.tool");
+  expect(texts()[1]).toBe("echo:2번");
+  sent.length = 0;
+  const plainDir = path.join(tmp, "plain");
+  await mkdir(plainDir);
+  await open(c, undefined, plainDir);
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: plainDir });
+  await c.handle({ type: "chat.send", text: "hi", workspaceId: plainDir });
+  expect(texts()[0]).not.toContain(".gaon/pack");
+  await c.close();
+});
+
 test("chat.send의 첨부 이미지는 세션에 그대로 넘긴다", async () => {
   const { c, calls } = setup();
   await c.handle({ type: "workspace.open", dir: await ws() });

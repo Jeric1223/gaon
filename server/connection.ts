@@ -2,7 +2,7 @@ import { listCommands } from "./commands/list";
 import { listDir, readSource } from "./data/source";
 import { listAllFiles, listTree, viewFile } from "./files/view";
 import { listBrowseDir } from "./fs/browse";
-import { MAKER_INSTRUCTION } from "./maker/instruction";
+import { MAKER_INSTRUCTION, packInstruction } from "./maker/instruction";
 import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
 import { gitDiff, gitStatus } from "./git/status";
@@ -387,7 +387,7 @@ export class Connection {
         if (chat.busy) throw new Error("이전 응답이 끝나지 않았습니다");
         chat.busy = true;
         try {
-          const text = chat.instructed ? msg.text : MAKER_INSTRUCTION + msg.text;
+          const text = chat.instructed ? msg.text : MAKER_INSTRUCTION + (w.pack ? packInstruction() : "") + msg.text;
           chat.instructed = true;
           let reply = "";
           for await (const event of chat.session.send(text, msg.images)) {

@@ -76,6 +76,9 @@ export function Onboarding({ pack, step }: { pack: PackManifest | null; step: St
           )}
         </div>
       ))}
+      <div className="row">
+        <button className="secondary" onClick={() => s.selectPack(null)}>나중에 하기 (팩 나가기)</button>
+      </div>
     </div>
   );
 }

@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Settings as SettingsIcon } from "lucide-react";
 import { BRAND } from "../../shared/brand";
 import { FolderPicker } from "./components/FolderPicker";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
 import { useStore } from "./store";
 
-export function Layout({ children }: { children: ReactNode }) {
+export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
   const { pack, packs, selectPack, connected, notice, workspaces, activeWorkspace, selectWorkspace, closeWorkspace, openWorkspace } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
 
@@ -60,6 +61,10 @@ export function Layout({ children }: { children: ReactNode }) {
           {/* 연결 상태는 레일의 점이 늘 보여 준다. 여기서는 끊겼을 때만 알린다. */}
           {!connected && <small className="bad">서버에 연결 중…</small>}
           {!pickerOpen && notice && workspaces.length === 0 && <small className="bad" role="alert">{notice.message}</small>}
+          <button className="item settings-link" title="설정 (⌘,)" onClick={onOpenSettings}>
+            <SettingsIcon size={14} aria-hidden />
+            설정
+          </button>
         </div>
       </aside>
       <main>{children}</main>

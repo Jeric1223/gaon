@@ -9,6 +9,7 @@ import { Chat } from "./screens/Chat";
 import { Onboarding } from "./screens/Onboarding";
 import { Start } from "./screens/Start";
 import { PackWizard } from "./screens/PackWizard";
+import { Settings } from "./screens/Settings";
 import { SkillWizard } from "./screens/SkillWizard";
 import { selectChat, useStore } from "./store";
 import { WidgetView } from "./widgets/WidgetView";
@@ -31,6 +32,18 @@ function App() {
     if (t) setTabId(t.id);
   };
   const tab = s.pack?.tabs.find((t) => t.id === tabId) ?? s.pack?.tabs[0];
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // ⌘, 로 설정을 열고 닫는다(macOS 앱 관례).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   // 처음 한 번만 폴더를 묻지 않고 기본 폴더로 연다. 이후에 모두 닫으면 사용자가 직접 고른다.
   const autoOpened = useRef(false);
   useEffect(() => {
@@ -42,8 +55,17 @@ function App() {
     if (ready && !needsSecrets && !requested) s.openChat();
   }, [ready, needsSecrets, requested, s.activeWorkspace]);
 
+  if (settingsOpen) {
+    return (
+      <div className="h-screen">
+        <Settings onClose={() => setSettingsOpen(false)} />
+        <ApprovalDialog />
+      </div>
+    );
+  }
+
   return (
-    <Layout>
+    <Layout onOpenSettings={() => setSettingsOpen(true)}>
       {!ready ? (
         <Start />
       ) : needsSecrets ? (

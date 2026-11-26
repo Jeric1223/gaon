@@ -160,6 +160,7 @@ aside.side .section { font-size: 11px; font-weight: 500; color: var(--muted-fore
 aside.side .item { text-align: left; height: 28px; background: transparent; color: var(--foreground); border: 0; border-radius: 6px; padding: 0 8px; }
 aside.side .item:hover:not(:disabled) { background: color-mix(in srgb, var(--foreground) 6%, transparent); opacity: 1; }
 aside.side .item.on { background: color-mix(in srgb, var(--foreground) 10%, transparent); font-weight: 500; }
+aside.side .settings-link { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); }
 main > .chat { flex: 1; }
 .tool-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 8px; background: var(--ok); vertical-align: middle; }
 .tool-dot.running { background: var(--warn); animation: pulse 1s ease-in-out infinite; } .tool-dot.failed { background: var(--bad); }

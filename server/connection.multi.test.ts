@@ -129,10 +129,10 @@ test("권한 요청은 어느 채팅의 것인지 싣고, 그 채팅을 닫으�
   const p2 = opened[1]!.askPermission({ tool: "Bash" });
   expect(of(sent, "permission.request").map((m) => [m.workspaceId, m.chatId])).toEqual([[workspaceId, "c1"], [workspaceId, "c2"]]);
   await c.handle({ type: "chat.close", chatId: "c1" });
-  expect(await p1).toBe(false);
+  expect(await p1).toEqual({ allow: false });
   const id2 = of(sent, "permission.request")[1]!.id;
   await c.handle({ type: "permission.answer", id: id2, allow: true });
-  expect(await p2).toBe(true);
+  expect(await p2).toEqual({ allow: true });
 });
 
 test("chat.ready 뒤에 그 채팅의 모델·권한 모드 선택지를 보낸다", async () => {

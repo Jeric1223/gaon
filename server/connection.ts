@@ -18,7 +18,7 @@ import type { GatewayInfo, SecretStore } from "./gateway/gateway";
 import type { startGateway } from "./gateway/gateway";
 import { getGuard, type CommitRequest, type Read } from "./guards";
 import { inspectMcpExposure } from "./harness/exposure";
-import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions } from "./harness/manager";
+import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
 import { createWorkspace, openWorkspace, type Workspace } from "./workspace/workspace";
 
 export interface ConnectionDeps {
@@ -50,7 +50,7 @@ interface OpenWorkspace {
   chats: Map<string, Chat>;
 }
 interface PendingPermission {
-  resolve: (allow: boolean) => void;
+  resolve: (reply: PermissionReply) => void;
   workspaceId: string;
   chatId: string;
 }
@@ -269,7 +269,11 @@ export class Connection {
         return;
       }
       case "permission.answer": {
-        this.permissions.get(msg.id)?.resolve(msg.allow);
+        const { answers } = msg;
+        if (answers !== undefined && (typeof answers !== "object" || answers === null || Object.values(answers).some((v) => typeof v !== "string"))) {
+          throw new Error("answers는 질문 → 문자열 맵이어야 합니다");
+        }
+        this.permissions.get(msg.id)?.resolve(answers ? { allow: msg.allow, answers } : { allow: msg.allow });
         this.permissions.delete(msg.id);
         return;
       }
@@ -339,7 +343,7 @@ export class Connection {
     if (options) this.send({ type: "chat.options", workspaceId: w.id, chatId, ...options });
   }
 
-  private askPermission(workspaceId: string, chatId: string, req: { tool: string; server?: string; input?: unknown }): Promise<boolean> {
+  private askPermission(workspaceId: string, chatId: string, req: { tool: string; server?: string; input?: unknown }): Promise<PermissionReply> {
     const id = randomUUID();
     return new Promise((resolve) => {
       this.permissions.set(id, { resolve, workspaceId, chatId });
@@ -354,7 +358,7 @@ export class Connection {
     w.chats.delete(chatId);
     for (const [id, p] of this.permissions) {
       if (p.workspaceId === workspaceId && p.chatId === chatId) {
-        p.resolve(false);
+        p.resolve({ allow: false });
         this.permissions.delete(id);
       }
     }

@@ -81,7 +81,8 @@ export type ClientMsg =
   | { type: "chat.close"; workspaceId?: string; chatId?: string }
   /** settings는 원하는 전체 설정(부분 갱신 아님). */
   | { type: "chat.configure"; settings: ChatSettings; workspaceId?: string; chatId?: string }
-  | { type: "permission.answer"; id: string; allow: boolean };
+  /** answers: AskUserQuestion 같은 질문 도구에 대한 답(질문 → 고른 라벨). */
+  | { type: "permission.answer"; id: string; allow: boolean; answers?: Record<string, string> };
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }

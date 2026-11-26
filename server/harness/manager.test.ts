@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { claudeEvents, claudeModelOptions, codexModelOptions, contextTokens, openSession } from "./manager";
+import { claudeDecision, claudeEvents, claudeModelOptions, codexModelOptions, contextTokens, openSession } from "./manager";
 
 const base = {
   cwd: "/tmp",
   gateway: { url: "http://127.0.0.1:1/mcp", headers: {}, allowedTools: [] },
-  askPermission: async () => false,
+  askPermission: async () => ({ allow: false }),
 };
 const withCommit = { toss: { command: "npx", args: [], tools: { toss_submit_prepared_order: "commit" as const } } };
 
@@ -66,4 +66,13 @@ test("claudeEvents: user 메시지의 tool_result는 그 id의 완료·실패", 
 test("claudeEvents: 서브에이전트 메시지는 주 대화에 내보내지 않는다", () => {
   const m = { type: "assistant", parent_tool_use_id: "task1", message: { content: [{ type: "text", text: "sub" }] } };
   expect(claudeEvents(m)).toEqual([]);
+});
+
+test("claudeDecision: 허용·거부, 질문 답변은 updatedInput.answers로 싣는다", () => {
+  expect(claudeDecision({ input: { a: 1 } }, { allow: true })).toEqual({ behavior: "allow" });
+  expect(claudeDecision({ input: {} }, { allow: false })).toEqual({ behavior: "deny", message: "사용자가 거부했습니다" });
+  expect(claudeDecision({ input: { questions: [{ question: "Q" }] } }, { allow: true, answers: { Q: "A" } })).toEqual({
+    behavior: "allow",
+    updatedInput: { questions: [{ question: "Q" }], answers: { Q: "A" } },
+  });
 });

@@ -27,7 +27,13 @@ export interface OpenSessionOptions {
   /** 팩에 MCP가 없으면 생략한다. */
   gateway?: GatewayAccess;
   /** 에이전트가 쓰기 도구·셸 등을 호출할 때 사용자에게 물어 허용 여부를 돌려준다. */
-  askPermission: (req: { tool: string; server?: string; input?: unknown }) => Promise<boolean>;
+  askPermission: (req: { tool: string; server?: string; input?: unknown }) => Promise<PermissionReply>;
+}
+
+/** answers는 질문 도구(AskUserQuestion)에 대한 답. 질문 → 고른 라벨. */
+export interface PermissionReply {
+  allow: boolean;
+  answers?: Record<string, string>;
 }
 
 export interface ChatOptions {
@@ -123,16 +129,22 @@ export function claudeEvents(m: { type: string; parent_tool_use_id?: string | nu
   return out;
 }
 
+/** 사용자 응답 → Claude SDK 권한 결정. 질문 답은 입력에 answers를 얹어 허용하는 방식으로 돌려준다(ruri와 같은 방식). */
+export function claudeDecision(
+  req: { input: Record<string, unknown> },
+  r: PermissionReply,
+): { behavior: "allow"; updatedInput?: Record<string, unknown> } | { behavior: "deny"; message: string } {
+  if (!r.allow) return { behavior: "deny", message: "사용자가 거부했습니다" };
+  return r.answers ? { behavior: "allow", updatedInput: { ...req.input, answers: r.answers } } : { behavior: "allow" };
+}
+
 function openClaude(o: OpenSessionOptions): ChatSession {
   const make = (s: ChatSettings, resume?: string) =>
     new AgentSession({
       cwd: o.cwd,
       parity: "project",
       model: s.model,
-      onPermission: async (req) =>
-        (await o.askPermission({ tool: req.toolName, input: req.input }))
-          ? { behavior: "allow" }
-          : { behavior: "deny", message: "사용자가 거부했습니다" },
+      onPermission: async (req) => claudeDecision(req, await o.askPermission({ tool: req.toolName, input: req.input })),
       options: {
         mcpServers: o.gateway ? { [GATEWAY]: { type: "http", url: o.gateway.url, headers: o.gateway.headers } } : {},
         strictMcpConfig: true,
@@ -219,7 +231,7 @@ function openCodex(o: OpenSessionOptions): ChatSession {
         cwd: o.cwd,
         parity: "isolated",
         mcpServers: spec ? { [GATEWAY]: spec } : {},
-        permissions: { decide: async (req) => ((await o.askPermission(req)) ? "allow" : "deny") },
+        permissions: { decide: async (req) => ((await o.askPermission(req)).allow ? "allow" : "deny") },
         ...(st.model ? { model: st.model } : {}),
         ...(st.effort ? { effort: st.effort } : {}),
         ...(resume ? { resume } : {}),

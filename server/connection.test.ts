@@ -186,7 +186,20 @@ test("권한 요청은 permission.request로 나가고 answer로 해소된다", 
   const req = last(sent, "permission.request") as Extract<ServerMsg, { type: "permission.request" }>;
   expect(req.tool).toBe("Bash");
   await c.handle({ type: "permission.answer", id: req.id, allow: true });
-  expect(await p).toBe(true);
+  expect(await p).toEqual({ allow: true });
+});
+
+test("질문 응답(answers)은 세션까지 그대로 전달하고, 문자열 맵이 아니면 error", async () => {
+  const { c, sent, calls } = setup();
+  await c.handle({ type: "pack.select", packId: "p" });
+  await c.handle({ type: "workspace.open", dir: await ws() });
+  await c.handle({ type: "chat.open", harness: "claude" });
+  const p = calls.opened[0]!.askPermission({ tool: "AskUserQuestion", input: { questions: [] } });
+  const req = last(sent, "permission.request") as Extract<ServerMsg, { type: "permission.request" }>;
+  await c.handle({ type: "permission.answer", id: req.id, allow: true, answers: { "어느 쪽?": 1 } as never });
+  expect(last(sent, "error")).toBeDefined();
+  await c.handle({ type: "permission.answer", id: req.id, allow: true, answers: { "어느 쪽?": "A" } });
+  expect(await p).toEqual({ allow: true, answers: { "어느 쪽?": "A" } });
 });
 
 test("알 수 없는 권한 id 응답은 무시한다", async () => {
@@ -201,7 +214,7 @@ test("연결을 닫으면 대기 중인 권한은 거부되고 세션·게이트
   await c.handle({ type: "chat.open", harness: "claude" });
   const p = calls.opened[0]!.askPermission({ tool: "Bash" });
   await c.close();
-  expect(await p).toBe(false);
+  expect(await p).toEqual({ allow: false });
   expect(calls.sessionClosed).toBe(1);
   expect(calls.gatewayClosed).toBe(1);
 });

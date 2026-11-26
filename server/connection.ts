@@ -8,6 +8,7 @@ import { writePack } from "./maker/packWriter";
 import { gitDiff, gitStatus } from "./git/status";
 import { loadPack } from "./packs/loader";
 import { createPackReader, type Connect, type PackReader } from "./packs/reader";
+import { startRecords, type RecordClock } from "./packs/records";
 import { mcpFingerprint, packDiff, trustFingerprint, TrustStore } from "./packs/trust";
 import { watchPack } from "./packs/watch";
 import { saveSkill } from "./skills/store";
@@ -52,6 +53,8 @@ export interface ConnectionDeps {
   trust?: TrustStore;
   /** 위젯 tool.read가 쓰는 업스트림 연결. 테스트에서 가짜를 넣는다. */
   connectUpstream?: Connect;
+  /** 팩 records의 시계. 테스트에서 가짜를 넣는다. */
+  recordClock?: RecordClock;
 }
 
 const DEFAULT_CHAT = "main";
@@ -76,6 +79,8 @@ interface OpenWorkspace {
   unwatch?: () => void;
   /** 위젯 tool.read용 조회기. 처음 조회할 때 만들고, 팩의 mcp가 바뀌거나 워크스페이스를 닫으면 닫는다. */
   reader?: PackReader;
+  /** 팩 records 주기 기록을 멈춘다. 팩을 반영할 때마다 새로 시작한다. */
+  stopRecords?: () => void;
 }
 interface PendingPermission {
   resolve: (reply: PermissionReply) => void;
@@ -219,15 +224,30 @@ export class Connection {
     // 기다리는 사이에 온 tool.read가 이전 팩으로 조회기를 만들지 않게 팩을 먼저 바꾸고 이전 조회기를 닫는다.
     w.pack = pack;
     if (!prev || mcpFingerprint(prev.manifest) !== mcpFingerprint(pack.manifest)) await this.dropReader(w);
+    this.restartRecords(id, w);
     if (reset) for (const chatId of [...w.chats.keys()]) await this.closeChat(id, chatId);
     this.send({ type: "pack", workspaceId: id, manifest: pack.manifest, ...(reset ? { reset: true as const } : {}) });
     return this.sendSecrets(id, pack);
   }
 
   private async dropReader(w: OpenWorkspace): Promise<void> {
+    w.stopRecords?.();
+    w.stopRecords = undefined;
     const r = w.reader;
     w.reader = undefined;
     await r?.close();
+  }
+
+  /** 팩의 records를 (다시) 시작한다. 조회기는 위젯과 같이 쓰고, 위젯 이름 대신 "records:<이름>"으로 간격을 따로 센다. */
+  private restartRecords(id: string, w: OpenWorkspace): void {
+    w.stopRecords?.();
+    w.stopRecords = undefined;
+    const { records, mcp } = w.pack!.manifest;
+    if (!records?.length || !mcp) return;
+    w.stopRecords = startRecords(w.ws.dir, records, (tool, args, name) => {
+      w.reader ??= createPackReader(mcp, this.packSecrets(w.pack!), { connect: this.deps.connectUpstream });
+      return w.reader.read(`records:${name}`, tool, args);
+    }, { ...this.deps.recordClock, onError: (message) => this.send({ type: "error", message: `[${id}] ${message}` }) });
   }
 
   /** 팩이 붙은 워크스페이스면 매니페스트와 저장된 비밀 이름을 보낸다. */

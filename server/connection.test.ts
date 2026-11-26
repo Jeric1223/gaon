@@ -597,6 +597,25 @@ async function trustPending(c: Connection, sent: ServerMsg[], dir: string) {
   await waitFor(() => (last(sent, "pack") as PackMsg).manifest?.tabs.length === 1);
 }
 
+test("팩의 records는 워크스페이스가 열려 있는 동안 돌고, 닫으면 멈춘다", async () => {
+  let t = 0;
+  let check: (() => Promise<void>) | undefined;
+  const recPack: LoadedPack = { ...pack, manifest: { ...pack.manifest, records: [{ name: "nw", tool: "get_price", every: "5m", pick: { p: "price" } }] } };
+  const { c } = setup({
+    packs: [recPack],
+    trust: new TrustStore(),
+    recordClock: { now: () => t, every: (fn) => ((check = fn), () => void (check = undefined)) },
+    connectUpstream: async () => ({ tools: [], callTool: async () => ({ content: [{ type: "text", text: "{\"price\":7}" }] }), close: async () => {} }),
+  });
+  const dir = await open(c, "fin");
+  t = 5 * 60_000;
+  await check!();
+  expect(await readFile(path.join(dir, ".gaon/records/nw.csv"), "utf8")).toBe(`ts,p\n${new Date(t).toISOString()},7\n`);
+  await c.handle({ type: "workspace.close", workspaceId: dir });
+  expect(check).toBeUndefined();
+  await c.close();
+});
+
 test("tool.read: read 등급만 서버에서 호출하고 나머지는 거부한다", async () => {
   const called: string[] = [];
   let closed = 0;

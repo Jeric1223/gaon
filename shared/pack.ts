@@ -34,6 +34,20 @@ export interface PackManifest {
   summary: { label: string; source: string; key: string }[];
   mcp?: Record<string, PackMcp>;
   guard?: string;
+  records?: PackRecord[];
+}
+
+/** 정해진 주기로 read 도구를 불러 .gaon/records/<name>.csv에 한 줄씩 덧붙인다. */
+export interface PackRecord {
+  name: string;
+  tool: string;
+  args?: Record<string, unknown>;
+  /** "5m"·"1h"·"1d"처럼 숫자+단위, 5분 이상 */
+  every: string;
+  /** every가 "1d"일 때만, 로컬 "HH:MM" */
+  at?: string;
+  /** 열 이름 → 결과 JSON의 점 경로 */
+  pick: Record<string, string>;
 }
 
 export interface LoadedPack {

@@ -14,6 +14,7 @@ export function packInstruction(): string {
 - 위치: .gaon/pack/pack.json(매니페스트), 위젯 HTML은 .gaon/pack/ 아래(예: widgets/networth.html). 정기 기록은 .gaon/records/<이름>.csv
 - pack.json의 tabs: [{"id","title","widgets":[...]}]. 위젯 type: markdown{source} | table{source,table?} | metric{source,key} | chart{source,x,y} | files{dir} | approvals | custom{entry,permissions,tools?}
 - custom 위젯 permissions: "workspace.read" | "tool.read" | "skill.run" | "chat.open". tool.read를 쓰면 tools에 부를 도구 이름을 적는다(팩 mcp에서 read 등급인 도구만 된다).
+- 정기 기록: pack.json의 records: [{"name","tool","args"?,"every":"5m|1h|1d"(5분 이상),"at"?:"HH:MM"(1d일 때만),"pick":{"열":"결과.점.경로"}}]. tool은 read 등급만. 앱이 열려 있을 때만 .gaon/records/<name>.csv에 ts,<열...>로 한 줄씩 쌓인다. 위젯은 gaon.csv로 읽는다.
 - 위젯 HTML에서 쓸 수 있는 것: await gaon.read(경로) / await gaon.tool(이름, 인자) / await gaon.csv(경로) → 행 배열 / gaon.openChat(). 차트는 내장된 uPlot(window.uPlot)을 쓴다. 글자색·배경색은 CSS 변수 var(--fg)·var(--bg).
 - 금지: 외부 네트워크(fetch·외부 script·img·폼 전송·페이지 이동)는 막혀 있다. prepare·commit 등급 도구(주문 등)는 위젯에서 부를 수 없다. id·mcp·guard·secrets와 위젯 tools를 바꾸면 사용자 승인 창이 뜨고, 팩 id는 바꿀 수 없다.
 

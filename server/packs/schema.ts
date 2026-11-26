@@ -13,6 +13,21 @@ const relPath = z.string().refine(isSafeRelPath, "경로는 상대 경로여야 
 
 const grade = z.enum(["read", "prepare", "commit"]);
 
+/** "5m"·"1h"·"1d" → 밀리초. 형식이 틀리면 undefined. */
+export function parseEvery(every: string): number | undefined {
+  const m = /^([1-9]\d*)([mhd])$/.exec(every);
+  return m ? Number(m[1]) * { m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "m" | "h" | "d"] : undefined;
+}
+
+const record = z.object({
+  name: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/),
+  tool: z.string(),
+  args: z.record(z.string(), z.unknown()).optional(),
+  every: z.string().refine((e) => (parseEvery(e) ?? 0) >= 5 * 60_000, "every는 5m 이상이어야 한다"),
+  at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+  pick: z.record(z.string(), z.string()),
+});
+
 const widget = z.discriminatedUnion("type", [
   z.object({ type: z.literal("markdown"), source: relPath }),
   z.object({ type: z.literal("table"), source: relPath, table: z.string().optional() }),
@@ -52,11 +67,17 @@ export const packSchema = z
       )
       .optional(),
     guard: z.string().optional(),
+    records: z.array(record).optional(),
   })
   .superRefine((m, ctx) => {
     const seen = new Set<string>();
     for (const t of m.tabs) {
       if (seen.has(t.id)) ctx.addIssue({ code: "custom", message: `중복 탭 id: ${t.id}` });
       seen.add(t.id);
+    }
+    const grades = Object.assign({}, ...Object.values(m.mcp ?? {}).map((s) => s.tools)) as Record<string, string>;
+    for (const r of m.records ?? []) {
+      if (grades[r.tool] !== "read") ctx.addIssue({ code: "custom", message: `기록 ${r.name}: read 등급 도구만 쓸 수 있다: ${r.tool}` });
+      if (r.at && r.every !== "1d") ctx.addIssue({ code: "custom", message: `기록 ${r.name}: at은 every가 1d일 때만 쓸 수 있다` });
     }
   });

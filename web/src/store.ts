@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { loadLayout, restoreMsgs } from "./layoutSave";
+import { loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
@@ -37,6 +37,10 @@ const userMsg = (text: string, images?: ChatImage[]): ChatMessage => ({ role: "u
 /** 채팅 하나의 화면 상태. 워크스페이스·채팅 id 쌍(chatKey)마다 따로 가진다. */
 export interface ChatState {
   requested: boolean;
+  /** 하네스 세션 id. 연결이 끊겼다 붙으면 이 값으로 이어 연다. */
+  sessionId?: string;
+  /** 연결이 끊겨 서버 쪽 세션이 사라졌다. 워크스페이스가 다시 열리면 이어 연다. */
+  stale?: true;
   ready: boolean;
   streaming: boolean;
   messages: ChatMessage[];
@@ -223,6 +227,16 @@ function withChat(s: State, workspaceId: string, chatId: string, f: (c: ChatStat
   return { ...s, workspaces, chats: { ...s.chats, [key]: f(s.chats[key] ?? EMPTY_CHAT) } };
 }
 
+/** 다시 열린 워크스페이스에서 연결이 끊겼던 채팅을 이어 여는 메시지. */
+export function reopenChats(s: State, workspaceId: string, harness: string): Extract<ClientMsg, { type: "chat.open" }>[] {
+  const w = s.workspaces.find((x) => x.id === workspaceId);
+  if (!w) return [];
+  return w.chats.flatMap((chatId) => {
+    const c = s.chats[chatKey(workspaceId, chatId)];
+    return c?.stale ? [{ type: "chat.open" as const, harness, workspaceId, chatId, ...(c.sessionId ? { resume: c.sessionId } : {}) }] : [];
+  });
+}
+
 function onChatEvent(c: ChatState, e: ChatEvent): ChatState {
   if (e.type === "text") {
     const last = c.messages.at(-1);
@@ -247,7 +261,7 @@ function onChatEvent(c: ChatState, e: ChatEvent): ChatState {
     return { ...c, messages };
   }
   if (e.type === "context") return { ...c, context: e.window ? { tokens: e.tokens, window: e.window } : { tokens: e.tokens } };
-  if (e.type === "done") return { ...c, streaming: false };
+  if (e.type === "done") return { ...c, streaming: false, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };
   return { ...c, streaming: false, notice: { kind: e.kind, message: e.message } };
 }
 
@@ -271,8 +285,14 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     }
     case "local.composerFill.taken":
       return { ...s, composerFill: null };
-    case "local.connected":
-      return { ...s, connected: m.connected };
+    case "local.connected": {
+      if (m.connected) return { ...s, connected: true };
+      // 서버는 연결마다 세션을 따로 쥐어서, 끊기면 진행 중인 응답과 승인 요청이 모두 사라진다.
+      const chats = Object.fromEntries(
+        Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], stale: true as const } : c]),
+      );
+      return { ...s, connected: false, chats };
+    }
     case "local.harness":
       return { ...s, harness: m.id };
     case "local.chatRequested": {
@@ -378,7 +398,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "secrets":
       return { ...s, secretNames: m.names };
     case "chat.ready":
-      return withChat({ ...s, notice: null }, m.workspaceId, m.chatId, (c) => ({ ...c, ready: true, notice: null }));
+      return withChat({ ...s, notice: null }, m.workspaceId, m.chatId, ({ stale: _stale, ...c }) => ({ ...c, ready: true, notice: null }));
     case "permission.request": {
       const { id, tool, server, input } = m;
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, pendingPermissions: [...c.pendingPermissions, { id, tool, server, input }] }));
@@ -495,6 +515,11 @@ export const useStore = create<State & Actions>((set, get) => {
     if (m.type === "term.data" || m.type === "term.exit") return routeTerminal(m);
     if (m.type === "workspace.closed") useTerminals.getState().forgetWorkspace(m.workspaceId);
     set((s) => reduce(s, m));
+    if (m.type === "workspace.ready") {
+      useTerminals.getState().workspaceReady(m.workspaceId);
+      const { harness } = get();
+      if (harness) reopenChats(get(), m.workspaceId, harness).forEach((o) => socket?.send(o));
+    }
     if (m.type === "chat.event" || m.type === "permission.request") {
       const note = notificationFor(m, get(), typeof document === "undefined" || (!document.hidden && document.hasFocus()));
       if (note) showNotification(note, () => {
@@ -515,7 +540,11 @@ export const useStore = create<State & Actions>((set, get) => {
     ...initialState(),
     connect() {
       if (socket) return;
-      socket = connectSocket(dispatch, (connected) => dispatch({ type: "local.connected", connected }));
+      socket = connectSocket(dispatch, (connected) => {
+        dispatch({ type: "local.connected", connected });
+        // 다시 붙은 서버는 아무것도 열려 있지 않다. 열어 두었던 워크스페이스를 다시 열고, 채팅은 workspace.ready를 받으면 잇는다.
+        if (connected && get().workspaces.length) restoreMsgs(pickLayout(get())).forEach((o) => socket?.send(o));
+      });
       bindTerminalSocket(socket.send);
     },
     selectPack: (packId) => socket?.send({ type: "pack.select", packId }),

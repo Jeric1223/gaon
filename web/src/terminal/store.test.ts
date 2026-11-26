@@ -7,7 +7,7 @@ let sent: ClientMsg[];
 beforeEach(() => {
   sent = [];
   bindTerminalSocket((m) => sent.push(m));
-  useTerminals.setState({ open: false, layouts: {} });
+  useTerminals.setState({ open: false, layouts: {}, generation: {} });
 });
 
 const layout = (ws: string) => useTerminals.getState().layouts[ws]!;
@@ -82,4 +82,12 @@ test("출력은 그 칸을 구독한 쪽에만 간다", () => {
   off();
   routeTerminal({ type: "term.data", termId: "t1", data: "d" });
   expect(got).toEqual(["a", "R:c"]);
+});
+
+test("워크스페이스가 다시 열릴 때마다 그 워크스페이스의 셸 세대가 올라간다", () => {
+  const t = useTerminals.getState();
+  t.workspaceReady("w1");
+  t.workspaceReady("w1");
+  t.workspaceReady("w2");
+  expect(useTerminals.getState().generation).toEqual({ w1: 2, w2: 1 });
 });

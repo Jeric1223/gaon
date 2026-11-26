@@ -40,7 +40,8 @@ export type ChatEvent =
   | { type: "tool"; id?: string; name: string; status: "started" | "completed" | "failed"; input?: unknown }
   /** 턴이 끝날 때 지금 대화가 차지한 토큰. window를 모르면 생략. */
   | { type: "context"; tokens: number; window?: number }
-  | { type: "done" }
+  /** sessionId: 다시 연결했을 때 이 대화를 이어 열 하네스 세션 id. */
+  | { type: "done"; sessionId?: string }
   | { type: "error"; kind: "needs-login" | "not-installed" | "limit" | "refused" | "failed"; message: string };
 
 /** 지난 대화 기록 한 줄. 사용자 글이거나 채팅 이벤트. */

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ChatEvent, ServerMsg } from "../../shared/protocol";
-import { chatKey, chatStatus, initialState, reduce, selectChat, workspaceStatus, type LocalMsg } from "./store";
+import { chatKey, chatStatus, initialState, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
 
 const apply = (msgs: (ServerMsg | LocalMsg)[]) => msgs.reduce(reduce, initialState());
 const open = (dir: string): ServerMsg => ({ type: "workspace.ready", dir, workspaceId: dir });
@@ -411,4 +411,40 @@ test("파일 뷰어는 마지막으로 연 파일의 응답만 받는다", () =>
 test("빠른 열기 파일 목록을 워크스페이스별로 저장한다", () => {
   const s = reduce(inW([]), { type: "files.all", workspaceId: "/w", paths: ["a"], truncated: true });
   expect(s.allFiles["/w"]).toEqual({ paths: ["a"], truncated: true });
+});
+
+test("응답이 끝나면 세션 id를 기억한다(다시 연결할 때 이어 열기용)", () => {
+  const s = inW([ev({ type: "done", sessionId: "sess-1" })]);
+  expect(selectChat(s).sessionId).toBe("sess-1");
+});
+
+test("연결이 끊기면 대화는 남기고 열린 채팅을 다시 열 대상으로 표시한다", () => {
+  const s = inW([
+    { type: "chat.ready", workspaceId: "/w", chatId: "main" },
+    { type: "local.user", text: "안녕" },
+    { type: "permission.request", workspaceId: "/w", chatId: "main", id: "p1", tool: "Bash" },
+    { type: "local.connected", connected: false },
+  ]);
+  const c = selectChat(s);
+  expect(c).toMatchObject({ ready: false, streaming: false, stale: true, pendingPermissions: [] });
+  expect(c.messages).toEqual([{ role: "user", text: "안녕" }]);
+});
+
+test("다시 열린 워크스페이스의 끊긴 채팅만 세션 id로 이어 연다", () => {
+  const s = apply([
+    open("/w"),
+    { type: "chat.ready", workspaceId: "/w", chatId: "main" },
+    ev({ type: "done", sessionId: "sess-1" }),
+    { type: "local.chat.new", workspaceId: "/w", chatId: "c2" },
+    { type: "chat.ready", workspaceId: "/w", chatId: "c2" },
+    open("/x"),
+    { type: "chat.ready", workspaceId: "/x", chatId: "main" },
+    { type: "local.connected", connected: false },
+  ]);
+  expect(reopenChats(s, "/w", "claude")).toEqual([
+    { type: "chat.open", harness: "claude", workspaceId: "/w", chatId: "main", resume: "sess-1" },
+    { type: "chat.open", harness: "claude", workspaceId: "/w", chatId: "c2" },
+  ]);
+  const back = reduce(s, { type: "chat.ready", workspaceId: "/w", chatId: "main" });
+  expect(reopenChats(back, "/w", "claude").map((m) => m.chatId)).toEqual(["c2"]);
 });

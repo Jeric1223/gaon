@@ -118,6 +118,16 @@ export function TerminalView({ workspaceId, termId, focused }: { workspaceId: st
     };
   }, [workspaceId, termId]);
 
+  // 다시 연결되면 서버의 셸이 사라졌으므로 워크스페이스가 다시 열릴 때 새로 띄운다(처음 마운트는 위에서 보낸다).
+  const generation = useTerminals((s) => s.generation[workspaceId] ?? 0);
+  const seenGeneration = useRef(generation);
+  useEffect(() => {
+    const term = termRef.current;
+    if (generation === seenGeneration.current || !term) return;
+    seenGeneration.current = generation;
+    useTerminals.getState().send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows });
+  }, [generation, termId, workspaceId]);
+
   useEffect(() => {
     if (focused) termRef.current?.focus();
   }, [focused]);

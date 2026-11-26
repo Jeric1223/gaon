@@ -193,7 +193,7 @@ function openClaude(o: OpenSessionOptions): ChatSession {
           if (m.type === "assistant" && !m.parent_tool_use_id && m.message?.usage) usage = m.message.usage;
           if (m.type === "result") {
             if (usage) yield { type: "context", tokens: contextTokens(usage), ...(session.contextWindow ? { window: session.contextWindow } : {}) };
-            yield { type: "done" };
+            yield { type: "done", ...(session.sessionId ? { sessionId: session.sessionId } : {}) };
             return;
           }
           yield* claudeEvents(m);
@@ -264,7 +264,7 @@ function openCodex(o: OpenSessionOptions): ChatSession {
                 const tokens = ev.usage.input_tokens + ev.usage.output_tokens;
                 yield { type: "context", tokens, ...(model?.context_window ? { window: model.context_window } : {}) };
               }
-              yield { type: "done" };
+              yield { type: "done", ...(s.id ? { sessionId: s.id } : {}) };
             }
           }
         } catch (e) {

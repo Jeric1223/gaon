@@ -19,6 +19,9 @@ interface TerminalState {
   /** 패널 높이(px). 위 경계를 끌어 바꾼다. */
   height: number;
   layouts: Record<string, TerminalLayout>;
+  /** 서버에 워크스페이스가 열린 횟수. 재연결로 셸이 사라졌을 때 칸들이 이 값을 보고 term.open을 다시 보낸다. */
+  generation: Record<string, number>;
+  workspaceReady(workspaceId: string): void;
   toggle(workspaceId: string): void;
   splitPane(workspaceId: string, direction: "vertical" | "horizontal"): void;
   closePane(workspaceId: string, termId: string): void;
@@ -71,6 +74,7 @@ export const useTerminals = create<TerminalState>()(persist((set, get) => {
     open: false,
     height: 260,
     layouts: {},
+    generation: {},
     toggle(workspaceId) {
       set((s) => {
         // 다른 워크스페이스에서 열어 둔 패널이면 닫지 않고 이 워크스페이스의 칸을 연다.
@@ -96,6 +100,7 @@ export const useTerminals = create<TerminalState>()(persist((set, get) => {
     setHeight(height) {
       set({ height: Math.round(Math.min(Math.max(height, 120), window.innerHeight - 160)) });
     },
+    workspaceReady: (workspaceId) => set((s) => ({ generation: { ...s.generation, [workspaceId]: (s.generation[workspaceId] ?? 0) + 1 } })),
     forgetWorkspace(workspaceId) {
       set((s) => {
         const { [workspaceId]: _, ...rest } = s.layouts;

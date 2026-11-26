@@ -50,8 +50,19 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .msg.assistant { white-space: normal; }
 .msg.user { align-self: flex-end; max-width: 80%; padding: 6px 12px; border-radius: var(--radius); background: var(--secondary); border: 1px solid var(--border); }
 .msg.tool { font-size: 11px; color: var(--muted-foreground); font-family: var(--font-mono); }
-.composer { display: flex; gap: 8px; align-items: flex-end; padding: 8px; margin: 0 auto 12px; width: calc(100% - 32px); max-width: var(--chat-max); border: 1px solid var(--input); border-radius: var(--radius); background: var(--card); }
-.composer textarea { flex: 1; resize: none; height: 56px; border: 0; padding: 4px; }
+.composer { display: flex; flex-direction: column; gap: 4px; padding: 8px; margin: 0 auto 12px; width: calc(100% - 32px); max-width: var(--chat-max); border: 1px solid var(--input); border-radius: var(--radius); background: var(--card); }
+.composer textarea { resize: none; height: 56px; border: 0; padding: 4px; }
+.composer-bar { display: flex; align-items: center; gap: 8px; }
+.composer-bar .spacer { flex: 1; }
+.session-controls { display: flex; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.session-controls select { font: inherit; font-size: 12px; height: 24px; max-width: 160px; padding: 0 6px; color: var(--muted-foreground); background: transparent; border: 1px solid transparent; border-radius: calc(var(--radius) - 4px); cursor: pointer; }
+.session-controls select:hover { background: var(--accent); color: var(--foreground); }
+.session-controls select:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.context-ring { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.context-ring circle { fill: none; stroke-width: 2; }
+.context-ring .track { stroke: var(--border); }
+.context-ring .fill { stroke: currentColor; stroke-linecap: round; }
+.context-ring.warn { color: var(--warn); } .context-ring.bad { color: var(--bad); }
 .composer textarea:focus-visible { outline: none; }
 .perm-card { border: 1px solid var(--warn); border-radius: var(--radius); padding: 12px; background: var(--card); display: flex; flex-direction: column; gap: 8px; }
 .perm-input { max-height: 160px; overflow: auto; font-size: 11px; margin: 0; padding: 8px; border-radius: 6px; background: var(--muted); }

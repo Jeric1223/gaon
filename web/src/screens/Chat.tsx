@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChatMarkdown } from "../components/ChatMarkdown";
 import { PermissionCard } from "../components/PermissionCard";
 import { ChatTabs } from "../components/ChatTabs";
+import { ContextRing, SessionControls } from "../components/SessionControls";
 import { selectChat, useStore } from "../store";
 
 const NOTICE_TITLE = {
@@ -14,8 +15,8 @@ const NOTICE_TITLE = {
 
 export function Chat() {
   const s = useStore();
-  const { sendChat, interrupt, answerPermission } = s;
-  const { messages, streaming, pendingPermissions, ready: chatReady } = selectChat(s);
+  const { sendChat, interrupt, answerPermission, configureChat } = s;
+  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context } = selectChat(s);
   const notice = selectChat(s).notice ?? s.notice;
   const [text, setText] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
@@ -67,7 +68,12 @@ export function Chat() {
             }
           }}
         />
-        {streaming ? <button onClick={interrupt}>중단</button> : <button onClick={submit} disabled={!chatReady}>보내기</button>}
+        <div className="composer-bar">
+          {options && <SessionControls options={options} settings={settings} onChange={configureChat} />}
+          <span className="spacer" />
+          {context && <ContextRing tokens={context.tokens} window={context.window} />}
+          {streaming ? <button onClick={interrupt}>중단</button> : <button onClick={submit} disabled={!chatReady}>보내기</button>}
+        </div>
       </div>
     </section>
   );

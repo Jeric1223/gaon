@@ -1,0 +1,73 @@
+import type { ChatSettings, ModelOption, PermissionMode } from "../../../shared/protocol";
+
+const PERMISSION_LABEL: Record<PermissionMode, string> = {
+  default: "매번 묻기",
+  acceptEdits: "편집 자동 허용",
+  plan: "계획 모드",
+  bypassPermissions: "전체 허용",
+};
+const EFFORT_LABEL: Record<string, string> = { low: "낮음", medium: "보통", high: "높음", xhigh: "매우 높음", max: "최대" };
+
+/** 컴포저 아래 모델·추론 강도·권한 모드 선택. 바꾼 값은 다음 턴부터 적용된다. */
+export function SessionControls({ options, settings, onChange }: {
+  options: { models: ModelOption[]; permissionModes: PermissionMode[] };
+  settings: ChatSettings;
+  onChange: (s: ChatSettings) => void;
+}) {
+  const { models, permissionModes } = options;
+  // Claude는 "default" 모델을 목록에 싣는다. 없으면(Codex) 빈 값이 하네스 기본 모델.
+  const hasDefault = models.some((m) => m.id === "default");
+  const modelId = settings.model ?? (hasDefault ? "default" : "");
+  const model = models.find((m) => m.id === modelId);
+  const efforts = model?.efforts ?? [];
+  const setModel = (id: string) => {
+    const next = models.find((m) => m.id === id);
+    // 새 모델이 지원하지 않는 강도는 버리고 그 모델의 기본값으로 돌아간다.
+    const effort = settings.effort && next?.efforts.includes(settings.effort) ? settings.effort : undefined;
+    onChange({ ...settings, model: id || undefined, effort });
+  };
+  return (
+    <div className="session-controls">
+      {models.length > 0 && (
+        <select aria-label="모델" value={modelId} onChange={(e) => setModel(e.target.value)}>
+          {!hasDefault && <option value="">기본 모델</option>}
+          {models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+        </select>
+      )}
+      {efforts.length > 0 && (
+        <select aria-label="추론 강도" value={settings.effort ?? ""} onChange={(e) => onChange({ ...settings, effort: e.target.value || undefined })}>
+          <option value="">{model?.defaultEffort ? `기본(${EFFORT_LABEL[model.defaultEffort] ?? model.defaultEffort})` : "기본 강도"}</option>
+          {efforts.map((e) => <option key={e} value={e}>{EFFORT_LABEL[e] ?? e}</option>)}
+        </select>
+      )}
+      {permissionModes.length > 0 && (
+        <select aria-label="권한 모드" value={settings.permissionMode ?? "default"}
+          onChange={(e) => onChange({ ...settings, permissionMode: e.target.value as PermissionMode })}>
+          {permissionModes.map((p) => <option key={p} value={p}>{PERMISSION_LABEL[p]}</option>)}
+        </select>
+      )}
+    </div>
+  );
+}
+
+const compact = (n: number) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}k` : String(n));
+
+/** 컨텍스트 사용량 링(Orca의 컨텍스트 링 UX를 따름). 창 크기를 모르면 토큰 수만 보인다. */
+export function ContextRing({ tokens, window }: { tokens: number; window?: number }) {
+  if (!window) return <span className="context-ring" title={`컨텍스트 ${tokens.toLocaleString()} 토큰`}>{compact(tokens)}</span>;
+  const ratio = Math.min(tokens / window, 1);
+  const pct = Math.round(ratio * 100);
+  const level = ratio >= 0.95 ? "bad" : ratio >= 0.8 ? "warn" : "";
+  const label = `컨텍스트 ${tokens.toLocaleString()} / ${window.toLocaleString()} 토큰 (${pct}%)`;
+  const r = 6;
+  const c = 2 * Math.PI * r;
+  return (
+    <span className={`context-ring ${level}`} title={label} aria-label={label} role="img">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r={r} className="track" />
+        <circle cx="8" cy="8" r={r} className="fill" strokeDasharray={c} strokeDashoffset={c * (1 - ratio)} transform="rotate(-90 8 8)" />
+      </svg>
+      {pct}%
+    </span>
+  );
+}

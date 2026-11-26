@@ -540,6 +540,15 @@ test("pack.trust는 보류 중인 변경이 없으면 error", async () => {
 });
 
 // --- 위젯 tool.read ---
+const labTab = { id: "lab", title: "실험", widgets: [{ type: "custom", entry: "w.html", permissions: ["tool.read"], tools: ["get_price", "submit"] }] };
+async function openWithWidget(c: Connection, sent: unknown[]) {
+  const dir = await open(c, "fin");
+  await new Promise((r) => setTimeout(r, 100)); // 감시 시작 직후의 쓰기를 놓치지 않게
+  await editPack(dir, (m) => void (m.tabs = [labTab]));
+  await waitFor(() => (last(sent as ServerMsg[], "pack") as PackMsg).manifest?.tabs.length === 1);
+  return dir;
+}
+
 test("tool.read: read 등급만 서버에서 호출하고 나머지는 거부한다", async () => {
   const called: string[] = [];
   let closed = 0;
@@ -551,7 +560,7 @@ test("tool.read: read 등급만 서버에서 호출하고 나머지는 거부한
       close: async () => void closed++,
     }),
   });
-  const dir = await open(c, "fin");
+  const dir = await openWithWidget(c, sent);
   await c.handle({ type: "tool.read", workspaceId: dir, requestId: "r1", widget: "w.html", name: "get_price", args: {} });
   expect(last(sent, "tool.result")).toEqual({ type: "tool.result", requestId: "r1", result: { price: 1 } });
   await c.handle({ type: "tool.read", workspaceId: dir, requestId: "r2", widget: "w.html", name: "submit", args: {} });
@@ -559,5 +568,48 @@ test("tool.read: read 등급만 서버에서 호출하고 나머지는 거부한
   expect(called).toEqual(["get_price"]);
   await c.handle({ type: "workspace.close", workspaceId: dir });
   expect(closed).toBe(1);
+  await c.close();
+});
+
+test("tool.read: 매니페스트에서 위젯이 선언한 권한·도구인지 서버도 확인한다", async () => {
+  const called: string[] = [];
+  const { c, sent } = setup({
+    trust: new TrustStore(),
+    connectUpstream: async () => ({ tools: [], callTool: async (name) => (called.push(name), { content: [{ type: "text", text: "1" }] }), close: async () => {} }),
+  });
+  const dir = await open(c, "fin");
+  await c.handle({ type: "tool.read", workspaceId: dir, requestId: "r1", widget: "w.html", name: "get_price" });
+  expect(last(sent, "tool.result")).toMatchObject({ requestId: "r1", error: expect.stringContaining("선언하지 않은") });
+  await new Promise((r) => setTimeout(r, 100));
+  await editPack(dir, (m) => void (m.tabs = [{ ...labTab, widgets: [{ ...labTab.widgets[0], tools: ["submit"] }] }]));
+  await waitFor(() => (last(sent, "pack") as PackMsg).manifest?.tabs.length === 1);
+  await c.handle({ type: "tool.read", workspaceId: dir, requestId: "r2", widget: "w.html", name: "get_price" });
+  expect(last(sent, "tool.result")).toMatchObject({ requestId: "r2", error: expect.stringContaining("선언하지 않은") });
+  expect(called).toEqual([]);
+  await c.close();
+});
+
+test("tool.read: mcp가 바뀌는 중에 온 조회는 새 mcp로 연결한다", async () => {
+  const specs: string[][] = [];
+  let release!: () => void;
+  const { c, sent } = setup({
+    trust: new TrustStore(),
+    connectUpstream: async (spec) => (specs.push((spec as { args: string[] }).args), {
+      tools: [],
+      callTool: async () => ({ content: [{ type: "text", text: "1" }] }),
+      // 첫 조회기의 close만 붙잡아 둔다.
+      close: () => (specs.length === 1 ? new Promise<void>((r) => (release = r)) : Promise.resolve()),
+    }),
+  });
+  const dir = await openWithWidget(c, sent);
+  await c.handle({ type: "tool.read", workspaceId: dir, requestId: "r1", widget: "w.html", name: "get_price" });
+  await editPack(dir, (m) => void (m.mcp.toss.args = ["-y", "other-mcp"]));
+  await waitFor(() => !!last(sent, "pack.confirm"));
+  const trusting = c.handle({ type: "pack.trust", workspaceId: dir });
+  await new Promise((r) => setTimeout(r, 10)); // 이전 조회기의 close가 끝나지 않은 사이
+  await c.handle({ type: "tool.read", workspaceId: dir, requestId: "r2", widget: "w.html", name: "get_price" });
+  release();
+  await trusting;
+  expect(specs.at(-1)).toEqual(["-y", "other-mcp"]);
   await c.close();
 });

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from "electron";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
+import { blocksFrameNavigation } from "./navigation";
 import { createKeychainSecretStore } from "./secrets";
 import { startEmbeddedServer } from "./serverProcess";
 
@@ -44,6 +45,9 @@ async function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
     return { action: "deny" };
+  });
+  win.webContents.on("will-frame-navigate", (e) => {
+    if (blocksFrameNavigation(e.isMainFrame, e.url)) e.preventDefault();
   });
   await win.loadFile(path.join(root, "dist/web/index.html"), { hash: `port=${server.port}&token=${server.token}` });
 }

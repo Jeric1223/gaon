@@ -209,9 +209,11 @@ export class Connection {
   /** 팩을 반영한다. reset이면 MCP·게이트웨이가 바뀌므로 그 워크스페이스의 채팅을 닫는다. */
   private async applyPack(id: string, w: OpenWorkspace, pack: LoadedPack, reset: boolean): Promise<void> {
     w.pending = undefined;
-    if (!w.pack || mcpFingerprint(w.pack.manifest) !== mcpFingerprint(pack.manifest)) await this.dropReader(w);
-    if (reset) for (const chatId of [...w.chats.keys()]) await this.closeChat(id, chatId);
+    const prev = w.pack;
+    // 기다리는 사이에 온 tool.read가 이전 팩으로 조회기를 만들지 않게 팩을 먼저 바꾸고 이전 조회기를 닫는다.
     w.pack = pack;
+    if (!prev || mcpFingerprint(prev.manifest) !== mcpFingerprint(pack.manifest)) await this.dropReader(w);
+    if (reset) for (const chatId of [...w.chats.keys()]) await this.closeChat(id, chatId);
     this.send({ type: "pack", workspaceId: id, manifest: pack.manifest, ...(reset ? { reset: true as const } : {}) });
     return this.sendSecrets(id, pack);
   }
@@ -322,6 +324,11 @@ export class Connection {
         try {
           const mcp = w.pack?.manifest.mcp;
           if (!mcp) throw new Error("이 워크스페이스의 팩에 MCP가 없습니다");
+          // 브리지(클라이언트)의 검사와 별개로, 신뢰한 매니페스트에서 위젯이 tool.read와 이 도구를 선언했는지 본다.
+          const widget = w.pack!.manifest.tabs.flatMap((t) => t.widgets).find((x) => x.type === "custom" && x.entry === msg.widget);
+          if (widget?.type !== "custom" || !widget.permissions.includes("tool.read") || !widget.tools?.includes(msg.name)) {
+            throw new Error(`위젯 ${msg.widget}이 선언하지 않은 도구입니다: ${msg.name}`);
+          }
           w.reader ??= createPackReader(mcp, this.packSecrets(w.pack!), { connect: this.deps.connectUpstream });
           this.send({ type: "tool.result", requestId: msg.requestId, result: await w.reader.read(msg.widget, msg.name, msg.args ?? {}) });
         } catch (e) {

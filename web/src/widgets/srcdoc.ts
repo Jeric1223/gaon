@@ -1,7 +1,8 @@
 // custom 위젯 iframe에 넣을 문서. 위젯 HTML보다 앞에 CSP·클라이언트 스크립트를 둔다.
 
-/** 외부 네트워크(fetch·img·script src)를 모두 막는다. 위젯은 브리지로만 데이터를 받는다. */
-export const WIDGET_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:";
+/** 외부 네트워크(fetch·img·script src·form 전송)를 막는다. 위젯은 브리지로만 데이터를 받는다.
+ *  프레임 자신의 이동은 CSP로 못 막아 Electron 쉘(desktop/navigation.ts)이 막는다. */
+export const WIDGET_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'";
 
 // 위젯 코드가 쓰는 API: gaon.read(경로), gaon.tool(이름, 인자), gaon.csv(경로) → 행 배열, gaon.openChat().
 // 잡히지 않은 오류는 쉘에 알려 "에이전트에게 고쳐 달라고 하기"를 띄운다.

@@ -58,7 +58,8 @@ function Row({ w }: { w: WorkspaceView }) {
 }
 
 function ActiveCard({ w }: { w: WorkspaceView }) {
-  const { closeWorkspace, pack } = useStore();
+  const { closeWorkspace } = useStore();
+  const pack = useStore((s) => s.wsPacks[w.id]?.manifest);
   const busy = useBusy(w);
   const pending = usePending(w);
   return (

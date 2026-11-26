@@ -46,7 +46,7 @@ export function FolderPicker({
       onClose();
       return;
     }
-    openWorkspace(d, false);
+    openWorkspace(d);
   };
 
   return (

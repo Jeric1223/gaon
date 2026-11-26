@@ -23,7 +23,7 @@ import { getGuard, type CommitRequest, type Read } from "./guards";
 import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
 import { Terminals } from "./terminal/terminals";
-import { createWorkspace, openWorkspace, type Workspace } from "./workspace/workspace";
+import { attachPack, createWorkspace, openWorkspace, readWorkspacePack, type Workspace } from "./workspace/workspace";
 
 export interface ConnectionDeps {
   packs: LoadedPack[];
@@ -61,6 +61,8 @@ interface Chat {
 interface OpenWorkspace {
   ws: Workspace;
   chats: Map<string, Chat>;
+  /** 워크스페이스에 붙은 팩(dir = <ws>/.gaon/pack). */
+  pack?: LoadedPack;
 }
 interface PendingPermission {
   resolve: (reply: PermissionReply) => void;
@@ -70,7 +72,6 @@ interface PendingPermission {
 
 /** WebSocket 한 연결의 상태와 메시지 처리. 전송 수단은 send 콜백으로 주입한다. */
 export class Connection {
-  private pack?: LoadedPack;
   /** 열린 워크스페이스. 키 = workspace.dir(= 프로토콜의 workspaceId). */
   private workspaces = new Map<string, OpenWorkspace>();
   /** 메시지가 workspaceId를 생략했을 때 쓰는, 마지막으로 연 워크스페이스. */
@@ -124,9 +125,16 @@ export class Connection {
     }
   }
 
-  private requirePack(): LoadedPack {
-    if (!this.pack) throw new Error("팩을 먼저 선택하세요");
-    return this.pack;
+  private findPack(id: string): LoadedPack {
+    const pack = this.deps.packs.find((p) => p.manifest.id === id);
+    if (!pack) throw new Error(`없는 팩: ${id}`);
+    return pack;
+  }
+
+  private requireWorkspacePack(id?: string): { id: string; pack: LoadedPack } {
+    const w = this.requireWorkspace(id);
+    if (!w.pack) throw new Error("이 워크스페이스에 붙은 팩이 없습니다");
+    return { id: w.id, pack: w.pack };
   }
 
   private requireWorkspace(id?: string): { id: string } & OpenWorkspace {
@@ -142,28 +150,51 @@ export class Connection {
     return dir;
   }
 
-  private addWorkspace(ws: Workspace): void {
-    if (!this.workspaces.has(ws.dir)) this.workspaces.set(ws.dir, { ws, chats: new Map() });
+  private async addWorkspace(ws: Workspace): Promise<void> {
+    const known = this.workspaces.get(ws.dir);
+    const w: OpenWorkspace = known ?? { ws, chats: new Map() };
+    if (!known) this.workspaces.set(ws.dir, w);
     this.active = ws.dir;
     this.send({ type: "workspace.ready", dir: ws.dir, workspaceId: ws.dir });
+    if (known) return this.sendPack(ws.dir, w);
+    try {
+      w.pack = (await readWorkspacePack(ws)) ?? undefined;
+    } catch (e) {
+      this.send({ type: "pack", workspaceId: ws.dir, manifest: null, error: e instanceof Error ? e.message : String(e) });
+      return;
+    }
+    return this.sendPack(ws.dir, w);
+  }
+
+  /** 팩이 붙은 워크스페이스면 매니페스트와 저장된 비밀 이름을 보낸다. */
+  private async sendPack(workspaceId: string, w: OpenWorkspace): Promise<void> {
+    if (!w.pack) return;
+    this.send({ type: "pack", workspaceId, manifest: w.pack.manifest });
+    return this.sendSecrets(workspaceId, w.pack);
   }
 
   private async dispatch(msg: ClientMsg): Promise<void> {
     switch (msg.type) {
       case "ping":
         return;
-      case "pack.select": {
-        const pack = msg.packId === null ? undefined : this.deps.packs.find((p) => p.manifest.id === msg.packId);
-        if (msg.packId !== null && !pack) throw new Error(`없는 팩: ${msg.packId}`);
-        await this.closeAllChats();
-        this.pack = pack;
-        this.send({ type: "pack", manifest: pack?.manifest ?? null });
-        return this.sendSecrets();
+      case "pack.attach": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        const pack = this.findPack(msg.packId);
+        await attachPack(w.ws, pack);
+        // 게이트웨이·MCP가 바뀌므로 이 워크스페이스의 세션만 다시 열게 한다.
+        for (const chatId of [...w.chats.keys()]) await this.closeChat(w.id, chatId);
+        const open = this.workspaces.get(w.id)!;
+        open.pack = (await readWorkspacePack(w.ws)) ?? undefined;
+        return this.sendPack(w.id, open);
       }
       case "workspace.open":
         return this.addWorkspace(await openWorkspace(msg.dir ?? (await this.defaultDir())));
-      case "workspace.create":
-        return this.addWorkspace(await createWorkspace(msg.dir, this.requirePack()));
+      case "workspace.create": {
+        const pack = this.findPack(msg.packId);
+        const ws = await createWorkspace(msg.dir, pack);
+        await attachPack(ws, pack);
+        return this.addWorkspace(ws);
+      }
       case "workspace.close": {
         const w = this.workspaces.get(msg.workspaceId);
         if (!w) return;
@@ -175,10 +206,10 @@ export class Connection {
         return;
       }
       case "secret.set": {
-        const pack = this.requirePack();
+        const { id, pack } = this.requireWorkspacePack(msg.workspaceId);
         if (!pack.manifest.secrets?.includes(msg.name)) throw new Error(`이 팩이 선언하지 않은 비밀: ${msg.name}`);
         await this.packSecrets(pack).set(msg.name, msg.value);
-        return this.sendSecrets();
+        return this.sendSecrets(id, pack);
       }
       case "data.get": {
         const { ws } = this.requireWorkspace(msg.workspaceId);
@@ -204,17 +235,17 @@ export class Connection {
         return;
       }
       case "entry.get": {
-        const pack = this.requirePack();
+        const { id: workspaceId, pack } = this.requireWorkspacePack(msg.workspaceId);
         const abs = path.resolve(pack.dir, msg.entry);
         const rel = path.relative(pack.dir, abs);
         if (path.isAbsolute(msg.entry) || rel.startsWith("..") || path.isAbsolute(rel)) {
-          this.send({ type: "entry.result", entry: msg.entry, error: `팩 폴더 밖 경로: ${msg.entry}` });
+          this.send({ type: "entry.result", workspaceId, entry: msg.entry, error: `팩 폴더 밖 경로: ${msg.entry}` });
           return;
         }
         try {
-          this.send({ type: "entry.result", entry: msg.entry, html: await readFile(abs, "utf8") });
+          this.send({ type: "entry.result", workspaceId, entry: msg.entry, html: await readFile(abs, "utf8") });
         } catch (e) {
-          this.send({ type: "entry.result", entry: msg.entry, error: e instanceof Error ? e.message : String(e) });
+          this.send({ type: "entry.result", workspaceId, entry: msg.entry, error: e instanceof Error ? e.message : String(e) });
         }
         return;
       }
@@ -365,16 +396,15 @@ export class Connection {
     }
   }
 
-  private async sendSecrets(): Promise<void> {
-    const declared = this.pack?.manifest.secrets ?? [];
+  private async sendSecrets(workspaceId: string, pack: LoadedPack): Promise<void> {
     const names: string[] = [];
-    for (const n of declared) if ((await this.packSecrets(this.pack!).get(n)) !== undefined) names.push(n);
-    this.send({ type: "secrets", names });
+    for (const n of pack.manifest.secrets ?? []) if ((await this.packSecrets(pack).get(n)) !== undefined) names.push(n);
+    this.send({ type: "secrets", workspaceId, names });
   }
 
   private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string): Promise<void> {
-    const pack = this.pack;
     const w = this.requireWorkspace(workspaceId);
+    const { pack } = w;
     const { ws } = w;
     await this.closeChat(w.id, chatId);
 

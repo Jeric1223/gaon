@@ -56,8 +56,8 @@ async function setup(withRules: boolean) {
       commitExec: async () => void executed++, read: fakeRead, close: async () => {},
     }),
   });
-  await c.handle({ type: "pack.select", packId: "fin" });
   await c.handle({ type: "workspace.open", dir });
+  await c.handle({ type: "pack.attach", workspaceId: dir, packId: "fin" });
   await c.handle({ type: "chat.open", harness: "claude" });
   const approval = c.queue!.add(req, { preview: true });
   const last = (type: string) => sent.filter((m) => m.type === type).at(-1) as never as Record<string, any>;

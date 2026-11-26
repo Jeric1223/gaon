@@ -10,11 +10,12 @@ import { QuickOpen } from "./components/QuickOpen";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
-import { useStore } from "./store";
+import { activePack, useStore } from "./store";
 import { useTerminals } from "./terminal/store";
 
 export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
-  const { pack, packs, selectPack, connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
+  const { packs, attachPack, connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
+  const pack = useStore(activePack);
   const [pickerOpen, setPickerOpen] = useState(false);
   // 오른쪽 패널은 하나만 연다.
   const [panel, setPanel] = useState<"git" | "files" | null>(null);
@@ -32,7 +33,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   const onAdd = async () => {
     if (hasNativeFolderPicker()) {
       const dir = await pickFolderNative();
-      if (dir) openWorkspace(dir, false);
+      if (dir) openWorkspace(dir);
       return;
     }
     setPickerOpen(true);
@@ -63,14 +64,12 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
         <h1>{BRAND.name}</h1>
         <WorkspaceList onAdd={() => void onAdd()} />
         <div className="side-foot">
-          {packs.length > 0 && (
+          {/* 팩은 워크스페이스에 붙인다. 이미 붙었으면 사이드바 배지와 탭 줄이 보여 준다. */}
+          {activeWorkspace && !pack && packs.length > 0 && (
             <details className="packs">
-              <summary className="section">팩{pack ? ` · ${pack.name}` : " (선택)"}</summary>
-              <button className={pack ? "item" : "item on"} onClick={() => selectPack(null)}>
-                팩 없이 (기본 채팅)
-              </button>
+              <summary className="section">팩 붙이기</summary>
               {packs.map((p) => (
-                <button key={p.id} className={p.id === pack?.id ? "item on" : "item"} title={p.description} onClick={() => selectPack(p.id)}>
+                <button key={p.id} className="item" title={p.description} onClick={() => attachPack(p.id)}>
                   {p.name}
                 </button>
               ))}

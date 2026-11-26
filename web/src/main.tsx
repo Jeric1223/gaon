@@ -3,6 +3,7 @@ import type { SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import { createRoot } from "react-dom/client";
 import { ApprovalDialog } from "./components/ApprovalDialog";
+import { ChatTabs } from "./components/ChatTabs";
 import { SuggestionCard } from "./components/SuggestionCard";
 import { Layout } from "./Layout";
 import { pickLayout, saveLayout } from "./layoutSave";
@@ -12,7 +13,7 @@ import { Start } from "./screens/Start";
 import { PackWizard } from "./screens/PackWizard";
 import { Settings } from "./screens/Settings";
 import { SkillWizard } from "./screens/SkillWizard";
-import { selectChat, useStore } from "./store";
+import { activePack, activeSecrets, selectChat, useStore } from "./store";
 import { WidgetView } from "./widgets/WidgetView";
 import "./styles.css";
 
@@ -22,17 +23,18 @@ function App() {
     s.connect();
   }, []);
 
-  // 에이전트와 워크스페이스는 항상 먼저, 비밀값은 팩이 요구할 때만.
-  const needsSecrets = !!s.pack?.onboarding.includes("secrets") && (s.pack.secrets ?? []).some((n) => !s.secretNames.includes(n));
+  // 에이전트와 워크스페이스는 항상 먼저, 비밀값은 워크스페이스에 붙은 팩이 요구할 때만.
+  const pack = activePack(s);
+  const secretNames = activeSecrets(s);
+  // "나중에 하기"를 누른 워크스페이스는 이번 실행 동안 비밀값을 다시 묻지 않는다.
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const needsSecrets = !!pack?.onboarding.includes("secrets") && !skipped.includes(s.activeWorkspace ?? "") && (pack.secrets ?? []).some((n) => !secretNames.includes(n));
   const requested = selectChat(s).requested;
   const ready = !!s.harness && !!s.workspaceDir && s.connected;
-  const [tabId, setTabId] = useState<string | null>(null);
   const [wizard, setWizard] = useState<{ kind: "skill"; draft?: SkillDraft } | { kind: "pack"; draft: PackManifest } | null>(null);
-  const openChatTab = () => {
-    const t = s.pack?.tabs.find((x) => x.widgets.some((w) => w.type === "chat"));
-    if (t) setTabId(t.id);
-  };
-  const tab = s.pack?.tabs.find((t) => t.id === tabId) ?? s.pack?.tabs[0];
+  // 고른 팩 탭이 없으면(또는 팩이 바뀌어 사라졌으면) 채팅을 보여 준다.
+  const tab = pack?.tabs.find((t) => t.id === s.packTab[s.activeWorkspace ?? ""]);
+  const openChatTab = () => s.selectPackTab(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // ⌘, 로 설정을 열고 닫는다(macOS 앱 관례).
   useEffect(() => {
@@ -74,19 +76,16 @@ function App() {
       {!ready ? (
         <Start />
       ) : needsSecrets ? (
-        <Onboarding pack={s.pack} step="secrets" />
+        <Onboarding pack={pack} step="secrets" onSkip={() => setSkipped((x) => [...x, s.activeWorkspace!])} />
       ) : wizard?.kind === "skill" ? (
         <SkillWizard initial={wizard.draft} onClose={() => setWizard(null)} />
       ) : wizard?.kind === "pack" ? (
         <PackWizard draft={wizard.draft} onClose={() => setWizard(null)} />
-      ) : s.pack && tab ? (
-        <>
+      ) : tab ? (
+        <div className="pack-view">
+          <ChatTabs />
           <nav className="tabs">
-            {s.pack.tabs.map((t) => (
-              <button key={t.id} className={t.id === tab.id ? "on" : "secondary"} onClick={() => setTabId(t.id)}>{t.title}</button>
-            ))}
             <button className="secondary" onClick={() => setWizard({ kind: "skill" })}>스킬 만들기</button>
-            <button className="secondary" onClick={() => s.selectPack(null)}>팩 나가기</button>
           </nav>
           <SuggestionCard
             onAcceptSkill={() => setWizard({ kind: "skill", draft: s.suggestion?.skill })}
@@ -95,7 +94,7 @@ function App() {
           <div className="widgets">
             {tab.widgets.map((w, i) => <WidgetView key={i} widget={w} onOpenChat={openChatTab} />)}
           </div>
-        </>
+        </div>
       ) : (
         <Chat />
       )}

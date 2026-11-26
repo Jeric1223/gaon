@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { Widget } from "../../../shared/pack";
-import { useStore } from "../store";
+import { entryKey, useStore } from "../store";
 import { createBridgeHandler } from "./bridge";
 
 type CustomWidget = Extract<Widget, { type: "custom" }>;
@@ -26,7 +26,7 @@ function readWorkspace(path: string): Promise<unknown> {
 
 export function Custom({ widget, onOpenChat }: { widget: CustomWidget; onOpenChat: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const entry = useStore((s) => s.entries[widget.entry]);
+  const entry = useStore((s) => s.entries[entryKey(s.activeWorkspace ?? "", widget.entry)]);
   const getEntry = useStore((s) => s.getEntry);
   useEffect(() => {
     getEntry(widget.entry);

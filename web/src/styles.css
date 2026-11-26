@@ -217,6 +217,9 @@ aside.side details.packs[open] summary::before { transform: rotate(90deg); }
 .chat-tab > button:first-child { background: none; border: 0; color: var(--muted, #888); cursor: pointer; padding: 6px 8px; font-size: 13px; }
 .chat-tab.on > button:first-child { color: inherit; box-shadow: inset 0 -2px 0 currentColor; }
 .chat-tab-new { background: none; border: 0; color: var(--muted, #888); cursor: pointer; font-size: 16px; padding: 4px 8px; }
+.chat-tabs-divider { width: 1px; height: 16px; margin: 0 6px; background: var(--border, #2a2a2a); flex-shrink: 0; }
+.pack-view { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.pack-view .widgets { overflow-y: auto; }
 
 .folder-picker { width: min(520px, 92vw); max-height: min(70vh, 560px); }
 .folder-picker h2 { margin: 0; font-size: 15px; font-weight: 600; }

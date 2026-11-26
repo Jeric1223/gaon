@@ -132,20 +132,21 @@ export type ClientMsg =
   | { type: "files.list"; dir: string; workspaceId?: string }
   /** 폴더 선택창용. path 생략 = 홈. 워크스페이스와 무관한 절대 경로를 탐색한다. */
   | { type: "fs.list"; path?: string }
-  | { type: "entry.get"; entry: string }
+  /** entry는 워크스페이스에 붙은 팩 폴더(.gaon/pack) 기준. */
+  | { type: "entry.get"; entry: string; workspaceId?: string }
   | { type: "approval.list" }
   | { type: "approval.open"; id: string }
   | { type: "approval.approve"; id: string; nonce: string }
   | { type: "approval.reject"; id: string }
   | { type: "skill.save"; draft: SkillDraft; workspaceId?: string }
   | { type: "pack.write"; draft: PackManifest; confirmed: PackConfirmation }
-  /** null이면 팩을 해제하고 기본 채팅으로 돌아간다. */
-  | { type: "pack.select"; packId: string | null }
+  /** 팩을 워크스페이스에 붙인다(.gaon/pack/에 사본). 그 워크스페이스의 열린 채팅은 닫힌다. */
+  | { type: "pack.attach"; workspaceId: string; packId: string }
   /** dir 생략 = 기본 폴더(없으면 만든다). 앱을 켜자마자 폴더를 묻지 않고 시작하기 위한 것. */
   | { type: "workspace.open"; dir?: string }
-  | { type: "workspace.create"; dir: string }
+  | { type: "workspace.create"; dir: string; packId: string }
   | { type: "workspace.close"; workspaceId: string }
-  | { type: "secret.set"; name: string; value: string }
+  | { type: "secret.set"; name: string; value: string; workspaceId?: string }
   /** workspaceId 생략 = 마지막으로 연 워크스페이스, chatId 생략 = "main". */
   /** resume: 이어 열 지난 세션 id(history의 SessionSummary.id). */
   | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string }
@@ -180,16 +181,17 @@ export type ServerMsg =
   | { type: "hello"; version: 1 }
   | { type: "packs"; list: PackSummary[] }
   | { type: "harnesses"; list: HarnessInfo[] }
-  | { type: "pack"; manifest: PackManifest | null }
+  /** 워크스페이스에 붙은 팩. 팩이 붙은 워크스페이스를 열거나 붙였을 때 보낸다. error = pack.json을 읽지 못함. */
+  | { type: "pack"; workspaceId: string; manifest: PackManifest | null; error?: string }
   /** workspaceId는 서버가 정한 식별자(열린 폴더의 실경로). 이후 메시지가 이 값을 돌려준다. */
   | { type: "workspace.ready"; dir: string; workspaceId: string }
   | { type: "workspace.closed"; workspaceId: string }
   /** 저장된 비밀 이름 목록. 값은 절대 보내지 않는다. */
-  | { type: "secrets"; names: string[] }
+  | { type: "secrets"; workspaceId: string; names: string[] }
   /** data null = 파일 없음, error = 읽기 실패(워크스페이스 밖 등) */
   | { type: "data.result"; source: string; data: SourceData | null; error?: string }
   /** custom 위젯 entry HTML(팩 폴더 안). error가 있으면 html 없음 */
-  | { type: "entry.result"; entry: string; html?: string; error?: string }
+  | { type: "entry.result"; workspaceId: string; entry: string; html?: string; error?: string }
   | { type: "approval.list"; items: ApprovalView[] }
   /** 상태가 바뀌거나 새로 생긴 승인 항목 하나 */
   | { type: "approval.update"; approval: ApprovalView }

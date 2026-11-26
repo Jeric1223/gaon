@@ -1,5 +1,5 @@
 import { History } from "lucide-react";
-import { activeWorkspaceView, chatKey, chatStatus, useStore } from "../store";
+import { activePack, activeWorkspaceView, chatKey, chatStatus, useStore } from "../store";
 import { StatusDot } from "./StatusDot";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "./ui/dropdown-menu";
 
@@ -36,20 +36,24 @@ function HistoryMenu({ workspaceId }: { workspaceId: string }) {
   );
 }
 
-/** 활성 워크스페이스의 채팅 탭 줄. 마지막 탭은 닫을 수 없다(닫으면 곧바로 다시 열리므로). */
+/** 활성 워크스페이스의 채팅 탭 줄. 마지막 탭은 닫을 수 없다(닫으면 곧바로 다시 열리므로).
+ *  팩이 붙어 있으면 구분선 뒤에 팩 탭을 둔다(채팅 위젯만 있는 탭은 채팅 탭과 겹치므로 뺀다). */
 export function ChatTabs() {
   const w = useStore(activeWorkspaceView);
   const chats = useStore((s) => s.chats);
-  const { selectChat, closeChat, newChat } = useStore();
+  const pack = useStore(activePack);
+  const packTab = useStore((s) => (w ? s.packTab[w.id] : undefined));
+  const { selectChat, closeChat, newChat, selectPackTab } = useStore();
   if (!w) return null;
   const ids = w.chats.length > 0 ? w.chats : [w.activeChat];
+  const packTabs = pack?.tabs.filter((t) => !t.widgets.every((x) => x.type === "chat")) ?? [];
   return (
     <div className="chat-tabs" role="tablist">
       {ids.map((id, i) => {
         const c = chats[chatKey(w.id, id)];
         return (
-          <div key={id} className={`chat-tab${id === w.activeChat ? " on" : ""}`}>
-            <button role="tab" aria-selected={id === w.activeChat} onClick={() => selectChat(id)}>
+          <div key={id} className={`chat-tab${!packTab && id === w.activeChat ? " on" : ""}`}>
+            <button role="tab" aria-selected={!packTab && id === w.activeChat} onClick={() => selectChat(id)}>
               <StatusDot status={chatStatus(c)} />
               채팅 {i + 1}
             </button>
@@ -63,6 +67,12 @@ export function ChatTabs() {
       })}
       <button className="chat-tab-new" aria-label="새 채팅" onClick={newChat}>+</button>
       <HistoryMenu workspaceId={w.id} />
+      {packTabs.length > 0 && <span className="chat-tabs-divider" aria-hidden />}
+      {packTabs.map((t) => (
+        <div key={t.id} className={`chat-tab pack-tab${packTab === t.id ? " on" : ""}`}>
+          <button role="tab" aria-selected={packTab === t.id} onClick={() => selectPackTab(t.id)}>{t.title}</button>
+        </div>
+      ))}
     </div>
   );
 }

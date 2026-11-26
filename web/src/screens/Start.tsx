@@ -13,7 +13,7 @@ export function Start() {
       ) : (
         <>
           {!s.harness && <Onboarding pack={null} step="harness" />}
-          {s.harness && !s.workspaceDir && <Onboarding pack={s.pack} step="workspace" />}
+          {s.harness && !s.workspaceDir && <Onboarding pack={null} step="workspace" />}
           {s.notice && <p className="notice" role="alert">{s.notice.message}</p>}
         </>
       )}

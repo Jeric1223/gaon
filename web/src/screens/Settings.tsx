@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/class-names";
-import { useStore } from "../store";
+import { activePack, activeSecrets, useStore } from "../store";
 
 // 화면 구성(280px 내비, h2 머리말, 카드 그룹)은 Orca의 settings/navigation·section-layout을 따랐다.
 const SECTIONS = [
@@ -121,20 +121,20 @@ function AgentSection() {
 }
 
 function PacksSection() {
-  const { packs, pack, selectPack } = useStore();
+  const { packs, attachPack, activeWorkspace } = useStore();
+  const pack = useStore(activePack);
   return (
-    <Section title="팩" description="팩은 특정 업무에 맞춘 탭·위젯·스킬 묶음입니다. 팩 없이 기본 채팅만 쓸 수도 있습니다.">
+    <Section title="팩" description="팩은 특정 업무에 맞춘 탭·위젯·스킬 묶음입니다. 지금 연 워크스페이스에 붙이면 그 폴더(.gaon/pack)에 복사됩니다.">
       <Group title="설치된 팩">
-        <Row
-          label="팩 없이 (기본 채팅)"
-          control={!pack ? <Badge>사용 중</Badge> : <Button size="sm" variant="outline" onClick={() => selectPack(null)}>사용</Button>}
-        />
         {packs.map((p) => (
           <Row
             key={p.id}
             label={p.name}
             description={p.description}
-            control={p.id === pack?.id ? <Badge>사용 중</Badge> : <Button size="sm" variant="outline" onClick={() => selectPack(p.id)}>사용</Button>}
+            control={
+              p.id === pack?.id ? <Badge>붙음</Badge>
+              : <Button size="sm" variant="outline" disabled={!activeWorkspace || !!pack} onClick={() => attachPack(p.id)}>이 워크스페이스에 붙이기</Button>
+            }
           />
         ))}
       </Group>
@@ -143,13 +143,15 @@ function PacksSection() {
 }
 
 function SecretsSection() {
-  const { pack, secretNames, setSecret } = useStore();
+  const { setSecret } = useStore();
+  const pack = useStore(activePack);
+  const secretNames = useStore(activeSecrets);
   const [values, setValues] = useState<Record<string, string>>({});
   const names = pack?.secrets ?? [];
   return (
     <Section title="비밀값" description="팩이 쓰는 API 키 등을 저장합니다. 값은 서버에만 저장되고 화면에는 다시 보내지 않습니다.">
       {names.length === 0 ? (
-        <p className="px-1 text-sm text-muted-foreground">{pack ? `${pack.name} 팩은 비밀값이 필요 없습니다.` : "팩을 고르면 그 팩이 쓰는 비밀값이 여기에 나옵니다."}</p>
+        <p className="px-1 text-sm text-muted-foreground">{pack ? `${pack.name} 팩은 비밀값이 필요 없습니다.` : "팩이 붙은 워크스페이스를 열면 그 팩이 쓰는 비밀값이 여기에 나옵니다."}</p>
       ) : (
         <Group title={`${pack!.name} 팩`}>
           {names.map((name) => (

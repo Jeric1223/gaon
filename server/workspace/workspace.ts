@@ -1,8 +1,9 @@
-import { cp, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { BRAND } from "../../shared/brand";
 import type { LoadedPack } from "../../shared/pack";
+import { loadPack } from "../packs/loader";
 
 export interface Workspace {
   dir: string;
@@ -74,4 +75,24 @@ export async function createWorkspace(dir: string, pack: LoadedPack): Promise<Wo
     await cp(path.join(pack.dir, t), dest, { recursive: true });
   }
   return makeWorkspace(dir);
+}
+
+/** 워크스페이스에 붙은 팩의 폴더. 에이전트가 고치는 사본이며 원본(packs/)과 따로 산다. */
+const packDir = (ws: Workspace) => path.join(ws.settingsDir, "pack");
+
+/** 팩 매니페스트와 widgets/를 워크스페이스로 복사한다. 이미 붙어 있으면 사용자가 고친 것을 지키려고 거부한다. */
+export async function attachPack(ws: Workspace, pack: LoadedPack): Promise<void> {
+  const dir = packDir(ws);
+  if (await stat(path.join(dir, "pack.json")).catch(() => null)) throw new Error("이미 팩이 붙어 있는 워크스페이스입니다");
+  await mkdir(dir, { recursive: true });
+  const widgets = path.join(pack.dir, "widgets");
+  if (await stat(widgets).catch(() => null)) await cp(widgets, path.join(dir, "widgets"), { recursive: true });
+  await writeFile(path.join(dir, "pack.json"), JSON.stringify(pack.manifest, null, 2) + "\n");
+}
+
+/** 붙은 팩이 없으면 null. pack.json이 깨졌으면 throw. */
+export async function readWorkspacePack(ws: Workspace): Promise<LoadedPack | null> {
+  const dir = packDir(ws);
+  if (!(await stat(path.join(dir, "pack.json")).catch(() => null))) return null;
+  return loadPack(dir);
 }

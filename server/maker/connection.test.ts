@@ -41,8 +41,8 @@ function setup(reply: string) {
 }
 
 async function openChat(c: Connection) {
-  await c.handle({ type: "pack.select", packId: "base" });
   await c.handle({ type: "workspace.open", dir: tmp });
+  await c.handle({ type: "pack.attach", workspaceId: tmp, packId: "base" });
   await c.handle({ type: "chat.open", harness: "claude" });
 }
 

@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LoadedPack } from "../../shared/pack";
-import { createWorkspace, openWorkspace } from "./workspace";
+import { attachPack, createWorkspace, openWorkspace, readWorkspacePack } from "./workspace";
 
 let tmp: string;
 let pack: LoadedPack;
@@ -83,4 +83,28 @@ test("openWorkspace는 파일 경로를 폴더가 아니라고 거부한다", as
 test("openWorkspace는 ~ 로 시작하는 경로를 홈 폴더로 푼다", async () => {
   const ws = await openWorkspace("~");
   expect(ws.dir).toBe(await (await import("node:fs/promises")).realpath((await import("node:os")).homedir()));
+});
+
+test("attachPack은 매니페스트와 widgets/를 .gaon/pack/에 두고 readWorkspacePack이 그것을 읽는다", async () => {
+  await mkdir(path.join(pack.dir, "widgets"), { recursive: true });
+  await writeFile(path.join(pack.dir, "widgets", "w.html"), "<p>w</p>");
+  const dir = path.join(tmp, "w");
+  await mkdir(dir);
+  const ws = await openWorkspace(dir);
+  expect(await readWorkspacePack(ws)).toBeNull();
+  await attachPack(ws, pack);
+  const loaded = await readWorkspacePack(ws);
+  expect(loaded?.manifest.id).toBe("demo");
+  expect(loaded?.dir).toBe(path.join(ws.settingsDir, "pack"));
+  expect(await readFile(path.join(ws.settingsDir, "pack", "widgets", "w.html"), "utf8")).toBe("<p>w</p>");
+  // 템플릿은 루트에만 있고 팩 폴더로 복사하지 않는다.
+  expect(await readdir(path.join(ws.settingsDir, "pack"))).toEqual(["pack.json", "widgets"]);
+});
+
+test("이미 팩이 붙은 워크스페이스에 attachPack은 거부(사용자가 고친 팩을 덮어쓰지 않는다)", async () => {
+  const dir = path.join(tmp, "w");
+  await mkdir(dir);
+  const ws = await openWorkspace(dir);
+  await attachPack(ws, pack);
+  await expect(attachPack(ws, pack)).rejects.toThrow("이미 팩");
 });

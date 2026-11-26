@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { FolderOpen, FolderTree, MessageSquarePlus, Package, Settings } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
-import { useStore } from "../store";
+import { activePack, useStore } from "../store";
 
 /** ⌘K 명령 팔레트. 워크스페이스·팩 전환과 자주 쓰는 동작을 검색해서 실행한다. */
 export function CommandPalette({ onOpenFolder, onOpenSettings }: { onOpenFolder: () => void; onOpenSettings: () => void }) {
-  const { workspaces, activeWorkspace, selectWorkspace, newChat, packs, pack, selectPack } = useStore();
+  const { workspaces, activeWorkspace, selectWorkspace, newChat, packs, attachPack } = useStore();
+  const pack = useStore(activePack);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -54,13 +55,10 @@ export function CommandPalette({ onOpenFolder, onOpenSettings }: { onOpenFolder:
             ))}
           </CommandGroup>
         )}
-        {packs.length > 0 && (
-          <CommandGroup heading="팩">
-            <CommandItem value="팩 없이 기본 채팅" onSelect={run(() => selectPack(null))} disabled={!pack}>
-              <Package />팩 없이 (기본 채팅)
-            </CommandItem>
+        {activeWorkspace && !pack && packs.length > 0 && (
+          <CommandGroup heading="이 워크스페이스에 팩 붙이기">
             {packs.map((p) => (
-              <CommandItem key={p.id} value={`팩 ${p.name}`} onSelect={run(() => selectPack(p.id))} disabled={p.id === pack?.id}>
+              <CommandItem key={p.id} value={`팩 ${p.name}`} onSelect={run(() => attachPack(p.id))}>
                 <Package />
                 {p.name}
               </CommandItem>

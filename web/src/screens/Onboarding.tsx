@@ -2,11 +2,12 @@ import { useState } from "react";
 import type { PackManifest } from "../../../shared/pack";
 import { FolderPicker } from "../components/FolderPicker";
 import { hasNativeFolderPicker, pickFolderNative } from "../pickFolder";
-import { useStore } from "../store";
+import { activeSecrets, useStore } from "../store";
 
 type Step = PackManifest["onboarding"][number];
 
-export function Onboarding({ pack, step }: { pack: PackManifest | null; step: Step }) {
+/** onSkip: 비밀값 단계에서 "나중에 하기"를 눌렀을 때. */
+export function Onboarding({ pack, step, onSkip }: { pack: PackManifest | null; step: Step; onSkip?: () => void }) {
   const s = useStore();
   const [dir, setDir] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
@@ -45,8 +46,10 @@ export function Onboarding({ pack, step }: { pack: PackManifest | null; step: St
           <button type="button" className="secondary" onClick={() => void browse()}>찾아보기</button>
         </div>
         <div className="row">
-          <button disabled={!dir} onClick={() => s.openWorkspace(dir, false)}>폴더 열기</button>
-          {pack && <button className="secondary" disabled={!dir} onClick={() => s.openWorkspace(dir, true)}>{pack.name} 템플릿으로 새로 만들기(빈 폴더)</button>}
+          <button disabled={!dir} onClick={() => s.openWorkspace(dir)}>폴더 열기</button>
+          {s.packs.map((p) => (
+            <button key={p.id} className="secondary" disabled={!dir} onClick={() => s.openWorkspace(dir, p.id)}>{p.name} 템플릿으로 새로 만들기(빈 폴더)</button>
+          ))}
         </div>
         <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} onSelect={setDir} />
       </div>
@@ -58,7 +61,7 @@ export function Onboarding({ pack, step }: { pack: PackManifest | null; step: St
       {(pack?.secrets ?? []).map((name) => (
         <div key={name} className="row">
           <label>{name}</label>
-          {s.secretNames.includes(name) ? (
+          {activeSecrets(s).includes(name) ? (
             <small>저장됨</small>
           ) : (
             <>
@@ -77,7 +80,7 @@ export function Onboarding({ pack, step }: { pack: PackManifest | null; step: St
         </div>
       ))}
       <div className="row">
-        <button className="secondary" onClick={() => s.selectPack(null)}>나중에 하기 (팩 나가기)</button>
+        <button className="secondary" onClick={onSkip}>나중에 하기</button>
       </div>
     </div>
   );

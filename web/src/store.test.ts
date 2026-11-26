@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ChatEvent, ServerMsg } from "../../shared/protocol";
-import { chatKey, chatStatus, initialState, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
+import { activePack, activeSecrets, chatKey, chatStatus, entryKey, initialState, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
 
 const apply = (msgs: (ServerMsg | LocalMsg)[]) => msgs.reduce(reduce, initialState());
 const open = (dir: string): ServerMsg => ({ type: "workspace.ready", dir, workspaceId: dir });
@@ -56,21 +56,31 @@ test("서버 error 메시지는 notice로", () => {
   expect(s.notice).toEqual({ kind: "failed", message: "폴더가 비어 있지 않습니다" });
 });
 
-test("pack 선택 시 매니페스트가 저장되고 워크스페이스는 유지, 채팅 상태는 초기화된다", () => {
-  let s = inW([{ type: "local.chatRequested" }, { type: "chat.ready", workspaceId: "/w", chatId: "main" }]);
-  s = reduce(s, { type: "pack", manifest: { id: "p", name: "P", description: "", onboarding: [], tabs: [], summary: [] } });
-  expect(s.pack?.id).toBe("p");
-  expect(s.workspaceDir).toBe("/w");
-  expect(selectChat(s).ready).toBe(false);
-  expect(selectChat(s).requested).toBe(false);
+const PM = { id: "p", name: "P", description: "", onboarding: [], tabs: [], summary: [] };
+
+test("pack은 그 워크스페이스에만 붙고, 처음 붙으면 그 워크스페이스의 채팅만 초기화된다", () => {
+  let s = apply([open("/a"), { type: "chat.ready", workspaceId: "/a", chatId: "main" }, open("/b"), { type: "chat.ready", workspaceId: "/b", chatId: "main" }]);
+  s = reduce(s, { type: "pack", workspaceId: "/b", manifest: PM });
+  expect(s.wsPacks["/b"]?.manifest?.id).toBe("p");
+  expect(s.wsPacks["/a"]).toBeUndefined();
+  expect(activePack(s)?.id).toBe("p");
+  expect(s.chats["/b\nmain"]).toBeUndefined();
+  expect(s.chats["/a\nmain"]?.ready).toBe(true);
 });
 
-test("pack 해제(null) 시 팩이 비워지고 워크스페이스는 유지된다", () => {
-  let s = inW([]);
-  s = reduce(s, { type: "pack", manifest: { id: "p", name: "P", description: "", onboarding: [], tabs: [], summary: [] } });
-  s = reduce(s, { type: "pack", manifest: null });
-  expect(s.pack).toBeNull();
-  expect(s.workspaceDir).toBe("/w");
+test("같은 팩을 다시 받으면(재연결) 채팅을 건드리지 않는다", () => {
+  let s = apply([open("/a"), { type: "pack", workspaceId: "/a", manifest: PM }, { type: "chat.ready", workspaceId: "/a", chatId: "main" }]);
+  s = reduce(s, { type: "pack", workspaceId: "/a", manifest: PM });
+  expect(s.chats["/a\nmain"]?.ready).toBe(true);
+});
+
+test("pack.json을 못 읽으면 error를 보관하고, 워크스페이스를 닫으면 팩·비밀 이름을 지운다", () => {
+  let s = apply([open("/a"), { type: "pack", workspaceId: "/a", manifest: null, error: "깨짐" }, { type: "secrets", workspaceId: "/a", names: ["K"] }]);
+  expect(s.wsPacks["/a"]).toEqual({ manifest: null, error: "깨짐" });
+  expect(activeSecrets(s)).toEqual(["K"]);
+  s = reduce(s, { type: "workspace.closed", workspaceId: "/a" });
+  expect(s.wsPacks["/a"]).toBeUndefined();
+  expect(s.secretNames["/a"]).toBeUndefined();
 });
 
 test("워크스페이스를 둘 열면 마지막 것이 활성이고, 선택하면 workspaceDir이 따라간다", () => {
@@ -126,8 +136,22 @@ test("마지막 워크스페이스를 닫으면 활성이 없어지고 workspace
   expect(s.workspaceDir).toBeNull();
 });
 
-test("secrets 메시지는 이름 목록만 저장", () => {
-  expect(apply([{ type: "secrets", names: ["A"] }]).secretNames).toEqual(["A"]);
+test("팩 탭을 고르면 그 워크스페이스에만 기억하고, 채팅 탭을 고르거나 새 채팅을 열면 채팅으로 돌아간다", () => {
+  let s = apply([open("/a"), { type: "chat.ready", workspaceId: "/a", chatId: "main" }, open("/b")]);
+  s = reduce(s, { type: "local.packTab", workspaceId: "/a", tabId: "dashboard" });
+  expect(s.packTab).toEqual({ "/a": "dashboard" });
+  s = reduce(s, { type: "local.chat.select", workspaceId: "/a", chatId: "main" });
+  expect(s.packTab).toEqual({});
+  s = reduce(s, { type: "local.packTab", workspaceId: "/a", tabId: "dashboard" });
+  s = reduce(s, { type: "local.chat.new", workspaceId: "/a", chatId: "c2" });
+  expect(s.packTab).toEqual({});
+  s = reduce(s, { type: "local.packTab", workspaceId: "/a", tabId: "dashboard" });
+  s = reduce(s, { type: "workspace.closed", workspaceId: "/a" });
+  expect(s.packTab).toEqual({});
+});
+
+test("secrets 메시지는 워크스페이스별 이름 목록만 저장", () => {
+  expect(apply([{ type: "secrets", workspaceId: "/a", names: ["A"] }]).secretNames).toEqual({ "/a": ["A"] });
 });
 
 test("data.result는 source별로 저장되고 워크스페이스가 바뀌면 비운다", () => {
@@ -146,13 +170,14 @@ test("files.result는 dir별로 저장되고 워크스페이스가 바뀌면 비
   expect(s.files).toEqual({});
 });
 
-test("entry.result는 entry별로 저장되고 팩이 바뀌면 비운다", () => {
-  let s = reduce(initialState(), { type: "entry.result", entry: "w.html", html: "<p/>" });
-  expect(s.entries["w.html"]).toEqual({ html: "<p/>" });
-  s = reduce(s, { type: "entry.result", entry: "x.html", error: "no" });
-  expect(s.entries["x.html"]).toEqual({ error: "no" });
-  s = reduce(s, { type: "pack", manifest: { id: "p", name: "P", description: "", onboarding: [], tabs: [], summary: [] } });
-  expect(s.entries).toEqual({});
+test("entry.result는 워크스페이스·entry별로 저장되고 그 워크스페이스에 pack이 오면 비운다", () => {
+  let s = reduce(initialState(), { type: "entry.result", workspaceId: "/a", entry: "w.html", html: "<p/>" });
+  s = reduce(s, { type: "entry.result", workspaceId: "/b", entry: "w.html", error: "no" });
+  expect(s.entries[entryKey("/a", "w.html")]).toEqual({ html: "<p/>" });
+  expect(s.entries[entryKey("/b", "w.html")]).toEqual({ error: "no" });
+  s = reduce(s, { type: "pack", workspaceId: "/a", manifest: PM });
+  expect(s.entries[entryKey("/a", "w.html")]).toBeUndefined();
+  expect(s.entries[entryKey("/b", "w.html")]).toEqual({ error: "no" });
 });
 
 const ap = (id: string, status: "pending" | "done" = "pending") => ({
@@ -192,9 +217,9 @@ test("항목이 failed로 바뀌어도 대화상자는 열려 있다(사유를 �
   expect(s.approvals[0]!.reasons).toEqual(["x"]);
 });
 
-test("팩이 바뀌면 승인 목록과 대화상자를 비운다", () => {
+test("워크스페이스에 팩이 새로 붙으면 승인 목록과 대화상자를 비운다", () => {
   let s = reduce(initialState(), { type: "approval.list", items: [ap("a")] });
-  s = reduce(s, { type: "pack", manifest: { id: "p", name: "P", description: "", onboarding: [], tabs: [], summary: [] } });
+  s = reduce(s, { type: "pack", workspaceId: "/a", manifest: PM });
   expect(s.approvals).toEqual([]);
 });
 

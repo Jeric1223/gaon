@@ -260,6 +260,11 @@ export class Connection {
         const w = this.requireWorkspace(msg.workspaceId);
         return this.closeChat(w.id, msg.chatId ?? DEFAULT_CHAT);
       }
+      case "chat.configure": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        w.chats.get(msg.chatId ?? DEFAULT_CHAT)?.session.configure?.(msg.settings);
+        return;
+      }
       case "permission.answer": {
         this.permissions.get(msg.id)?.resolve(msg.allow);
         this.permissions.delete(msg.id);
@@ -327,6 +332,8 @@ export class Connection {
     });
     w.chats.set(chatId, { session, gateway, queue, spend, busy: false, instructed: false });
     this.send({ type: "chat.ready", workspaceId: w.id, chatId });
+    const options = await session.options?.();
+    if (options) this.send({ type: "chat.options", workspaceId: w.id, chatId, ...options });
   }
 
   private askPermission(workspaceId: string, chatId: string, req: { tool: string; server?: string; input?: unknown }): Promise<boolean> {

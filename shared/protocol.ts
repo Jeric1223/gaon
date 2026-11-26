@@ -10,9 +10,26 @@ export interface HarnessInfo {
   installHint: string;
 }
 
+/** 컴포저의 모델 선택지. efforts가 비면 추론 강도를 고를 수 없는 모델. */
+export interface ModelOption {
+  id: string;
+  label: string;
+  efforts: string[];
+  defaultEffort?: string;
+}
+export type PermissionMode = "default" | "acceptEdits" | "plan" | "bypassPermissions";
+/** 채팅의 세션 설정. 생략한 값은 하네스 기본값. 다음 턴부터 적용된다. */
+export interface ChatSettings {
+  model?: string;
+  effort?: string;
+  permissionMode?: PermissionMode;
+}
+
 export type ChatEvent =
   | { type: "text"; text: string }
   | { type: "tool"; name: string; status: "started" | "completed" | "failed" }
+  /** 턴이 끝날 때 지금 대화가 차지한 토큰. window를 모르면 생략. */
+  | { type: "context"; tokens: number; window?: number }
   | { type: "done" }
   | { type: "error"; kind: "needs-login" | "not-installed" | "limit" | "refused" | "failed"; message: string };
 
@@ -61,6 +78,8 @@ export type ClientMsg =
   | { type: "chat.send"; text: string; workspaceId?: string; chatId?: string }
   | { type: "chat.interrupt"; workspaceId?: string; chatId?: string }
   | { type: "chat.close"; workspaceId?: string; chatId?: string }
+  /** settings는 원하는 전체 설정(부분 갱신 아님). */
+  | { type: "chat.configure"; settings: ChatSettings; workspaceId?: string; chatId?: string }
   | { type: "permission.answer"; id: string; allow: boolean };
 
 export type ServerMsg =
@@ -91,5 +110,7 @@ export type ServerMsg =
   | { type: "pack.written"; id: string }
   | { type: "chat.ready"; workspaceId: string; chatId: string }
   | { type: "chat.event"; workspaceId: string; chatId: string; event: ChatEvent }
+  /** chat.ready 뒤에 보낸다. permissionModes가 비면 권한 모드를 고를 수 없는 하네스. */
+  | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "permission.request"; workspaceId: string; chatId: string; id: string; tool: string; server?: string; input?: unknown }
   | { type: "error"; message: string };

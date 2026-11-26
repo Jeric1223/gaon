@@ -7,9 +7,9 @@ import {
   detectProviders,
   isSessionProvider,
 } from "@justin06lee/yagami";
-import type { McpServerSpec } from "@justin06lee/yagami";
+import type { EngineModel, McpServerSpec } from "@justin06lee/yagami";
 import type { PackManifest } from "../../shared/pack";
-import type { ChatEvent, HarnessInfo } from "../../shared/protocol";
+import type { ChatEvent, ChatSettings, HarnessInfo, ModelOption, PermissionMode } from "../../shared/protocol";
 
 export type { ChatEvent, HarnessInfo };
 
@@ -30,10 +30,19 @@ export interface OpenSessionOptions {
   askPermission: (req: { tool: string; server?: string; input?: unknown }) => Promise<boolean>;
 }
 
+export interface ChatOptions {
+  models: ModelOption[];
+  permissionModes: PermissionMode[];
+}
+
 export interface ChatSession {
   send(text: string): AsyncGenerator<ChatEvent, void, undefined>;
   interrupt(): Promise<void>;
   close(): Promise<void>;
+  /** 거부된 세션처럼 고를 것이 없으면 없다. */
+  options?(): Promise<ChatOptions>;
+  /** 원하는 전체 설정. 응답 중에 바뀌어도 다음 send부터 적용한다. */
+  configure?(settings: ChatSettings): void;
 }
 
 const GATEWAY = "gateway";
@@ -57,6 +66,29 @@ const toErrorEvent = (e: unknown): ChatEvent => {
   return { type: "error", kind: "failed", message: e instanceof Error ? e.message : String(e) };
 };
 
+type ModelInfo = Awaited<ReturnType<AgentSession["supportedModels"]>>[number];
+
+const PERMISSION_MODES: PermissionMode[] = ["default", "acceptEdits", "plan", "bypassPermissions"];
+
+type Usage = { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null };
+/** 마지막 응답 기준으로 대화가 차지한 토큰(ruri와 같은 계산). */
+export const contextTokens = (u: Usage) =>
+  u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + u.output_tokens;
+
+export const claudeModelOptions = (list: ModelInfo[]): ModelOption[] =>
+  list.map((m) => ({ id: m.value, label: m.displayName, efforts: m.supportedEffortLevels ?? [] }));
+
+export const codexModelOptions = (list: EngineModel[]): ModelOption[] =>
+  list.map((m) => ({
+    id: m.id,
+    label: m.display_name,
+    efforts: (m.reasoning_efforts ?? []).map((e) => e.id),
+    ...(m.default_reasoning_effort ? { defaultEffort: m.default_reasoning_effort } : {}),
+  }));
+
+const sameSettings = (a: ChatSettings, b: ChatSettings) =>
+  a.model === b.model && a.effort === b.effort && a.permissionMode === b.permissionMode;
+
 const refused = (message: string): ChatSession => ({
   async *send() {
     yield { type: "error", kind: "refused", message };
@@ -76,35 +108,66 @@ export function openSession(opts: OpenSessionOptions): ChatSession {
 }
 
 function openClaude(o: OpenSessionOptions): ChatSession {
-  const session = new AgentSession({
-    cwd: o.cwd,
-    parity: "project",
-    onPermission: async (req) =>
-      (await o.askPermission({ tool: req.toolName, input: req.input }))
-        ? { behavior: "allow" }
-        : { behavior: "deny", message: "사용자가 거부했습니다" },
-    options: {
-      mcpServers: o.gateway ? { [GATEWAY]: { type: "http", url: o.gateway.url, headers: o.gateway.headers } } : {},
-      strictMcpConfig: true,
-      allowedTools: (o.gateway?.allowedTools ?? []).map((t) => `mcp__${GATEWAY}__${t}`),
-    },
-  });
+  const make = (s: ChatSettings, resume?: string) =>
+    new AgentSession({
+      cwd: o.cwd,
+      parity: "project",
+      model: s.model,
+      onPermission: async (req) =>
+        (await o.askPermission({ tool: req.toolName, input: req.input }))
+          ? { behavior: "allow" }
+          : { behavior: "deny", message: "사용자가 거부했습니다" },
+      options: {
+        mcpServers: o.gateway ? { [GATEWAY]: { type: "http", url: o.gateway.url, headers: o.gateway.headers } } : {},
+        strictMcpConfig: true,
+        allowedTools: (o.gateway?.allowedTools ?? []).map((t) => `mcp__${GATEWAY}__${t}`),
+        // 대화 중에 bypass로 바꿀 수 있으려면 시작할 때 허용해 둬야 한다. 시작 모드는 permissionMode가 정한다.
+        allowDangerouslySkipPermissions: true,
+        ...(s.permissionMode ? { permissionMode: s.permissionMode } : {}),
+        ...(s.effort ? { effort: s.effort as "low" | "medium" | "high" | "xhigh" | "max" } : {}),
+        ...(resume ? { resume } : {}),
+      },
+    });
+  let applied: ChatSettings = {};
+  let wanted: ChatSettings = {};
+  let session = make(applied);
   // AgentSession은 모든 턴의 메시지를 하나의 이터레이터로 내보낸다. 턴 경계는 result 메시지.
-  const it = session[Symbol.asyncIterator]();
+  let it = session[Symbol.asyncIterator]();
+
+  const apply = async () => {
+    if (sameSettings(wanted, applied)) return;
+    // 추론 강도는 세션을 만들 때만 정할 수 있어 다시 만들고 resume으로 대화를 잇는다(ruri와 같은 방식).
+    if (wanted.effort !== applied.effort || !session.sessionId || (applied.model && !wanted.model)) {
+      const resume = session.sessionId;
+      session.close();
+      session = make(wanted, resume);
+      it = session[Symbol.asyncIterator]();
+    } else {
+      if (wanted.model && wanted.model !== applied.model) await session.setModel(wanted.model);
+      if (wanted.permissionMode !== applied.permissionMode) await session.setPermissionMode(wanted.permissionMode ?? "default");
+    }
+    applied = { ...wanted };
+  };
+
   return {
     async *send(text) {
       try {
+        await apply();
         session.send(text);
+        let usage: Usage | undefined;
         for (;;) {
           const { value, done } = await it.next();
           if (done) return;
-          const m = value as unknown as { type: string; message?: { content?: unknown } };
+          const m = value as unknown as { type: string; parent_tool_use_id?: string | null; message?: { content?: unknown; usage?: Usage } };
           if (m.type === "assistant" && Array.isArray(m.message?.content)) {
+            // 서브에이전트 응답은 주 대화의 컨텍스트가 아니다.
+            if (!m.parent_tool_use_id && m.message.usage) usage = m.message.usage;
             for (const b of m.message.content as { type: string; text?: string; name?: string }[]) {
               if (b.type === "text" && b.text) yield { type: "text", text: b.text };
               if (b.type === "tool_use" && b.name) yield { type: "tool", name: b.name, status: "started" };
             }
           } else if (m.type === "result") {
+            if (usage) yield { type: "context", tokens: contextTokens(usage), ...(session.contextWindow ? { window: session.contextWindow } : {}) };
             yield { type: "done" };
             return;
           }
@@ -115,6 +178,17 @@ function openClaude(o: OpenSessionOptions): ChatSession {
     },
     interrupt: () => session.interrupt(),
     close: async () => session.close(),
+    async options() {
+      try {
+        return { models: claudeModelOptions(await session.supportedModels()), permissionModes: PERMISSION_MODES };
+      } catch {
+        // 로그인 전 등. 실패 사유는 첫 send의 오류 이벤트로 알린다.
+        return { models: [], permissionModes: PERMISSION_MODES };
+      }
+    },
+    configure(settings) {
+      wanted = { ...settings };
+    },
   };
 }
 
@@ -128,20 +202,43 @@ function openCodex(o: OpenSessionOptions): ChatSession {
       allowedTools: o.gateway.allowedTools,
     };
     // isolated: 사용자의 기존 MCP 서버(토스 직접 등록 포함)를 이 스레드에서 끈다.
-    const s = provider.openSession({
-      cwd: o.cwd,
-      parity: "isolated",
-      mcpServers: spec ? { [GATEWAY]: spec } : {},
-      permissions: { decide: async (req) => ((await o.askPermission(req)) ? "allow" : "deny") },
-    });
+    const make = (st: ChatSettings, resume?: string) =>
+      provider.openSession({
+        cwd: o.cwd,
+        parity: "isolated",
+        mcpServers: spec ? { [GATEWAY]: spec } : {},
+        permissions: { decide: async (req) => ((await o.askPermission(req)) ? "allow" : "deny") },
+        ...(st.model ? { model: st.model } : {}),
+        ...(st.effort ? { effort: st.effort } : {}),
+        ...(resume ? { resume } : {}),
+      });
+    let applied: ChatSettings = {};
+    let wanted: ChatSettings = {};
+    let models: EngineModel[] = [];
+    let s = make(applied);
     return {
       async *send(text) {
         try {
+          // codex는 세션 중 모델·강도 변경이 없어 다시 열고 resume으로 잇는다.
+          if (!sameSettings(wanted, applied)) {
+            const resume = s.id;
+            await s.close();
+            s = make(wanted, resume);
+            applied = { ...wanted };
+          }
           for await (const ev of s.send(text)) {
             if (ev.type === "text") yield { type: "text", text: ev.text };
             else if (ev.type === "tool_call" && ev.status !== "updated") {
               yield { type: "tool", name: ev.name, status: ev.status };
-            } else if (ev.type === "done") yield { type: "done" };
+            } else if (ev.type === "done") {
+              if (ev.usage) {
+                const model = models.find((m) => m.id === applied.model) ?? models.find((m) => m.is_default);
+                // OpenAI 계열 input_tokens는 캐시 읽기분을 이미 포함한다.
+                const tokens = ev.usage.input_tokens + ev.usage.output_tokens;
+                yield { type: "context", tokens, ...(model?.context_window ? { window: model.context_window } : {}) };
+              }
+              yield { type: "done" };
+            }
           }
         } catch (e) {
           yield toErrorEvent(e);
@@ -149,6 +246,17 @@ function openCodex(o: OpenSessionOptions): ChatSession {
       },
       interrupt: () => s.interrupt(),
       close: () => s.close(),
+      async options() {
+        try {
+          models = await provider.listModels();
+        } catch {
+          models = [];
+        }
+        return { models: codexModelOptions(models), permissionModes: [] };
+      },
+      configure(settings) {
+        wanted = { ...settings };
+      },
     };
   } catch (e) {
     const ev = toErrorEvent(e);

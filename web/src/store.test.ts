@@ -235,3 +235,21 @@ test("이미 고른 하니스는 목록이 다시 와도 바꾸지 않는다", (
   const s = apply([{ type: "local.harness", id: "gemini" }, { type: "harnesses", list: [hi("claude", true), hi("gemini", true)] }]);
   expect(s.harness).toBe("gemini");
 });
+
+test("chat.options는 그 채팅의 모델·권한 선택지로 저장된다", () => {
+  const models = [{ id: "opus", label: "Opus", efforts: ["high"] }];
+  const s = inW([{ type: "chat.options", workspaceId: "/w", chatId: "main", models, permissionModes: ["default"] }]);
+  expect(selectChat(s).options).toEqual({ models, permissionModes: ["default"] });
+});
+
+test("context 이벤트는 마지막 값으로 바뀌고 대화 메시지로 섞이지 않는다", () => {
+  const s = inW([ev({ type: "context", tokens: 10, window: 100 }), ev({ type: "context", tokens: 30, window: 100 })]);
+  expect(selectChat(s).context).toEqual({ tokens: 30, window: 100 });
+  expect(selectChat(s).messages).toEqual([]);
+});
+
+test("local.chat.configure는 그 채팅의 설정을 통째로 바꾼다", () => {
+  let s = inW([{ type: "local.chat.configure", workspaceId: "/w", chatId: "main", settings: { model: "opus", effort: "high" } }]);
+  s = reduce(s, { type: "local.chat.configure", workspaceId: "/w", chatId: "main", settings: { model: "haiku" } });
+  expect(selectChat(s).settings).toEqual({ model: "haiku" });
+});

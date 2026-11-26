@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatEvent, ClientMsg, HarnessInfo, PackSummary, ServerMsg, SourceData } from "../../shared/protocol";
+import type { ApprovalView, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SourceData } from "../../shared/protocol";
 import { connectSocket } from "./ws";
 
 export type NoticeKind = "needs-login" | "not-installed" | "limit" | "refused" | "failed";
@@ -26,6 +26,11 @@ export interface ChatState {
   messages: ChatMessage[];
   pendingPermissions: Permission[];
   notice: { kind: NoticeKind; message: string } | null;
+  /** 서버가 알려 준 선택지. 오기 전이거나 거부된 채팅이면 null. */
+  options: { models: ModelOption[]; permissionModes: PermissionMode[] } | null;
+  settings: ChatSettings;
+  /** 마지막 턴 기준 컨텍스트 사용량 */
+  context: { tokens: number; window?: number } | null;
 }
 /** 열린 워크스페이스. id는 서버가 정한 workspaceId(폴더 실경로). */
 export interface WorkspaceView {
@@ -37,7 +42,7 @@ export interface WorkspaceView {
 }
 
 export const DEFAULT_CHAT = "main";
-const EMPTY_CHAT: ChatState = { requested: false, ready: false, streaming: false, messages: [], pendingPermissions: [], notice: null };
+const EMPTY_CHAT: ChatState = { requested: false, ready: false, streaming: false, messages: [], pendingPermissions: [], notice: null, options: null, settings: {}, context: null };
 export const chatKey = (workspaceId: string, chatId: string) => `${workspaceId}\n${chatId}`;
 
 export interface DataEntry {
@@ -91,6 +96,7 @@ export type LocalMsg =
   | { type: "local.chat.new"; workspaceId: string; chatId: string }
   | { type: "local.chat.select"; workspaceId: string; chatId: string }
   | { type: "local.chat.closed"; workspaceId: string; chatId: string }
+  | { type: "local.chat.configure"; workspaceId: string; chatId: string; settings: ChatSettings }
   | { type: "local.approval.close" }
   | { type: "local.suggestion.dismiss" }
   | { type: "local.browse.clear" };
@@ -142,6 +148,7 @@ function onChatEvent(c: ChatState, e: ChatEvent): ChatState {
     messages[i] = { ...messages[i]!, status: e.status === "completed" ? "done" : "failed" };
     return { ...c, messages };
   }
+  if (e.type === "context") return { ...c, context: e.window ? { tokens: e.tokens, window: e.window } : { tokens: e.tokens } };
   if (e.type === "done") return { ...c, streaming: false };
   return { ...c, streaming: false, notice: { kind: e.kind, message: e.message } };
 }
@@ -179,6 +186,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     }
     case "local.chat.select":
       return { ...s, workspaces: s.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.chatId) ? { ...w, activeChat: m.chatId } : w)) };
+    case "local.chat.configure":
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, settings: m.settings }));
+    case "chat.options":
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, options: { models: m.models, permissionModes: m.permissionModes } }));
     case "local.chat.closed": {
       const { [chatKey(m.workspaceId, m.chatId)]: _gone, ...chats } = s.chats;
       const workspaces = s.workspaces.map((w) => {
@@ -270,6 +281,8 @@ interface Actions {
   newChat(): void;
   selectChat(chatId: string): void;
   closeChat(chatId: string): void;
+  /** 보고 있는 채팅의 설정을 바꾼다. 다음 턴부터 적용된다. */
+  configureChat(settings: ChatSettings): void;
   setSecret(name: string, value: string): void;
   openChat(): void;
   sendChat(text: string): void;
@@ -325,6 +338,12 @@ export const useStore = create<State & Actions>((set, get) => {
       if (!w) return;
       socket?.send({ type: "chat.close", workspaceId: w.id, chatId });
       dispatch({ type: "local.chat.closed", workspaceId: w.id, chatId });
+    },
+    configureChat(settings) {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      dispatch({ type: "local.chat.configure", workspaceId: w.id, chatId: w.activeChat, settings });
+      socket?.send({ type: "chat.configure", settings, workspaceId: w.id, chatId: w.activeChat });
     },
     setSecret: (name, value) => socket?.send({ type: "secret.set", name, value }),
     openChat() {

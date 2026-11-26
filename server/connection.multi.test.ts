@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, mkdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ChatEvent, ServerMsg } from "../shared/protocol";
+import type { ChatEvent, ChatSettings, ServerMsg } from "../shared/protocol";
 import { Connection, type ConnectionDeps } from "./connection";
 import type { OpenSessionOptions } from "./harness/manager";
 
@@ -16,6 +16,7 @@ function setup(defaultDir?: string) {
   const sent: ServerMsg[] = [];
   const opened: OpenSessionOptions[] = [];
   const closed: number[] = [];
+  const configured: ChatSettings[] = [];
   const deps: ConnectionDeps = {
     packs: [],
     secrets: { get: async () => undefined, set: async () => {} },
@@ -30,6 +31,8 @@ function setup(defaultDir?: string) {
           },
           interrupt: async () => {},
           close: async () => void closed.push(n),
+          options: async () => ({ models: [{ id: "m1", label: "M1", efforts: ["high"] }], permissionModes: ["default", "plan"] }),
+          configure: (s) => void configured.push(s),
         };
       },
     },
@@ -38,7 +41,7 @@ function setup(defaultDir?: string) {
     },
     defaultWorkspaceDir: defaultDir,
   };
-  return { c: new Connection((m) => sent.push(m), deps), sent, opened, closed };
+  return { c: new Connection((m) => sent.push(m), deps), sent, opened, closed, configured };
 }
 
 const mk = async (name: string) => {
@@ -130,6 +133,28 @@ test("권한 요청은 어느 채팅의 것인지 싣고, 그 채팅을 닫으�
   const id2 = of(sent, "permission.request")[1]!.id;
   await c.handle({ type: "permission.answer", id: id2, allow: true });
   expect(await p2).toBe(true);
+});
+
+test("chat.ready 뒤에 그 채팅의 모델·권한 모드 선택지를 보낸다", async () => {
+  const { c, sent } = setup();
+  await c.handle({ type: "workspace.open", dir: await mk("a") });
+  const { workspaceId } = of(sent, "workspace.ready")[0]!;
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c1" });
+  const types = sent.map((m) => m.type);
+  expect(types.indexOf("chat.options")).toBeGreaterThan(types.indexOf("chat.ready"));
+  expect(of(sent, "chat.options")[0]).toEqual({
+    type: "chat.options", workspaceId, chatId: "c1",
+    models: [{ id: "m1", label: "M1", efforts: ["high"] }], permissionModes: ["default", "plan"],
+  });
+});
+
+test("chat.configure는 그 채팅의 세션에만 설정을 넘긴다", async () => {
+  const { c, configured } = setup();
+  await c.handle({ type: "workspace.open", dir: await mk("a") });
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c1" });
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c2" });
+  await c.handle({ type: "chat.configure", chatId: "c2", settings: { model: "m1", effort: "high", permissionMode: "plan" } });
+  expect(configured).toEqual([{ model: "m1", effort: "high", permissionMode: "plan" }]);
 });
 
 test("dir 없이 workspace.open하면 기본 폴더를 만들어 연다", async () => {

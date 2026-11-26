@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SourceData, UsageLimits } from "../../shared/protocol";
+import type { ApprovalView, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { connectSocket } from "./ws";
@@ -67,6 +67,8 @@ export interface State {
   /** 열린 승인 대화상자. nonce는 열 때마다 서버가 새로 발급한다. */
   dialog: { id: string; nonce: string; weekSpentKrw: number } | null;
   entries: Record<string, { html?: string; error?: string }>;
+  /** 워크스페이스별 지난 세션 목록(history.list 응답). */
+  history: Record<string, SessionSummary[]>;
   files: Record<string, { names: string[]; error?: string }>;
   /** 폴더 선택창(브라우저) 현재 목록. null이면 닫힘. */
   browse: { path: string; parent: string | null; entries: { name: string; kind: "dir" }[]; error?: string } | null;
@@ -160,6 +162,7 @@ export const initialState = (): State => ({
   chats: {},
   notice: null,
   usage: null,
+  history: {},
   data: {},
   files: {},
   browse: null,
@@ -326,6 +329,15 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, notice: { kind: "failed", message: m.message } };
     case "usage":
       return { ...s, usage: { claude: m.claude, at: Date.now() } };
+    case "history":
+      return { ...s, history: { ...s.history, [m.workspaceId]: m.sessions } };
+    case "chat.transcript":
+      return withChat(s, m.workspaceId, m.chatId, (c) =>
+        m.items.reduce<ChatState>(
+          (acc, it) => (it.type === "user" ? { ...acc, messages: [...acc.messages, { role: "user", text: it.text }] } : onChatEvent(acc, it)),
+          { ...c, messages: [] },
+        ),
+      );
     case "chat.event": {
       const ended = (m.event.type === "done" || m.event.type === "error") && !isVisibleChat(s, m.workspaceId, m.chatId);
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...onChatEvent(c, m.event), ...(ended ? { unread: true } : {}) }));
@@ -348,6 +360,10 @@ interface Actions {
   closeWorkspace(id: string): void;
   selectWorkspace(id: string): void;
   newChat(): void;
+  /** 활성 워크스페이스의 지난 세션 목록을 받는다. */
+  loadHistory(): void;
+  /** 지난 세션을 새 탭으로 이어 연다. */
+  resumeSession(sessionId: string): void;
   selectChat(chatId: string): void;
   closeChat(chatId: string): void;
   /** 보고 있는 채팅의 설정을 바꾼다. 다음 턴부터 적용된다. */
@@ -423,6 +439,18 @@ export const useStore = create<State & Actions>((set, get) => {
       const chatId = `c${++chatSeq}`;
       dispatch({ type: "local.chat.new", workspaceId: w.id, chatId });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId });
+    },
+    loadHistory() {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "history.list", workspaceId: w.id });
+    },
+    resumeSession(sessionId) {
+      const { harness } = get();
+      const w = activeWorkspaceView(get());
+      if (!harness || !w) return;
+      const chatId = `c${++chatSeq}`;
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId });
+      socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, resume: sessionId });
     },
     selectChat(chatId) {
       const w = activeWorkspaceView(get());

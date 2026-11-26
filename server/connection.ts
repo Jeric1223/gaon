@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack } from "../shared/pack";
-import type { ClientMsg, HarnessInfo, ServerMsg, UsageLimits } from "../shared/protocol";
+import type { ClientMsg, HarnessInfo, ServerMsg, SessionSummary, TranscriptItem, UsageLimits } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
@@ -37,6 +37,11 @@ export interface ConnectionDeps {
   shell?: string;
   /** Claude 요금제 사용량 조회. 없으면 usage.get을 무시한다. */
   usage?: () => Promise<UsageLimits | null>;
+  /** 작업 폴더의 지난 세션 목록과 내용. strip은 첫 메시지 앞의 가온 안내문. */
+  history?: {
+    list(cwd: string, strip: string): Promise<SessionSummary[]>;
+    read(cwd: string, id: string, strip: string): Promise<{ items: TranscriptItem[] } | null>;
+  };
 }
 
 const DEFAULT_CHAT = "main";
@@ -244,7 +249,7 @@ export class Connection {
         return;
       }
       case "chat.open":
-        return this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT);
+        return this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume);
       case "chat.send": {
         const w = this.requireWorkspace(msg.workspaceId);
         const chatId = msg.chatId ?? DEFAULT_CHAT;
@@ -310,6 +315,12 @@ export class Connection {
         if (claude) this.send({ type: "usage", claude });
         return;
       }
+      case "history.list": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        const sessions = (await this.deps.history?.list(w.ws.dir, MAKER_INSTRUCTION)) ?? [];
+        this.send({ type: "history", workspaceId: w.id, sessions });
+        return;
+      }
     }
   }
 
@@ -320,7 +331,7 @@ export class Connection {
     this.send({ type: "secrets", names });
   }
 
-  private async openChat(harness: string, workspaceId: string | undefined, chatId: string): Promise<void> {
+  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string): Promise<void> {
     const pack = this.pack;
     const w = this.requireWorkspace(workspaceId);
     const { ws } = w;
@@ -369,8 +380,14 @@ export class Connection {
       mcp: pack?.manifest.mcp,
       gateway: gateway && { url: gateway.url, headers: gateway.headers, allowedTools: gateway.allowedTools },
       askPermission: (req) => this.askPermission(w.id, chatId, req),
+      ...(resume ? { resume } : {}),
     });
-    w.chats.set(chatId, { session, gateway, queue, spend, busy: false, instructed: false });
+    // 이어 연 세션은 처음 열 때 이미 안내문을 받았다.
+    w.chats.set(chatId, { session, gateway, queue, spend, busy: false, instructed: !!resume });
+    if (resume) {
+      const past = await this.deps.history?.read(ws.dir, resume, MAKER_INSTRUCTION);
+      if (past) this.send({ type: "chat.transcript", workspaceId: w.id, chatId, items: past.items });
+    }
     this.send({ type: "chat.ready", workspaceId: w.id, chatId });
     const options = await session.options?.();
     if (options) this.send({ type: "chat.options", workspaceId: w.id, chatId, ...options });

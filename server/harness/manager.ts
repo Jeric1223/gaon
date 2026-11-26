@@ -28,6 +28,8 @@ export interface OpenSessionOptions {
   gateway?: GatewayAccess;
   /** 에이전트가 쓰기 도구·셸 등을 호출할 때 사용자에게 물어 허용 여부를 돌려준다. */
   askPermission: (req: { tool: string; server?: string; input?: unknown }) => Promise<PermissionReply>;
+  /** 이어 열 세션 id. */
+  resume?: string;
 }
 
 /** answers는 질문 도구(AskUserQuestion)에 대한 답. 질문 → 고른 라벨. */
@@ -158,7 +160,7 @@ function openClaude(o: OpenSessionOptions): ChatSession {
     });
   let applied: ChatSettings = {};
   let wanted: ChatSettings = {};
-  let session = make(applied);
+  let session = make(applied, o.resume);
   // AgentSession은 모든 턴의 메시지를 하나의 이터레이터로 내보낸다. 턴 경계는 result 메시지.
   let it = session[Symbol.asyncIterator]();
 
@@ -239,7 +241,7 @@ function openCodex(o: OpenSessionOptions): ChatSession {
     let applied: ChatSettings = {};
     let wanted: ChatSettings = {};
     let models: EngineModel[] = [];
-    let s = make(applied);
+    let s = make(applied, o.resume);
     return {
       async *send(text) {
         try {

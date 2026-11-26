@@ -326,3 +326,17 @@ test("chatStatus: 승인 대기 > 응답 중 > 읽지 않음 > 완료 > 빈 채�
   s = reduce(s, ev({ type: "done" }, "/w", "c1"));
   expect(workspaceStatus(s, s.workspaces[0]!)).toBe("unread");
 });
+
+test("history는 워크스페이스별로 저장하고, chat.transcript는 지난 대화로 채팅 메시지를 채운다", () => {
+  let s = inW([{ type: "local.chat.new", workspaceId: "/w", chatId: "c1" }]);
+  s = reduce(s, { type: "history", workspaceId: "/w", sessions: [{ id: "s1", title: "t", updatedAt: 1 }] });
+  expect(s.history["/w"]).toEqual([{ id: "s1", title: "t", updatedAt: 1 }]);
+  s = reduce(s, {
+    type: "chat.transcript", workspaceId: "/w", chatId: "c1",
+    items: [{ type: "user", text: "q" }, { type: "text", text: "a" }, { type: "tool", id: "t", name: "Bash", status: "started" }, { type: "tool", id: "t", name: "", status: "completed" }],
+  });
+  const c = s.chats[chatKey("/w", "c1")]!;
+  expect(c.messages).toEqual([{ role: "user", text: "q" }, { role: "assistant", text: "a" }, { role: "tool", text: "Bash", status: "done", toolId: "t" }]);
+  expect(c.streaming).toBe(false);
+  expect(c.unread).toBe(false);
+});

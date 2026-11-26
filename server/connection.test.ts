@@ -338,3 +338,25 @@ test("usage.get: 조회 결과가 있으면 usage로 보내고, null이면 보�
   await c.handle({ type: "usage.get" });
   expect(sent.length).toBe(before);
 });
+
+test("history.list는 워크스페이스 폴더의 지난 세션을, resume으로 연 채팅은 지난 대화를 보내고 안내문을 다시 붙이지 않는다", async () => {
+  const asked: string[] = [];
+  const { c, sent, calls } = setup({
+    history: {
+      list: async (cwd) => (asked.push(cwd), [{ id: "s1", title: "지난 대화", updatedAt: 1 }]),
+      read: async (_cwd, id) => (id === "s1" ? { items: [{ type: "user", text: "q" }, { type: "text", text: "a" }] } : null),
+    },
+  });
+  await c.handle({ type: "workspace.open", dir: await ws() });
+  const ready = last(sent, "workspace.ready") as Extract<ServerMsg, { type: "workspace.ready" }>;
+  await c.handle({ type: "history.list", workspaceId: ready.workspaceId });
+  expect(asked).toEqual([ready.dir]);
+  expect(last(sent, "history")).toEqual({ type: "history", workspaceId: ready.workspaceId, sessions: [{ id: "s1", title: "지난 대화", updatedAt: 1 }] });
+
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: ready.workspaceId, chatId: "c9", resume: "s1" });
+  expect(calls.opened.at(-1)?.resume).toBe("s1");
+  expect(last(sent, "chat.transcript")).toEqual({ type: "chat.transcript", workspaceId: ready.workspaceId, chatId: "c9", items: [{ type: "user", text: "q" }, { type: "text", text: "a" }] });
+  await c.handle({ type: "chat.send", text: "이어서", workspaceId: ready.workspaceId, chatId: "c9" });
+  expect(last(sent, "chat.event")).toMatchObject({ event: { type: "done" } });
+  expect(sent.filter((m) => m.type === "chat.event").some((m) => m.type === "chat.event" && m.event.type === "text" && m.event.text === "echo:이어서")).toBe(true);
+});

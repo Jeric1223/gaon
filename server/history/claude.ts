@@ -1,0 +1,102 @@
+// Claude Code가 남기는 대화 기록(~/.claude/projects/<폴더>/<세션 id>.jsonl)을 읽어 지난 세션 목록과 내용을 만든다.
+import { open, readdir, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+import type { SessionSummary, TranscriptItem } from "../../shared/protocol";
+import { claudeEvents } from "../harness/manager";
+
+/** Claude Code가 작업 폴더별 기록 폴더 이름을 만드는 방식. */
+export const projectDirName = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, "-");
+
+type Line = {
+  type?: string;
+  isMeta?: boolean;
+  isSidechain?: boolean;
+  aiTitle?: string;
+  customTitle?: string;
+  parent_tool_use_id?: string | null;
+  message?: { content?: unknown };
+};
+
+const userText = (content: unknown) =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text as string).join("\n")
+      : "";
+
+/** strip: 첫 메시지 앞에 가온이 붙인 안내문(사용자가 쓴 글이 아니다). */
+export function parseTranscript(text: string, strip = ""): { title: string; items: TranscriptItem[] } {
+  const items: TranscriptItem[] = [];
+  let ai = "";
+  let custom = "";
+  for (const raw of text.split("\n")) {
+    let l: Line;
+    try {
+      l = JSON.parse(raw) as Line;
+    } catch {
+      continue;
+    }
+    if (l.type === "ai-title" && l.aiTitle) ai = l.aiTitle;
+    if (l.type === "custom-title" && l.customTitle) custom = l.customTitle;
+    if (l.isMeta || l.isSidechain || (l.type !== "user" && l.type !== "assistant")) continue;
+    if (l.type === "user") {
+      let t = userText(l.message?.content);
+      if (strip && t.startsWith(strip)) t = t.slice(strip.length);
+      if (t.trim()) items.push({ type: "user", text: t });
+    }
+    items.push(...claudeEvents({ ...l, type: l.type }));
+  }
+  const first = items.find((i) => i.type === "user");
+  return { title: custom || ai || (first?.type === "user" ? first.text.slice(0, 80) : ""), items };
+}
+
+interface Opts {
+  /** 기록 폴더들의 부모. 기본은 CLAUDE_CONFIG_DIR(없으면 ~/.claude)/projects. */
+  root?: string;
+  strip?: string;
+}
+const rootOf = (o: Opts) => o.root ?? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude"), "projects");
+const ID = /^[0-9a-f-]{36}$/;
+// 목록은 앞부분만 읽는다(긴 세션은 수십 MB). 제목·첫 질문은 대개 여기 있다.
+const HEAD_BYTES = 128 * 1024;
+const LIMIT = 30;
+
+async function head(file: string) {
+  const fh = await open(file, "r");
+  try {
+    const buf = Buffer.alloc(HEAD_BYTES);
+    const { bytesRead } = await fh.read(buf, 0, HEAD_BYTES, 0);
+    return buf.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await fh.close();
+  }
+}
+
+/** 최근에 수정한 세션부터. 사용자 글이 하나도 없는 기록은 뺀다. */
+export async function listClaudeSessions(cwd: string, o: Opts = {}): Promise<SessionSummary[]> {
+  const dir = path.join(rootOf(o), projectDirName(cwd));
+  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".jsonl") && ID.test(n.slice(0, -6)));
+  const files = await Promise.all(names.map(async (n) => ({ id: n.slice(0, -6), file: path.join(dir, n), mtime: (await stat(path.join(dir, n))).mtimeMs })));
+  files.sort((a, b) => b.mtime - a.mtime);
+  const out: SessionSummary[] = [];
+  for (const f of files) {
+    if (out.length >= LIMIT) break;
+    const { title } = parseTranscript(await head(f.file), o.strip);
+    if (title) out.push({ id: f.id, title, updatedAt: f.mtime });
+  }
+  return out;
+}
+
+/** 이어 열 세션의 지난 대화. id가 세션 id 형식이 아니거나 파일이 없으면 null. */
+export async function readClaudeSession(cwd: string, id: string, o: Opts = {}) {
+  if (!ID.test(id)) return null;
+  const text = await readFile(path.join(rootOf(o), projectDirName(cwd), `${id}.jsonl`), "utf8").catch(() => null);
+  return text === null ? null : parseTranscript(text, o.strip);
+}
+
+/** Connection deps.history에 그대로 넘기는 묶음. */
+export const claudeHistory = {
+  list: (cwd: string, strip: string) => listClaudeSessions(cwd, { strip }),
+  read: (cwd: string, id: string, strip: string) => readClaudeSession(cwd, id, { strip }),
+};

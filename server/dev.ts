@@ -7,6 +7,7 @@ import { startGateway } from "./gateway/gateway";
 import { listHarnesses, openSession } from "./harness/manager";
 import { listPacks } from "./packs/loader";
 import { fetchClaudeUsage } from "./usage/claude";
+import { claudeHistory } from "./history/claude";
 
 // 고정 토큰이면 로컬의 어떤 프로세스든 접속해 승인까지 보낼 수 있다. 실행마다 무작위로 만들고 접속 URL로 알려 준다.
 const token = process.env.GAON_DEV_TOKEN ?? randomBytes(32).toString("hex");
@@ -22,7 +23,7 @@ const s = await startServer({
   port: BRAND.serverPort,
   localToken: token,
   makeConnection: (send) =>
-    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage }),
+    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, history: claudeHistory }),
 });
 console.log(`server on 127.0.0.1:${s.port} (packs: ${packs.map((p) => p.manifest.id).join(", ") || "없음"})`);
 console.log(`웹 접속: http://127.0.0.1:5173/#port=${s.port}&token=${token}`);

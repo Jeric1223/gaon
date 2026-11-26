@@ -43,6 +43,15 @@ export type ChatEvent =
   | { type: "done" }
   | { type: "error"; kind: "needs-login" | "not-installed" | "limit" | "refused" | "failed"; message: string };
 
+/** 지난 대화 기록 한 줄. 사용자 글이거나 채팅 이벤트. */
+export type TranscriptItem = { type: "user"; text: string } | ChatEvent;
+/** 이어 열 수 있는 지난 세션. updatedAt은 epoch ms. */
+export interface SessionSummary {
+  id: string;
+  title: string;
+  updatedAt: number;
+}
+
 export interface PackSummary {
   id: string;
   name: string;
@@ -85,7 +94,8 @@ export type ClientMsg =
   | { type: "workspace.close"; workspaceId: string }
   | { type: "secret.set"; name: string; value: string }
   /** workspaceId 생략 = 마지막으로 연 워크스페이스, chatId 생략 = "main". */
-  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string }
+  /** resume: 이어 열 지난 세션 id(history의 SessionSummary.id). */
+  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string }
   | { type: "chat.send"; text: string; workspaceId?: string; chatId?: string }
   | { type: "chat.interrupt"; workspaceId?: string; chatId?: string }
   | { type: "chat.close"; workspaceId?: string; chatId?: string }
@@ -99,7 +109,9 @@ export type ClientMsg =
   | { type: "term.resize"; termId: string; cols: number; rows: number }
   | { type: "term.close"; termId: string }
   /** Claude 요금제 사용량 조회. 서버가 조회 간격을 제한하므로 자주 보내도 된다. */
-  | { type: "usage.get" };
+  | { type: "usage.get" }
+  /** 워크스페이스 폴더의 지난 Claude 세션 목록. */
+  | { type: "history.list"; workspaceId: string };
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }
@@ -138,4 +150,7 @@ export type ServerMsg =
   | { type: "term.exit"; termId: string }
   /** usage.get 응답. 로그인 전·API 키 사용이라 조회할 수 없으면 보내지 않는다. */
   | { type: "usage"; claude: UsageLimits }
+  | { type: "history"; workspaceId: string; sessions: SessionSummary[] }
+  /** resume으로 연 채팅의 지난 대화. chat.ready 전에 보낸다. */
+  | { type: "chat.transcript"; workspaceId: string; chatId: string; items: TranscriptItem[] }
   | { type: "error"; message: string };

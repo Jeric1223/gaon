@@ -98,3 +98,18 @@ main > .chat { flex: 1; }
 .start { max-width: 46rem; margin: 0 auto; padding: 48px 24px; }
 .start h2 { margin: 0 0 16px; }
 aside.side details.packs { margin-top: 8px; } aside.side details.packs summary { cursor: pointer; }
+
+/* 워크스페이스 행 · 채팅 탭 */
+.section-row { display: flex; align-items: center; justify-content: space-between; }
+.icon, .x { background: none; border: 0; color: var(--muted, #888); cursor: pointer; padding: 0 6px; font-size: 14px; line-height: 1.4; }
+.icon:hover, .x:hover { color: inherit; }
+.ws-input { width: 100%; box-sizing: border-box; margin: 4px 0; }
+.ws-row { display: flex; align-items: center; }
+.ws-row .item { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.ws-row .x { visibility: hidden; }
+.ws-row:hover .x, .ws-row.on .x { visibility: visible; }
+.chat-tabs { display: flex; align-items: center; gap: 2px; padding: 6px 12px 0; border-bottom: 1px solid var(--border, #2a2a2a); overflow-x: auto; }
+.chat-tab { display: flex; align-items: center; border-radius: 6px 6px 0 0; }
+.chat-tab > button:first-child { background: none; border: 0; color: var(--muted, #888); cursor: pointer; padding: 6px 8px; font-size: 13px; }
+.chat-tab.on > button:first-child { color: inherit; box-shadow: inset 0 -2px 0 currentColor; }
+.chat-tab-new { background: none; border: 0; color: var(--muted, #888); cursor: pointer; font-size: 16px; padding: 4px 8px; }

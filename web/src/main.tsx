@@ -10,7 +10,7 @@ import { Onboarding } from "./screens/Onboarding";
 import { Start } from "./screens/Start";
 import { PackWizard } from "./screens/PackWizard";
 import { SkillWizard } from "./screens/SkillWizard";
-import { useStore } from "./store";
+import { selectChat, useStore } from "./store";
 import { WidgetView } from "./widgets/WidgetView";
 import "./styles.css";
 
@@ -20,6 +20,7 @@ function App() {
 
   // 에이전트와 워크스페이스는 항상 먼저, 비밀값은 팩이 요구할 때만.
   const needsSecrets = !!s.pack?.onboarding.includes("secrets") && (s.pack.secrets ?? []).some((n) => !s.secretNames.includes(n));
+  const requested = selectChat(s).requested;
   const ready = !!s.harness && !!s.workspaceDir && s.connected;
   const [tabId, setTabId] = useState<string | null>(null);
   const [wizard, setWizard] = useState<{ kind: "skill"; draft?: SkillDraft } | { kind: "pack"; draft: PackManifest } | null>(null);
@@ -29,8 +30,8 @@ function App() {
   };
   const tab = s.pack?.tabs.find((t) => t.id === tabId) ?? s.pack?.tabs[0];
   useEffect(() => {
-    if (ready && !needsSecrets && !s.chatRequested) s.openChat();
-  }, [ready, needsSecrets, s.chatRequested]);
+    if (ready && !needsSecrets && !requested) s.openChat();
+  }, [ready, needsSecrets, requested, s.activeWorkspace]);
 
   return (
     <Layout>

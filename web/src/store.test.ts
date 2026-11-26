@@ -1,61 +1,54 @@
 import { expect, test } from "bun:test";
-import type { ServerMsg } from "../../shared/protocol";
-import { initialState, reduce } from "./store";
+import type { ChatEvent, ServerMsg } from "../../shared/protocol";
+import { chatKey, initialState, reduce, selectChat, type LocalMsg } from "./store";
 
-const apply = (msgs: ServerMsg[]) => msgs.reduce(reduce, initialState());
+const apply = (msgs: (ServerMsg | LocalMsg)[]) => msgs.reduce(reduce, initialState());
+const open = (dir: string): ServerMsg => ({ type: "workspace.ready", dir, workspaceId: dir });
+const ev = (event: ChatEvent, workspaceId = "/w", chatId = "main"): ServerMsg => ({ type: "chat.event", workspaceId, chatId, event });
+const text = (t: string): ChatEvent => ({ type: "text", text: t });
+const tool = (status: "started" | "completed" | "failed", name = "Bash"): ChatEvent => ({ type: "tool", name, status });
+/** 워크스페이스 /w를 연 상태에서 시작한다. */
+const inW = (msgs: (ServerMsg | LocalMsg)[]) => apply([open("/w"), ...msgs]);
 
 test("스트리밍 텍스트 청크는 마지막 어시스턴트 메시지에 누적된다", () => {
-  const s = apply([
-    { type: "chat.event", event: { type: "text", text: "안" } },
-    { type: "chat.event", event: { type: "text", text: "녕" } },
-  ]);
-  expect(s.messages).toEqual([{ role: "assistant", text: "안녕" }]);
+  const s = inW([ev(text("안")), ev(text("녕"))]);
+  expect(selectChat(s).messages).toEqual([{ role: "assistant", text: "안녕" }]);
 });
 
 test("사용자 메시지 뒤의 청크는 새 어시스턴트 메시지로 시작한다", () => {
-  let s = apply([{ type: "chat.event", event: { type: "text", text: "a" } }]);
-  s = { ...s, messages: [...s.messages, { role: "user", text: "q" }] };
-  s = reduce(s, { type: "chat.event", event: { type: "text", text: "b" } });
-  expect(s.messages.map((m) => m.text)).toEqual(["a", "q", "b"]);
+  const s = inW([ev(text("a")), { type: "local.user", text: "q" }, ev(text("b"))]);
+  expect(selectChat(s).messages.map((m) => m.text)).toEqual(["a", "q", "b"]);
 });
 
 test("done 이벤트는 응답 중 상태를 끝낸다", () => {
-  const s = apply([
-    { type: "chat.event", event: { type: "text", text: "a" } },
-    { type: "chat.event", event: { type: "done" } },
-  ]);
-  expect(s.streaming).toBe(false);
+  const s = inW([{ type: "local.user", text: "q" }, ev({ type: "done" })]);
+  expect(selectChat(s).streaming).toBe(false);
 });
 
 test("권한 요청은 쌓이고 응답 후 제거된다", () => {
-  let s = apply([
-    { type: "permission.request", id: "1", tool: "Bash" },
-    { type: "permission.request", id: "2", tool: "Edit" },
-  ]);
-  expect(s.pendingPermissions.map((p) => p.id)).toEqual(["1", "2"]);
+  const req = (id: string, t: string): ServerMsg => ({ type: "permission.request", workspaceId: "/w", chatId: "main", id, tool: t });
+  let s = inW([req("1", "Bash"), req("2", "Edit")]);
+  expect(selectChat(s).pendingPermissions.map((p) => p.id)).toEqual(["1", "2"]);
   s = reduce(s, { type: "local.permission.answered", id: "1" });
-  expect(s.pendingPermissions.map((p) => p.id)).toEqual(["2"]);
+  expect(selectChat(s).pendingPermissions.map((p) => p.id)).toEqual(["2"]);
 });
 
-test("needs-login 이벤트는 로그인 안내 상태로 바뀐다", () => {
-  const s = apply([{ type: "chat.event", event: { type: "error", kind: "needs-login", message: "claude login" } }]);
-  expect(s.notice).toEqual({ kind: "needs-login", message: "claude login" });
-  expect(s.streaming).toBe(false);
+test("needs-login 이벤트는 그 채팅의 로그인 안내 상태로 바뀐다", () => {
+  const s = inW([ev({ type: "error", kind: "needs-login", message: "claude login" })]);
+  expect(selectChat(s).notice).toEqual({ kind: "needs-login", message: "claude login" });
+  expect(selectChat(s).streaming).toBe(false);
 });
 
 test("refused 이벤트는 안내 상태이며 대화 메시지로 섞이지 않는다", () => {
-  const s = apply([{ type: "chat.event", event: { type: "error", kind: "refused", message: ".mcp.json: 노출" } }]);
-  expect(s.notice?.kind).toBe("refused");
-  expect(s.messages).toEqual([]);
+  const s = inW([ev({ type: "error", kind: "refused", message: ".mcp.json: 노출" })]);
+  expect(selectChat(s).notice?.kind).toBe("refused");
+  expect(selectChat(s).messages).toEqual([]);
 });
 
-test("chat.ready는 세션 열림과 안내 해제", () => {
-  const s = apply([
-    { type: "chat.event", event: { type: "error", kind: "failed", message: "x" } },
-    { type: "chat.ready" },
-  ]);
-  expect(s.chatReady).toBe(true);
-  expect(s.notice).toBeNull();
+test("chat.ready는 세션 열림과 그 채팅의 안내 해제", () => {
+  const s = inW([ev({ type: "error", kind: "failed", message: "x" }), { type: "chat.ready", workspaceId: "/w", chatId: "main" }]);
+  expect(selectChat(s).ready).toBe(true);
+  expect(selectChat(s).notice).toBeNull();
 });
 
 test("서버 error 메시지는 notice로", () => {
@@ -64,12 +57,65 @@ test("서버 error 메시지는 notice로", () => {
 });
 
 test("pack 선택 시 매니페스트가 저장되고 워크스페이스는 유지, 채팅 상태는 초기화된다", () => {
-  let s = apply([{ type: "workspace.ready", dir: "/x" }, { type: "chat.ready" }]);
+  let s = inW([{ type: "local.chatRequested" }, { type: "chat.ready", workspaceId: "/w", chatId: "main" }]);
   s = reduce(s, { type: "pack", manifest: { id: "p", name: "P", description: "", onboarding: [], tabs: [], summary: [] } });
   expect(s.pack?.id).toBe("p");
-  expect(s.workspaceDir).toBe("/x");
-  expect(s.chatReady).toBe(false);
-  expect(s.chatRequested).toBe(false);
+  expect(s.workspaceDir).toBe("/w");
+  expect(selectChat(s).ready).toBe(false);
+  expect(selectChat(s).requested).toBe(false);
+});
+
+test("워크스페이스를 둘 열면 마지막 것이 활성이고, 선택하면 workspaceDir이 따라간다", () => {
+  let s = apply([open("/a"), open("/b")]);
+  expect(s.workspaces.map((w) => w.id)).toEqual(["/a", "/b"]);
+  expect(s.activeWorkspace).toBe("/b");
+  s = reduce(s, { type: "local.workspace.select", id: "/a" });
+  expect(s.activeWorkspace).toBe("/a");
+  expect(s.workspaceDir).toBe("/a");
+});
+
+test("이미 열린 워크스페이스를 다시 열어도 채팅은 유지된다", () => {
+  const s = apply([open("/a"), ev(text("hi"), "/a"), open("/b"), open("/a")]);
+  expect(s.workspaces).toHaveLength(2);
+  expect(s.activeWorkspace).toBe("/a");
+  expect(selectChat(s).messages).toHaveLength(1);
+});
+
+test("채팅 이벤트는 워크스페이스·채팅별로 따로 쌓이고, 보는 채팅만 selectChat에 나온다", () => {
+  let s = apply([open("/a"), open("/b"), ev(text("a-main"), "/a"), ev(text("b-main"), "/b"), ev(text("b-c1"), "/b", "c1")]);
+  expect(selectChat(s).messages.map((m) => m.text)).toEqual(["b-main"]);
+  s = reduce(s, { type: "local.chat.select", workspaceId: "/b", chatId: "c1" });
+  expect(selectChat(s).messages.map((m) => m.text)).toEqual(["b-c1"]);
+  expect(s.chats[chatKey("/a", "main")]?.messages.map((m) => m.text)).toEqual(["a-main"]);
+});
+
+test("local.chat.new는 새 채팅 탭을 만들고 활성으로 바꾼다", () => {
+  const s = inW([ev(text("x")), { type: "local.chat.new", workspaceId: "/w", chatId: "c1" }]);
+  const w = s.workspaces[0]!;
+  expect(w.chats).toEqual(["main", "c1"]);
+  expect(w.activeChat).toBe("c1");
+  expect(selectChat(s).requested).toBe(true);
+});
+
+test("활성 채팅을 닫으면 남은 마지막 탭이 활성이 되고 그 채팅 상태는 지워진다", () => {
+  let s = inW([ev(text("x")), { type: "local.chat.new", workspaceId: "/w", chatId: "c1" }, ev(text("y"), "/w", "c1")]);
+  s = reduce(s, { type: "local.chat.closed", workspaceId: "/w", chatId: "c1" });
+  expect(s.workspaces[0]).toMatchObject({ chats: ["main"], activeChat: "main" });
+  expect(s.chats[chatKey("/w", "c1")]).toBeUndefined();
+});
+
+test("workspace.closed는 그 워크스페이스와 채팅 상태를 지우고 다른 워크스페이스를 활성으로 한다", () => {
+  const s = apply([open("/a"), open("/b"), ev(text("x"), "/b"), { type: "workspace.closed", workspaceId: "/b" }]);
+  expect(s.workspaces.map((w) => w.id)).toEqual(["/a"]);
+  expect(s.activeWorkspace).toBe("/a");
+  expect(s.workspaceDir).toBe("/a");
+  expect(Object.keys(s.chats)).toEqual([]);
+});
+
+test("마지막 워크스페이스를 닫으면 활성이 없어지고 workspaceDir도 비운다", () => {
+  const s = apply([open("/a"), { type: "workspace.closed", workspaceId: "/a" }]);
+  expect(s.activeWorkspace).toBeNull();
+  expect(s.workspaceDir).toBeNull();
 });
 
 test("secrets 메시지는 이름 목록만 저장", () => {
@@ -81,14 +127,14 @@ test("data.result는 source별로 저장되고 워크스페이스가 바뀌면 �
   expect(s.data["a.csv"]).toEqual({ data: { kind: "csv", rows: [] } });
   s = reduce(s, { type: "data.result", source: "b.md", data: null, error: "x" });
   expect(s.data["b.md"]).toEqual({ data: null, error: "x" });
-  s = reduce(s, { type: "workspace.ready", dir: "/w" });
+  s = reduce(s, open("/w"));
   expect(s.data).toEqual({});
 });
 
 test("files.result는 dir별로 저장되고 워크스페이스가 바뀌면 비운다", () => {
   let s = reduce(initialState(), { type: "files.result", dir: "r", names: ["a.md"] });
   expect(s.files["r"]).toEqual({ names: ["a.md"] });
-  s = reduce(s, { type: "workspace.ready", dir: "/w" });
+  s = reduce(s, open("/w"));
   expect(s.files).toEqual({});
 });
 
@@ -148,19 +194,16 @@ test("local.suggestion.dismiss는 제안을 버린다", () => {
 });
 
 test("도구 호출은 시작하면 running, 끝나면 done/failed로 바뀐다", () => {
-  const ev = (status: "started" | "completed" | "failed", name = "Bash"): ServerMsg => ({ type: "chat.event", event: { type: "tool", name, status } });
-  expect(apply([ev("started")]).messages).toEqual([{ role: "tool", text: "Bash", status: "running" }]);
-  expect(apply([ev("started"), ev("completed")]).messages[0]).toMatchObject({ status: "done" });
-  expect(apply([ev("started"), ev("failed")]).messages[0]).toMatchObject({ status: "failed" });
+  expect(selectChat(inW([ev(tool("started"))])).messages).toEqual([{ role: "tool", text: "Bash", status: "running" }]);
+  expect(selectChat(inW([ev(tool("started")), ev(tool("completed"))])).messages[0]).toMatchObject({ status: "done" });
+  expect(selectChat(inW([ev(tool("started")), ev(tool("failed"))])).messages[0]).toMatchObject({ status: "failed" });
 });
 
 test("같은 이름의 도구가 연달아 돌면 먼저 시작한 것부터 끝난다", () => {
-  const ev = (status: "started" | "completed"): ServerMsg => ({ type: "chat.event", event: { type: "tool", name: "Read", status } });
-  const s = apply([ev("started"), ev("started"), ev("completed")]);
-  expect(s.messages.map((m) => m.status)).toEqual(["done", "running"]);
+  const s = inW([ev(tool("started", "Read")), ev(tool("started", "Read")), ev(tool("completed", "Read"))]);
+  expect(selectChat(s).messages.map((m) => m.status)).toEqual(["done", "running"]);
 });
 
 test("시작 기록 없는 도구 완료 이벤트는 무시한다", () => {
-  const s = apply([{ type: "chat.event", event: { type: "tool", name: "X", status: "completed" } }]);
-  expect(s.messages).toEqual([]);
+  expect(selectChat(inW([ev(tool("completed", "X"))])).messages).toEqual([]);
 });

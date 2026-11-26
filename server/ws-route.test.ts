@@ -17,7 +17,7 @@ function fake() {
     got,
     state,
     make: (send: (m: ServerMsg) => void) => ({
-      start: () => send({ type: "chat.ready" }),
+      start: () => send({ type: "chat.ready", workspaceId: "w", chatId: "main" }),
       handle: async (m: ClientMsg) => void got.push(m),
       close: async () => void state.closed++,
     }),

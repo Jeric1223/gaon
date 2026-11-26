@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ChatMarkdown } from "../components/ChatMarkdown";
 import { PermissionCard } from "../components/PermissionCard";
-import { useStore } from "../store";
+import { ChatTabs } from "../components/ChatTabs";
+import { selectChat, useStore } from "../store";
 
 const NOTICE_TITLE = {
   "needs-login": "로그인이 필요합니다. 터미널에서 다음을 실행한 뒤 다시 시도하세요:",
@@ -12,7 +13,10 @@ const NOTICE_TITLE = {
 } as const;
 
 export function Chat() {
-  const { messages, streaming, notice, pendingPermissions, chatReady, sendChat, interrupt, answerPermission } = useStore();
+  const s = useStore();
+  const { sendChat, interrupt, answerPermission } = s;
+  const { messages, streaming, pendingPermissions, ready: chatReady } = selectChat(s);
+  const notice = selectChat(s).notice ?? s.notice;
   const [text, setText] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
   useEffect(() => bottom.current?.scrollIntoView?.({ block: "end" }), [messages, pendingPermissions.length, notice]);
@@ -24,6 +28,7 @@ export function Chat() {
   };
   return (
     <section className="chat">
+      <ChatTabs />
       <div className="messages">
         {messages.map((m, i) => (
           <div key={i} className={`msg ${m.role}`}>

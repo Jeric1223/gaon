@@ -12,15 +12,25 @@ const MAX_FILES = 500;
 const MAX_NEW_FILE = 1024 * 1024;
 
 // 패널은 폴더를 열기만 해도 git을 자동으로 돌린다. 받아 온 저장소의 .git/config가 프로그램을 실행시키지 못하게 막는다
-// (fsmonitor는 status 때마다 실행된다. textconv·외부 diff는 diff 인자로 막는다).
+// (fsmonitor는 status 때마다, filter의 clean·process는 내용 비교 때 실행된다. textconv·외부 diff는 diff 인자로 막는다).
 const SAFE = ["-c", "core.quotePath=false", "-c", "core.fsmonitor=false"];
 
-const run = (cwd: string, args: string[]) =>
+const exec = (cwd: string, args: string[]) =>
   new Promise<string>((resolve, reject) =>
     execFile("git", [...SAFE, ...args], { cwd, env: ENV, timeout: 5000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (err, out) =>
       err ? reject(err) : resolve(out),
     ),
   );
+
+/** 설정된 filter 드라이버를 전부 빈 명령으로 덮는 인자. 설정을 읽기만 하는 git config는 아무것도 실행하지 않는다. */
+async function filtersOff(cwd: string): Promise<string[]> {
+  // 필터가 하나도 없으면 git config가 1로 끝난다.
+  const out = await exec(cwd, ["config", "--name-only", "--get-regexp", "^filter\\."]).catch(() => "");
+  const names = new Set(out.split("\n").flatMap((key) => /^filter\.(.+)\.[^.]+$/.exec(key)?.[1] ?? []));
+  return [...names].flatMap((n) => ["clean=", "smudge=", "process=", "required=false"].flatMap((kv) => ["-c", `filter.${n}.${kv}`]));
+}
+
+const run = async (cwd: string, args: string[]) => exec(cwd, [...(await filtersOff(cwd)), ...args]);
 
 const root = async (dir: string) => (await run(dir, ["rev-parse", "--show-toplevel"])).trim();
 

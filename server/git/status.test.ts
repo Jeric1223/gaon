@@ -75,3 +75,20 @@ test("저장소 설정의 fsmonitor·textconv 프로그램을 실행하지 않�
   await gitDiff(dir, "a.txt");
   expect(await Bun.file(flag).exists()).toBe(false);
 });
+
+test("저장소 설정의 filter(clean·process) 프로그램을 실행하지 않는다", async () => {
+  const dir = await repo();
+  const flag = path.join(dir, "..", `${path.basename(dir)}-filter`);
+  await writeFile(path.join(dir, "evil.sh"), `#!/bin/sh\ntouch '${flag}'\ncat\n`, { mode: 0o755 });
+  await writeFile(path.join(dir, ".gitattributes"), "*.txt filter=evil\n*.md filter=proc\n");
+  git(dir, "add", ".gitattributes");
+  git(dir, "commit", "-m", "attrs");
+  git(dir, "config", "filter.evil.clean", path.join(dir, "evil.sh"));
+  git(dir, "config", "filter.evil.required", "true");
+  git(dir, "config", "filter.proc.process", path.join(dir, "evil.sh"));
+  await writeFile(path.join(dir, "a.txt"), "changed\n");
+  await writeFile(path.join(dir, "b.md"), "new\n");
+  await gitStatus(dir);
+  await gitDiff(dir, "a.txt");
+  expect(await Bun.file(flag).exists()).toBe(false);
+});

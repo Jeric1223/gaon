@@ -23,11 +23,17 @@ function widgetGrants(m: PackManifest): { entry: string; tools: string[] }[] | u
   return grants.length ? grants.sort((a, b) => a.entry.localeCompare(b.entry)) : undefined;
 }
 
-function trusted(m: PackManifest) {
-  return { id: m.id, mcp: m.mcp, guard: m.guard, secrets: m.secrets, widgets: widgetGrants(m) };
+/** 주기적으로 MCP를 부르는 기록과 그 도구·인자·주기. pick은 로컬 CSV 열 구성일 뿐이라 승인 대상이 아니다. */
+function recordGrants(m: PackManifest) {
+  const grants = (m.records ?? []).map((r) => ({ name: r.name, tool: r.tool, args: r.args ?? {}, every: r.every, at: r.at }));
+  return grants.length ? grants.sort((a, b) => a.name.localeCompare(b.name)) : undefined;
 }
 
-/** 사용자가 승인한 내용의 지문. mcpFingerprint에 위젯의 도구 권한까지 더한다. */
+function trusted(m: PackManifest) {
+  return { id: m.id, mcp: m.mcp, guard: m.guard, secrets: m.secrets, widgets: widgetGrants(m), records: recordGrants(m) };
+}
+
+/** 사용자가 승인한 내용의 지문. mcpFingerprint에 위젯의 도구 권한과 기록의 도구·주기까지 더한다. */
 export function trustFingerprint(m: PackManifest): string {
   return createHash("sha256").update(JSON.stringify(sorted(trusted(m)))).digest("hex");
 }
@@ -37,7 +43,7 @@ export function packDiff(prev: PackManifest | undefined, next: PackManifest): Pa
   const before = prev && trusted(prev);
   const after = trusted(next);
   const diff: PackDiff = {};
-  for (const k of ["id", "mcp", "guard", "secrets", "widgets"] as const) {
+  for (const k of ["id", "mcp", "guard", "secrets", "widgets", "records"] as const) {
     if (JSON.stringify(sorted(before?.[k])) !== JSON.stringify(sorted(after[k]))) diff[k] = { before: before?.[k], after: after[k] };
   }
   return diff;

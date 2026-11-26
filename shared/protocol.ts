@@ -4,7 +4,7 @@ import type { PackManifest } from "./pack";
 
 /** 팩 변경 중 승인이 필요한 부분. 있는 키만 바뀌었다. */
 /** 승인이 필요한 항목별 이전 값과 새 값(비밀값은 이름만 있다). widgets는 tool.read 위젯의 도구 목록이다. */
-export type PackDiff = Partial<Record<"id" | "mcp" | "guard" | "secrets" | "widgets", { before: unknown; after: unknown }>>;
+export type PackDiff = Partial<Record<"id" | "mcp" | "guard" | "secrets" | "widgets" | "records", { before: unknown; after: unknown }>>;
 
 export interface HarnessInfo {
   id: string;

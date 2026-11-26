@@ -7,6 +7,7 @@ const LABELS: Record<keyof PackDiff, string> = {
   guard: "승인 가드 — 주문을 막는 규칙",
   secrets: "요구하는 비밀값(이름)",
   widgets: "위젯이 부를 수 있는 도구",
+  records: "정기 기록 — 주기적으로 자동 조회할 도구",
 };
 
 const show = (v: unknown) => (v === undefined ? "(없음)" : JSON.stringify(v, null, 2));

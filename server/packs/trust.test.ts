@@ -52,6 +52,16 @@ test("신뢰 지문은 위젯의 tool.read 도구 목록이 바뀌면 바뀌고,
   expect(trustFingerprint(plain)).toBe(trustFingerprint(base));
 });
 
+test("신뢰 지문은 records의 도구·인자·주기가 바뀌면 바뀌고, pick(CSV 열)만 바뀌면 그대로다", () => {
+  const r = (x: object = {}) => ({ ...base, records: [{ name: "nw", tool: "get", every: "1d", at: "22:00", pick: { a: "x" }, ...x }] });
+  expect(trustFingerprint(r())).not.toBe(trustFingerprint(base));
+  expect(trustFingerprint(r({ tool: "get2" }))).not.toBe(trustFingerprint(r()));
+  expect(trustFingerprint(r({ args: { s: 1 } }))).not.toBe(trustFingerprint(r()));
+  expect(trustFingerprint(r({ every: "5m", at: undefined }))).not.toBe(trustFingerprint(r()));
+  expect(trustFingerprint(r({ pick: { b: "y" } }))).toBe(trustFingerprint(r()));
+  expect(packDiff(base, r()).records).toEqual({ before: undefined, after: [{ name: "nw", tool: "get", args: {}, every: "1d", at: "22:00" }] });
+});
+
 test("packDiff는 바뀐 항목의 이전 값과 새 값을 준다", () => {
   const next = { ...base, mcp: { toss: { ...base.mcp!.toss!, args: ["y"] } } };
   expect(packDiff(base, next)).toEqual({ mcp: { before: base.mcp, after: next.mcp } });

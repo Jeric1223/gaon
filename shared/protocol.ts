@@ -52,6 +52,13 @@ export interface SessionSummary {
   updatedAt: number;
 }
 
+/** 컴포저 / 메뉴 항목. harness = Claude Code가 직접 처리, skill = .claude/skills, custom = .claude/commands. */
+export interface CommandInfo {
+  name: string;
+  kind: "harness" | "skill" | "custom";
+  description?: string;
+}
+
 export interface PackSummary {
   id: string;
   name: string;
@@ -111,7 +118,8 @@ export type ClientMsg =
   /** Claude 요금제 사용량 조회. 서버가 조회 간격을 제한하므로 자주 보내도 된다. */
   | { type: "usage.get" }
   /** 워크스페이스 폴더의 지난 Claude 세션 목록. */
-  | { type: "history.list"; workspaceId: string };
+  | { type: "history.list"; workspaceId: string }
+  | { type: "commands.list"; workspaceId: string };
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }
@@ -153,4 +161,5 @@ export type ServerMsg =
   | { type: "history"; workspaceId: string; sessions: SessionSummary[] }
   /** resume으로 연 채팅의 지난 대화. chat.ready 전에 보낸다. */
   | { type: "chat.transcript"; workspaceId: string; chatId: string; items: TranscriptItem[] }
+  | { type: "commands"; workspaceId: string; list: CommandInfo[] }
   | { type: "error"; message: string };

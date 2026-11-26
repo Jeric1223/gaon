@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { loadLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
+import type { ApprovalView, CommandInfo, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { connectSocket } from "./ws";
@@ -70,6 +70,8 @@ export interface State {
   entries: Record<string, { html?: string; error?: string }>;
   /** 워크스페이스별 지난 세션 목록(history.list 응답). */
   history: Record<string, SessionSummary[]>;
+  /** 워크스페이스별 컴포저 / 메뉴 항목. */
+  commands: Record<string, CommandInfo[]>;
   files: Record<string, { names: string[]; error?: string }>;
   /** 폴더 선택창(브라우저) 현재 목록. null이면 닫힘. */
   browse: { path: string; parent: string | null; entries: { name: string; kind: "dir" }[]; error?: string } | null;
@@ -164,6 +166,7 @@ export const initialState = (): State => ({
   notice: null,
   usage: null,
   history: {},
+  commands: {},
   data: {},
   files: {},
   browse: null,
@@ -330,6 +333,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, notice: { kind: "failed", message: m.message } };
     case "usage":
       return { ...s, usage: { claude: m.claude, at: Date.now() } };
+    case "commands":
+      return { ...s, commands: { ...s.commands, [m.workspaceId]: m.list } };
     case "history":
       return { ...s, history: { ...s.history, [m.workspaceId]: m.sessions } };
     case "chat.transcript":
@@ -364,6 +369,8 @@ interface Actions {
   newChat(): void;
   /** 활성 워크스페이스의 지난 세션 목록을 받는다. */
   loadHistory(): void;
+  /** 활성 워크스페이스의 / 메뉴 항목을 받는다. */
+  loadCommands(): void;
   /** 지난 세션을 새 탭으로 이어 연다. */
   resumeSession(sessionId: string): void;
   selectChat(chatId: string): void;
@@ -441,6 +448,10 @@ export const useStore = create<State & Actions>((set, get) => {
       const chatId = `c${++chatSeq}`;
       dispatch({ type: "local.chat.new", workspaceId: w.id, chatId });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId });
+    },
+    loadCommands() {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "commands.list", workspaceId: w.id });
     },
     loadHistory() {
       const w = activeWorkspaceView(get());

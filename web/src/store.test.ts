@@ -340,3 +340,8 @@ test("history는 워크스페이스별로 저장하고, chat.transcript는 지�
   expect(c.streaming).toBe(false);
   expect(c.unread).toBe(false);
 });
+
+test("commands는 워크스페이스별로 저장한다", () => {
+  const s = reduce(inW([]), { type: "commands", workspaceId: "/w", list: [{ name: "compact", kind: "harness" }] });
+  expect(s.commands["/w"]).toEqual([{ name: "compact", kind: "harness" }]);
+});

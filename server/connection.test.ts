@@ -360,3 +360,13 @@ test("history.list는 워크스페이스 폴더의 지난 세션을, resume으�
   expect(last(sent, "chat.event")).toMatchObject({ event: { type: "done" } });
   expect(sent.filter((m) => m.type === "chat.event").some((m) => m.type === "chat.event" && m.event.type === "text" && m.event.text === "echo:이어서")).toBe(true);
 });
+
+test("commands.list는 워크스페이스의 / 메뉴 항목을 보낸다", async () => {
+  const { c, sent } = setup();
+  await c.handle({ type: "workspace.open", dir: await ws() });
+  const ready = last(sent, "workspace.ready") as Extract<ServerMsg, { type: "workspace.ready" }>;
+  await c.handle({ type: "commands.list", workspaceId: ready.workspaceId });
+  const m = last(sent, "commands") as Extract<ServerMsg, { type: "commands" }>;
+  expect(m.workspaceId).toBe(ready.workspaceId);
+  expect(m.list.some((x) => x.name === "compact" && x.kind === "harness")).toBe(true);
+});

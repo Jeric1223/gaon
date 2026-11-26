@@ -4,10 +4,13 @@ import { PermissionCard } from "../components/PermissionCard";
 import { ChatTabs } from "../components/ChatTabs";
 import { ContextRing, SessionControls } from "../components/SessionControls";
 import { QuestionCard } from "../components/QuestionCard";
+import { SlashMenu } from "../components/SlashMenu";
 import { ToolChip } from "../components/ToolChip";
 import { parseQuestions } from "../tools";
 import { selectChat, useStore } from "../store";
 import { usageView } from "../usage";
+import { filterCommands, slashQuery } from "../slash";
+import type { CommandInfo } from "../../../shared/protocol";
 
 const NOTICE_TITLE = {
   "needs-login": "로그인이 필요합니다. 터미널에서 다음을 실행한 뒤 다시 시도하세요:",
@@ -23,6 +26,22 @@ export function Chat() {
   const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue } = selectChat(s);
   const notice = selectChat(s).notice ?? s.notice;
   const [text, setText] = useState("");
+  // / 메뉴: Claude 채팅에서 "/이름"만 쳤을 때 뜬다. Esc로 닫으면 글을 고칠 때까지 다시 뜨지 않는다.
+  const [menuClosed, setMenuClosed] = useState(false);
+  const [picked, setPicked] = useState(0);
+  const query = s.harness === "claude" ? slashQuery(text) : null;
+  const allCommands = s.activeWorkspace ? s.commands[s.activeWorkspace] : undefined;
+  const menu = query !== null && !menuClosed && allCommands ? filterCommands(allCommands, query) : [];
+  // 메뉴가 열릴 때마다 다시 받는다(그사이 만든 스킬도 보이게).
+  useEffect(() => {
+    if (query !== null) s.loadCommands();
+  }, [query !== null, s.activeWorkspace]);
+  const edit = (t: string) => {
+    setText(t);
+    setMenuClosed(false);
+    setPicked(0);
+  };
+  const pick = (c: CommandInfo) => edit(`/${c.name} `);
   const bottom = useRef<HTMLDivElement>(null);
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: "end" });
@@ -44,7 +63,7 @@ export function Chat() {
     if (!t || !chatReady) return;
     if (streaming) queueChat(t);
     else sendChat(t);
-    setText("");
+    edit("");
   };
   return (
     <section className="chat">
@@ -86,12 +105,31 @@ export function Chat() {
             ))}
           </ol>
         )}
+        {menu.length > 0 && <SlashMenu items={menu} selected={Math.min(picked, menu.length - 1)} onPick={pick} />}
         <textarea
           value={text}
           placeholder={!chatReady ? "채팅을 여는 중…" : streaming ? "응답이 끝나면 보낼 메시지를 입력하세요" : "메시지를 입력하세요"}
           disabled={!chatReady}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => edit(e.target.value)}
           onKeyDown={(e) => {
+            if (menu.length > 0 && !e.nativeEvent.isComposing) {
+              const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+              if (step) {
+                e.preventDefault();
+                setPicked((p) => (Math.min(p, menu.length - 1) + step + menu.length) % menu.length);
+                return;
+              }
+              if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+                e.preventDefault();
+                pick(menu[Math.min(picked, menu.length - 1)]!);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMenuClosed(true);
+                return;
+              }
+            }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               submit();

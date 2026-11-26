@@ -1,3 +1,4 @@
+import { listCommands } from "./commands/list";
 import { listDir, readSource } from "./data/source";
 import { listBrowseDir } from "./fs/browse";
 import { MAKER_INSTRUCTION } from "./maker/instruction";
@@ -313,6 +314,11 @@ export class Connection {
       case "usage.get": {
         const claude = await this.deps.usage?.();
         if (claude) this.send({ type: "usage", claude });
+        return;
+      }
+      case "commands.list": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        this.send({ type: "commands", workspaceId: w.id, list: await listCommands(w.ws) });
         return;
       }
       case "history.list": {

@@ -7,6 +7,7 @@ import { QuestionCard } from "../components/QuestionCard";
 import { ToolChip } from "../components/ToolChip";
 import { parseQuestions } from "../tools";
 import { selectChat, useStore } from "../store";
+import { usageView } from "../usage";
 
 const NOTICE_TITLE = {
   "needs-login": "로그인이 필요합니다. 터미널에서 다음을 실행한 뒤 다시 시도하세요:",
@@ -18,7 +19,7 @@ const NOTICE_TITLE = {
 
 export function Chat() {
   const s = useStore();
-  const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat } = s;
+  const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
   const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue } = selectChat(s);
   const notice = selectChat(s).notice ?? s.notice;
   const [text, setText] = useState("");
@@ -26,6 +27,18 @@ export function Chat() {
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: "end" });
   }, [messages, pendingPermissions.length, notice]);
+  // 접속하면 한 번, 이후에는 창으로 돌아왔을 때 5분 넘게 묵은 값만 다시 묻는다(턴이 끝날 때는 스토어가 묻는다).
+  useEffect(() => {
+    if (!connected) return;
+    refreshUsage();
+    const onFocus = () => {
+      const at = useStore.getState().usage?.at ?? 0;
+      if (Date.now() - at > 5 * 60_000) refreshUsage();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [connected, refreshUsage]);
+  const usage = s.usage && usageView(s.usage.claude);
   const submit = () => {
     const t = text.trim();
     if (!t || !chatReady) return;
@@ -88,6 +101,7 @@ export function Chat() {
         <div className="composer-bar">
           {options && <SessionControls options={options} settings={settings} onChange={configureChat} />}
           <span className="spacer" />
+          {usage && <span className={`usage-chip ${usage.level}`} title={usage.title} aria-label={usage.title.replaceAll("\n", ", ")}>{usage.label}</span>}
           {context && <ContextRing tokens={context.tokens} window={context.window} />}
           {streaming ? <button onClick={interrupt}>중단</button> : <button onClick={submit} disabled={!chatReady}>보내기</button>}
         </div>

@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack } from "../shared/pack";
-import type { ClientMsg, HarnessInfo, ServerMsg } from "../shared/protocol";
+import type { ClientMsg, HarnessInfo, ServerMsg, UsageLimits } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
@@ -35,6 +35,8 @@ export interface ConnectionDeps {
   toRequest?: (tool: string, args: Record<string, unknown>, preview: unknown, read: Read) => CommitRequest | Promise<CommitRequest>;
   /** 터미널 셸. 없으면 $SHELL. 테스트에서 rc 파일 영향 없는 셸을 쓰려고 받는다. */
   shell?: string;
+  /** Claude 요금제 사용량 조회. 없으면 usage.get을 무시한다. */
+  usage?: () => Promise<UsageLimits | null>;
 }
 
 const DEFAULT_CHAT = "main";
@@ -303,6 +305,11 @@ export class Connection {
         return this.terminals.resize(msg.termId, msg.cols, msg.rows);
       case "term.close":
         return this.terminals.close(msg.termId);
+      case "usage.get": {
+        const claude = await this.deps.usage?.();
+        if (claude) this.send({ type: "usage", claude });
+        return;
+      }
     }
   }
 

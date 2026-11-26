@@ -120,6 +120,8 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .context-ring .track { stroke: var(--border); }
 .context-ring .fill { stroke: currentColor; stroke-linecap: round; }
 .context-ring.warn { color: var(--warn); } .context-ring.bad { color: var(--bad); }
+.usage-chip { font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-chip.warn { color: var(--warn); } .usage-chip.bad { color: var(--bad); }
 .composer textarea:focus-visible { outline: none; }
 .perm-card { border: 1px solid var(--warn); border-radius: var(--radius); padding: 12px; background: var(--card); display: flex; flex-direction: column; gap: 8px; }
 .perm-input { max-height: 160px; overflow: auto; font-size: 11px; margin: 0; padding: 8px; border-radius: 6px; background: var(--muted); }

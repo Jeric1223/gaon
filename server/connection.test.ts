@@ -327,3 +327,14 @@ test("게이트웨이에는 팩 id로 한정된 비밀 저장소만 넘긴다", 
   await c.handle({ type: "chat.open", harness: "claude" });
   expect(await gwSecrets!.get("TOSS_KEY")).toBe("mine");
 });
+
+test("usage.get: 조회 결과가 있으면 usage로 보내고, null이면 보내지 않는다", async () => {
+  let result: { fiveHour?: number } | null = { fiveHour: 42 };
+  const { c, sent } = setup({ usage: async () => result });
+  await c.handle({ type: "usage.get" });
+  expect(last(sent, "usage")).toEqual({ type: "usage", claude: { fiveHour: 42 } });
+  result = null;
+  const before = sent.length;
+  await c.handle({ type: "usage.get" });
+  expect(sent.length).toBe(before);
+});

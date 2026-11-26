@@ -6,6 +6,7 @@ MIT License, Copyright (c) 2026 justin06lee
 - `server/terminal/scrollback.ts`, `server/terminal/scrollback.test.ts`: ruri `server/scrollback.ts`(+테스트)를 그대로 복사
 - `server/terminal/terminals.ts`: ruri `server/terminal.ts`의 expect pty 실행부(`expectScript`, `dimension`, 크기 변경 제어열, 시작 시 ^L)를 가져와 가온 연결 구조에 맞게 고쳐 씀
 - `web/src/components/terminal/TerminalView.tsx`: ruri `web/src/components/Terminal.tsx`의 xterm 연결부를 고쳐 씀
+- `server/usage/claude.ts`: ruri `server/usage.ts`의 Claude 사용량 조회(엔드포인트·응답 해석·429 백오프)와 `server/accounts.ts`의 `keychainService`를 고쳐 씀
 
 ## yagami — https://github.com/justin06lee/yagami
 MIT License, Copyright (c) 2026 justin06lee

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SourceData } from "../../shared/protocol";
+import type { ApprovalView, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SourceData, UsageLimits } from "../../shared/protocol";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { connectSocket } from "./ws";
 
@@ -81,6 +81,8 @@ export interface State {
   chats: Record<string, ChatState>;
   /** 채팅과 무관한 서버 오류(폴더 열기 실패 등) */
   notice: { kind: NoticeKind; message: string } | null;
+  /** 마지막으로 받은 Claude 요금제 사용량과 받은 시각(ms). 조회할 수 없으면 null. */
+  usage: { claude: UsageLimits; at: number } | null;
 }
 
 export const activeWorkspaceView = (s: State): WorkspaceView | undefined => s.workspaces.find((w) => w.id === s.activeWorkspace);
@@ -122,6 +124,7 @@ export const initialState = (): State => ({
   activeWorkspace: null,
   chats: {},
   notice: null,
+  usage: null,
   data: {},
   files: {},
   browse: null,
@@ -286,6 +289,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     }
     case "error":
       return { ...s, notice: { kind: "failed", message: m.message } };
+    case "usage":
+      return { ...s, usage: { claude: m.claude, at: Date.now() } };
     case "chat.event":
       return withChat(s, m.workspaceId, m.chatId, (c) => onChatEvent(c, m.event));
     // 터미널은 terminal/store가 따로 다룬다(dispatch가 넘겨준다).
@@ -333,6 +338,8 @@ interface Actions {
   /** 폴더 선택창용. path 생략 = 홈. */
   listBrowse(path?: string): void;
   clearBrowse(): void;
+  /** 사용량을 다시 묻는다. 서버가 간격을 제한하므로 자주 불러도 된다. */
+  refreshUsage(): void;
 }
 
 let socket: { send(m: ClientMsg): void } | undefined;
@@ -345,6 +352,7 @@ export const useStore = create<State & Actions>((set, get) => {
     set((s) => reduce(s, m));
     // 응답이 끝난 채팅에 대기열이 있으면 다음 것을 보낸다. 오류로 끝나면 사용자가 보고 결정하도록 멈춘다.
     if (m.type === "chat.event" && m.event.type === "done") {
+      socket?.send({ type: "usage.get" });
       const next = get().chats[chatKey(m.workspaceId, m.chatId)]?.queue[0];
       if (next === undefined) return;
       dispatch({ type: "local.queue.send", workspaceId: m.workspaceId, chatId: m.chatId });
@@ -427,6 +435,7 @@ export const useStore = create<State & Actions>((set, get) => {
     getData: (source) => socket?.send({ type: "data.get", source, workspaceId: get().activeWorkspace ?? undefined }),
     listBrowse: (dir) => socket?.send({ type: "fs.list", path: dir }),
     clearBrowse: () => dispatch({ type: "local.browse.clear" }),
+    refreshUsage: () => socket?.send({ type: "usage.get" }),
     answerPermission(id, allow, answers) {
       socket?.send({ type: "permission.answer", id, allow, ...(answers ? { answers } : {}) });
       dispatch({ type: "local.permission.answered", id });

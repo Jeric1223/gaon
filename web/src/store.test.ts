@@ -283,3 +283,9 @@ test("대기열: 추가·삭제는 채팅별로, 꺼내면 사용자 메시지�
   expect(selectChat(s).streaming).toBe(true);
   expect(selectChat(s).messages.at(-1)).toEqual({ role: "user", text: "a" });
 });
+
+test("usage: 서버가 보낸 사용량을 받은 시각과 함께 보관한다", () => {
+  const s = apply([{ type: "usage", claude: { fiveHour: 42, weekly: 18 } }]);
+  expect(s.usage?.claude).toEqual({ fiveHour: 42, weekly: 18 });
+  expect(typeof s.usage?.at).toBe("number");
+});

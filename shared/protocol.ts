@@ -25,6 +25,15 @@ export interface ChatSettings {
   permissionMode?: PermissionMode;
 }
 
+/** 요금제 사용률(0~100)과 각 창의 리셋 시각(epoch ms). 모르는 값은 생략. */
+export interface UsageLimits {
+  fiveHour?: number;
+  weekly?: number;
+  /** 모델 한정 주간 창(요금제에 따라 "Opus" 등). */
+  scoped?: { label: string; percent: number };
+  resets?: { fiveHour?: number; weekly?: number; scoped?: number };
+}
+
 export type ChatEvent =
   | { type: "text"; text: string }
   /** id가 있으면 같은 id의 started와 completed/failed가 짝이다. 완료 이벤트의 name은 비어 있을 수 있다. */
@@ -88,7 +97,9 @@ export type ClientMsg =
   | { type: "term.open"; termId: string; workspaceId: string; cols: number; rows: number }
   | { type: "term.input"; termId: string; data: string }
   | { type: "term.resize"; termId: string; cols: number; rows: number }
-  | { type: "term.close"; termId: string };
+  | { type: "term.close"; termId: string }
+  /** Claude 요금제 사용량 조회. 서버가 조회 간격을 제한하므로 자주 보내도 된다. */
+  | { type: "usage.get" };
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }
@@ -125,4 +136,6 @@ export type ServerMsg =
   | { type: "term.data"; termId: string; data: string; replay?: true }
   /** 셸이 스스로 끝났다(exit, ^D). */
   | { type: "term.exit"; termId: string }
+  /** usage.get 응답. 로그인 전·API 키 사용이라 조회할 수 없으면 보내지 않는다. */
+  | { type: "usage"; claude: UsageLimits }
   | { type: "error"; message: string };

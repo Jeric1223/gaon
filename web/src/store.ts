@@ -14,8 +14,10 @@ export interface Permission {
 export interface ChatMessage {
   role: "user" | "assistant" | "tool";
   text: string;
-  /** role이 tool일 때만. */
+  /** 이하 role이 tool일 때만. */
   status?: "running" | "done" | "failed";
+  toolId?: string;
+  input?: unknown;
 }
 
 /** 채팅 하나의 화면 상태. 워크스페이스·채팅 id 쌍(chatKey)마다 따로 가진다. */
@@ -140,9 +142,14 @@ function onChatEvent(c: ChatState, e: ChatEvent): ChatState {
     return { ...c, messages };
   }
   if (e.type === "tool") {
-    if (e.status === "started") return { ...c, messages: [...c.messages, { role: "tool", text: e.name, status: "running" }] };
-    // 같은 이름이 겹치면 먼저 시작한 것부터 끝난다.
-    const i = c.messages.findIndex((x) => x.role === "tool" && x.text === e.name && x.status === "running");
+    if (e.status === "started") {
+      const msg: ChatMessage = { role: "tool", text: e.name, status: "running" };
+      if (e.id) msg.toolId = e.id;
+      if (e.input !== undefined) msg.input = e.input;
+      return { ...c, messages: [...c.messages, msg] };
+    }
+    // id가 없으면 이름으로 맞추고, 같은 이름이 겹치면 먼저 시작한 것부터 끝난다.
+    const i = c.messages.findIndex((x) => x.role === "tool" && x.status === "running" && (e.id ? x.toolId === e.id : x.text === e.name));
     if (i < 0) return c;
     const messages = c.messages.slice();
     messages[i] = { ...messages[i]!, status: e.status === "completed" ? "done" : "failed" };

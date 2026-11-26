@@ -107,6 +107,22 @@ export function openSession(opts: OpenSessionOptions): ChatSession {
   return refused(`지원하지 않는 하네스: ${opts.harness}`);
 }
 
+type Block = { type: string; text?: string; id?: string; name?: string; input?: unknown; tool_use_id?: string; is_error?: boolean };
+
+/** Claude SDK 메시지 하나를 채팅 이벤트로. 서브에이전트(parent_tool_use_id) 메시지는 주 대화가 아니라 내보내지 않는다. */
+export function claudeEvents(m: { type: string; parent_tool_use_id?: string | null; message?: { content?: unknown } }): ChatEvent[] {
+  if (m.parent_tool_use_id || !Array.isArray(m.message?.content)) return [];
+  const out: ChatEvent[] = [];
+  for (const b of m.message.content as Block[]) {
+    if (m.type === "assistant" && b.type === "text" && b.text) out.push({ type: "text", text: b.text });
+    if (m.type === "assistant" && b.type === "tool_use" && b.name) out.push({ type: "tool", id: b.id, name: b.name, status: "started", input: b.input });
+    if (m.type === "user" && b.type === "tool_result" && b.tool_use_id) {
+      out.push({ type: "tool", id: b.tool_use_id, name: "", status: b.is_error ? "failed" : "completed" });
+    }
+  }
+  return out;
+}
+
 function openClaude(o: OpenSessionOptions): ChatSession {
   const make = (s: ChatSettings, resume?: string) =>
     new AgentSession({
@@ -159,18 +175,14 @@ function openClaude(o: OpenSessionOptions): ChatSession {
           const { value, done } = await it.next();
           if (done) return;
           const m = value as unknown as { type: string; parent_tool_use_id?: string | null; message?: { content?: unknown; usage?: Usage } };
-          if (m.type === "assistant" && Array.isArray(m.message?.content)) {
-            // 서브에이전트 응답은 주 대화의 컨텍스트가 아니다.
-            if (!m.parent_tool_use_id && m.message.usage) usage = m.message.usage;
-            for (const b of m.message.content as { type: string; text?: string; name?: string }[]) {
-              if (b.type === "text" && b.text) yield { type: "text", text: b.text };
-              if (b.type === "tool_use" && b.name) yield { type: "tool", name: b.name, status: "started" };
-            }
-          } else if (m.type === "result") {
+          // 서브에이전트 응답은 주 대화의 컨텍스트가 아니다.
+          if (m.type === "assistant" && !m.parent_tool_use_id && m.message?.usage) usage = m.message.usage;
+          if (m.type === "result") {
             if (usage) yield { type: "context", tokens: contextTokens(usage), ...(session.contextWindow ? { window: session.contextWindow } : {}) };
             yield { type: "done" };
             return;
           }
+          yield* claudeEvents(m);
         }
       } catch (e) {
         yield toErrorEvent(e);
@@ -229,7 +241,7 @@ function openCodex(o: OpenSessionOptions): ChatSession {
           for await (const ev of s.send(text)) {
             if (ev.type === "text") yield { type: "text", text: ev.text };
             else if (ev.type === "tool_call" && ev.status !== "updated") {
-              yield { type: "tool", name: ev.name, status: ev.status };
+              yield { type: "tool", id: ev.id, name: ev.name, status: ev.status, ...(ev.input !== undefined ? { input: ev.input } : {}) };
             } else if (ev.type === "done") {
               if (ev.usage) {
                 const model = models.find((m) => m.id === applied.model) ?? models.find((m) => m.is_default);

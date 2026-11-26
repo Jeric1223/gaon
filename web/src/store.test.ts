@@ -216,6 +216,18 @@ test("같은 이름의 도구가 연달아 돌면 먼저 시작한 것부터 끝
   expect(selectChat(s).messages.map((m) => m.status)).toEqual(["done", "running"]);
 });
 
+test("id가 있는 도구는 같은 id의 완료로 끝나고 입력을 함께 기억한다", () => {
+  const s = inW([
+    ev({ type: "tool", id: "a", name: "Edit", status: "started", input: { file_path: "x.ts" } }),
+    ev({ type: "tool", id: "b", name: "Edit", status: "started" }),
+    ev({ type: "tool", id: "b", name: "", status: "completed" }),
+  ]);
+  expect(selectChat(s).messages).toEqual([
+    { role: "tool", text: "Edit", status: "running", toolId: "a", input: { file_path: "x.ts" } },
+    { role: "tool", text: "Edit", status: "done", toolId: "b" },
+  ]);
+});
+
 test("시작 기록 없는 도구 완료 이벤트는 무시한다", () => {
   expect(selectChat(inW([ev(tool("completed", "X"))])).messages).toEqual([]);
 });

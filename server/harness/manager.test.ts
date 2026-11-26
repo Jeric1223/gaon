@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { claudeModelOptions, codexModelOptions, contextTokens, openSession } from "./manager";
+import { claudeEvents, claudeModelOptions, codexModelOptions, contextTokens, openSession } from "./manager";
 
 const base = {
   cwd: "/tmp",
@@ -39,4 +39,31 @@ test("Codex 모델 목록은 기본 추론 강도를 싣는다", () => {
   expect(codexModelOptions([
     { id: "gpt-x", display_name: "GPT X", reasoning_efforts: [{ id: "low" }, { id: "high" }], default_reasoning_effort: "high" },
   ])).toEqual([{ id: "gpt-x", label: "GPT X", efforts: ["low", "high"], defaultEffort: "high" }]);
+});
+
+test("claudeEvents: assistant의 텍스트와 tool_use를 id·입력과 함께 이벤트로", () => {
+  const m = { type: "assistant", message: { content: [
+    { type: "text", text: "보겠습니다" },
+    { type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } },
+  ] } };
+  expect(claudeEvents(m)).toEqual([
+    { type: "text", text: "보겠습니다" },
+    { type: "tool", id: "t1", name: "Bash", status: "started", input: { command: "ls" } },
+  ]);
+});
+
+test("claudeEvents: user 메시지의 tool_result는 그 id의 완료·실패", () => {
+  const m = { type: "user", message: { content: [
+    { type: "tool_result", tool_use_id: "t1", content: "ok" },
+    { type: "tool_result", tool_use_id: "t2", content: "boom", is_error: true },
+  ] } };
+  expect(claudeEvents(m)).toEqual([
+    { type: "tool", id: "t1", name: "", status: "completed" },
+    { type: "tool", id: "t2", name: "", status: "failed" },
+  ]);
+});
+
+test("claudeEvents: 서브에이전트 메시지는 주 대화에 내보내지 않는다", () => {
+  const m = { type: "assistant", parent_tool_use_id: "task1", message: { content: [{ type: "text", text: "sub" }] } };
+  expect(claudeEvents(m)).toEqual([]);
 });

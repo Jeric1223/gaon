@@ -27,7 +27,8 @@ export interface ChatSettings {
 
 export type ChatEvent =
   | { type: "text"; text: string }
-  | { type: "tool"; name: string; status: "started" | "completed" | "failed" }
+  /** id가 있으면 같은 id의 started와 completed/failed가 짝이다. 완료 이벤트의 name은 비어 있을 수 있다. */
+  | { type: "tool"; id?: string; name: string; status: "started" | "completed" | "failed"; input?: unknown }
   /** 턴이 끝날 때 지금 대화가 차지한 토큰. window를 모르면 생략. */
   | { type: "context"; tokens: number; window?: number }
   | { type: "done" }

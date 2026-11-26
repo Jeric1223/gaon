@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
 import type { ClientMsg, ServerMsg } from "../../../shared/protocol";
 import { type PaneNode, leaves, removeLeaf, setRatio, split } from "./layout";
 
@@ -30,6 +31,7 @@ interface TerminalState {
 }
 
 let sender: ((m: ClientMsg) => void) | undefined;
+const noStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const listeners = new Map<string, Listener>();
 let seq = 0;
 const newId = (prefix: string) => `${prefix}${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -58,7 +60,8 @@ function withoutPane(s: TerminalState, workspaceId: string, termId: string): Par
   return { layouts: { ...s.layouts, [workspaceId]: { root, active } } };
 }
 
-export const useTerminals = create<TerminalState>((set, get) => {
+// 패널 열림·높이·칸 배치는 다음 실행 때 그대로 연다. 칸 id로 term.open을 다시 보내면 서버가 새 셸을 띄운다.
+export const useTerminals = create<TerminalState>()(persist((set, get) => {
   const update = (workspaceId: string, fn: (l: TerminalLayout) => TerminalLayout) =>
     set((s) => {
       const l = s.layouts[workspaceId];
@@ -109,4 +112,9 @@ export const useTerminals = create<TerminalState>((set, get) => {
       sender?.(m);
     },
   };
-});
+}, {
+  name: "gaon.terminal",
+  // 테스트(bun)에는 localStorage가 없다. 없으면 저장하지 않는다.
+  storage: createJSONStorage(() => (typeof localStorage === "undefined" ? noStorage : localStorage)),
+  partialize: (s) => ({ open: s.open, height: s.height, layouts: s.layouts }),
+}));

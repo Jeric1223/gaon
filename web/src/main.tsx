@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { ApprovalDialog } from "./components/ApprovalDialog";
 import { SuggestionCard } from "./components/SuggestionCard";
 import { Layout } from "./Layout";
+import { pickLayout, saveLayout } from "./layoutSave";
 import { Chat } from "./screens/Chat";
 import { Onboarding } from "./screens/Onboarding";
 import { Start } from "./screens/Start";
@@ -44,13 +45,17 @@ function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  // 처음 한 번만 폴더를 묻지 않고 기본 폴더로 연다. 이후에 모두 닫으면 사용자가 직접 고른다.
+  // 처음 한 번만 폴더를 묻지 않고 지난번 폴더들(없으면 기본 폴더)을 연다. 이후에 모두 닫으면 사용자가 직접 고른다.
   const autoOpened = useRef(false);
   useEffect(() => {
     if (autoOpened.current || !s.connected || !s.harness || s.workspaces.length > 0) return;
     autoOpened.current = true;
-    s.openDefaultWorkspace();
+    s.restoreWorkspaces();
   }, [s.connected, s.harness, s.workspaces.length]);
+  // 복원을 보낸 뒤부터 저장한다. 그 전에 저장하면 빈 목록이 지난번 기록을 덮는다.
+  useEffect(() => {
+    if (autoOpened.current) saveLayout(pickLayout(s));
+  }, [s.workspaces, s.activeWorkspace]);
   useEffect(() => {
     if (ready && !needsSecrets && !requested) s.openChat();
   }, [ready, needsSecrets, requested, s.activeWorkspace]);

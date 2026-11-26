@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { loadLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import type { ApprovalView, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
@@ -356,7 +357,8 @@ interface Actions {
   chooseHarness(id: string): void;
   openWorkspace(dir: string, create: boolean): void;
   /** 폴더를 묻지 않고 기본 폴더로 시작한다. */
-  openDefaultWorkspace(): void;
+  /** 지난번에 열어 둔 폴더들을 다시 연다(없으면 기본 폴더). */
+  restoreWorkspaces(): void;
   closeWorkspace(id: string): void;
   selectWorkspace(id: string): void;
   newChat(): void;
@@ -429,7 +431,7 @@ export const useStore = create<State & Actions>((set, get) => {
     selectPack: (packId) => socket?.send({ type: "pack.select", packId }),
     chooseHarness: (id) => dispatch({ type: "local.harness", id }),
     openWorkspace: (dir, create) => socket?.send({ type: create ? "workspace.create" : "workspace.open", dir }),
-    openDefaultWorkspace: () => socket?.send({ type: "workspace.open" }),
+    restoreWorkspaces: () => restoreMsgs(loadLayout()).forEach((m) => socket?.send(m)),
     closeWorkspace: (id) => socket?.send({ type: "workspace.close", workspaceId: id }),
     selectWorkspace: (id) => dispatch({ type: "local.workspace.select", id }),
     newChat() {

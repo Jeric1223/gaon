@@ -1,21 +1,27 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { BRAND } from "../../shared/brand";
+import { FolderPicker } from "./components/FolderPicker";
+import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
 import { useStore } from "./store";
 
 export function Layout({ children }: { children: ReactNode }) {
   const { pack, packs, selectPack, connected, notice, workspaces, activeWorkspace, selectWorkspace, closeWorkspace, openWorkspace } = useStore();
-  const [adding, setAdding] = useState(false);
-  const [dir, setDir] = useState("");
-  const add = () => {
-    const d = dir.trim();
-    if (!d) return;
-    openWorkspace(d, false);
-  };
-  // 폴더가 열리면(활성 워크스페이스가 바뀌면) 입력을 닫는다. 실패하면 오류를 보이며 열려 있다.
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  // 폴더가 열리면(활성 워크스페이스가 바뀌면) 선택창을 닫는다.
   useEffect(() => {
-    setAdding(false);
-    setDir("");
+    setPickerOpen(false);
   }, [activeWorkspace]);
+
+  const onAdd = async () => {
+    if (hasNativeFolderPicker()) {
+      const dir = await pickFolderNative();
+      if (dir) openWorkspace(dir, false);
+      return;
+    }
+    setPickerOpen(true);
+  };
+
   return (
     <div className="shell">
       <nav className="rail" aria-label={BRAND.name}>
@@ -26,23 +32,9 @@ export function Layout({ children }: { children: ReactNode }) {
         <h1>{BRAND.name}</h1>
         <div className="section-row">
           <small className="section">워크스페이스</small>
-          <button className="icon" aria-label="폴더 열기" title="폴더 열기" onClick={() => setAdding(!adding)}>+</button>
+          <button className="icon" aria-label="폴더 열기" title="폴더 열기" onClick={() => void onAdd()}>+</button>
         </div>
-        {adding && (
-          <input
-            className="ws-input"
-            autoFocus
-            value={dir}
-            placeholder="/절대/경로 후 Enter"
-            onChange={(e) => setDir(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) add();
-              if (e.key === "Escape") setAdding(false);
-            }}
-          />
-        )}
-        {adding && notice && <small className="bad" role="alert">{notice.message}</small>}
-        {workspaces.length === 0 && !adding && <small className="ws">폴더를 열어 시작하세요</small>}
+        {workspaces.length === 0 && <small className="ws">폴더를 열어 시작하세요</small>}
         {workspaces.map((w) => (
           <div key={w.id} className={w.id === activeWorkspace ? "ws-row on" : "ws-row"}>
             <button className={w.id === activeWorkspace ? "item on" : "item"} title={w.dir} onClick={() => selectWorkspace(w.id)}>
@@ -62,8 +54,10 @@ export function Layout({ children }: { children: ReactNode }) {
           </details>
         )}
         <small className={connected ? "ok" : "bad"}>{connected ? "연결됨" : "서버에 연결 중…"}</small>
+        {!pickerOpen && notice && workspaces.length === 0 && <small className="bad" role="alert">{notice.message}</small>}
       </aside>
       <main>{children}</main>
+      <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />
     </div>
   );
 }

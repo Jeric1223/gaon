@@ -41,6 +41,8 @@ export type ClientMsg =
   | { type: "ping" }
   | { type: "data.get"; source: string; workspaceId?: string }
   | { type: "files.list"; dir: string; workspaceId?: string }
+  /** 폴더 선택창용. path 생략 = 홈. 워크스페이스와 무관한 절대 경로를 탐색한다. */
+  | { type: "fs.list"; path?: string }
   | { type: "entry.get"; entry: string }
   | { type: "approval.list" }
   | { type: "approval.open"; id: string }
@@ -81,6 +83,8 @@ export type ServerMsg =
   /** 대화상자를 열 때마다 새 nonce. approve에 그대로 돌려줘야 한다 */
   | { type: "approval.opened"; id: string; nonce: string; approval: ApprovalView; weekSpentKrw: number }
   | { type: "files.result"; dir: string; names: string[]; error?: string }
+  /** 폴더 선택창 결과. entries는 하위 폴더만. */
+  | { type: "fs.result"; path: string; parent: string | null; entries: { name: string; kind: "dir" }[]; error?: string }
   /** 에이전트 응답에서 뽑은 제안. 사용자가 수락하면 마법사가 이 값으로 채워진다 */
   | { type: "maker.suggest"; skill?: SkillDraft; pack?: PackManifest }
   | { type: "skill.saved"; name: string }

@@ -237,6 +237,17 @@ test("data.get: 없는 파일은 data null, 밖 경로는 error 필드", async (
   expect((last(sent, "data.result") as { error?: string }).error).toContain("워크스페이스 밖");
 });
 
+test("fs.list: 워크스페이스 없이 절대 경로의 하위 폴더만 돌려준다", async () => {
+  const { c, sent } = setup();
+  await mkdir(path.join(tmp, "d"));
+  await writeFile(path.join(tmp, "f.txt"), "x");
+  await c.handle({ type: "fs.list", path: tmp });
+  const r = last(sent, "fs.result") as Extract<ServerMsg, { type: "fs.result" }>;
+  expect(r.path).toBe(path.resolve(tmp));
+  expect(r.entries).toEqual([{ name: "d", kind: "dir" }]);
+  expect(r.error).toBeUndefined();
+});
+
 test("files.list: 폴더 목록을 files.result로, 밖 경로는 error 필드", async () => {
   const { c, sent } = setup();
   await c.handle({ type: "pack.select", packId: "p" });

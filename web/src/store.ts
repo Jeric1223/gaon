@@ -55,6 +55,8 @@ export interface State {
   dialog: { id: string; nonce: string; weekSpentKrw: number } | null;
   entries: Record<string, { html?: string; error?: string }>;
   files: Record<string, { names: string[]; error?: string }>;
+  /** 폴더 선택창(브라우저) 현재 목록. null이면 닫힘. */
+  browse: { path: string; parent: string | null; entries: { name: string; kind: "dir" }[]; error?: string } | null;
   /** source → 마지막 data.get 결과. 키가 없으면 로딩 중. */
   data: Record<string, DataEntry>;
   connected: boolean;
@@ -90,7 +92,8 @@ export type LocalMsg =
   | { type: "local.chat.select"; workspaceId: string; chatId: string }
   | { type: "local.chat.closed"; workspaceId: string; chatId: string }
   | { type: "local.approval.close" }
-  | { type: "local.suggestion.dismiss" };
+  | { type: "local.suggestion.dismiss" }
+  | { type: "local.browse.clear" };
 
 export const initialState = (): State => ({
   connected: false,
@@ -106,6 +109,7 @@ export const initialState = (): State => ({
   notice: null,
   data: {},
   files: {},
+  browse: null,
   entries: {},
   approvals: [],
   dialog: null,
@@ -214,6 +218,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, data: { ...s.data, [m.source]: m.error ? { data: m.data, error: m.error } : { data: m.data } } };
     case "files.result":
       return { ...s, files: { ...s.files, [m.dir]: m.error ? { names: m.names, error: m.error } : { names: m.names } } };
+    case "fs.result":
+      return { ...s, browse: { path: m.path, parent: m.parent, entries: m.entries, error: m.error } };
+    case "local.browse.clear":
+      return { ...s, browse: null };
     case "entry.result":
       return { ...s, entries: { ...s.entries, [m.entry]: m.error ? { error: m.error } : { html: m.html } } };
     case "approval.list":
@@ -278,6 +286,9 @@ interface Actions {
   getData(source: string): void;
   listFiles(dir: string): void;
   getEntry(entry: string): void;
+  /** 폴더 선택창용. path 생략 = 홈. */
+  listBrowse(path?: string): void;
+  clearBrowse(): void;
 }
 
 let socket: { send(m: ClientMsg): void } | undefined;
@@ -344,6 +355,8 @@ export const useStore = create<State & Actions>((set, get) => {
     getEntry: (entry) => socket?.send({ type: "entry.get", entry }),
     listFiles: (dir) => socket?.send({ type: "files.list", dir, workspaceId: get().activeWorkspace ?? undefined }),
     getData: (source) => socket?.send({ type: "data.get", source, workspaceId: get().activeWorkspace ?? undefined }),
+    listBrowse: (dir) => socket?.send({ type: "fs.list", path: dir }),
+    clearBrowse: () => dispatch({ type: "local.browse.clear" }),
     answerPermission(id, allow) {
       socket?.send({ type: "permission.answer", id, allow });
       dispatch({ type: "local.permission.answered", id });

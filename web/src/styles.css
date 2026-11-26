@@ -113,3 +113,14 @@ aside.side details.packs { margin-top: 8px; } aside.side details.packs summary {
 .chat-tab > button:first-child { background: none; border: 0; color: var(--muted, #888); cursor: pointer; padding: 6px 8px; font-size: 13px; }
 .chat-tab.on > button:first-child { color: inherit; box-shadow: inset 0 -2px 0 currentColor; }
 .chat-tab-new { background: none; border: 0; color: var(--muted, #888); cursor: pointer; font-size: 16px; padding: 4px 8px; }
+
+.folder-picker { width: min(520px, 92vw); max-height: min(70vh, 560px); }
+.folder-picker h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.folder-path-row { display: flex; gap: 8px; align-items: center; }
+.folder-path-row input { flex: 1; min-width: 0; }
+.folder-list { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; min-height: 160px; max-height: 320px; border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); }
+.folder-list li { margin: 0; border-bottom: 1px solid var(--border); }
+.folder-list li:last-child { border-bottom: 0; }
+.folder-item { width: 100%; text-align: left; background: transparent; border: 0; color: inherit; padding: 8px 12px; cursor: pointer; border-radius: 0; }
+.folder-item:hover { background: var(--accent); opacity: 1; }
+.folder-picker .row { justify-content: flex-end; gap: 8px; }

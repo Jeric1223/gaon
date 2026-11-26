@@ -1,4 +1,5 @@
 import { listDir, readSource } from "./data/source";
+import { listBrowseDir } from "./fs/browse";
 import { MAKER_INSTRUCTION } from "./maker/instruction";
 import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
@@ -172,6 +173,11 @@ export class Connection {
         } catch (e) {
           this.send({ type: "files.result", dir: msg.dir, names: [], error: e instanceof Error ? e.message : String(e) });
         }
+        return;
+      }
+      case "fs.list": {
+        const r = await listBrowseDir(msg.path);
+        this.send({ type: "fs.result", path: r.path, parent: r.parent, entries: r.entries, error: r.error });
         return;
       }
       case "entry.get": {

@@ -158,6 +158,18 @@ test("approval.list로 채우고 approval.update로 항목을 갱신·추가한�
   expect(s.approvals.map((x) => `${x.id}:${x.status}`)).toEqual(["a:done", "b:pending"]);
 });
 
+test("fs.result는 browse를 채우고 local.browse.clear가 비운다", () => {
+  let s = reduce(initialState(), {
+    type: "fs.result",
+    path: "/tmp",
+    parent: "/",
+    entries: [{ name: "a", kind: "dir" }],
+  });
+  expect(s.browse).toEqual({ path: "/tmp", parent: "/", entries: [{ name: "a", kind: "dir" }], error: undefined });
+  s = reduce(s, { type: "local.browse.clear" });
+  expect(s.browse).toBeNull();
+});
+
 test("approval.opened는 대화상자 상태(nonce 포함)를 열고 local.approval.close가 닫는다", () => {
   let s = reduce(initialState(), { type: "approval.opened", id: "a", nonce: "n1", approval: ap("a"), weekSpentKrw: 5 });
   expect(s.dialog).toEqual({ id: "a", nonce: "n1", weekSpentKrw: 5 });

@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { PackManifest } from "../../../shared/pack";
+import { FolderPicker } from "../components/FolderPicker";
+import { hasNativeFolderPicker, pickFolderNative } from "../pickFolder";
 import { useStore } from "../store";
 
 type Step = PackManifest["onboarding"][number];
@@ -8,6 +10,16 @@ export function Onboarding({ pack, step }: { pack: PackManifest | null; step: St
   const s = useStore();
   const [dir, setDir] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  const browse = async () => {
+    if (hasNativeFolderPicker()) {
+      const picked = await pickFolderNative();
+      if (picked) setDir(picked);
+      return;
+    }
+    setPickerOpen(true);
+  };
 
   if (step === "harness") {
     return (
@@ -28,11 +40,15 @@ export function Onboarding({ pack, step }: { pack: PackManifest | null; step: St
     return (
       <div className="step">
         <h2>워크스페이스</h2>
-        <input placeholder="폴더 절대 경로" value={dir} onChange={(e) => setDir(e.target.value)} />
+        <div className="row">
+          <input placeholder="폴더 절대 경로" value={dir} onChange={(e) => setDir(e.target.value)} />
+          <button type="button" className="secondary" onClick={() => void browse()}>찾아보기</button>
+        </div>
         <div className="row">
           <button disabled={!dir} onClick={() => s.openWorkspace(dir, false)}>폴더 열기</button>
           {pack && <button className="secondary" disabled={!dir} onClick={() => s.openWorkspace(dir, true)}>{pack.name} 템플릿으로 새로 만들기(빈 폴더)</button>}
         </div>
+        <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} onSelect={setDir} />
       </div>
     );
   }

@@ -1,0 +1,85 @@
+// 서버 ↔ 웹 와이어 계약. 이후 Task가 케이스를 추가한다.
+import type { PackConfirmation, SkillDraft } from "./maker";
+import type { PackManifest } from "./pack";
+
+export interface HarnessInfo {
+  id: string;
+  label: string;
+  installed: boolean;
+  loginCommand: string;
+  installHint: string;
+}
+
+export type ChatEvent =
+  | { type: "text"; text: string }
+  | { type: "tool"; name: string; status: "started" | "completed" | "failed" }
+  | { type: "done" }
+  | { type: "error"; kind: "needs-login" | "not-installed" | "limit" | "refused" | "failed"; message: string };
+
+export interface PackSummary {
+  id: string;
+  name: string;
+  description: string;
+}
+
+/** 웹에 보여 주는 승인 항목. 서버의 Approval과 구조가 같다. */
+export interface ApprovalView {
+  id: string;
+  request: { tool: string; args: Record<string, unknown>; symbol?: string; amountKrw: number };
+  preview: unknown;
+  status: "pending" | "submitting" | "done" | "rejected" | "failed";
+  reasons?: string[];
+}
+
+export type SourceData =
+  | { kind: "md"; text: string }
+  | { kind: "table"; rows: Record<string, string>[]; reason?: string }
+  | { kind: "csv"; rows: Record<string, string>[] }
+  | { kind: "json"; value: unknown };
+
+export type ClientMsg =
+  | { type: "ping" }
+  | { type: "data.get"; source: string }
+  | { type: "files.list"; dir: string }
+  | { type: "entry.get"; entry: string }
+  | { type: "approval.list" }
+  | { type: "approval.open"; id: string }
+  | { type: "approval.approve"; id: string; nonce: string }
+  | { type: "approval.reject"; id: string }
+  | { type: "skill.save"; draft: SkillDraft }
+  | { type: "pack.write"; draft: PackManifest; confirmed: PackConfirmation }
+  | { type: "pack.select"; packId: string }
+  | { type: "workspace.open"; dir: string }
+  | { type: "workspace.create"; dir: string }
+  | { type: "secret.set"; name: string; value: string }
+  | { type: "chat.open"; harness: string }
+  | { type: "chat.send"; text: string }
+  | { type: "chat.interrupt" }
+  | { type: "permission.answer"; id: string; allow: boolean };
+
+export type ServerMsg =
+  | { type: "hello"; version: 1 }
+  | { type: "packs"; list: PackSummary[] }
+  | { type: "harnesses"; list: HarnessInfo[] }
+  | { type: "pack"; manifest: PackManifest }
+  | { type: "workspace.ready"; dir: string }
+  /** 저장된 비밀 이름 목록. 값은 절대 보내지 않는다. */
+  | { type: "secrets"; names: string[] }
+  /** data null = 파일 없음, error = 읽기 실패(워크스페이스 밖 등) */
+  | { type: "data.result"; source: string; data: SourceData | null; error?: string }
+  /** custom 위젯 entry HTML(팩 폴더 안). error가 있으면 html 없음 */
+  | { type: "entry.result"; entry: string; html?: string; error?: string }
+  | { type: "approval.list"; items: ApprovalView[] }
+  /** 상태가 바뀌거나 새로 생긴 승인 항목 하나 */
+  | { type: "approval.update"; approval: ApprovalView }
+  /** 대화상자를 열 때마다 새 nonce. approve에 그대로 돌려줘야 한다 */
+  | { type: "approval.opened"; id: string; nonce: string; approval: ApprovalView; weekSpentKrw: number }
+  | { type: "files.result"; dir: string; names: string[]; error?: string }
+  /** 에이전트 응답에서 뽑은 제안. 사용자가 수락하면 마법사가 이 값으로 채워진다 */
+  | { type: "maker.suggest"; skill?: SkillDraft; pack?: PackManifest }
+  | { type: "skill.saved"; name: string }
+  | { type: "pack.written"; id: string }
+  | { type: "chat.ready" }
+  | { type: "chat.event"; event: ChatEvent }
+  | { type: "permission.request"; id: string; tool: string; server?: string; input?: unknown }
+  | { type: "error"; message: string };

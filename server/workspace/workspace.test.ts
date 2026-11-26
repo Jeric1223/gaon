@@ -1,0 +1,75 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { LoadedPack } from "../../shared/pack";
+import { createWorkspace, openWorkspace } from "./workspace";
+
+let tmp: string;
+let pack: LoadedPack;
+
+beforeEach(async () => {
+  tmp = await mkdtemp(path.join(tmpdir(), "ws-"));
+  const packDir = path.join(tmp, "pack");
+  await mkdir(path.join(packDir, "templates", "sub"), { recursive: true });
+  await writeFile(path.join(packDir, "templates", "goals.md"), "# goals\n");
+  await writeFile(path.join(packDir, "templates", "sub", "a.md"), "a\n");
+  pack = {
+    dir: packDir,
+    manifest: { id: "demo", name: "Demo", description: "", onboarding: [], tabs: [], summary: [] },
+  };
+});
+afterEach(() => rm(tmp, { recursive: true, force: true }));
+
+async function snapshot(dir: string) {
+  const out: Record<string, number> = {};
+  for (const e of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (e.isFile()) {
+      const p = path.join(e.parentPath, e.name);
+      out[p] = (await stat(p)).mtimeMs;
+    }
+  }
+  return out;
+}
+
+test("openWorkspace는 폴더에 아무것도 쓰지 않는다", async () => {
+  const dir = path.join(tmp, "existing");
+  await mkdir(dir);
+  await writeFile(path.join(dir, "portfolio.md"), "p");
+  const before = await snapshot(dir);
+  const ws = await openWorkspace(dir, pack);
+  await ws.readFile("portfolio.md");
+  await ws.stat("portfolio.md");
+  expect(await snapshot(dir)).toEqual(before);
+  expect(await readdir(dir)).toEqual(["portfolio.md"]);
+});
+
+test("createWorkspace는 templates를 복사한다", async () => {
+  const dir = path.join(tmp, "new");
+  const ws = await createWorkspace(dir, pack);
+  expect(await ws.readFile("goals.md")).toBe("# goals\n");
+  expect(await readFile(path.join(dir, "sub", "a.md"), "utf8")).toBe("a\n");
+});
+
+test("비어 있지 않은 폴더에는 생성 거부", async () => {
+  const dir = path.join(tmp, "full");
+  await mkdir(dir);
+  await writeFile(path.join(dir, "x"), "x");
+  await expect(createWorkspace(dir, pack)).rejects.toThrow(/비어 있지/);
+});
+
+test("readFile은 workspace 밖 경로를 거부한다", async () => {
+  const dir = path.join(tmp, "ws1");
+  await mkdir(dir);
+  await writeFile(path.join(tmp, "secret.txt"), "s");
+  const ws = await openWorkspace(dir, pack);
+  await expect(ws.readFile("../secret.txt")).rejects.toThrow();
+  await expect(ws.readFile(path.join(tmp, "secret.txt"))).rejects.toThrow();
+});
+
+test("stat은 없는 파일에 null", async () => {
+  const dir = path.join(tmp, "ws2");
+  await mkdir(dir);
+  const ws = await openWorkspace(dir, pack);
+  expect(await ws.stat("nope.md")).toBeNull();
+});

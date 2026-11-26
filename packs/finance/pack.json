@@ -1,0 +1,140 @@
+{
+  "id": "finance",
+  "name": "Rock Lee 금융",
+  "description": "목표 점검·주문 초안·승인 흐름을 갖춘 개인 금융 팩",
+  "onboarding": [
+    "harness",
+    "workspace",
+    "secrets"
+  ],
+  "secrets": [
+    "TOSS_CLIENT_ID",
+    "TOSS_CLIENT_SECRET"
+  ],
+  "guard": "finance",
+  "tabs": [
+    {
+      "id": "dashboard",
+      "title": "대시보드",
+      "widgets": [
+        {
+          "type": "table",
+          "source": "README.md#한눈에"
+        },
+        {
+          "type": "chart",
+          "source": "automation/networth.csv",
+          "x": "date",
+          "y": "net_worth_krw"
+        },
+        {
+          "type": "table",
+          "source": "README.md#자산 분배"
+        }
+      ]
+    },
+    {
+      "id": "chat",
+      "title": "채팅",
+      "widgets": [
+        {
+          "type": "chat"
+        }
+      ]
+    },
+    {
+      "id": "orders",
+      "title": "주문",
+      "widgets": [
+        {
+          "type": "approvals"
+        }
+      ]
+    },
+    {
+      "id": "skills",
+      "title": "스킬",
+      "widgets": [
+        {
+          "type": "files",
+          "dir": ".claude/skills"
+        }
+      ]
+    },
+    {
+      "id": "settings",
+      "title": "설정",
+      "widgets": [
+        {
+          "type": "markdown",
+          "source": "profile.md"
+        },
+        {
+          "type": "files",
+          "dir": "automation"
+        }
+      ]
+    }
+  ],
+  "summary": [
+    {
+      "label": "자동 단계",
+      "source": "automation/rules.json",
+      "key": "autonomy_level"
+    },
+    {
+      "label": "1회 주문 상한(원)",
+      "source": "automation/rules.json",
+      "key": "guardrails.max_order_krw"
+    },
+    {
+      "label": "주간 주문 상한(원)",
+      "source": "automation/rules.json",
+      "key": "guardrails.max_week_krw"
+    }
+  ],
+  "mcp": {
+    "toss": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@soehd0889/tossinvest-mcp"
+      ],
+      "env": [
+        "TOSS_CLIENT_ID",
+        "TOSS_CLIENT_SECRET"
+      ],
+      "tools": {
+        "toss_get_buying_power": "read",
+        "toss_get_candles": "read",
+        "toss_get_commissions": "read",
+        "toss_get_conditional_order": "read",
+        "toss_get_conditional_orders": "read",
+        "toss_get_exchange_rate": "read",
+        "toss_get_holdings": "read",
+        "toss_get_market_calendar": "read",
+        "toss_get_market_indicator_candles": "read",
+        "toss_get_market_indicator_prices": "read",
+        "toss_get_market_investor_trading": "read",
+        "toss_get_order": "read",
+        "toss_get_orderbook": "read",
+        "toss_get_orders": "read",
+        "toss_get_price": "read",
+        "toss_get_rankings": "read",
+        "toss_get_recent_trades": "read",
+        "toss_get_sellable_quantity": "read",
+        "toss_get_short_selling": "read",
+        "toss_get_stock_investor_trading": "read",
+        "toss_get_stock_warnings": "read",
+        "toss_prepare_conditional_order": "prepare",
+        "toss_prepare_conditional_order_cancel": "prepare",
+        "toss_prepare_conditional_order_modify": "prepare",
+        "toss_prepare_order": "prepare",
+        "toss_prepare_order_cancel": "prepare",
+        "toss_prepare_order_modify": "prepare",
+        "toss_resolve_symbol": "read",
+        "toss_submit_prepared_order": "commit"
+      }
+    }
+  }
+}

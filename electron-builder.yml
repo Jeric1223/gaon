@@ -1,0 +1,13 @@
+appId: dev.rocklee.app
+productName: Gaon # 파일명에 한글을 피해 영문 표기. 표시 이름은 shared/brand.ts
+files:
+  - dist/main/**
+  - dist/web/**
+  - package.json
+extraResources:
+  - from: packs
+    to: packs
+    filter: ["**/*", "!**/*.test.ts"]
+mac:
+  target: dmg
+  identity: null # 서명하지 않는다(개인용)

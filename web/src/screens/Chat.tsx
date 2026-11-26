@@ -1,0 +1,67 @@
+import { useEffect, useRef, useState } from "react";
+import { ChatMarkdown } from "../components/ChatMarkdown";
+import { PermissionCard } from "../components/PermissionCard";
+import { useStore } from "../store";
+
+const NOTICE_TITLE = {
+  "needs-login": "로그인이 필요합니다. 터미널에서 다음을 실행한 뒤 다시 시도하세요:",
+  "not-installed": "하네스가 설치돼 있지 않습니다:",
+  limit: "사용 한도에 도달했습니다:",
+  refused: "안전 검사에서 채팅을 열지 않았습니다:",
+  failed: "문제가 생겼습니다:",
+} as const;
+
+export function Chat() {
+  const { messages, streaming, notice, pendingPermissions, chatReady, sendChat, interrupt, answerPermission } = useStore();
+  const [text, setText] = useState("");
+  const bottom = useRef<HTMLDivElement>(null);
+  useEffect(() => bottom.current?.scrollIntoView?.({ block: "end" }), [messages, pendingPermissions.length, notice]);
+  const submit = () => {
+    const t = text.trim();
+    if (!t || streaming || !chatReady) return;
+    sendChat(t);
+    setText("");
+  };
+  return (
+    <section className="chat">
+      <div className="messages">
+        {messages.map((m, i) => (
+          <div key={i} className={`msg ${m.role}`}>
+            {m.role === "tool" ? (
+              <><span className={`tool-dot ${m.status ?? "done"}`} />{m.text}</>
+            ) : m.role === "assistant" ? (
+              <ChatMarkdown text={m.text} />
+            ) : (
+              m.text
+            )}
+          </div>
+        ))}
+        {pendingPermissions.map((p) => (
+          <PermissionCard key={p.id} p={p} onAnswer={(allow) => answerPermission(p.id, allow)} />
+        ))}
+        {notice && (
+          <div className={`notice ${notice.kind}`}>
+            <b>{NOTICE_TITLE[notice.kind]}</b>
+            <pre>{notice.message}</pre>
+          </div>
+        )}
+        <div ref={bottom} />
+      </div>
+      <div className="composer">
+        <textarea
+          value={text}
+          placeholder={chatReady ? "메시지를 입력하세요" : "채팅을 여는 중…"}
+          disabled={!chatReady}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+        />
+        {streaming ? <button onClick={interrupt}>중단</button> : <button onClick={submit} disabled={!chatReady}>보내기</button>}
+      </div>
+    </section>
+  );
+}

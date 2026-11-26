@@ -1,0 +1,65 @@
+import { useState } from "react";
+import type { PackManifest } from "../../../shared/pack";
+import { useStore } from "../store";
+
+type Step = PackManifest["onboarding"][number];
+
+export function Onboarding({ pack, step }: { pack: PackManifest | null; step: Step }) {
+  const s = useStore();
+  const [dir, setDir] = useState("");
+  const [values, setValues] = useState<Record<string, string>>({});
+
+  if (step === "harness") {
+    return (
+      <div className="step">
+        <h2>에이전트 선택</h2>
+        {s.harnesses.map((h) => (
+          <label key={h.id} className="row">
+            <input type="radio" name="harness" disabled={!h.installed} checked={s.harness === h.id} onChange={() => s.chooseHarness(h.id)} />
+            <span>{h.label}</span>
+            {!h.installed && <small>설치 필요: {h.installHint}</small>}
+            {h.installed && <small>설치됨 (로그인이 필요하면 `{h.loginCommand}`)</small>}
+          </label>
+        ))}
+      </div>
+    );
+  }
+  if (step === "workspace") {
+    return (
+      <div className="step">
+        <h2>워크스페이스</h2>
+        <input placeholder="폴더 절대 경로" value={dir} onChange={(e) => setDir(e.target.value)} />
+        <div className="row">
+          <button disabled={!dir} onClick={() => s.openWorkspace(dir, false)}>폴더 열기</button>
+          {pack && <button className="secondary" disabled={!dir} onClick={() => s.openWorkspace(dir, true)}>{pack.name} 템플릿으로 새로 만들기(빈 폴더)</button>}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="step">
+      <h2>비밀값</h2>
+      {(pack?.secrets ?? []).map((name) => (
+        <div key={name} className="row">
+          <label>{name}</label>
+          {s.secretNames.includes(name) ? (
+            <small>저장됨</small>
+          ) : (
+            <>
+              <input type="password" autoComplete="off" value={values[name] ?? ""} onChange={(e) => setValues({ ...values, [name]: e.target.value })} />
+              <button
+                disabled={!values[name]}
+                onClick={() => {
+                  s.setSecret(name, values[name]!);
+                  setValues({ ...values, [name]: "" });
+                }}
+              >
+                저장
+              </button>
+            </>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}

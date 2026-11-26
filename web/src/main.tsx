@@ -1,0 +1,69 @@
+import { useEffect, useState } from "react";
+import type { SkillDraft } from "../../shared/maker";
+import type { PackManifest } from "../../shared/pack";
+import { createRoot } from "react-dom/client";
+import { ApprovalDialog } from "./components/ApprovalDialog";
+import { SuggestionCard } from "./components/SuggestionCard";
+import { Layout } from "./Layout";
+import { Chat } from "./screens/Chat";
+import { Onboarding } from "./screens/Onboarding";
+import { Start } from "./screens/Start";
+import { PackWizard } from "./screens/PackWizard";
+import { SkillWizard } from "./screens/SkillWizard";
+import { useStore } from "./store";
+import { WidgetView } from "./widgets/WidgetView";
+import "./styles.css";
+
+function App() {
+  const s = useStore();
+  useEffect(() => s.connect(), []);
+
+  // 에이전트와 워크스페이스는 항상 먼저, 비밀값은 팩이 요구할 때만.
+  const needsSecrets = !!s.pack?.onboarding.includes("secrets") && (s.pack.secrets ?? []).some((n) => !s.secretNames.includes(n));
+  const ready = !!s.harness && !!s.workspaceDir && s.connected;
+  const [tabId, setTabId] = useState<string | null>(null);
+  const [wizard, setWizard] = useState<{ kind: "skill"; draft?: SkillDraft } | { kind: "pack"; draft: PackManifest } | null>(null);
+  const openChatTab = () => {
+    const t = s.pack?.tabs.find((x) => x.widgets.some((w) => w.type === "chat"));
+    if (t) setTabId(t.id);
+  };
+  const tab = s.pack?.tabs.find((t) => t.id === tabId) ?? s.pack?.tabs[0];
+  useEffect(() => {
+    if (ready && !needsSecrets && !s.chatRequested) s.openChat();
+  }, [ready, needsSecrets, s.chatRequested]);
+
+  return (
+    <Layout>
+      {!ready ? (
+        <Start />
+      ) : needsSecrets ? (
+        <Onboarding pack={s.pack} step="secrets" />
+      ) : wizard?.kind === "skill" ? (
+        <SkillWizard initial={wizard.draft} onClose={() => setWizard(null)} />
+      ) : wizard?.kind === "pack" ? (
+        <PackWizard draft={wizard.draft} onClose={() => setWizard(null)} />
+      ) : s.pack && tab ? (
+        <>
+          <nav className="tabs">
+            {s.pack.tabs.map((t) => (
+              <button key={t.id} className={t.id === tab.id ? "on" : "secondary"} onClick={() => setTabId(t.id)}>{t.title}</button>
+            ))}
+            <button className="secondary" onClick={() => setWizard({ kind: "skill" })}>스킬 만들기</button>
+          </nav>
+          <SuggestionCard
+            onAcceptSkill={() => setWizard({ kind: "skill", draft: s.suggestion?.skill })}
+            onAcceptPack={() => setWizard({ kind: "pack", draft: s.suggestion!.pack! })}
+          />
+          <div className="widgets">
+            {tab.widgets.map((w, i) => <WidgetView key={i} widget={w} onOpenChat={openChatTab} />)}
+          </div>
+        </>
+      ) : (
+        <Chat />
+      )}
+      <ApprovalDialog />
+    </Layout>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<App />);

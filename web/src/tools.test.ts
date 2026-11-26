@@ -1,0 +1,42 @@
+import { expect, test } from "bun:test";
+import { lineDiff, toolDiff, toolLabel, toolSummary } from "./tools";
+
+test("toolSummary: 도구별로 한 줄 요약을 뽑는다", () => {
+  expect(toolSummary("Bash", { command: "ls -la" })).toBe("ls -la");
+  expect(toolSummary("Read", { file_path: "/a/b/c.ts" })).toBe("c.ts");
+  expect(toolSummary("Edit", { file_path: "/a/b/c.ts", old_string: "x", new_string: "y" })).toBe("c.ts");
+  expect(toolSummary("Grep", { pattern: "foo" })).toBe("foo");
+  expect(toolSummary("WebFetch", { url: "https://x.dev" })).toBe("https://x.dev");
+  expect(toolSummary("Unknown", { a: 1 })).toBe("");
+  expect(toolSummary("Bash", undefined)).toBe("");
+});
+
+test("toolSummary: 여러 줄 명령은 첫 줄만", () => {
+  expect(toolSummary("Bash", { command: "cd x\nls" })).toBe("cd x …");
+});
+
+test("toolLabel: MCP 도구는 서버 접두어를 뗀다", () => {
+  expect(toolLabel("mcp__gaon__toss_get_price")).toBe("toss_get_price");
+  expect(toolLabel("Bash")).toBe("Bash");
+});
+
+test("toolDiff: Edit·Write·MultiEdit만 이전/이후 텍스트를 낸다", () => {
+  expect(toolDiff("Edit", { file_path: "/p/a.ts", old_string: "a", new_string: "b" })).toEqual({ path: "/p/a.ts", hunks: [{ before: "a", after: "b" }] });
+  expect(toolDiff("Write", { file_path: "/p/a.ts", content: "new" })).toEqual({ path: "/p/a.ts", hunks: [{ before: "", after: "new" }] });
+  expect(toolDiff("MultiEdit", { file_path: "/p/a.ts", edits: [{ old_string: "a", new_string: "b" }, { old_string: "c", new_string: "d" }] })).toEqual({
+    path: "/p/a.ts",
+    hunks: [{ before: "a", after: "b" }, { before: "c", after: "d" }],
+  });
+  expect(toolDiff("Bash", { command: "ls" })).toBeNull();
+  expect(toolDiff("Edit", { file_path: "/p/a.ts" })).toBeNull();
+});
+
+test("lineDiff: 공통 줄은 유지, 바뀐 줄은 -/+로", () => {
+  expect(lineDiff("a\nb\nc", "a\nB\nc")).toEqual([
+    { op: " ", text: "a" },
+    { op: "-", text: "b" },
+    { op: "+", text: "B" },
+    { op: " ", text: "c" },
+  ]);
+  expect(lineDiff("", "x")).toEqual([{ op: "+", text: "x" }]);
+});

@@ -49,7 +49,20 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .msg { white-space: pre-wrap; }
 .msg.assistant { white-space: normal; }
 .msg.user { align-self: flex-end; max-width: 80%; padding: 6px 12px; border-radius: var(--radius); background: var(--secondary); border: 1px solid var(--border); }
-.msg.tool { font-size: 11px; color: var(--muted-foreground); font-family: var(--font-mono); }
+.msg.tool { font-size: 11px; color: var(--muted-foreground); font-family: var(--font-mono); min-width: 0; }
+.msg.tool summary { cursor: pointer; list-style: none; }
+.msg.tool summary::-webkit-details-marker { display: none; }
+.msg.tool summary:hover .tool-name { color: var(--foreground); }
+.tool-name { margin-right: 8px; }
+.tool-summary { opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; max-width: calc(100% - 120px); vertical-align: bottom; }
+.tool-input { max-height: 240px; overflow: auto; margin: 6px 0 0; padding: 8px; border-radius: 6px; background: var(--muted); white-space: pre-wrap; word-break: break-all; }
+.diff { margin-top: 6px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; font-family: var(--font-mono); font-size: 11px; }
+.diff-path { padding: 4px 8px; background: var(--muted); color: var(--muted-foreground); border-bottom: 1px solid var(--border); word-break: break-all; }
+.diff-hunk { margin: 0; max-height: 320px; overflow: auto; padding: 4px 0; white-space: pre-wrap; word-break: break-all; color: var(--foreground); }
+.diff-hunk + .diff-hunk { border-top: 1px dashed var(--border); }
+.diff-hunk div { padding: 0 8px; }
+.diff-hunk .add { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.diff-hunk .del { background: color-mix(in srgb, var(--bad) 14%, transparent); }
 .composer { display: flex; flex-direction: column; gap: 4px; padding: 8px; margin: 0 auto 12px; width: calc(100% - 32px); max-width: var(--chat-max); border: 1px solid var(--input); border-radius: var(--radius); background: var(--card); }
 .composer textarea { resize: none; height: 56px; border: 0; padding: 4px; }
 .composer-bar { display: flex; align-items: center; gap: 8px; }

@@ -1,0 +1,67 @@
+// 도구 칩·권한 카드가 도구 입력을 사람이 읽기 좋게 보여 주기 위한 순수 함수들.
+
+type Input = Record<string, unknown>;
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const base = (p: string) => p.split("/").pop() ?? p;
+
+/** mcp__<server>__<tool> → <tool> */
+export function toolLabel(name: string): string {
+  return name.startsWith("mcp__") ? name.split("__").slice(2).join("__") || name : name;
+}
+
+/** 칩에 붙일 한 줄 요약. 모르는 도구는 빈 문자열. */
+export function toolSummary(name: string, input: unknown): string {
+  if (!input || typeof input !== "object") return "";
+  const i = input as Input;
+  if (name === "Bash") {
+    const [first, ...rest] = str(i.command).split("\n");
+    return rest.length ? `${first} …` : first!;
+  }
+  if (i.file_path || i.notebook_path) return base(str(i.file_path || i.notebook_path));
+  if (i.pattern) return str(i.pattern);
+  if (i.url) return str(i.url);
+  if (i.query) return str(i.query);
+  return "";
+}
+
+export interface ToolDiff {
+  path: string;
+  hunks: { before: string; after: string }[];
+}
+
+/** 파일을 바꾸는 도구의 이전/이후 텍스트. 그 외 도구나 입력이 모자라면 null. */
+export function toolDiff(name: string, input: unknown): ToolDiff | null {
+  if (!input || typeof input !== "object") return null;
+  const i = input as Input;
+  const path = str(i.file_path);
+  if (!path) return null;
+  if (name === "Edit" && typeof i.new_string === "string") return { path, hunks: [{ before: str(i.old_string), after: i.new_string }] };
+  if (name === "Write" && typeof i.content === "string") return { path, hunks: [{ before: "", after: i.content }] };
+  if (name === "MultiEdit" && Array.isArray(i.edits)) {
+    return { path, hunks: (i.edits as Input[]).map((e) => ({ before: str(e.old_string), after: str(e.new_string) })) };
+  }
+  return null;
+}
+
+export type DiffLine = { op: " " | "-" | "+"; text: string };
+
+/** 줄 단위 LCS diff. 도구 입력 정도의 작은 텍스트용이다. */
+export function lineDiff(before: string, after: string): DiffLine[] {
+  const a = before ? before.split("\n") : [];
+  const b = after ? after.split("\n") : [];
+  // lcs[i][j] = a[i..]와 b[j..]의 최장 공통 부분열 길이
+  const lcs = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--) lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+  const out: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) out.push({ op: " ", text: a[i++]! }), j++;
+    else if (lcs[i + 1]![j]! >= lcs[i]![j + 1]!) out.push({ op: "-", text: a[i++]! });
+    else out.push({ op: "+", text: b[j++]! });
+  }
+  while (i < a.length) out.push({ op: "-", text: a[i++]! });
+  while (j < b.length) out.push({ op: "+", text: b[j++]! });
+  return out;
+}

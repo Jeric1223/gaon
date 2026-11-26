@@ -3,6 +3,7 @@ import { ChatMarkdown } from "../components/ChatMarkdown";
 import { PermissionCard } from "../components/PermissionCard";
 import { ChatTabs } from "../components/ChatTabs";
 import { ContextRing, SessionControls } from "../components/SessionControls";
+import { ToolChip } from "../components/ToolChip";
 import { selectChat, useStore } from "../store";
 
 const NOTICE_TITLE = {
@@ -33,17 +34,15 @@ export function Chat() {
     <section className="chat">
       <ChatTabs />
       <div className="messages">
-        {messages.map((m, i) => (
-          <div key={i} className={`msg ${m.role}`}>
-            {m.role === "tool" ? (
-              <><span className={`tool-dot ${m.status ?? "done"}`} />{m.text}</>
-            ) : m.role === "assistant" ? (
-              <ChatMarkdown text={m.text} />
-            ) : (
-              m.text
-            )}
-          </div>
-        ))}
+        {messages.map((m, i) =>
+          m.role === "tool" ? (
+            <ToolChip key={i} m={m} />
+          ) : (
+            <div key={i} className={`msg ${m.role}`}>
+              {m.role === "assistant" ? <ChatMarkdown text={m.text} /> : m.text}
+            </div>
+          ),
+        )}
         {pendingPermissions.map((p) => (
           <PermissionCard key={p.id} p={p} onAnswer={(allow) => answerPermission(p.id, allow)} />
         ))}

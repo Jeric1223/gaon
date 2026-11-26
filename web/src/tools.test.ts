@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lineDiff, toolDiff, toolLabel, toolSummary } from "./tools";
+import { diffExtras, lineDiff, toolDiff, toolLabel, toolSummary } from "./tools";
 
 test("toolSummary: 도구별로 한 줄 요약을 뽑는다", () => {
   expect(toolSummary("Bash", { command: "ls -la" })).toBe("ls -la");
@@ -39,4 +39,10 @@ test("lineDiff: 공통 줄은 유지, 바뀐 줄은 -/+로", () => {
     { op: " ", text: "c" },
   ]);
   expect(lineDiff("", "x")).toEqual([{ op: "+", text: "x" }]);
+});
+
+test("diffExtras: Diff가 보여 주지 않는 나머지 입력(replace_all 등)을 돌려준다", () => {
+  expect(diffExtras("Edit", { file_path: "/a", old_string: "x", new_string: "y", replace_all: true })).toEqual({ replace_all: true });
+  expect(diffExtras("Write", { file_path: "/a", content: "x" })).toBeNull();
+  expect(diffExtras("Bash", { command: "ls" })).toBeNull();
 });

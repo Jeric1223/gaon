@@ -43,6 +43,15 @@ export function toolDiff(name: string, input: unknown): ToolDiff | null {
   return null;
 }
 
+const DIFF_KEYS = new Set(["file_path", "old_string", "new_string", "content", "edits"]);
+
+/** Diff로 보여 준 도구에서 Diff에 안 담긴 입력. 권한 카드가 숨김 없이 보여 주기 위함. 없으면 null. */
+export function diffExtras(name: string, input: unknown): Record<string, unknown> | null {
+  if (!toolDiff(name, input)) return null;
+  const rest = Object.fromEntries(Object.entries(input as Input).filter(([k]) => !DIFF_KEYS.has(k)));
+  return Object.keys(rest).length ? rest : null;
+}
+
 export type DiffLine = { op: " " | "-" | "+"; text: string };
 
 /** 줄 단위 LCS diff. 도구 입력 정도의 작은 텍스트용이다. */

@@ -1,5 +1,5 @@
 import type { ChatMessage } from "../store";
-import { lineDiff, toolDiff, toolLabel, toolSummary, type ToolDiff } from "../tools";
+import { diffExtras, lineDiff, toolDiff, toolLabel, toolSummary, type ToolDiff } from "../tools";
 
 /** 파일 변경 미리보기. 권한 카드와 도구 칩이 같이 쓴다. */
 export function Diff({ diff }: { diff: ToolDiff }) {
@@ -19,10 +19,17 @@ export function Diff({ diff }: { diff: ToolDiff }) {
   );
 }
 
-/** 도구 입력 본문: 파일 변경이면 Diff, 아니면 JSON. */
+/** 도구 입력 본문: 파일 변경이면 Diff(+ Diff에 안 담긴 입력), 아니면 JSON. 입력을 숨기지 않는다. */
 export function ToolInput({ name, input }: { name: string; input: unknown }) {
   const diff = toolDiff(name, input);
-  return diff ? <Diff diff={diff} /> : <pre className="tool-input">{JSON.stringify(input, null, 2)}</pre>;
+  if (!diff) return <pre className="tool-input">{JSON.stringify(input, null, 2)}</pre>;
+  const extras = diffExtras(name, input);
+  return (
+    <>
+      <Diff diff={diff} />
+      {extras && <pre className="tool-input">{JSON.stringify(extras, null, 2)}</pre>}
+    </>
+  );
 }
 
 /** 채팅 안의 도구 호출 한 줄. 입력이 있으면 펼쳐서 볼 수 있다. */

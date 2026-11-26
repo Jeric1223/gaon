@@ -28,7 +28,9 @@ export function Custom({ widget, onOpenChat }: { widget: CustomWidget; onOpenCha
   const frame = useRef<HTMLIFrameElement>(null);
   const entry = useStore((s) => s.entries[widget.entry]);
   const getEntry = useStore((s) => s.getEntry);
-  useEffect(() => getEntry(widget.entry), [widget.entry]);
+  useEffect(() => {
+    getEntry(widget.entry);
+  }, [widget.entry]);
 
   const handle = useMemo(
     () =>

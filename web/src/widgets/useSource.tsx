@@ -7,7 +7,9 @@ export function Source({ source, render }: { source: string; render: (d: SourceD
   const entry = useStore((s) => s.data[source]);
   const getData = useStore((s) => s.getData);
   const workspaceDir = useStore((s) => s.workspaceDir);
-  useEffect(() => getData(source), [source, workspaceDir]);
+  useEffect(() => {
+    getData(source);
+  }, [source, workspaceDir]);
   if (!entry) return <div className="w-state">불러오는 중…</div>;
   if (entry.error) return <div className="w-state w-error">읽기 실패: {entry.error}</div>;
   if (!entry.data) return <div className="w-state">데이터 없음</div>;

@@ -16,7 +16,9 @@ import "./styles.css";
 
 function App() {
   const s = useStore();
-  useEffect(() => s.connect(), []);
+  useEffect(() => {
+    s.connect();
+  }, []);
 
   // 에이전트와 워크스페이스는 항상 먼저, 비밀값은 팩이 요구할 때만.
   const needsSecrets = !!s.pack?.onboarding.includes("secrets") && (s.pack.secrets ?? []).some((n) => !s.secretNames.includes(n));

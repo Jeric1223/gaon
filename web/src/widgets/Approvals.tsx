@@ -7,7 +7,9 @@ export function Approvals() {
   const approvals = useStore((s) => s.approvals);
   const listApprovals = useStore((s) => s.listApprovals);
   const openApproval = useStore((s) => s.openApproval);
-  useEffect(() => listApprovals(), []);
+  useEffect(() => {
+    listApprovals();
+  }, []);
   if (approvals.length === 0) return <div className="w-state">대기 중인 주문이 없습니다</div>;
   return (
     <table className="w-table">

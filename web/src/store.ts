@@ -189,7 +189,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "packs":
       return { ...s, packs: m.list };
     case "harnesses":
-      return { ...s, harnesses: m.list };
+      // 고른 게 없으면 설치된 첫 CLI로 바로 시작한다(ruri처럼).
+      return { ...s, harnesses: m.list, harness: s.harness ?? m.list.find((h) => h.installed)?.id ?? null };
     case "pack":
       // 팩은 열린 워크스페이스에 얹는다. 서버가 모든 세션을 닫으므로 채팅 상태를 전부 새로 시작한다.
       return {

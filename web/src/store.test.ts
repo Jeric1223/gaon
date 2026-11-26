@@ -207,3 +207,19 @@ test("같은 이름의 도구가 연달아 돌면 먼저 시작한 것부터 끝
 test("시작 기록 없는 도구 완료 이벤트는 무시한다", () => {
   expect(selectChat(inW([ev(tool("completed", "X"))])).messages).toEqual([]);
 });
+
+const hi = (id: string, installed: boolean) => ({ id, label: id, installed, loginCommand: "", installHint: "" });
+
+test("하니스 목록이 오면 설치된 첫 CLI를 자동으로 고른다", () => {
+  const s = apply([{ type: "harnesses", list: [hi("codex", false), hi("claude", true), hi("gemini", true)] }]);
+  expect(s.harness).toBe("claude");
+});
+
+test("설치된 CLI가 없으면 고르지 않는다", () => {
+  expect(apply([{ type: "harnesses", list: [hi("claude", false)] }]).harness).toBeNull();
+});
+
+test("이미 고른 하니스는 목록이 다시 와도 바꾸지 않는다", () => {
+  const s = apply([{ type: "local.harness", id: "gemini" }, { type: "harnesses", list: [hi("claude", true), hi("gemini", true)] }]);
+  expect(s.harness).toBe("gemini");
+});

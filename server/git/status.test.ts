@@ -123,3 +123,18 @@ test("서브모듈 안의 filter·fsmonitor도 실행하지 않는다", async ()
   await gitStatus(dir);
   expect(await Bun.file(flag).exists()).toBe(false);
 });
+
+test("부분 클론에서 빠진 내용을 원격에서 가져오지 않는다(원격 명령 실행 방지)", async () => {
+  const src = await repo();
+  git(src, "config", "uploadpack.allowFilter", "true");
+  const dst = await mkdtemp(path.join(tmpdir(), "gitp-partial-"));
+  git(dst, "-c", "protocol.file.allow=always", "clone", "-q", "--no-checkout", "--filter=blob:none", `file://${src}`, ".");
+  git(dst, "reset", "-q");
+  const flag = path.join(dst, "..", `${path.basename(dst)}-fetch`);
+  git(dst, "config", "remote.origin.url", `ext::sh -c touch% ${flag}`);
+  git(dst, "config", "protocol.ext.allow", "always");
+  await writeFile(path.join(dst, "a.txt"), "changed\n");
+  // 가져오지 못하면 diff가 실패해도 된다. 원격 명령이 돌지 않았는지만 본다.
+  await gitDiff(dst, "a.txt").catch(() => null);
+  expect(await Bun.file(flag).exists()).toBe(false);
+});

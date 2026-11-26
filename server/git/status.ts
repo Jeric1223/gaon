@@ -6,7 +6,9 @@ import type { FileDiff, GitStatus } from "../../shared/protocol";
 import { buildDiff, parseUnifiedDiff } from "./diff";
 
 // 에이전트가 같은 저장소에서 git을 돌리고 있을 수 있다. index를 갱신하는 status가 잠금을 뺏지 않게 한다.
-const ENV = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
+// GIT_ALLOW_PROTOCOL은 저장소의 protocol.*.allow 설정보다 우선한다. 목록에 없는 이름을 줘서 모든 전송을 막는다
+// (부분 클론은 빠진 내용을 원격에서 가져오려 하고, 그때 저장소가 정한 원격 명령이 돈다).
+const ENV = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "none", LC_ALL: "C" };
 const MAX_FILES = 500;
 // 새 파일을 diff로 보여 줄 때 읽는 한도.
 const MAX_NEW_FILE = 1024 * 1024;

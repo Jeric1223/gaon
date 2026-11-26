@@ -3,7 +3,9 @@ import { ChatMarkdown } from "../components/ChatMarkdown";
 import { PermissionCard } from "../components/PermissionCard";
 import { ChatTabs } from "../components/ChatTabs";
 import { ContextRing, SessionControls } from "../components/SessionControls";
+import { QuestionCard } from "../components/QuestionCard";
 import { ToolChip } from "../components/ToolChip";
+import { parseQuestions } from "../tools";
 import { selectChat, useStore } from "../store";
 
 const NOTICE_TITLE = {
@@ -44,9 +46,14 @@ export function Chat() {
             </div>
           ),
         )}
-        {pendingPermissions.map((p) => (
-          <PermissionCard key={p.id} p={p} onAnswer={(allow) => answerPermission(p.id, allow)} />
-        ))}
+        {pendingPermissions.map((p) => {
+          const questions = p.tool === "AskUserQuestion" ? parseQuestions(p.input) : null;
+          return questions ? (
+            <QuestionCard key={p.id} questions={questions} onAnswer={(a) => answerPermission(p.id, a !== null, a ?? undefined)} />
+          ) : (
+            <PermissionCard key={p.id} p={p} onAnswer={(allow) => answerPermission(p.id, allow)} />
+          );
+        })}
         {notice && (
           <div className={`notice ${notice.kind}`}>
             <b>{NOTICE_TITLE[notice.kind]}</b>

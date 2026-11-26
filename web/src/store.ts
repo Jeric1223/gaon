@@ -311,7 +311,8 @@ interface Actions {
   queueChat(text: string): void;
   unqueueChat(index: number): void;
   interrupt(): void;
-  answerPermission(id: string, allow: boolean): void;
+  /** answers: 질문 도구에 대한 답(질문 → 답). */
+  answerPermission(id: string, allow: boolean, answers?: Record<string, string>): void;
   listApprovals(): void;
   openApproval(id: string): void;
   approve(id: string, nonce: string): void;
@@ -417,8 +418,8 @@ export const useStore = create<State & Actions>((set, get) => {
     getData: (source) => socket?.send({ type: "data.get", source, workspaceId: get().activeWorkspace ?? undefined }),
     listBrowse: (dir) => socket?.send({ type: "fs.list", path: dir }),
     clearBrowse: () => dispatch({ type: "local.browse.clear" }),
-    answerPermission(id, allow) {
-      socket?.send({ type: "permission.answer", id, allow });
+    answerPermission(id, allow, answers) {
+      socket?.send({ type: "permission.answer", id, allow, ...(answers ? { answers } : {}) });
       dispatch({ type: "local.permission.answered", id });
     },
   };

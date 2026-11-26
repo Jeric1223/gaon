@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { diffExtras, lineDiff, toolDiff, toolLabel, toolSummary } from "./tools";
+import { diffExtras, joinAnswer, lineDiff, parseQuestions, toolDiff, toolLabel, toolSummary } from "./tools";
 
 test("toolSummary: 도구별로 한 줄 요약을 뽑는다", () => {
   expect(toolSummary("Bash", { command: "ls -la" })).toBe("ls -la");
@@ -52,4 +52,17 @@ test("diffExtras: MultiEdit 각 edit의 추가 키와 문자열이 아닌 Diff �
     diffExtras("MultiEdit", { file_path: "/a", edits: [{ old_string: "a", new_string: "b" }, { old_string: "c", new_string: "d", replace_all: true }] }),
   ).toEqual({ edits: [{ index: 1, replace_all: true }] });
   expect(diffExtras("Edit", { file_path: "/a", old_string: 5, new_string: "y" })).toEqual({ old_string: 5 });
+});
+
+test("parseQuestions: AskUserQuestion 입력을 읽고 모양이 틀리면 null", () => {
+  const input = { questions: [{ question: "Q?", header: "H", multiSelect: true, options: [{ label: "A", description: "a" }, { label: "B" }] }] };
+  expect(parseQuestions(input)).toEqual([{ question: "Q?", header: "H", multiSelect: true, options: [{ label: "A", description: "a" }, { label: "B" }] }]);
+  expect(parseQuestions({ questions: [{ question: "Q?" }] })).toBeNull();
+  expect(parseQuestions({})).toBeNull();
+});
+
+test("joinAnswer: 고른 라벨과 직접 입력을 쉼표로 잇는다", () => {
+  expect(joinAnswer(["A", "B"], "")).toBe("A, B");
+  expect(joinAnswer(["A"], " 기타 ")).toBe("A, 기타");
+  expect(joinAnswer([], "")).toBe("");
 });

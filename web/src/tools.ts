@@ -82,3 +82,26 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   while (j < b.length) out.push({ op: "+", text: b[j++]! });
   return out;
 }
+
+export interface Question {
+  question: string;
+  header?: string;
+  multiSelect?: boolean;
+  options: { label: string; description?: string }[];
+}
+
+/** AskUserQuestion 입력의 질문 목록. 모양이 다르면 null(권한 카드로 대신 보여 준다). */
+export function parseQuestions(input: unknown): Question[] | null {
+  const qs = (input as { questions?: unknown } | null)?.questions;
+  if (!Array.isArray(qs) || !qs.length) return null;
+  const ok = qs.every(
+    (q: Input) => typeof q?.question === "string" && Array.isArray(q.options) && (q.options as Input[]).every((o) => typeof o?.label === "string"),
+  );
+  return ok ? (qs as Question[]) : null;
+}
+
+/** 한 질문의 답: 고른 라벨들과 직접 입력을 ", "로 잇는다(ruri와 같은 형식). */
+export function joinAnswer(picked: string[], typed: string): string {
+  const t = typed.trim();
+  return (t ? [...picked, t] : picked).join(", ");
+}

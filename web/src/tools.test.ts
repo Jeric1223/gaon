@@ -46,3 +46,10 @@ test("diffExtras: Diff가 보여 주지 않는 나머지 입력(replace_all 등)
   expect(diffExtras("Write", { file_path: "/a", content: "x" })).toBeNull();
   expect(diffExtras("Bash", { command: "ls" })).toBeNull();
 });
+
+test("diffExtras: MultiEdit 각 edit의 추가 키와 문자열이 아닌 Diff 필드도 드러낸다", () => {
+  expect(
+    diffExtras("MultiEdit", { file_path: "/a", edits: [{ old_string: "a", new_string: "b" }, { old_string: "c", new_string: "d", replace_all: true }] }),
+  ).toEqual({ edits: [{ index: 1, replace_all: true }] });
+  expect(diffExtras("Edit", { file_path: "/a", old_string: 5, new_string: "y" })).toEqual({ old_string: 5 });
+});

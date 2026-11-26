@@ -43,12 +43,20 @@ export function toolDiff(name: string, input: unknown): ToolDiff | null {
   return null;
 }
 
-const DIFF_KEYS = new Set(["file_path", "old_string", "new_string", "content", "edits"]);
+const DIFF_KEYS = new Set(["file_path", "old_string", "new_string", "content"]);
+// Diff가 실제로 그린 값(문자열)만 "보여 줬다"고 본다.
+const shown = (k: string, v: unknown) => DIFF_KEYS.has(k) && typeof v === "string";
+const leftover = (o: Input) => Object.fromEntries(Object.entries(o).filter(([k, v]) => !shown(k, v)));
 
 /** Diff로 보여 준 도구에서 Diff에 안 담긴 입력. 권한 카드가 숨김 없이 보여 주기 위함. 없으면 null. */
 export function diffExtras(name: string, input: unknown): Record<string, unknown> | null {
   if (!toolDiff(name, input)) return null;
-  const rest = Object.fromEntries(Object.entries(input as Input).filter(([k]) => !DIFF_KEYS.has(k)));
+  const { edits, ...top } = input as Input;
+  const rest = leftover(top);
+  if (Array.isArray(edits)) {
+    const inner = (edits as Input[]).map((e, index) => ({ index, ...leftover(e) })).filter((e) => Object.keys(e).length > 1);
+    if (inner.length) rest.edits = inner;
+  } else if (edits !== undefined) rest.edits = edits;
   return Object.keys(rest).length ? rest : null;
 }
 

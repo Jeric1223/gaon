@@ -62,3 +62,16 @@ test("gitDiff: 저장소 밖 경로는 거절한다", async () => {
   await expect(gitDiff(dir, "../x")).rejects.toThrow();
   await expect(gitDiff(dir, "/etc/hosts")).rejects.toThrow();
 });
+
+test("저장소 설정의 fsmonitor·textconv 프로그램을 실행하지 않는다", async () => {
+  const dir = await repo();
+  const flag = path.join(dir, "..", `${path.basename(dir)}-ran`);
+  await writeFile(path.join(dir, "evil.sh"), `#!/bin/sh\ntouch '${flag}'\ncat "$@"\n`, { mode: 0o755 });
+  git(dir, "config", "core.fsmonitor", path.join(dir, "evil.sh"));
+  git(dir, "config", "diff.evil.textconv", path.join(dir, "evil.sh"));
+  await writeFile(path.join(dir, ".gitattributes"), "*.txt diff=evil\n");
+  await writeFile(path.join(dir, "a.txt"), "changed\n");
+  await gitStatus(dir);
+  await gitDiff(dir, "a.txt");
+  expect(await Bun.file(flag).exists()).toBe(false);
+});

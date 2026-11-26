@@ -11,9 +11,13 @@ const MAX_FILES = 500;
 // 새 파일을 diff로 보여 줄 때 읽는 한도.
 const MAX_NEW_FILE = 1024 * 1024;
 
+// 패널은 폴더를 열기만 해도 git을 자동으로 돌린다. 받아 온 저장소의 .git/config가 프로그램을 실행시키지 못하게 막는다
+// (fsmonitor는 status 때마다 실행된다. textconv·외부 diff는 diff 인자로 막는다).
+const SAFE = ["-c", "core.quotePath=false", "-c", "core.fsmonitor=false"];
+
 const run = (cwd: string, args: string[]) =>
   new Promise<string>((resolve, reject) =>
-    execFile("git", ["-c", "core.quotePath=false", ...args], { cwd, env: ENV, timeout: 5000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (err, out) =>
+    execFile("git", [...SAFE, ...args], { cwd, env: ENV, timeout: 5000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (err, out) =>
       err ? reject(err) : resolve(out),
     ),
   );
@@ -65,7 +69,7 @@ export async function gitDiff(dir: string, file: string): Promise<FileDiff | nul
     () => true,
     () => false,
   );
-  if (tracked && hasHead) return parseUnifiedDiff(file, await run(top, ["diff", "HEAD", "--no-color", "--no-ext-diff", "-U3", "--", file]));
+  if (tracked && hasHead) return parseUnifiedDiff(file, await run(top, ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "--", file]));
   // 아직 추적하지 않는 파일(또는 첫 커밋 전): 전체가 추가.
   if ((await stat(abs)).size > MAX_NEW_FILE) throw new Error("파일이 너무 커서 보여 줄 수 없습니다");
   const text = await readFile(abs, "utf8");

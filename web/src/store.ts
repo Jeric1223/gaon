@@ -3,6 +3,7 @@ import { loadLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, GitStatus, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
+import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { connectSocket } from "./ws";
@@ -86,6 +87,10 @@ export interface State {
   git: Record<string, GitStatus | null>;
   /** 워크스페이스별 Git 패널에서 열어 본 파일 diff. diff null = 바뀐 게 없거나 바이너리. */
   gitDiff: Record<string, { path: string; diff: FileDiff | null }>;
+  /** 워크스페이스별, 아직 채팅에 넣지 않은 diff 줄 코멘트. */
+  diffComments: Record<string, DiffComment[]>;
+  /** 컴포저에 넣을 글. n이 바뀔 때마다 Chat이 한 번 받아 간다. */
+  composerFill: { text: string; n: number } | null;
   files: Record<string, { names: string[]; error?: string }>;
   /** 폴더 선택창(브라우저) 현재 목록. null이면 닫힘. */
   browse: { path: string; parent: string | null; entries: { name: string; kind: "dir" }[]; error?: string } | null;
@@ -164,7 +169,12 @@ export type LocalMsg =
   | { type: "local.queue.send"; workspaceId: string; chatId: string }
   | { type: "local.approval.close" }
   | { type: "local.suggestion.dismiss" }
-  | { type: "local.browse.clear" };
+  | { type: "local.browse.clear" }
+  | { type: "local.comment.add"; workspaceId: string; comment: DiffComment }
+  | { type: "local.comment.remove"; workspaceId: string; id: string }
+  /** 코멘트를 묶어 컴포저에 채우고 목록을 비운다. 보내는 건 사용자가 한다. */
+  | { type: "local.comment.toChat"; workspaceId: string }
+  | { type: "local.composerFill.taken" };
 
 export const initialState = (): State => ({
   connected: false,
@@ -183,6 +193,8 @@ export const initialState = (): State => ({
   commands: {},
   git: {},
   gitDiff: {},
+  diffComments: {},
+  composerFill: null,
   data: {},
   files: {},
   browse: null,
@@ -233,6 +245,17 @@ const resetWorkspaceViews: Pick<State, "data" | "files" | "approvals" | "dialog"
 
 export function reduce(s: State, m: ServerMsg | LocalMsg): State {
   switch (m.type) {
+    case "local.comment.add":
+      return { ...s, diffComments: { ...s.diffComments, [m.workspaceId]: [...(s.diffComments[m.workspaceId] ?? []), m.comment] } };
+    case "local.comment.remove":
+      return { ...s, diffComments: { ...s.diffComments, [m.workspaceId]: (s.diffComments[m.workspaceId] ?? []).filter((c) => c.id !== m.id) } };
+    case "local.comment.toChat": {
+      const text = composeReview(s.diffComments[m.workspaceId] ?? []);
+      if (!text) return s;
+      return { ...s, diffComments: { ...s.diffComments, [m.workspaceId]: [] }, composerFill: { text, n: (s.composerFill?.n ?? 0) + 1 } };
+    }
+    case "local.composerFill.taken":
+      return { ...s, composerFill: null };
     case "local.connected":
       return { ...s, connected: m.connected };
     case "local.harness":
@@ -418,6 +441,12 @@ interface Actions {
   saveSkill(draft: SkillDraft): void;
   writePack(draft: PackManifest, confirmed: PackConfirmation): void;
   dismissSuggestion(): void;
+  /** 활성 워크스페이스의 diff 코멘트. */
+  addComment(comment: Omit<DiffComment, "id">): void;
+  removeComment(id: string): void;
+  commentsToChat(): void;
+  /** Chat이 composerFill을 컴포저에 넣은 뒤 부른다. */
+  takeComposerFill(): void;
   getData(source: string): void;
   listFiles(dir: string): void;
   getEntry(entry: string): void;
@@ -430,6 +459,7 @@ interface Actions {
 
 let socket: { send(m: ClientMsg): void } | undefined;
 let chatSeq = 0;
+let commentSeq = 0;
 
 export const useStore = create<State & Actions>((set, get) => {
   const dispatch = (m: ServerMsg | LocalMsg) => {
@@ -548,6 +578,19 @@ export const useStore = create<State & Actions>((set, get) => {
     saveSkill: (draft) => socket?.send({ type: "skill.save", draft, workspaceId: get().activeWorkspace ?? undefined }),
     writePack: (draft, confirmed) => socket?.send({ type: "pack.write", draft, confirmed }),
     dismissSuggestion: () => dispatch({ type: "local.suggestion.dismiss" }),
+    addComment(comment) {
+      const id = get().activeWorkspace;
+      if (id) dispatch({ type: "local.comment.add", workspaceId: id, comment: { ...comment, id: `k${++commentSeq}` } });
+    },
+    removeComment(commentId) {
+      const id = get().activeWorkspace;
+      if (id) dispatch({ type: "local.comment.remove", workspaceId: id, id: commentId });
+    },
+    takeComposerFill: () => dispatch({ type: "local.composerFill.taken" }),
+    commentsToChat() {
+      const id = get().activeWorkspace;
+      if (id) dispatch({ type: "local.comment.toChat", workspaceId: id });
+    },
     getEntry: (entry) => socket?.send({ type: "entry.get", entry }),
     listFiles: (dir) => socket?.send({ type: "files.list", dir, workspaceId: get().activeWorkspace ?? undefined }),
     getData: (source) => socket?.send({ type: "data.get", source, workspaceId: get().activeWorkspace ?? undefined }),

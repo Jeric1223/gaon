@@ -44,6 +44,15 @@ export function Chat() {
     setPicked(0);
   };
   const pick = (c: CommandInfo) => edit(`/${c.name} `);
+  // Git 패널의 "채팅에 넣기": 쓰던 글 뒤에 붙이고 입력칸으로 옮긴다. 보내는 건 사용자가 한다.
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const fill = s.composerFill;
+  useEffect(() => {
+    if (!fill) return;
+    setText((t) => (t.trim() ? `${t}\n\n${fill.text}` : fill.text));
+    textarea.current?.focus();
+    s.takeComposerFill();
+  }, [fill?.n]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -162,6 +171,7 @@ export function Chat() {
         {attachError && <p className="attach-error" role="alert">{attachError}</p>}
         {menu.length > 0 && <SlashMenu items={menu} selected={Math.min(picked, menu.length - 1)} onPick={pick} />}
         <textarea
+          ref={textarea}
           value={text}
           placeholder={!chatReady ? "채팅을 여는 중…" : streaming ? "응답이 끝나면 보낼 메시지를 입력하세요" : "메시지를 입력하세요"}
           disabled={!chatReady}

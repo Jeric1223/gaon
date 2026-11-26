@@ -366,3 +366,26 @@ test("git 상태와 열어 본 diff를 워크스페이스별로 저장한다", (
   s = reduce(s, { type: "git.diff", workspaceId: "/w", path: "a", diff: { path: "a", added: 1, removed: 0, hunks: [] } });
   expect(s.gitDiff["/w"]).toEqual({ path: "a", diff: { path: "a", added: 1, removed: 0, hunks: [] } });
 });
+
+test("diff 코멘트를 워크스페이스별로 더하고 지우고, 채팅에 넣으면 비우고 컴포저를 채운다", () => {
+  const c = { id: "1", path: "a", line: 2, side: "new" as const, code: "x", text: "고쳐 주세요" };
+  let s = reduce(inW([]), { type: "local.comment.add", workspaceId: "/w", comment: c });
+  s = reduce(s, { type: "local.comment.add", workspaceId: "/w", comment: { ...c, id: "2" } });
+  s = reduce(s, { type: "local.comment.remove", workspaceId: "/w", id: "2" });
+  expect(s.diffComments["/w"]).toEqual([c]);
+  s = reduce(s, { type: "local.comment.toChat", workspaceId: "/w" });
+  expect(s.diffComments["/w"]).toEqual([]);
+  expect(s.composerFill?.text).toContain("`a:2`");
+  const n = s.composerFill!.n;
+  s = reduce(s, { type: "local.comment.add", workspaceId: "/w", comment: c });
+  s = reduce(s, { type: "local.comment.toChat", workspaceId: "/w" });
+  // 같은 글이어도 다시 채워지도록 번호가 바뀐다.
+  expect(s.composerFill!.n).toBe(n + 1);
+});
+
+test("컴포저가 받아 간 글은 비운다(다시 마운트돼도 두 번 들어가지 않게)", () => {
+  let s = reduce(inW([]), { type: "local.comment.add", workspaceId: "/w", comment: { id: "1", path: "a", line: 1, side: "new", code: "x", text: "t" } });
+  s = reduce(s, { type: "local.comment.toChat", workspaceId: "/w" });
+  s = reduce(s, { type: "local.composerFill.taken" });
+  expect(s.composerFill).toBeNull();
+});

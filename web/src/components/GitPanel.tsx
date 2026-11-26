@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { GitBranch, RefreshCw, X } from "lucide-react";
+import { GitBranch, MessageSquarePlus, RefreshCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStore } from "../store";
 import { DiffView } from "./DiffView";
@@ -20,6 +20,10 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
   const open = useStore((s) => (wsId ? s.gitDiff[wsId] : undefined));
   const loadGit = useStore((s) => s.loadGit);
   const loadGitDiff = useStore((s) => s.loadGitDiff);
+  const comments = useStore((s) => (wsId ? s.diffComments[wsId] : undefined)) ?? [];
+  const addComment = useStore((s) => s.addComment);
+  const removeComment = useStore((s) => s.removeComment);
+  const commentsToChat = useStore((s) => s.commentsToChat);
 
   useEffect(() => {
     loadGit();
@@ -84,8 +88,23 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
               </>
             )}
           </div>
-          {open.diff ? <DiffView diff={open.diff} /> : <p className="git-empty">보여 줄 변경이 없습니다(바이너리이거나 내용이 같음).</p>}
+          {open.diff ? (
+            <DiffView
+              diff={open.diff}
+              comments={comments.filter((c) => c.path === open.path)}
+              onAdd={(spot) => addComment({ ...spot, path: open.path })}
+              onRemove={removeComment}
+            />
+          ) : <p className="git-empty">보여 줄 변경이 없습니다(바이너리이거나 내용이 같음).</p>}
         </section>
+      )}
+      {comments.length > 0 && (
+        <footer className="git-foot">
+          <button onClick={commentsToChat}>
+            <MessageSquarePlus className="size-3.5" aria-hidden />
+            코멘트 {comments.length}개 채팅에 넣기
+          </button>
+        </footer>
       )}
     </aside>
   );

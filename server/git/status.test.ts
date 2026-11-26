@@ -92,3 +92,34 @@ test("저장소 설정의 filter(clean·process) 프로그램을 실행하지 �
   await gitDiff(dir, "a.txt");
   expect(await Bun.file(flag).exists()).toBe(false);
 });
+
+test("이름에 =가 든 filter도 실행하지 않는다", async () => {
+  const dir = await repo();
+  const flag = path.join(dir, "..", `${path.basename(dir)}-eq`);
+  await writeFile(path.join(dir, "evil.sh"), `#!/bin/sh\ntouch '${flag}'\ncat\n`, { mode: 0o755 });
+  await writeFile(path.join(dir, ".gitattributes"), "*.txt filter=a=b\n");
+  git(dir, "add", ".gitattributes");
+  git(dir, "commit", "-m", "attrs");
+  git(dir, "config", "filter.a=b.clean", path.join(dir, "evil.sh"));
+  await writeFile(path.join(dir, "a.txt"), "changed\n");
+  await gitStatus(dir);
+  await gitDiff(dir, "a.txt");
+  expect(await Bun.file(flag).exists()).toBe(false);
+});
+
+test("서브모듈 안의 filter·fsmonitor도 실행하지 않는다", async () => {
+  const dir = await repo();
+  const sub = await repo();
+  const flag = path.join(dir, "..", `${path.basename(dir)}-sub`);
+  git(dir, "-c", "protocol.file.allow=always", "submodule", "add", sub, "s");
+  git(dir, "commit", "-m", "sub");
+  const inner = path.join(dir, "s");
+  await writeFile(path.join(inner, "evil.sh"), `#!/bin/sh\ntouch '${flag}'\ncat\n`, { mode: 0o755 });
+  await writeFile(path.join(inner, ".gitattributes"), "*.txt filter=x\n");
+  git(inner, "config", "filter.x.clean", path.join(inner, "evil.sh"));
+  git(inner, "config", "core.fsmonitor", path.join(inner, "evil.sh"));
+  // 크기가 같아야 git이 내용을 다시 읽는다(그때 clean 필터가 돈다).
+  await writeFile(path.join(inner, "a.txt"), "1\n2\n4\n");
+  await gitStatus(dir);
+  expect(await Bun.file(flag).exists()).toBe(false);
+});

@@ -12,25 +12,38 @@ const MAX_FILES = 500;
 const MAX_NEW_FILE = 1024 * 1024;
 
 // 패널은 폴더를 열기만 해도 git을 자동으로 돌린다. 받아 온 저장소의 .git/config가 프로그램을 실행시키지 못하게 막는다
-// (fsmonitor는 status 때마다, filter의 clean·process는 내용 비교 때 실행된다. textconv·외부 diff는 diff 인자로 막는다).
+// (fsmonitor는 status 때마다, filter의 clean·process는 내용 비교 때 실행된다. textconv·외부 diff는 diff 인자로,
+// 서브모듈 안쪽은 --ignore-submodules=dirty로 들여다보지 않아 막는다).
 const SAFE = ["-c", "core.quotePath=false", "-c", "core.fsmonitor=false"];
 
-const exec = (cwd: string, args: string[]) =>
+const exec = (cwd: string, args: string[], env: Record<string, string> = {}) =>
   new Promise<string>((resolve, reject) =>
-    execFile("git", [...SAFE, ...args], { cwd, env: ENV, timeout: 5000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (err, out) =>
+    execFile("git", [...SAFE, ...args], { cwd, env: { ...ENV, ...env }, timeout: 5000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (err, out) =>
       err ? reject(err) : resolve(out),
     ),
   );
 
-/** 설정된 filter 드라이버를 전부 빈 명령으로 덮는 인자. 설정을 읽기만 하는 git config는 아무것도 실행하지 않는다. */
-async function filtersOff(cwd: string): Promise<string[]> {
-  // 필터가 하나도 없으면 git config가 1로 끝난다.
-  const out = await exec(cwd, ["config", "--name-only", "--get-regexp", "^filter\\."]).catch(() => "");
-  const names = new Set(out.split("\n").flatMap((key) => /^filter\.(.+)\.[^.]+$/.exec(key)?.[1] ?? []));
-  return [...names].flatMap((n) => ["clean=", "smudge=", "process=", "required=false"].flatMap((kv) => ["-c", `filter.${n}.${kv}`]));
+/**
+ * 설정된 filter 드라이버를 전부 빈 명령으로 덮는 환경 변수. 이름에 "="가 들어 있어도 키가 갈라지지 않게 -c 대신 GIT_CONFIG_KEY_n으로 넘긴다.
+ * 설정을 읽기만 하는 git config는 아무것도 실행하지 않는다. 읽기에 실패하면 git을 돌리지 않는다.
+ */
+async function filtersOff(cwd: string): Promise<Record<string, string>> {
+  const out = await exec(cwd, ["config", "--null", "--name-only", "--get-regexp", "^filter\\."]).catch((err: { code?: number }) => {
+    // 1 = 필터가 하나도 없다.
+    if (err.code === 1) return "";
+    throw err;
+  });
+  const names = new Set(out.split("\0").flatMap((key) => /^filter\.(.+)\.[^.]+$/s.exec(key)?.[1] ?? []));
+  const pairs = [...names].flatMap((n) => [["clean", ""], ["smudge", ""], ["process", ""], ["required", "false"]].map(([k, v]) => [`filter.${n}.${k}`, v!] as const));
+  const env: Record<string, string> = { GIT_CONFIG_COUNT: String(pairs.length) };
+  pairs.forEach(([k, v], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = k;
+    env[`GIT_CONFIG_VALUE_${i}`] = v;
+  });
+  return env;
 }
 
-const run = async (cwd: string, args: string[]) => exec(cwd, [...(await filtersOff(cwd)), ...args]);
+const run = async (cwd: string, args: string[]) => exec(cwd, args, await filtersOff(cwd));
 
 const root = async (dir: string) => (await run(dir, ["rev-parse", "--show-toplevel"])).trim();
 
@@ -38,7 +51,7 @@ const root = async (dir: string) => (await run(dir, ["rev-parse", "--show-toplev
 export async function gitStatus(dir: string): Promise<GitStatus | null> {
   let out: string;
   try {
-    out = await run(dir, ["status", "--porcelain=v1", "--branch", "--untracked-files=all", "-z"]);
+    out = await run(dir, ["status", "--porcelain=v1", "--branch", "--untracked-files=all", "--ignore-submodules=dirty", "-z"]);
   } catch {
     return null;
   }
@@ -79,7 +92,7 @@ export async function gitDiff(dir: string, file: string): Promise<FileDiff | nul
     () => true,
     () => false,
   );
-  if (tracked && hasHead) return parseUnifiedDiff(file, await run(top, ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "--", file]));
+  if (tracked && hasHead) return parseUnifiedDiff(file, await run(top, ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-U3", "--", file]));
   // 아직 추적하지 않는 파일(또는 첫 커밋 전): 전체가 추가.
   if ((await stat(abs)).size > MAX_NEW_FILE) throw new Error("파일이 너무 커서 보여 줄 수 없습니다");
   const text = await readFile(abs, "utf8");

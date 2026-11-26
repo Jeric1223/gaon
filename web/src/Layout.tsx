@@ -1,18 +1,21 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { BRAND } from "../../shared/brand";
 import { useStore } from "./store";
 
 export function Layout({ children }: { children: ReactNode }) {
-  const { pack, packs, selectPack, connected, workspaces, activeWorkspace, selectWorkspace, closeWorkspace, openWorkspace } = useStore();
+  const { pack, packs, selectPack, connected, notice, workspaces, activeWorkspace, selectWorkspace, closeWorkspace, openWorkspace } = useStore();
   const [adding, setAdding] = useState(false);
   const [dir, setDir] = useState("");
   const add = () => {
     const d = dir.trim();
     if (!d) return;
     openWorkspace(d, false);
-    setDir("");
-    setAdding(false);
   };
+  // 폴더가 열리면(활성 워크스페이스가 바뀌면) 입력을 닫는다. 실패하면 오류를 보이며 열려 있다.
+  useEffect(() => {
+    setAdding(false);
+    setDir("");
+  }, [activeWorkspace]);
   return (
     <div className="shell">
       <nav className="rail" aria-label={BRAND.name}>
@@ -38,6 +41,7 @@ export function Layout({ children }: { children: ReactNode }) {
             }}
           />
         )}
+        {adding && notice && <small className="bad" role="alert">{notice.message}</small>}
         {workspaces.length === 0 && !adding && <small className="ws">폴더를 열어 시작하세요</small>}
         {workspaces.map((w) => (
           <div key={w.id} className={w.id === activeWorkspace ? "ws-row on" : "ws-row"}>

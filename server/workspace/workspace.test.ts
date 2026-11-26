@@ -73,3 +73,14 @@ test("stat은 없는 파일에 null", async () => {
   const ws = await openWorkspace(dir, pack);
   expect(await ws.stat("nope.md")).toBeNull();
 });
+
+test("openWorkspace는 파일 경로를 폴더가 아니라고 거부한다", async () => {
+  const f = path.join(tmp, "a-file.txt");
+  await writeFile(f, "x");
+  await expect(openWorkspace(f)).rejects.toThrow("폴더가 아닙니다");
+});
+
+test("openWorkspace는 ~ 로 시작하는 경로를 홈 폴더로 푼다", async () => {
+  const ws = await openWorkspace("~");
+  expect(ws.dir).toBe(await (await import("node:fs/promises")).realpath((await import("node:os")).homedir()));
+});

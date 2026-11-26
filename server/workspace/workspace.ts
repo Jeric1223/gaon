@@ -1,4 +1,5 @@
 import { cp, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import { BRAND } from "../../shared/brand";
 import type { LoadedPack } from "../../shared/pack";
@@ -47,10 +48,18 @@ function makeWorkspace(dir: string): Workspace {
   };
 }
 
+/** 사용자가 입력한 `~`, `~/x`를 홈 폴더 기준으로 푼다. */
+function expandHome(p: string): string {
+  return p === "~" || p.startsWith("~/") ? path.join(homedir(), p.slice(1)) : p;
+}
+
 /** 기존 폴더를 연다. 파일을 쓰지 않는다. */
 export async function openWorkspace(dir: string, _pack?: LoadedPack): Promise<Workspace> {
-  await stat(dir);
-  return makeWorkspace(dir);
+  const abs = expandHome(dir.trim());
+  const s = await stat(abs).catch(() => null);
+  if (!s) throw new Error(`폴더를 찾을 수 없습니다: ${dir}`);
+  if (!s.isDirectory()) throw new Error(`폴더가 아닙니다: ${dir}`);
+  return makeWorkspace(abs);
 }
 
 /** 팩 템플릿을 복사해 새 워크스페이스를 만든다. 비어 있지 않은 폴더는 거부. */

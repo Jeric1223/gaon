@@ -289,3 +289,21 @@ test("usage: 서버가 보낸 사용량을 받은 시각과 함께 보관한다"
   expect(s.usage?.claude).toEqual({ fiveHour: 42, weekly: 18 });
   expect(typeof s.usage?.at).toBe("number");
 });
+
+test("unread: 안 보고 있는 채팅이 끝나면 읽지 않음, 그 채팅을 열면 지운다", () => {
+  const sel = (chatId: string): LocalMsg => ({ type: "local.chat.select", workspaceId: "/w", chatId });
+  let s = inW([{ type: "local.chat.new", workspaceId: "/w", chatId: "c1" }, ev({ type: "done" }, "/w", "main")]);
+  expect(s.chats[chatKey("/w", "main")]?.unread).toBe(true);
+  // 보고 있는 채팅이 끝나면 표시하지 않는다.
+  s = reduce(s, ev({ type: "done" }, "/w", "c1"));
+  expect(s.chats[chatKey("/w", "c1")]?.unread).toBe(false);
+  s = reduce(s, sel("main"));
+  expect(s.chats[chatKey("/w", "main")]?.unread).toBe(false);
+});
+
+test("unread: 다른 워크스페이스의 채팅이 오류로 끝나도 표시하고, 그 워크스페이스로 가면 지운다", () => {
+  let s = apply([open("/a"), open("/b"), ev({ type: "error", kind: "failed", message: "x" }, "/a", "main")]);
+  expect(s.chats[chatKey("/a", "main")]?.unread).toBe(true);
+  s = reduce(s, { type: "local.workspace.select", id: "/a" });
+  expect(s.chats[chatKey("/a", "main")]?.unread).toBe(false);
+});

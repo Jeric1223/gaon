@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import type { ApprovalView, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SourceData, UsageLimits } from "../../shared/protocol";
+import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { connectSocket } from "./ws";
 
@@ -36,6 +37,8 @@ export interface ChatState {
   context: { tokens: number; window?: number } | null;
   /** 응답 중에 입력한 메시지. 응답이 끝나면(done) 하나씩 보낸다. */
   queue: string[];
+  /** 안 보고 있을 때 응답이 끝났다. 그 채팅을 열면 지운다. */
+  unread: boolean;
 }
 /** 열린 워크스페이스. id는 서버가 정한 workspaceId(폴더 실경로). */
 export interface WorkspaceView {
@@ -47,7 +50,7 @@ export interface WorkspaceView {
 }
 
 export const DEFAULT_CHAT = "main";
-const EMPTY_CHAT: ChatState = { requested: false, ready: false, streaming: false, messages: [], pendingPermissions: [], notice: null, options: null, settings: {}, context: null, queue: [] };
+const EMPTY_CHAT: ChatState = { requested: false, ready: false, streaming: false, messages: [], pendingPermissions: [], notice: null, options: null, settings: {}, context: null, queue: [], unread: false };
 export const chatKey = (workspaceId: string, chatId: string) => `${workspaceId}\n${chatId}`;
 
 export interface DataEntry {
@@ -91,6 +94,20 @@ export const selectChat = (s: State): ChatState => {
   const w = activeWorkspaceView(s);
   return (w && s.chats[chatKey(w.id, w.activeChat)]) || EMPTY_CHAT;
 };
+
+/** 지금 화면에 보이는 채팅인지(활성 워크스페이스의 활성 탭). */
+export const isVisibleChat = (s: State, workspaceId: string, chatId: string) => {
+  const w = activeWorkspaceView(s);
+  return w?.id === workspaceId && w.activeChat === chatId;
+};
+
+/** 활성 워크스페이스의 활성 채팅에서 읽지 않음 표시를 지운다. */
+function markSeen(s: State): State {
+  const w = activeWorkspaceView(s);
+  const key = w && chatKey(w.id, w.activeChat);
+  const c = key ? s.chats[key] : undefined;
+  return key && c?.unread ? { ...s, chats: { ...s.chats, [key]: { ...c, unread: false } } } : s;
+}
 
 /** 서버가 보내지 않고 웹이 스스로 상태에 반영하는 사건. */
 export type LocalMsg =
@@ -195,14 +212,14 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     }
     case "local.workspace.select": {
       const w = s.workspaces.find((x) => x.id === m.id);
-      return w ? { ...s, ...resetWorkspaceViews, activeWorkspace: w.id, workspaceDir: w.dir } : s;
+      return w ? markSeen({ ...s, ...resetWorkspaceViews, activeWorkspace: w.id, workspaceDir: w.dir }) : s;
     }
     case "local.chat.new": {
       const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true }));
       return { ...s2, workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId ? { ...w, activeChat: m.chatId } : w)) };
     }
     case "local.chat.select":
-      return { ...s, workspaces: s.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.chatId) ? { ...w, activeChat: m.chatId } : w)) };
+      return markSeen({ ...s, workspaces: s.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.chatId) ? { ...w, activeChat: m.chatId } : w)) });
     case "local.chat.configure":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, settings: m.settings }));
     case "local.queue.add":
@@ -291,8 +308,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, notice: { kind: "failed", message: m.message } };
     case "usage":
       return { ...s, usage: { claude: m.claude, at: Date.now() } };
-    case "chat.event":
-      return withChat(s, m.workspaceId, m.chatId, (c) => onChatEvent(c, m.event));
+    case "chat.event": {
+      const ended = (m.event.type === "done" || m.event.type === "error") && !isVisibleChat(s, m.workspaceId, m.chatId);
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...onChatEvent(c, m.event), ...(ended ? { unread: true } : {}) }));
+    }
     // 터미널은 terminal/store가 따로 다룬다(dispatch가 넘겨준다).
     case "term.data":
     case "term.exit":
@@ -350,6 +369,13 @@ export const useStore = create<State & Actions>((set, get) => {
     if (m.type === "term.data" || m.type === "term.exit") return routeTerminal(m);
     if (m.type === "workspace.closed") useTerminals.getState().forgetWorkspace(m.workspaceId);
     set((s) => reduce(s, m));
+    if (m.type === "chat.event" || m.type === "permission.request") {
+      const note = notificationFor(m, get(), typeof document === "undefined" || (!document.hidden && document.hasFocus()));
+      if (note) showNotification(note, () => {
+        if (get().activeWorkspace !== note.workspaceId) dispatch({ type: "local.workspace.select", id: note.workspaceId });
+        dispatch({ type: "local.chat.select", workspaceId: note.workspaceId, chatId: note.chatId });
+      });
+    }
     // 응답이 끝난 채팅에 대기열이 있으면 다음 것을 보낸다. 오류로 끝나면 사용자가 보고 결정하도록 멈춘다.
     if (m.type === "chat.event" && m.event.type === "done") {
       socket?.send({ type: "usage.get" });
@@ -407,6 +433,7 @@ export const useStore = create<State & Actions>((set, get) => {
     sendChat(text) {
       const w = activeWorkspaceView(get());
       if (!w) return;
+      askNotificationPermission();
       dispatch({ type: "local.user", text });
       socket?.send({ type: "chat.send", text, workspaceId: w.id, chatId: w.activeChat });
     },

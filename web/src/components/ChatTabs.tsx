@@ -16,6 +16,7 @@ export function ChatTabs() {
           <div key={id} className={`chat-tab${id === w.activeChat ? " on" : ""}`}>
             <button role="tab" aria-selected={id === w.activeChat} onClick={() => selectChat(id)}>
               {busy && <span className={`tool-dot ${c.pendingPermissions.length > 0 ? "failed" : "running"}`} />}
+              {!busy && c?.unread && <span className="tool-dot unread" aria-label="읽지 않음" />}
               채팅 {i + 1}
             </button>
             {ids.length > 1 && (

@@ -43,21 +43,24 @@ export function Layout({ children }: { children: ReactNode }) {
             <button className="x" aria-label={`${w.dir} 닫기`} title="워크스페이스 닫기" onClick={() => closeWorkspace(w.id)}>×</button>
           </div>
         ))}
-        {packs.length > 0 && (
-          <details className="packs">
-            <summary className="section">팩{pack ? ` · ${pack.name}` : " (선택)"}</summary>
-            <button className={pack ? "item" : "item on"} onClick={() => selectPack(null)}>
-              팩 없이 (기본 채팅)
-            </button>
-            {packs.map((p) => (
-              <button key={p.id} className={p.id === pack?.id ? "item on" : "item"} title={p.description} onClick={() => selectPack(p.id)}>
-                {p.name}
+        <div className="side-foot">
+          {packs.length > 0 && (
+            <details className="packs">
+              <summary className="section">팩{pack ? ` · ${pack.name}` : " (선택)"}</summary>
+              <button className={pack ? "item" : "item on"} onClick={() => selectPack(null)}>
+                팩 없이 (기본 채팅)
               </button>
-            ))}
-          </details>
-        )}
-        <small className={connected ? "ok" : "bad"}>{connected ? "연결됨" : "서버에 연결 중…"}</small>
-        {!pickerOpen && notice && workspaces.length === 0 && <small className="bad" role="alert">{notice.message}</small>}
+              {packs.map((p) => (
+                <button key={p.id} className={p.id === pack?.id ? "item on" : "item"} title={p.description} onClick={() => selectPack(p.id)}>
+                  {p.name}
+                </button>
+              ))}
+            </details>
+          )}
+          {/* 연결 상태는 레일의 점이 늘 보여 준다. 여기서는 끊겼을 때만 알린다. */}
+          {!connected && <small className="bad">서버에 연결 중…</small>}
+          {!pickerOpen && notice && workspaces.length === 0 && <small className="bad" role="alert">{notice.message}</small>}
+        </div>
       </aside>
       <main>{children}</main>
       <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />

@@ -115,10 +115,11 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .dialog-backdrop { position: fixed; inset: 0; background: var(--overlay); display: grid; place-items: center; z-index: 10; }
 .dialog { background: var(--card); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; width: min(480px, 92vw); display: flex; flex-direction: column; gap: 12px; box-shadow: 0 10px 30px rgb(0 0 0 / .25); }
 .dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; } .dialog dt { color: var(--muted-foreground); } .dialog dd { margin: 0; }
-aside.side .section { margin-top: 12px; text-transform: uppercase; letter-spacing: .04em; }
-aside.side .item { text-align: left; height: 26px; background: transparent; color: var(--foreground); border: 0; padding: 0 8px; }
-aside.side .item:hover:not(:disabled) { background: var(--accent); opacity: 1; }
-aside.side .item.on { background: var(--secondary); font-weight: 500; }
+/* 사이드바: Orca처럼 hover·선택을 전경색 6%/10% 덧칠로 구분하고, 섹션 제목은 작고 흐리게 */
+aside.side .section { font-size: 11px; font-weight: 500; color: var(--muted-foreground); }
+aside.side .item { text-align: left; height: 28px; background: transparent; color: var(--foreground); border: 0; border-radius: 6px; padding: 0 8px; }
+aside.side .item:hover:not(:disabled) { background: color-mix(in srgb, var(--foreground) 6%, transparent); opacity: 1; }
+aside.side .item.on { background: color-mix(in srgb, var(--foreground) 10%, transparent); font-weight: 500; }
 main > .chat { flex: 1; }
 .tool-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 8px; background: var(--ok); vertical-align: middle; }
 .tool-dot.running { background: var(--warn); animation: pulse 1s ease-in-out infinite; } .tool-dot.failed { background: var(--bad); }
@@ -135,12 +136,16 @@ main > .chat { flex: 1; }
 .md-codeblock pre { margin: 0; padding: 8px 12px; overflow-x: auto; font-size: 12px; line-height: 1.5; }
 .start { max-width: 46rem; margin: 0 auto; padding: 48px 24px; }
 .start h2 { margin: 0 0 16px; }
-aside.side details.packs { margin-top: 8px; } aside.side details.packs summary { cursor: pointer; }
+aside.side .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 2px; padding-top: 8px; border-top: 1px solid var(--border); }
+aside.side details.packs summary { cursor: pointer; height: 28px; display: flex; align-items: center; padding: 0 8px; list-style: none; }
+aside.side details.packs summary::-webkit-details-marker { display: none; }
+aside.side details.packs summary::before { content: "›"; display: inline-block; width: 12px; transition: transform .15s; }
+aside.side details.packs[open] summary::before { transform: rotate(90deg); }
 
 /* 워크스페이스 행 · 채팅 탭 */
-.section-row { display: flex; align-items: center; justify-content: space-between; }
-.icon, .x { background: none; border: 0; color: var(--muted, #888); cursor: pointer; padding: 0 6px; font-size: 14px; line-height: 1.4; }
-.icon:hover, .x:hover { color: inherit; }
+.section-row { display: flex; align-items: center; justify-content: space-between; height: 32px; margin-top: 8px; padding-left: 8px; }
+.icon, .x { background: none; border: 0; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; width: 24px; height: 24px; padding: 0; font-size: 15px; line-height: 1; display: grid; place-items: center; }
+.icon:hover, .x:hover { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 8%, transparent); }
 .ws-input { width: 100%; box-sizing: border-box; margin: 4px 0; }
 .ws-row { display: flex; align-items: center; }
 .ws-row .item { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Paperclip } from "lucide-react";
 import { ChatMarkdown } from "../components/ChatMarkdown";
 import { PermissionCard } from "../components/PermissionCard";
 import { ChatTabs } from "../components/ChatTabs";
@@ -10,6 +11,7 @@ import { parseQuestions } from "../tools";
 import { selectChat, useStore } from "../store";
 import { usageView } from "../usage";
 import { filterCommands, slashQuery } from "../slash";
+import { composeMessage, readAttachment, type Attachment } from "../attach";
 import type { CommandInfo } from "../../../shared/protocol";
 
 const NOTICE_TITLE = {
@@ -42,6 +44,22 @@ export function Chat() {
     setPicked(0);
   };
   const pick = (c: CommandInfo) => edit(`/${c.name} `);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const attach = async (files: File[]) => {
+    const read = await Promise.all(files.map(readAttachment));
+    const ok: Attachment[] = [];
+    const errors: string[] = [];
+    for (const [i, r] of read.entries()) {
+      if (typeof r === "string") errors.push(r);
+      else if (r.kind === "image" && s.harness !== "claude") errors.push(`${files[i]!.name}: 이미지는 Claude 채팅에만 붙일 수 있습니다`);
+      else ok.push(r);
+    }
+    setAttachments((a) => [...a, ...ok]);
+    setAttachError(errors.length ? errors.join("\n") : null);
+  };
   const bottom = useRef<HTMLDivElement>(null);
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: "end" });
@@ -59,14 +77,32 @@ export function Chat() {
   }, [connected, refreshUsage]);
   const usage = s.usage && usageView(s.usage.claude);
   const submit = () => {
-    const t = text.trim();
-    if (!t || !chatReady) return;
-    if (streaming) queueChat(t);
-    else sendChat(t);
+    const m = composeMessage(text.trim(), attachments);
+    if ((!m.text && !m.images.length) || !chatReady) return;
+    if (streaming) queueChat(m.text, m.images);
+    else sendChat(m.text, m.images);
     edit("");
+    setAttachments([]);
+    setAttachError(null);
   };
   return (
-    <section className="chat">
+    <section
+      className={dragging ? "chat dragging" : "chat"}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDragging(false);
+        if (chatReady) void attach([...e.dataTransfer.files]);
+      }}
+    >
       <ChatTabs />
       <div className="messages">
         {messages.map((m, i) =>
@@ -74,6 +110,13 @@ export function Chat() {
             <ToolChip key={i} m={m} />
           ) : (
             <div key={i} className={`msg ${m.role}`}>
+              {m.images && (
+                <div className="msg-images">
+                  {m.images.map((img, j) => (
+                    <img key={j} src={`data:${img.mediaType};base64,${img.data}`} alt={`첨부 이미지 ${j + 1}`} />
+                  ))}
+                </div>
+              )}
               {m.role === "assistant" ? <ChatMarkdown text={m.text} /> : m.text}
             </div>
           ),
@@ -99,18 +142,35 @@ export function Chat() {
           <ol className="queue" aria-label="대기 중인 메시지">
             {queue.map((q, i) => (
               <li key={i}>
-                <span>{q}</span>
+                <span>{q.images ? `[이미지 ${q.images.length}장] ` : ""}{q.text}</span>
                 <button className="secondary" aria-label="대기열에서 빼기" onClick={() => unqueueChat(i)}>×</button>
               </li>
             ))}
           </ol>
         )}
+        {attachments.length > 0 && (
+          <ul className="attachments" aria-label="첨부">
+            {attachments.map((a, i) => (
+              <li key={i}>
+                {a.kind === "image" && <img src={`data:${a.mediaType};base64,${a.data}`} alt="" />}
+                <span>{a.name}</span>
+                <button className="secondary" aria-label={`${a.name} 빼기`} onClick={() => setAttachments((l) => l.filter((_, j) => j !== i))}>×</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {attachError && <p className="attach-error" role="alert">{attachError}</p>}
         {menu.length > 0 && <SlashMenu items={menu} selected={Math.min(picked, menu.length - 1)} onPick={pick} />}
         <textarea
           value={text}
           placeholder={!chatReady ? "채팅을 여는 중…" : streaming ? "응답이 끝나면 보낼 메시지를 입력하세요" : "메시지를 입력하세요"}
           disabled={!chatReady}
           onChange={(e) => edit(e.target.value)}
+          onPaste={(e) => {
+            if (!e.clipboardData.files.length) return;
+            e.preventDefault();
+            void attach([...e.clipboardData.files]);
+          }}
           onKeyDown={(e) => {
             if (menu.length > 0 && !e.nativeEvent.isComposing) {
               const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
@@ -137,6 +197,19 @@ export function Chat() {
           }}
         />
         <div className="composer-bar">
+          <button className="attach-button" aria-label="파일 붙이기" title="파일 붙이기 (끌어다 놓기·붙여넣기도 됩니다)" disabled={!chatReady} onClick={() => fileInput.current?.click()}>
+            <Paperclip className="size-3.5" />
+          </button>
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              void attach([...(e.target.files ?? [])]);
+              e.target.value = "";
+            }}
+          />
           {options && <SessionControls options={options} settings={settings} onChange={configureChat} />}
           <span className="spacer" />
           {usage && <span className={`usage-chip ${usage.level}`} title={usage.title} aria-label={usage.title.replaceAll("\n", ", ")}>{usage.label}</span>}

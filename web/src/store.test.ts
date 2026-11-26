@@ -277,9 +277,9 @@ test("local.chat.configure는 그 채팅의 설정을 통째로 바꾼다", () =
 test("대기열: 추가·삭제는 채팅별로, 꺼내면 사용자 메시지가 되고 응답 중으로 바뀐다", () => {
   const q = (text: string): LocalMsg => ({ type: "local.queue.add", workspaceId: "/w", chatId: "main", text });
   let s = inW([q("a"), q("b"), q("c"), { type: "local.queue.remove", workspaceId: "/w", chatId: "main", index: 1 }]);
-  expect(selectChat(s).queue).toEqual(["a", "c"]);
+  expect(selectChat(s).queue).toEqual([{ text: "a" }, { text: "c" }]);
   s = reduce(s, { type: "local.queue.send", workspaceId: "/w", chatId: "main" });
-  expect(selectChat(s).queue).toEqual(["c"]);
+  expect(selectChat(s).queue).toEqual([{ text: "c" }]);
   expect(selectChat(s).streaming).toBe(true);
   expect(selectChat(s).messages.at(-1)).toEqual({ role: "user", text: "a" });
 });
@@ -344,4 +344,18 @@ test("history는 워크스페이스별로 저장하고, chat.transcript는 지�
 test("commands는 워크스페이스별로 저장한다", () => {
   const s = reduce(inW([]), { type: "commands", workspaceId: "/w", list: [{ name: "compact", kind: "harness" }] });
   expect(s.commands["/w"]).toEqual([{ name: "compact", kind: "harness" }]);
+});
+
+test("이미지를 붙인 사용자 메시지는 화면에 이미지를 함께 남긴다", () => {
+  const images = [{ data: "aGk=", mediaType: "image/png" }];
+  const s = reduce(inW([]), { type: "local.user", text: "봐", images });
+  expect(selectChat(s).messages.at(-1)).toEqual({ role: "user", text: "봐", images });
+});
+
+test("대기열 항목도 이미지를 들고 있다가 보낼 때 메시지에 붙인다", () => {
+  const images = [{ data: "aGk=", mediaType: "image/png" }];
+  let s = reduce(inW([]), { type: "local.queue.add", workspaceId: "/w", chatId: "main", text: "봐", images });
+  expect(selectChat(s).queue).toEqual([{ text: "봐", images }]);
+  s = reduce(s, { type: "local.queue.send", workspaceId: "/w", chatId: "main" });
+  expect(selectChat(s).messages.at(-1)).toEqual({ role: "user", text: "봐", images });
 });

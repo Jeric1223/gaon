@@ -25,7 +25,7 @@ const plain: LoadedPack = { dir: "", manifest: { id: "p", name: "P", description
 
 function setup(over: Partial<ConnectionDeps> = {}) {
   const sent: ServerMsg[] = [];
-  const calls = { gateway: 0, gatewayClosed: 0, opened: [] as OpenSessionOptions[], sessionClosed: 0 };
+  const calls = { gateway: 0, gatewayClosed: 0, opened: [] as OpenSessionOptions[], sessionClosed: 0, images: [] as unknown[] };
   const secretMap = new Map<string, string>();
   const deps: ConnectionDeps = {
     packs: [pack, plain],
@@ -35,7 +35,8 @@ function setup(over: Partial<ConnectionDeps> = {}) {
       open: (o) => {
         calls.opened.push(o);
         return {
-          async *send(text: string): AsyncGenerator<ChatEvent> {
+          async *send(text: string, images?: unknown): AsyncGenerator<ChatEvent> {
+            calls.images.push(images);
             yield { type: "text", text: `echo:${text}` };
             yield { type: "done" };
           },
@@ -182,6 +183,15 @@ test("chat.send는 세션 이벤트를 chat.event로 중계한다", async () => 
   expect(ev).toHaveLength(2);
   expect((ev[0] as { text: string }).text).toEndWith("hi");
   expect(ev[1]).toEqual({ type: "done" });
+});
+
+test("chat.send의 첨부 이미지는 세션에 그대로 넘긴다", async () => {
+  const { c, calls } = setup();
+  await c.handle({ type: "workspace.open", dir: await ws() });
+  await c.handle({ type: "chat.open", harness: "claude" });
+  const images = [{ data: "aGk=", mediaType: "image/png" }];
+  await c.handle({ type: "chat.send", text: "이거 봐", images });
+  expect(calls.images.at(-1)).toEqual(images);
 });
 
 test("세션이 없을 때 chat.send는 error", async () => {

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { loadLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, CommandInfo, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, HarnessInfo, ModelOption, PackSummary, PermissionMode, ServerMsg, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { connectSocket } from "./ws";
@@ -17,11 +17,21 @@ export interface Permission {
 export interface ChatMessage {
   role: "user" | "assistant" | "tool";
   text: string;
+  /** role이 user일 때 붙인 이미지. */
+  images?: ChatImage[];
   /** 이하 role이 tool일 때만. */
   status?: "running" | "done" | "failed";
   toolId?: string;
   input?: unknown;
 }
+
+export interface QueuedMsg {
+  text: string;
+  images?: ChatImage[];
+}
+
+/** 사용자 메시지(+이미지). 이미지가 없으면 키를 두지 않는다. */
+const userMsg = (text: string, images?: ChatImage[]): ChatMessage => ({ role: "user", text, ...(images?.length ? { images } : {}) });
 
 /** 채팅 하나의 화면 상태. 워크스페이스·채팅 id 쌍(chatKey)마다 따로 가진다. */
 export interface ChatState {
@@ -37,7 +47,7 @@ export interface ChatState {
   /** 마지막 턴 기준 컨텍스트 사용량 */
   context: { tokens: number; window?: number } | null;
   /** 응답 중에 입력한 메시지. 응답이 끝나면(done) 하나씩 보낸다. */
-  queue: string[];
+  queue: QueuedMsg[];
   /** 안 보고 있을 때 응답이 끝났다. 그 채팅을 열면 지운다. */
   unread: boolean;
 }
@@ -137,14 +147,14 @@ export type LocalMsg =
   | { type: "local.connected"; connected: boolean }
   | { type: "local.permission.answered"; id: string }
   | { type: "local.harness"; id: string }
-  | { type: "local.user"; text: string }
+  | { type: "local.user"; text: string; images?: ChatImage[] }
   | { type: "local.chatRequested" }
   | { type: "local.workspace.select"; id: string }
   | { type: "local.chat.new"; workspaceId: string; chatId: string }
   | { type: "local.chat.select"; workspaceId: string; chatId: string }
   | { type: "local.chat.closed"; workspaceId: string; chatId: string }
   | { type: "local.chat.configure"; workspaceId: string; chatId: string; settings: ChatSettings }
-  | { type: "local.queue.add"; workspaceId: string; chatId: string; text: string }
+  | { type: "local.queue.add"; workspaceId: string; chatId: string; text: string; images?: ChatImage[] }
   | { type: "local.queue.remove"; workspaceId: string; chatId: string; index: number }
   /** 대기열 맨 앞을 사용자 메시지로 옮긴다. 실제 전송은 스토어 액션이 한다. */
   | { type: "local.queue.send"; workspaceId: string; chatId: string }
@@ -228,7 +238,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.user": {
       const w = activeWorkspaceView(s);
       if (!w) return s;
-      return withChat({ ...s, notice: null }, w.id, w.activeChat, (c) => ({ ...c, streaming: true, notice: null, messages: [...c.messages, { role: "user", text: m.text }] }));
+      return withChat({ ...s, notice: null }, w.id, w.activeChat, (c) => ({ ...c, streaming: true, notice: null, messages: [...c.messages, userMsg(m.text, m.images)] }));
     }
     case "local.permission.answered": {
       const chats: Record<string, ChatState> = {};
@@ -248,12 +258,12 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.chat.configure":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, settings: m.settings }));
     case "local.queue.add":
-      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, queue: [...c.queue, m.text] }));
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, queue: [...c.queue, { text: m.text, ...(m.images?.length ? { images: m.images } : {}) }] }));
     case "local.queue.remove":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, queue: c.queue.filter((_, i) => i !== m.index) }));
     case "local.queue.send":
       return withChat(s, m.workspaceId, m.chatId, (c) =>
-        c.queue.length ? { ...c, streaming: true, queue: c.queue.slice(1), messages: [...c.messages, { role: "user", text: c.queue[0]! }] } : c,
+        c.queue.length ? { ...c, streaming: true, queue: c.queue.slice(1), messages: [...c.messages, userMsg(c.queue[0]!.text, c.queue[0]!.images)] } : c,
       );
     case "chat.options":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, options: { models: m.models, permissionModes: m.permissionModes } }));
@@ -379,9 +389,9 @@ interface Actions {
   configureChat(settings: ChatSettings): void;
   setSecret(name: string, value: string): void;
   openChat(): void;
-  sendChat(text: string): void;
+  sendChat(text: string, images?: ChatImage[]): void;
   /** 응답 중인 채팅의 대기열에 넣는다. */
-  queueChat(text: string): void;
+  queueChat(text: string, images?: ChatImage[]): void;
   unqueueChat(index: number): void;
   interrupt(): void;
   /** answers: 질문 도구에 대한 답(질문 → 답). */
@@ -425,7 +435,7 @@ export const useStore = create<State & Actions>((set, get) => {
       const next = get().chats[chatKey(m.workspaceId, m.chatId)]?.queue[0];
       if (next === undefined) return;
       dispatch({ type: "local.queue.send", workspaceId: m.workspaceId, chatId: m.chatId });
-      socket?.send({ type: "chat.send", text: next, workspaceId: m.workspaceId, chatId: m.chatId });
+      socket?.send({ type: "chat.send", text: next.text, ...(next.images ? { images: next.images } : {}), workspaceId: m.workspaceId, chatId: m.chatId });
     }
   };
   return {
@@ -489,16 +499,16 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.chatRequested" });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId: w.activeChat });
     },
-    sendChat(text) {
+    sendChat(text, images) {
       const w = activeWorkspaceView(get());
       if (!w) return;
       askNotificationPermission();
-      dispatch({ type: "local.user", text });
-      socket?.send({ type: "chat.send", text, workspaceId: w.id, chatId: w.activeChat });
+      dispatch({ type: "local.user", text, images });
+      socket?.send({ type: "chat.send", text, ...(images?.length ? { images } : {}), workspaceId: w.id, chatId: w.activeChat });
     },
-    queueChat(text) {
+    queueChat(text, images) {
       const w = activeWorkspaceView(get());
-      if (w) dispatch({ type: "local.queue.add", workspaceId: w.id, chatId: w.activeChat, text });
+      if (w) dispatch({ type: "local.queue.add", workspaceId: w.id, chatId: w.activeChat, text, images });
     },
     unqueueChat(index) {
       const w = activeWorkspaceView(get());

@@ -262,7 +262,7 @@ export class Connection {
           const text = chat.instructed ? msg.text : MAKER_INSTRUCTION + msg.text;
           chat.instructed = true;
           let reply = "";
-          for await (const event of chat.session.send(text)) {
+          for await (const event of chat.session.send(text, msg.images)) {
             if (event.type === "text") reply += event.text;
             this.send({ type: "chat.event", workspaceId: w.id, chatId, event });
           }

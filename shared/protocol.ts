@@ -59,6 +59,12 @@ export interface CommandInfo {
   description?: string;
 }
 
+/** 메시지에 붙인 이미지. data는 base64(데이터 URL 머리 없이). */
+export interface ChatImage {
+  data: string;
+  mediaType: string;
+}
+
 export interface PackSummary {
   id: string;
   name: string;
@@ -103,7 +109,8 @@ export type ClientMsg =
   /** workspaceId 생략 = 마지막으로 연 워크스페이스, chatId 생략 = "main". */
   /** resume: 이어 열 지난 세션 id(history의 SessionSummary.id). */
   | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string }
-  | { type: "chat.send"; text: string; workspaceId?: string; chatId?: string }
+  /** images: Claude 채팅만 받는다. */
+  | { type: "chat.send"; text: string; images?: ChatImage[]; workspaceId?: string; chatId?: string }
   | { type: "chat.interrupt"; workspaceId?: string; chatId?: string }
   | { type: "chat.close"; workspaceId?: string; chatId?: string }
   /** settings는 원하는 전체 설정(부분 갱신 아님). */

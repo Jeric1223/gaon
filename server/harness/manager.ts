@@ -9,7 +9,7 @@ import {
 } from "@justin06lee/yagami";
 import type { EngineModel, McpServerSpec } from "@justin06lee/yagami";
 import type { PackManifest } from "../../shared/pack";
-import type { ChatEvent, ChatSettings, HarnessInfo, ModelOption, PermissionMode } from "../../shared/protocol";
+import type { ChatEvent, ChatImage, ChatSettings, HarnessInfo, ModelOption, PermissionMode } from "../../shared/protocol";
 
 export type { ChatEvent, HarnessInfo };
 
@@ -44,7 +44,7 @@ export interface ChatOptions {
 }
 
 export interface ChatSession {
-  send(text: string): AsyncGenerator<ChatEvent, void, undefined>;
+  send(text: string, images?: ChatImage[]): AsyncGenerator<ChatEvent, void, undefined>;
   interrupt(): Promise<void>;
   close(): Promise<void>;
   /** 거부된 세션처럼 고를 것이 없으면 없다. */
@@ -180,10 +180,10 @@ function openClaude(o: OpenSessionOptions): ChatSession {
   };
 
   return {
-    async *send(text) {
+    async *send(text, images) {
       try {
         await apply();
-        session.send(text);
+        session.send(text, images?.length ? { images } : undefined);
         let usage: Usage | undefined;
         for (;;) {
           const { value, done } = await it.next();
@@ -243,7 +243,8 @@ function openCodex(o: OpenSessionOptions): ChatSession {
     let models: EngineModel[] = [];
     let s = make(applied, o.resume);
     return {
-      async *send(text) {
+      async *send(text, images) {
+        if (images?.length) throw new Error("Codex 채팅에는 이미지를 붙일 수 없습니다");
         try {
           // codex는 세션 중 모델·강도 변경이 없어 다시 열고 resume으로 잇는다.
           if (!sameSettings(wanted, applied)) {

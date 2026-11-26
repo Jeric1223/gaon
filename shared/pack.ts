@@ -1,7 +1,7 @@
 // 팩 매니페스트 타입. 서버(zod 검증)와 웹이 공유한다.
 export type ToolGrade = "read" | "prepare" | "commit";
 
-export type CustomPermission = "workspace.read" | "skill.run" | "chat.open";
+export type CustomPermission = "workspace.read" | "tool.read" | "skill.run" | "chat.open";
 
 export type Widget =
   | { type: "markdown"; source: string }
@@ -11,7 +11,8 @@ export type Widget =
   | { type: "approvals" }
   | { type: "files"; dir: string }
   | { type: "chat" }
-  | { type: "custom"; entry: string; permissions: CustomPermission[] };
+  /** tools: tool.read로 부를 수 있는 도구 이름(팩 mcp에서 read 등급이어야 서버가 호출한다). */
+  | { type: "custom"; entry: string; permissions: CustomPermission[]; tools?: string[] };
 
 export interface PackMcp {
   command: string;

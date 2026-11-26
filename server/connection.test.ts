@@ -473,6 +473,8 @@ test("pack.attach는 원본 지문을 신뢰로 기록한다", async () => {
 test("깨진 pack.json: 이전 매니페스트를 유지하고 error를 함께 보낸다", async () => {
   const { c, sent } = setup({ trust: new TrustStore() });
   const dir = await open(c, "fin");
+  // macOS fs.watch는 감시 시작 직후의 쓰기를 놓칠 수 있다(다른 테스트는 readFile을 거치며 시간이 지난다).
+  await new Promise((r) => setTimeout(r, 100));
   await writeFile(packFile(dir), "{");
   await waitFor(() => !!(last(sent, "pack") as PackMsg).error);
   expect(last(sent, "pack")).toMatchObject({ workspaceId: dir, manifest: { id: "fin" } });
@@ -534,5 +536,28 @@ test("pack.trust는 보류 중인 변경이 없으면 error", async () => {
   const dir = await open(c, "fin");
   await c.handle({ type: "pack.trust", workspaceId: dir });
   expect(last(sent, "error")).toBeTruthy();
+  await c.close();
+});
+
+// --- 위젯 tool.read ---
+test("tool.read: read 등급만 서버에서 호출하고 나머지는 거부한다", async () => {
+  const called: string[] = [];
+  let closed = 0;
+  const { c, sent } = setup({
+    trust: new TrustStore(),
+    connectUpstream: async () => ({
+      tools: [],
+      callTool: async (name) => (called.push(name), { content: [{ type: "text", text: "{\"price\":1}" }] }),
+      close: async () => void closed++,
+    }),
+  });
+  const dir = await open(c, "fin");
+  await c.handle({ type: "tool.read", workspaceId: dir, requestId: "r1", widget: "w.html", name: "get_price", args: {} });
+  expect(last(sent, "tool.result")).toEqual({ type: "tool.result", requestId: "r1", result: { price: 1 } });
+  await c.handle({ type: "tool.read", workspaceId: dir, requestId: "r2", widget: "w.html", name: "submit", args: {} });
+  expect(last(sent, "tool.result")).toMatchObject({ requestId: "r2", error: expect.stringContaining("read 등급") });
+  expect(called).toEqual(["get_price"]);
+  await c.handle({ type: "workspace.close", workspaceId: dir });
+  expect(closed).toBe(1);
   await c.close();
 });

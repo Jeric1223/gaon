@@ -137,6 +137,8 @@ export type ClientMsg =
   | { type: "fs.list"; path?: string }
   /** entry는 워크스페이스에 붙은 팩 폴더(.gaon/pack) 기준. */
   | { type: "entry.get"; entry: string; workspaceId?: string }
+  /** custom 위젯이 팩 MCP의 read 등급 도구를 조회한다. 서버가 등급과 위젯별 10초 간격을 검사한다. */
+  | { type: "tool.read"; workspaceId: string; requestId: string; widget: string; name: string; args?: Record<string, unknown> }
   | { type: "approval.list" }
   | { type: "approval.open"; id: string }
   | { type: "approval.approve"; id: string; nonce: string }
@@ -202,6 +204,7 @@ export type ServerMsg =
   | { type: "data.result"; source: string; data: SourceData | null; error?: string }
   /** custom 위젯 entry HTML(팩 폴더 안). error가 있으면 html 없음 */
   | { type: "entry.result"; workspaceId: string; entry: string; html?: string; error?: string }
+  | { type: "tool.result"; requestId: string; result?: unknown; error?: string }
   | { type: "approval.list"; items: ApprovalView[] }
   /** 상태가 바뀌거나 새로 생긴 승인 항목 하나 */
   | { type: "approval.update"; approval: ApprovalView }

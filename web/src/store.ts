@@ -198,6 +198,7 @@ export type LocalMsg =
   /** 코멘트를 묶어 컴포저에 채우고 목록을 비운다. 보내는 건 사용자가 한다. */
   | { type: "local.comment.toChat"; workspaceId: string }
   | { type: "local.composerFill.taken" }
+  | { type: "local.composerFill"; text: string }
   /** path null = 뷰어 닫기. */
   | { type: "local.file.open"; workspaceId: string; path: string | null };
 
@@ -303,6 +304,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       if (!text) return s;
       return { ...s, diffComments: { ...s.diffComments, [m.workspaceId]: [] }, composerFill: { text, n: (s.composerFill?.n ?? 0) + 1 } };
     }
+    case "local.composerFill":
+      return { ...s, composerFill: { text: m.text, n: (s.composerFill?.n ?? 0) + 1 } };
     case "local.composerFill.taken":
       return { ...s, composerFill: null };
     case "local.connected": {
@@ -412,6 +415,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, browse: null };
     case "entry.result":
       return { ...s, entries: { ...s.entries, [entryKey(m.workspaceId, m.entry)]: m.error ? { error: m.error } : { html: m.html } } };
+    case "tool.result": // dispatch가 기다리는 위젯에 바로 넘긴다(상태 없음).
+      return s;
     case "approval.list":
       return { ...s, approvals: m.items };
     case "approval.update": {
@@ -538,9 +543,13 @@ interface Actions {
   commentsToChat(): void;
   /** Chat이 composerFill을 컴포저에 넣은 뒤 부른다. */
   takeComposerFill(): void;
+  /** 컴포저에 글을 채운다(보내지는 않는다). */
+  fillComposer(text: string): void;
   getData(source: string): void;
   listFiles(dir: string): void;
   getEntry(entry: string): void;
+  /** custom 위젯의 tool.read. 서버가 read 등급·위젯별 10초 간격을 검사하고 결과를 돌려준다. */
+  readTool(widget: string, name: string, args: Record<string, unknown>): Promise<unknown>;
   /** 폴더 선택창용. path 생략 = 홈. */
   listBrowse(path?: string): void;
   clearBrowse(): void;
@@ -551,10 +560,17 @@ interface Actions {
 let socket: { send(m: ClientMsg): void } | undefined;
 let chatSeq = 0;
 let commentSeq = 0;
+let toolSeq = 0;
+const toolWaits = new Map<string, { resolve(v: unknown): void; reject(e: Error): void }>();
 
 export const useStore = create<State & Actions>((set, get) => {
   const dispatch = (m: ServerMsg | LocalMsg) => {
     if (m.type === "term.data" || m.type === "term.exit") return routeTerminal(m);
+    if (m.type === "tool.result") {
+      const w = toolWaits.get(m.requestId);
+      toolWaits.delete(m.requestId);
+      return m.error === undefined ? w?.resolve(m.result) : w?.reject(new Error(m.error));
+    }
     if (m.type === "workspace.closed") useTerminals.getState().forgetWorkspace(m.workspaceId);
     set((s) => reduce(s, m));
     if (m.type === "workspace.ready") {
@@ -716,10 +732,24 @@ export const useStore = create<State & Actions>((set, get) => {
       if (id) dispatch({ type: "local.comment.remove", workspaceId: id, id: commentId });
     },
     takeComposerFill: () => dispatch({ type: "local.composerFill.taken" }),
+    fillComposer: (text) => dispatch({ type: "local.composerFill", text }),
     commentsToChat() {
       const id = get().activeWorkspace;
       if (id) dispatch({ type: "local.comment.toChat", workspaceId: id });
     },
+    readTool: (widget, name, args) =>
+      new Promise((resolve, reject) => {
+        const workspaceId = get().activeWorkspace;
+        if (!socket || !workspaceId) return reject(new Error("서버에 연결되지 않았습니다"));
+        const requestId = `t${++toolSeq}`;
+        // 업스트림을 처음 띄우면 오래 걸릴 수 있어 넉넉히 기다린다.
+        const timer = setTimeout(() => toolWaits.delete(requestId) && reject(new Error("조회 시간 초과")), 30_000);
+        toolWaits.set(requestId, {
+          resolve: (v) => (clearTimeout(timer), resolve(v)),
+          reject: (e) => (clearTimeout(timer), reject(e)),
+        });
+        socket.send({ type: "tool.read", workspaceId, requestId, widget, name, args });
+      }),
     getEntry: (entry) => socket?.send({ type: "entry.get", entry, workspaceId: get().activeWorkspace ?? undefined }),
     listFiles: (dir) => socket?.send({ type: "files.list", dir, workspaceId: get().activeWorkspace ?? undefined }),
     getData: (source) => socket?.send({ type: "data.get", source, workspaceId: get().activeWorkspace ?? undefined }),

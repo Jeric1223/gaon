@@ -7,6 +7,7 @@ import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
 import { gitDiff, gitStatus } from "./git/status";
 import { loadPack } from "./packs/loader";
+import { createPackReader, type Connect, type PackReader } from "./packs/reader";
 import { mcpFingerprint, packDiff, TrustStore } from "./packs/trust";
 import { watchPack } from "./packs/watch";
 import { saveSkill } from "./skills/store";
@@ -49,6 +50,8 @@ export interface ConnectionDeps {
   };
   /** 워크스페이스별로 승인한 팩 지문. 없으면 메모리에만 둔다(재시작하면 다시 확인받는다). */
   trust?: TrustStore;
+  /** 위젯 tool.read가 쓰는 업스트림 연결. 테스트에서 가짜를 넣는다. */
+  connectUpstream?: Connect;
 }
 
 const DEFAULT_CHAT = "main";
@@ -71,6 +74,8 @@ interface OpenWorkspace {
   pending?: LoadedPack;
   /** .gaon/pack 감시를 멈춘다. */
   unwatch?: () => void;
+  /** 위젯 tool.read용 조회기. 처음 조회할 때 만들고, 팩의 mcp가 바뀌거나 워크스페이스를 닫으면 닫는다. */
+  reader?: PackReader;
 }
 interface PendingPermission {
   resolve: (reply: PermissionReply) => void;
@@ -204,10 +209,17 @@ export class Connection {
   /** 팩을 반영한다. reset이면 MCP·게이트웨이가 바뀌므로 그 워크스페이스의 채팅을 닫는다. */
   private async applyPack(id: string, w: OpenWorkspace, pack: LoadedPack, reset: boolean): Promise<void> {
     w.pending = undefined;
+    if (!w.pack || mcpFingerprint(w.pack.manifest) !== mcpFingerprint(pack.manifest)) await this.dropReader(w);
     if (reset) for (const chatId of [...w.chats.keys()]) await this.closeChat(id, chatId);
     w.pack = pack;
     this.send({ type: "pack", workspaceId: id, manifest: pack.manifest, ...(reset ? { reset: true as const } : {}) });
     return this.sendSecrets(id, pack);
+  }
+
+  private async dropReader(w: OpenWorkspace): Promise<void> {
+    const r = w.reader;
+    w.reader = undefined;
+    await r?.close();
   }
 
   /** 팩이 붙은 워크스페이스면 매니페스트와 저장된 비밀 이름을 보낸다. */
@@ -254,6 +266,7 @@ export class Connection {
         for (const chatId of [...w.chats.keys()]) await this.closeChat(msg.workspaceId, chatId);
         this.terminals.closeWorkspace(msg.workspaceId);
         w.unwatch?.();
+        await this.dropReader(w);
         this.workspaces.delete(msg.workspaceId);
         if (this.active === msg.workspaceId) this.active = [...this.workspaces.keys()].at(-1);
         this.send({ type: "workspace.closed", workspaceId: msg.workspaceId });
@@ -300,6 +313,19 @@ export class Connection {
           this.send({ type: "entry.result", workspaceId, entry: msg.entry, html: await readFile(abs, "utf8") });
         } catch (e) {
           this.send({ type: "entry.result", workspaceId, entry: msg.entry, error: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      case "tool.read": {
+        // requireWorkspace는 사본을 돌려주므로 reader를 남기려면 원본을 꺼낸다.
+        const w = this.workspaces.get(this.requireWorkspace(msg.workspaceId).id)!;
+        try {
+          const mcp = w.pack?.manifest.mcp;
+          if (!mcp) throw new Error("이 워크스페이스의 팩에 MCP가 없습니다");
+          w.reader ??= createPackReader(mcp, this.packSecrets(w.pack!), { connect: this.deps.connectUpstream });
+          this.send({ type: "tool.result", requestId: msg.requestId, result: await w.reader.read(msg.widget, msg.name, msg.args ?? {}) });
+        } catch (e) {
+          this.send({ type: "tool.result", requestId: msg.requestId, error: e instanceof Error ? e.message : String(e) });
         }
         return;
       }
@@ -547,7 +573,10 @@ export class Connection {
 
   async close(): Promise<void> {
     this.terminals.closeAll();
-    for (const w of this.workspaces.values()) w.unwatch?.();
+    for (const w of this.workspaces.values()) {
+      w.unwatch?.();
+      await this.dropReader(w);
+    }
     await this.closeAllChats();
   }
 }

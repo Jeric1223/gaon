@@ -24,7 +24,8 @@ const widget = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("custom"),
     entry: relPath,
-    permissions: z.array(z.enum(["workspace.read", "skill.run", "chat.open"])),
+    permissions: z.array(z.enum(["workspace.read", "tool.read", "skill.run", "chat.open"])),
+    tools: z.array(z.string()).optional(),
   }),
 ]);
 

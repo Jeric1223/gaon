@@ -99,7 +99,14 @@ function App() {
           </div>
         </div>
       ) : (
-        <Chat />
+        <>
+          {/* 팩이 없는 워크스페이스에서도 팩·스킬 제안을 받을 수 있게 채팅 위에도 띄운다. */}
+          <SuggestionCard
+            onAcceptSkill={() => setWizard({ kind: "skill", draft: s.suggestion?.skill })}
+            onAcceptPack={() => setWizard({ kind: "pack", draft: s.suggestion!.pack! })}
+          />
+          <Chat />
+        </>
       )}
       <ApprovalDialog />
       <PackConfirmDialog />

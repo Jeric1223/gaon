@@ -486,6 +486,7 @@ interface Actions {
   connect(): void;
   /** 활성 워크스페이스에 팩을 붙인다(.gaon/pack으로 복사). */
   attachPack(packId: string): void;
+  createPack(name: string): void;
   /** 활성 워크스페이스의 팩 탭을 고른다. null이면 채팅으로 돌아간다. */
   selectPackTab(tabId: string | null): void;
   /** 활성 워크스페이스의 보류 중인 팩 변경을 승인한다 / 이번엔 무시한다(서버는 계속 이전 팩을 쓴다). */
@@ -612,6 +613,10 @@ export const useStore = create<State & Actions>((set, get) => {
     attachPack(packId) {
       const workspaceId = get().activeWorkspace;
       if (workspaceId) socket?.send({ type: "pack.attach", workspaceId, packId });
+    },
+    createPack(name) {
+      const workspaceId = get().activeWorkspace;
+      if (workspaceId) socket?.send({ type: "pack.create", workspaceId, name });
     },
     trustPack() {
       const workspaceId = get().activeWorkspace;

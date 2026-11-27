@@ -148,6 +148,8 @@ export type ClientMsg =
   | { type: "pack.write"; draft: PackManifest; confirmed: PackConfirmation }
   /** 팩을 워크스페이스에 붙인다(.gaon/pack/에 사본). 그 워크스페이스의 열린 채팅은 닫힌다. */
   | { type: "pack.attach"; workspaceId: string; packId: string }
+  /** 이름만 정한 빈 팩을 만들어 붙인다. 이후 채팅으로 .gaon/pack/을 고쳐 채운다. */
+  | { type: "pack.create"; workspaceId: string; name: string }
   /** 보류 중인 팩 변경(pack.confirm)을 승인해 반영한다. 그 워크스페이스의 열린 채팅은 닫힌다. */
   /** fingerprint: 사용자가 확인 창에서 본 변경(pack.confirm)의 지문. 그 뒤에 또 바뀌었으면 거부한다. */
   | { type: "pack.trust"; workspaceId: string; fingerprint: string }

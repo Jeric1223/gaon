@@ -14,9 +14,11 @@ import { activePack, useStore } from "./store";
 import { useTerminals } from "./terminal/store";
 
 export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
-  const { packs, attachPack, connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
+  const { packs, attachPack, createPack, connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
   const pack = useStore(activePack);
   const [pickerOpen, setPickerOpen] = useState(false);
+  // 새 팩 이름 입력 중이면 문자열, 아니면 null
+  const [newPack, setNewPack] = useState<string | null>(null);
   // 오른쪽 패널은 하나만 연다.
   const [panel, setPanel] = useState<"git" | "files" | null>(null);
   const showGit = panel === "git" && !!activeWorkspace;
@@ -65,7 +67,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
         <WorkspaceList onAdd={() => void onAdd()} />
         <div className="side-foot">
           {/* 팩은 워크스페이스에 붙인다. 이미 붙었으면 사이드바 배지와 탭 줄이 보여 준다. */}
-          {activeWorkspace && !pack && packs.length > 0 && (
+          {activeWorkspace && !pack && (
             <details className="packs">
               <summary className="section">팩 붙이기</summary>
               {packs.map((p) => (
@@ -73,6 +75,21 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
                   {p.name}
                 </button>
               ))}
+              {newPack === null ? (
+                <button className="item" onClick={() => setNewPack("")}>＋ 새 팩 만들기</button>
+              ) : (
+                <form
+                  className="new-pack"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    createPack(newPack);
+                    setNewPack(null);
+                  }}
+                >
+                  <input autoFocus placeholder="팩 이름 (예: 부동산 관리)" value={newPack} onChange={(e) => setNewPack(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setNewPack(null)} />
+                  <button type="submit" disabled={!newPack.trim()}>만들기</button>
+                </form>
+              )}
             </details>
           )}
           {/* 연결 상태는 레일의 점이 늘 보여 준다. 여기서는 끊겼을 때만 알린다. */}

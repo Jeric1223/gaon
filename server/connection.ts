@@ -17,7 +17,7 @@ import { mkdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
-import type { LoadedPack } from "../shared/pack";
+import type { LoadedPack, PackManifest } from "../shared/pack";
 import type { ClientMsg, HarnessInfo, ServerMsg, SessionSummary, TranscriptItem, UsageLimits } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
@@ -27,7 +27,7 @@ import { getGuard, type CommitRequest, type Read } from "./guards";
 import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
 import { Terminals } from "./terminal/terminals";
-import { attachPack, createWorkspace, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
+import { attachPack, createBlankPack, createWorkspace, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
 
 export interface ConnectionDeps {
   packs: LoadedPack[];
@@ -164,6 +164,16 @@ export class Connection {
     return { id: key, ...w };
   }
 
+  /** 팩을 막 붙였을 때(pack.attach·pack.create). 사용자가 고른 것이므로 그 지문을 승인본으로 둔다. */
+  private async afterAttach(id: string, manifest: PackManifest): Promise<void> {
+    await this.trust.set(id, trustFingerprint(manifest));
+    const open = this.workspaces.get(id)!;
+    // 게이트웨이·MCP가 바뀌므로 이 워크스페이스의 세션만 다시 열게 한다.
+    for (const chatId of [...open.chats.keys()]) await this.closeChat(id, chatId);
+    await this.reloadPack(id, open);
+    return this.watch(id, open);
+  }
+
   private async defaultDir(): Promise<string> {
     const dir = this.deps.defaultWorkspaceDir ?? path.join(homedir(), BRAND.settingsDir.slice(1));
     await mkdir(dir, { recursive: true });
@@ -265,13 +275,14 @@ export class Connection {
         const w = this.requireWorkspace(msg.workspaceId);
         const pack = this.findPack(msg.packId);
         await attachPack(w.ws, pack);
-        // 사용자가 고른 원본이므로 그 지문을 승인본으로 둔다.
-        await this.trust.set(w.id, trustFingerprint(pack.manifest));
-        // 게이트웨이·MCP가 바뀌므로 이 워크스페이스의 세션만 다시 열게 한다.
-        for (const chatId of [...w.chats.keys()]) await this.closeChat(w.id, chatId);
-        const open = this.workspaces.get(w.id)!;
-        await this.reloadPack(w.id, open);
-        return this.watch(w.id, open);
+        return this.afterAttach(w.id, pack.manifest);
+      }
+      case "pack.create": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        const name = msg.name.trim();
+        if (!name) throw new Error("팩 이름을 입력하세요");
+        // id는 비밀값 네임스페이스라 다른 팩과 겹치지 않게 시각으로 만든다.
+        return this.afterAttach(w.id, await createBlankPack(w.ws, `my-${Date.now().toString(36)}`, name));
       }
       case "pack.trust": {
         const w = this.workspaces.get(msg.workspaceId);

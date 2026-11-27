@@ -2,7 +2,7 @@ import { cp, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs
 import { homedir } from "node:os";
 import path from "node:path";
 import { BRAND } from "../../shared/brand";
-import type { LoadedPack } from "../../shared/pack";
+import type { LoadedPack, PackManifest } from "../../shared/pack";
 import { loadPack } from "../packs/loader";
 
 export interface Workspace {
@@ -88,6 +88,26 @@ export async function attachPack(ws: Workspace, pack: LoadedPack): Promise<void>
   const widgets = path.join(pack.dir, "widgets");
   if (await stat(widgets).catch(() => null)) await cp(widgets, path.join(dir, "widgets"), { recursive: true });
   await writeFile(path.join(dir, "pack.json"), JSON.stringify(pack.manifest, null, 2) + "\n");
+}
+
+const BLANK_DASHBOARD = `<style>body{color:var(--fg);background:var(--bg);font:14px system-ui;padding:24px}button{margin-top:12px}</style>
+<h2>빈 대시보드</h2>
+<p>채팅에서 이 화면에 무엇을 보여 줄지 말해 보세요. 예: "매일 할 일 목록을 표로 보여 줘"</p>
+<button onclick="gaon.openChat()">채팅 열기</button>
+`;
+
+/** 이름만 정한 빈 팩을 워크스페이스에 만든다. 이후는 채팅으로 .gaon/pack/을 고쳐 채운다. */
+export async function createBlankPack(ws: Workspace, id: string, name: string): Promise<PackManifest> {
+  const dir = packDir(ws);
+  if (await stat(path.join(dir, "pack.json")).catch(() => null)) throw new Error("이미 팩이 붙어 있는 워크스페이스입니다");
+  const manifest: PackManifest = {
+    id, name, description: "", onboarding: [], summary: [],
+    tabs: [{ id: "dashboard", title: "대시보드", widgets: [{ type: "custom", entry: "widgets/dashboard.html", permissions: ["chat.open"] }] }],
+  };
+  await mkdir(path.join(dir, "widgets"), { recursive: true });
+  await writeFile(path.join(dir, "widgets/dashboard.html"), BLANK_DASHBOARD);
+  await writeFile(path.join(dir, "pack.json"), JSON.stringify(manifest, null, 2) + "\n");
+  return manifest;
 }
 
 /** 붙은 팩이 없으면 null. pack.json이 깨졌으면 throw. */

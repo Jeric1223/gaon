@@ -117,6 +117,22 @@ test("pack.attach는 그 워크스페이스의 열린 세션을 닫고 매니페
   expect(calls.gateway).toBe(1);
 });
 
+test("pack.create는 빈 팩을 승인 창 없이 붙이고, 빈 이름·이미 팩이 붙은 워크스페이스는 error", async () => {
+  const { c, sent } = setup();
+  const dir = await open(c);
+  await c.handle({ type: "pack.create", workspaceId: dir, name: "  " });
+  expect((last(sent, "error") as { message: string }).message).toContain("팩 이름");
+  await c.handle({ type: "pack.create", workspaceId: dir, name: "부동산 관리" });
+  const m = (last(sent, "pack") as { manifest: LoadedPack["manifest"] }).manifest;
+  expect(m).toMatchObject({ name: "부동산 관리", tabs: [{ id: "dashboard", title: "대시보드", widgets: [{ type: "custom", entry: "widgets/dashboard.html", permissions: ["chat.open"] }] }] });
+  expect(m.id).toMatch(/^my-[a-z0-9]+$/);
+  expect(m.mcp).toBeUndefined();
+  expect(last(sent, "pack.confirm")).toBeUndefined();
+  expect(await readFile(path.join(dir, ".gaon/pack/widgets/dashboard.html"), "utf8")).toContain("gaon.openChat()");
+  await c.handle({ type: "pack.create", workspaceId: dir, name: "또" });
+  expect((last(sent, "error") as { message: string }).message).toContain("이미 팩이");
+});
+
 test("팩이 붙은 폴더를 다시 열면 workspace.ready 뒤에 pack을 보낸다", async () => {
   const trust = new TrustStore(); // 실제 앱처럼 연결들이 승인 기록을 같이 쓴다
   const first = setup({ trust });

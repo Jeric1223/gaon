@@ -211,6 +211,8 @@ aside.side details.packs summary { cursor: pointer; height: 28px; display: flex;
 aside.side details.packs summary::-webkit-details-marker { display: none; }
 aside.side details.packs summary::before { content: "›"; display: inline-block; width: 12px; transition: transform .15s; }
 aside.side details.packs[open] summary::before { transform: rotate(90deg); }
+aside.side form.new-pack { display: flex; gap: 4px; padding: 4px 8px; }
+aside.side form.new-pack input { flex: 1; min-width: 0; }
 
 /* 워크스페이스 행 · 채팅 탭 */
 .icon, .x { background: none; border: 0; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; width: 24px; height: 24px; padding: 0; font-size: 15px; line-height: 1; display: grid; place-items: center; }

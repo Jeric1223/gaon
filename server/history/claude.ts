@@ -2,7 +2,7 @@
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { SessionSummary, TranscriptItem } from "../../shared/protocol";
+import type { SessionHit, SessionSummary, TranscriptItem } from "../../shared/protocol";
 import { claudeEvents } from "../harness/manager";
 
 /** Claude Code가 작업 폴더별 기록 폴더 이름을 만드는 방식. */
@@ -95,8 +95,41 @@ export async function readClaudeSession(cwd: string, id: string, o: Opts = {}) {
   return text === null ? null : parseTranscript(text, o.strip);
 }
 
+const SNIP = 30;
+
+/** 사용자 글과 응답 본문에서 query를 찾는다(대소문자 무시). 최근 수정순, 최대 LIMIT개. 도구 입력·서브에이전트는 보지 않는다. */
+export async function searchClaudeSessions(cwd: string, query: string, o: Opts = {}): Promise<SessionHit[]> {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  // jsonl 안에서는 따옴표·역슬래시·줄바꿈이 이스케이프돼 있으니 같은 모양으로 먼저 걸러 파싱을 줄인다.
+  const raw = JSON.stringify(q).slice(1, -1);
+  const dir = path.join(rootOf(o), projectDirName(cwd));
+  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".jsonl") && ID.test(n.slice(0, -6)));
+  const files = await Promise.all(names.map(async (n) => ({ id: n.slice(0, -6), file: path.join(dir, n), mtime: (await stat(path.join(dir, n))).mtimeMs })));
+  files.sort((a, b) => b.mtime - a.mtime);
+  const out: SessionHit[] = [];
+  for (const f of files) {
+    if (out.length >= LIMIT) break;
+    const text = await readFile(f.file, "utf8").catch(() => "");
+    if (!text.toLowerCase().includes(raw)) continue;
+    const { title, items } = parseTranscript(text, o.strip);
+    for (const it of items) {
+      if (it.type !== "user" && it.type !== "text") continue;
+      const body = it.text.replace(/\s+/g, " ");
+      const at = body.toLowerCase().indexOf(q);
+      if (at < 0) continue;
+      const from = Math.max(0, at - SNIP);
+      const to = Math.min(body.length, at + q.length + SNIP);
+      out.push({ id: f.id, title, updatedAt: f.mtime, snippet: (from > 0 ? "…" : "") + body.slice(from, to) + (to < body.length ? "…" : "") });
+      break;
+    }
+  }
+  return out;
+}
+
 /** Connection deps.history에 그대로 넘기는 묶음. */
 export const claudeHistory = {
   list: (cwd: string, strip: string) => listClaudeSessions(cwd, { strip }),
   read: (cwd: string, id: string, strip: string) => readClaudeSession(cwd, id, { strip }),
+  search: (cwd: string, query: string, strip: string) => searchClaudeSessions(cwd, query, { strip }),
 };

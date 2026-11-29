@@ -68,6 +68,14 @@ test("claudeEvents: 서브에이전트 메시지는 주 대화에 내보내지 �
   expect(claudeEvents(m)).toEqual([]);
 });
 
+test("claudeEvents: 서브에이전트의 tool_use는 부모 도구 id를 단 subtool로(글은 여전히 내보내지 않는다)", () => {
+  const m = { type: "assistant", parent_tool_use_id: "task1", message: { content: [
+    { type: "text", text: "sub" },
+    { type: "tool_use", id: "s1", name: "Read", input: { file_path: "/a/b.ts" } },
+  ] } };
+  expect(claudeEvents(m)).toEqual([{ type: "subtool", parent: "task1", name: "Read", input: { file_path: "/a/b.ts" } }]);
+});
+
 test("claudeDecision: 허용·거부, 질문 답변은 updatedInput.answers로 싣는다", () => {
   expect(claudeDecision({ input: { a: 1 } }, { allow: true })).toEqual({ behavior: "allow" });
   expect(claudeDecision({ input: {} }, { allow: false })).toEqual({ behavior: "deny", message: "사용자가 거부했습니다" });

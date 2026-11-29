@@ -31,11 +31,19 @@ function resizeSequence(cols: number, rows: number): string {
   return `\x00R${cols}x${rows}\x00`;
 }
 
-function expectScript(shell: string, cols: number, rows: number): string {
+/** 터미널 탭에서 돌릴 Claude Code 명령. resume은 셸·Tcl에 그대로 들어가므로 영숫자·-·_만 받는다. */
+export function agentCommand(resume?: string): string {
+  if (resume === undefined) return "exec claude";
+  if (!/^[\w-]{1,100}$/.test(resume)) throw new Error("세션 id 형식이 아닙니다");
+  return `exec claude --resume ${resume}`;
+}
+
+function expectScript(shell: string, cols: number, rows: number, run?: string): string {
   // 셸이 첫 프롬프트를 실제 크기로 그리도록 spawn 전에 크기를 정한다.
+  // run은 로그인 셸(-l)로 돌려 rc의 PATH(~/.local/bin 등)를 그대로 쓴다. Tcl 중괄호 안이라 치환되지 않는다.
   return [
     `set stty_init "rows ${rows} columns ${cols}"`,
-    `spawn -noecho ${shell} -il`,
+    run === undefined ? `spawn -noecho ${shell} -il` : `spawn -noecho ${shell} -ilc {${run}}`,
     `interact {`,
     `  -re "\\x00R(\\[0-9]+)x(\\[0-9]+)\\x00" {`,
     `    stty rows $interact_out(2,string) columns $interact_out(1,string) < $spawn_out(slave,name)`,
@@ -65,9 +73,10 @@ export class Terminals {
   }
 
   /**
-   * 셸을 띄운다. 이미 떠 있으면 크기만 맞추고 그동안의 출력을 돌려준다(새로 띄웠으면 빈 문자열).
+   * 셸을 띄운다(run을 주면 셸 대신 그 명령). 이미 떠 있으면 크기만 맞추고 그동안의 출력을 돌려준다(새로 띄웠으면 빈 문자열).
+   * run은 서버가 만든 문자열만 넘긴다(agentCommand). 사용자 입력을 그대로 넣지 않는다.
    */
-  open(termId: string, workspaceId: string, cwd: string, cols: number, rows: number): string {
+  open(termId: string, workspaceId: string, cwd: string, cols: number, rows: number, run?: string): string {
     cols = dimension(cols, 80);
     rows = dimension(rows, 24);
     const running = this.shells.get(termId);
@@ -85,7 +94,9 @@ export class Terminals {
       PAGER: "cat",
     };
     const pty = existsSync(EXPECT);
-    const child = pty ? spawn(EXPECT, ["-c", expectScript(this.shell, cols, rows)], { cwd, env }) : spawn(this.shell, ["-i"], { cwd, env });
+    const child = pty
+      ? spawn(EXPECT, ["-c", expectScript(this.shell, cols, rows, run)], { cwd, env })
+      : spawn(this.shell, run === undefined ? ["-i"] : ["-ilc", run], { cwd, env });
     const entry: Shell = { workspaceId, child, buffer: new Scrollback(SCROLLBACK), pty };
     this.shells.set(termId, entry);
 
@@ -107,7 +118,7 @@ export class Terminals {
     child.on("error", ended);
     child.on("exit", ended);
     // 로그인 셸의 시작 배너가 작은 패널을 채우지 않도록 ^L로 화면을 지운다(키 입력이라 스크롤백에 남지 않는다).
-    if (pty) setTimeout(() => this.write(termId, "\x0c"), 700);
+    if (pty && run === undefined) setTimeout(() => this.write(termId, "\x0c"), 700);
     return "";
   }
 

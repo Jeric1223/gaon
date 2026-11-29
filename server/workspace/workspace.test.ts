@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LoadedPack } from "../../shared/pack";
-import { attachPack, createWorkspace, openWorkspace, readWorkspacePack } from "./workspace";
+import { attachPack, createBlankPack, createWorkspace, exportPack, listPackIds, openWorkspace, readWorkspacePack } from "./workspace";
 
 let tmp: string;
 let pack: LoadedPack;
@@ -85,26 +85,76 @@ test("openWorkspace는 ~ 로 시작하는 경로를 홈 폴더로 푼다", async
   expect(ws.dir).toBe(await (await import("node:fs/promises")).realpath((await import("node:os")).homedir()));
 });
 
-test("attachPack은 매니페스트와 widgets/를 .gaon/pack/에 두고 readWorkspacePack이 그것을 읽는다", async () => {
+test("attachPack은 매니페스트와 widgets/를 .gaon/packs/<id>/에 두고 readWorkspacePack이 그것을 읽는다", async () => {
   await mkdir(path.join(pack.dir, "widgets"), { recursive: true });
   await writeFile(path.join(pack.dir, "widgets", "w.html"), "<p>w</p>");
   const dir = path.join(tmp, "w");
   await mkdir(dir);
   const ws = await openWorkspace(dir);
-  expect(await readWorkspacePack(ws)).toBeNull();
+  expect(await readWorkspacePack(ws, "demo")).toBeNull();
+  expect(await listPackIds(ws)).toEqual([]);
   await attachPack(ws, pack);
-  const loaded = await readWorkspacePack(ws);
+  const loaded = await readWorkspacePack(ws, "demo");
   expect(loaded?.manifest.id).toBe("demo");
-  expect(loaded?.dir).toBe(path.join(ws.settingsDir, "pack"));
-  expect(await readFile(path.join(ws.settingsDir, "pack", "widgets", "w.html"), "utf8")).toBe("<p>w</p>");
+  expect(loaded?.dir).toBe(path.join(ws.settingsDir, "packs", "demo"));
+  expect(await readFile(path.join(ws.settingsDir, "packs", "demo", "widgets", "w.html"), "utf8")).toBe("<p>w</p>");
   // 템플릿은 루트에만 있고 팩 폴더로 복사하지 않는다.
-  expect(await readdir(path.join(ws.settingsDir, "pack"))).toEqual(["pack.json", "widgets"]);
+  expect(await readdir(path.join(ws.settingsDir, "packs", "demo"))).toEqual(["pack.json", "widgets"]);
 });
 
-test("이미 팩이 붙은 워크스페이스에 attachPack은 거부(사용자가 고친 팩을 덮어쓰지 않는다)", async () => {
+test("같은 id의 팩이 이미 붙어 있으면 attachPack은 거부(사용자가 고친 팩을 덮어쓰지 않는다)", async () => {
   const dir = path.join(tmp, "w");
   await mkdir(dir);
   const ws = await openWorkspace(dir);
   await attachPack(ws, pack);
-  await expect(attachPack(ws, pack)).rejects.toThrow("이미 팩");
+  await expect(attachPack(ws, pack)).rejects.toThrow("이미 붙어");
+});
+
+test("exportPack은 매니페스트와 widgets/만 복사하고 링크는 따라가지 않으며, 이미 있으면 거부한다", async () => {
+  await mkdir(path.join(pack.dir, "widgets"), { recursive: true });
+  await writeFile(path.join(pack.dir, "widgets", "w.html"), "<p>w</p>");
+  await writeFile(path.join(tmp, "secret.txt"), "비밀");
+  await symlink(path.join(tmp, "secret.txt"), path.join(pack.dir, "widgets", "leak.html"));
+  await writeFile(path.join(pack.dir, "notes.md"), "복사 대상 아님");
+  const dest = path.join(tmp, "user-packs", "demo");
+  await exportPack(pack, dest);
+  expect(JSON.parse(await readFile(path.join(dest, "pack.json"), "utf8")).id).toBe("demo");
+  expect((await readdir(dest)).sort()).toEqual(["pack.json", "widgets"]);
+  expect(await readdir(path.join(dest, "widgets"))).toEqual(["w.html"]);
+  await expect(exportPack(pack, dest)).rejects.toThrow("이미");
+});
+
+test("한 워크스페이스에 팩 여러 개를 붙이고 id 목록으로 읽는다", async () => {
+  const dir = path.join(tmp, "w");
+  await mkdir(dir);
+  const ws = await openWorkspace(dir);
+  await attachPack(ws, pack);
+  await createBlankPack(ws, "my-1", "빈 팩");
+  expect((await listPackIds(ws)).sort()).toEqual(["demo", "my-1"]);
+  expect((await readWorkspacePack(ws, "my-1"))?.manifest.name).toBe("빈 팩");
+  await expect(createBlankPack(ws, "my-1", "또")).rejects.toThrow("이미 붙어");
+});
+
+test("옛 .gaon/pack/은 처음 읽을 때 .gaon/packs/<id>/로 옮긴다", async () => {
+  const dir = path.join(tmp, "w");
+  await mkdir(path.join(dir, ".gaon", "pack", "widgets"), { recursive: true });
+  await writeFile(path.join(dir, ".gaon", "pack", "pack.json"), JSON.stringify(pack.manifest));
+  await writeFile(path.join(dir, ".gaon", "pack", "widgets", "w.html"), "<p>w</p>");
+  const ws = await openWorkspace(dir);
+  expect(await listPackIds(ws)).toEqual(["demo"]);
+  expect(await readFile(path.join(dir, ".gaon", "packs", "demo", "widgets", "w.html"), "utf8")).toBe("<p>w</p>");
+  expect(await stat(path.join(dir, ".gaon", "pack")).catch(() => null)).toBeNull();
+  expect(await listPackIds(ws)).toEqual(["demo"]);
+});
+
+test("깨진 팩 하나가 다른 팩 목록을 막지 않는다", async () => {
+  const dir = path.join(tmp, "w");
+  await mkdir(dir);
+  const ws = await openWorkspace(dir);
+  await attachPack(ws, pack);
+  await mkdir(path.join(ws.settingsDir, "packs", "bad"), { recursive: true });
+  await writeFile(path.join(ws.settingsDir, "packs", "bad", "pack.json"), "{");
+  expect((await listPackIds(ws)).sort()).toEqual(["bad", "demo"]);
+  await expect(readWorkspacePack(ws, "bad")).rejects.toThrow();
+  expect((await readWorkspacePack(ws, "demo"))?.manifest.id).toBe("demo");
 });

@@ -26,6 +26,8 @@ export interface OpenSessionOptions {
   mcp: PackManifest["mcp"];
   /** 팩에 MCP가 없으면 생략한다. */
   gateway?: GatewayAccess;
+  /** 팩을 여러 개 붙였을 때 두 번째부터의 게이트웨이. 이름은 서버 이름(도구는 mcp__<name>__<tool>)이다. */
+  gateways?: Array<GatewayAccess & { name: string }>;
   /** 에이전트가 쓰기 도구·셸 등을 호출할 때 사용자에게 물어 허용 여부를 돌려준다. */
   askPermission: (req: { tool: string; server?: string; input?: unknown }) => Promise<PermissionReply>;
   /** 이어 열 세션 id. */
@@ -54,6 +56,11 @@ export interface ChatSession {
 }
 
 const GATEWAY = "gateway";
+
+/** 첫 게이트웨이는 옛 이름("gateway")을 유지하고, 나머지는 자기 이름으로 붙인다. */
+function gatewayList(o: OpenSessionOptions): Array<GatewayAccess & { name: string }> {
+  return [...(o.gateway ? [{ name: GATEWAY, ...o.gateway }] : []), ...(o.gateways ?? [])];
+}
 // 에이전트 도구 호출을 게이트웨이로 강제할 수 있다고 확인된 하네스만 허용한다.
 const SUPPORTED = new Set(["claude", "codex"]);
 
@@ -117,10 +124,16 @@ export function openSession(opts: OpenSessionOptions): ChatSession {
 
 type Block = { type: string; text?: string; id?: string; name?: string; input?: unknown; tool_use_id?: string; is_error?: boolean };
 
-/** Claude SDK 메시지 하나를 채팅 이벤트로. 서브에이전트(parent_tool_use_id) 메시지는 주 대화가 아니라 내보내지 않는다. */
+/** Claude SDK 메시지 하나를 채팅 이벤트로. 서브에이전트(parent_tool_use_id) 메시지는 주 대화가 아니라 도구 호출만 진행 표시용 subtool로 내보낸다. */
 export function claudeEvents(m: { type: string; parent_tool_use_id?: string | null; message?: { content?: unknown } }): ChatEvent[] {
-  if (m.parent_tool_use_id || !Array.isArray(m.message?.content)) return [];
+  if (!Array.isArray(m.message?.content)) return [];
   const out: ChatEvent[] = [];
+  if (m.parent_tool_use_id) {
+    for (const b of m.message.content as Block[]) {
+      if (m.type === "assistant" && b.type === "tool_use" && b.name) out.push({ type: "subtool", parent: m.parent_tool_use_id, name: b.name, input: b.input });
+    }
+    return out;
+  }
   for (const b of m.message.content as Block[]) {
     if (m.type === "assistant" && b.type === "text" && b.text) out.push({ type: "text", text: b.text });
     if (m.type === "assistant" && b.type === "tool_use" && b.name) out.push({ type: "tool", id: b.id, name: b.name, status: "started", input: b.input });
@@ -148,9 +161,9 @@ function openClaude(o: OpenSessionOptions): ChatSession {
       model: s.model,
       onPermission: async (req) => claudeDecision(req, await o.askPermission({ tool: req.toolName, input: req.input })),
       options: {
-        mcpServers: o.gateway ? { [GATEWAY]: { type: "http", url: o.gateway.url, headers: o.gateway.headers } } : {},
+        mcpServers: Object.fromEntries(gatewayList(o).map((g) => [g.name, { type: "http" as const, url: g.url, headers: g.headers }])),
         strictMcpConfig: true,
-        allowedTools: (o.gateway?.allowedTools ?? []).map((t) => `mcp__${GATEWAY}__${t}`),
+        allowedTools: gatewayList(o).flatMap((g) => g.allowedTools.map((t) => `mcp__${g.name}__${t}`)),
         // 대화 중에 bypass로 바꿀 수 있으려면 시작할 때 허용해 둬야 한다. 시작 모드는 permissionMode가 정한다.
         allowDangerouslySkipPermissions: true,
         ...(s.permissionMode ? { permissionMode: s.permissionMode } : {}),
@@ -222,17 +235,15 @@ function openCodex(o: OpenSessionOptions): ChatSession {
   try {
     const provider = createProvider("codex");
     if (!isSessionProvider(provider)) return refused("codex가 세션을 지원하지 않습니다");
-    const spec: McpServerSpec | undefined = o.gateway && {
-      url: o.gateway.url,
-      headers: o.gateway.headers,
-      allowedTools: o.gateway.allowedTools,
-    };
+    const specs: Record<string, McpServerSpec> = Object.fromEntries(
+      gatewayList(o).map((g) => [g.name, { url: g.url, headers: g.headers, allowedTools: g.allowedTools }]),
+    );
     // isolated: 사용자의 기존 MCP 서버(토스 직접 등록 포함)를 이 스레드에서 끈다.
     const make = (st: ChatSettings, resume?: string) =>
       provider.openSession({
         cwd: o.cwd,
         parity: "isolated",
-        mcpServers: spec ? { [GATEWAY]: spec } : {},
+        mcpServers: specs,
         permissions: { decide: async (req) => ((await o.askPermission(req)).allow ? "allow" : "deny") },
         ...(st.model ? { model: st.model } : {}),
         ...(st.effort ? { effort: st.effort } : {}),

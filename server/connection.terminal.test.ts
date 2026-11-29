@@ -71,3 +71,10 @@ test("셸이 끝나면 term.exit, 워크스페이스를 닫으면 셸도 끝난�
   await Bun.sleep(300);
   expect(output("t2")).not.toContain("GONE");
 });
+
+test("Claude Code 터미널: 형식이 아닌 세션 id는 셸을 띄우지 않고 거부한다", async () => {
+  const { c, sent } = setup();
+  await c.handle({ type: "workspace.open", dir: tmp });
+  await c.handle({ type: "term.open", termId: "a1", workspaceId: tmp, cols: 80, rows: 24, agent: { resume: "x; rm -rf ~" } });
+  expect(sent.at(-1)).toEqual({ type: "error", message: "세션 id 형식이 아닙니다" });
+});

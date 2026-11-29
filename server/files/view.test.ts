@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { openWorkspace } from "../workspace/workspace";
-import { listAllFiles, listTree, viewFile } from "./view";
+import { listAllFiles, listTree, saveFile, viewFile } from "./view";
 
 async function ws() {
   const dir = await mkdtemp(path.join(tmpdir(), "view-"));
@@ -60,4 +60,15 @@ test("빠른 열기용 전체 목록은 node_modules·.git 같은 폴더와 밖�
   await writeFile(path.join(dir, "a.md"), "");
   expect(await listAllFiles(w)).toEqual({ paths: ["a.md", "src/deep/b.ts"] });
   expect(await listAllFiles(w, 1)).toEqual({ paths: ["a.md"], truncated: true });
+});
+
+test("saveFile: 연 뒤로 바뀌지 않았으면 쓰고, 바뀌었으면 덮어쓰지 않는다", async () => {
+  const { dir, ws: w } = await ws();
+  await writeFile(path.join(dir, "a.md"), "원래");
+  await saveFile(w, "a.md", "고침", "원래");
+  expect(await readFile(path.join(dir, "a.md"), "utf8")).toBe("고침");
+  await expect(saveFile(w, "a.md", "내 것", "원래")).rejects.toThrow("다른 곳에서 바뀌었습니다");
+  expect(await readFile(path.join(dir, "a.md"), "utf8")).toBe("고침");
+  await expect(saveFile(w, "../x", "a", "")).rejects.toThrow("워크스페이스 밖");
+  await expect(saveFile(w, "없음.md", "a", "")).rejects.toThrow();
 });

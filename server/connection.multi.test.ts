@@ -12,7 +12,7 @@ beforeEach(async () => {
 });
 afterEach(() => rm(tmp, { recursive: true, force: true }));
 
-function setup(defaultDir?: string) {
+function setup(defaultDir?: string, extra: Partial<ConnectionDeps> = {}) {
   const sent: ServerMsg[] = [];
   const opened: OpenSessionOptions[] = [];
   const closed: number[] = [];
@@ -40,6 +40,7 @@ function setup(defaultDir?: string) {
       throw new Error("게이트웨이는 이 테스트에서 쓰지 않는다");
     },
     defaultWorkspaceDir: defaultDir,
+    ...extra,
   };
   return { c: new Connection((m) => sent.push(m), deps), sent, opened, closed, configured };
 }
@@ -172,4 +173,25 @@ test("dir 없이 workspace.open하면 기본 폴더를 만들어 연다", async 
   const ready = of(sent, "workspace.ready")[0]!;
   expect(path.basename(ready.dir)).toBe("gaon");
   expect((await stat(ready.dir)).isDirectory()).toBe(true);
+});
+
+test("worktree를 달라고 연 채팅은 저장소의 새 worktree에서 돌고, chat.ready에 가지 이름을 싣는다", async () => {
+  const root = await mk("wt");
+  const { c, sent, opened } = setup(undefined, { worktreeRoot: root });
+  const repo = await mk("repo");
+  const run = (...a: string[]) => Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo });
+  run("init");
+  run("commit", "--allow-empty", "-m", "init");
+  await c.handle({ type: "workspace.open", dir: repo });
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c2", worktree: "abc1" });
+  expect(opened.at(-1)!.cwd).toBe(path.join(root, "repo", "abc1"));
+  expect(of(sent, "chat.ready").at(-1)).toMatchObject({ chatId: "c2", worktree: { branch: "gaon/abc1" } });
+});
+
+test("worktree 폴더가 정해지지 않았으면 worktree 채팅을 열지 않는다", async () => {
+  const { c, sent, opened } = setup();
+  await c.handle({ type: "workspace.open", dir: await mk("a") });
+  await c.handle({ type: "chat.open", harness: "claude", worktree: "abc1" });
+  expect(of(sent, "error").at(-1)?.message).toContain("worktree");
+  expect(opened).toEqual([]);
 });

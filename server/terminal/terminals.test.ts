@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { dimension, Terminals } from "./terminals";
+import { agentCommand, dimension, Terminals } from "./terminals";
 
 // dimension 테스트는 ruri server/terminal.test.ts에서 가져왔다.
 // 크기 값은 expect(Tcl) 스크립트에 그대로 들어가므로 범위 안 정수가 아니면 기본값으로 바꾼다.
@@ -81,4 +81,19 @@ test("워크스페이스를 닫으면 그 워크스페이스의 셸만 끝난다
   expect(terms.has("a")).toBe(false);
   terms.write("b", "echo STILL_HERE\n");
   await waitFor("b", "STILL_HERE");
+});
+
+test("명령을 주면 셸 대신 그 명령을 돌리고, 끝나면 onExit", async () => {
+  const { terms, exits, waitFor } = harness();
+  terms.open("agent", "w1", tmpdir(), 80, 24, "echo AGENT_$((2+3))");
+  await waitFor("agent", "AGENT_5");
+  for (let i = 0; i < 60 && exits.length === 0; i++) await Bun.sleep(50);
+  expect(exits).toEqual(["agent"]);
+});
+
+test("Claude Code 명령: 이어 열 세션 id는 영숫자·-·_만 받는다", () => {
+  expect(agentCommand()).toBe("exec claude");
+  expect(agentCommand("3f2a-b_1")).toBe("exec claude --resume 3f2a-b_1");
+  expect(() => agentCommand("x; rm -rf ~")).toThrow();
+  expect(() => agentCommand("")).toThrow();
 });

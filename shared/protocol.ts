@@ -4,7 +4,7 @@ import type { PackManifest } from "./pack";
 
 /** 팩 변경 중 승인이 필요한 부분. 있는 키만 바뀌었다. */
 /** 승인이 필요한 항목별 이전 값과 새 값(비밀값은 이름만 있다). widgets는 tool.read 위젯의 도구 목록이다. */
-export type PackDiff = Partial<Record<"id" | "mcp" | "guard" | "secrets" | "widgets" | "records", { before: unknown; after: unknown }>>;
+export type PackDiff = Partial<Record<"id" | "mcp" | "guard" | "secrets" | "network" | "widgets" | "records", { before: unknown; after: unknown }>>;
 
 export interface HarnessInfo {
   id: string;
@@ -42,6 +42,8 @@ export type ChatEvent =
   | { type: "text"; text: string }
   /** id가 있으면 같은 id의 started와 completed/failed가 짝이다. 완료 이벤트의 name은 비어 있을 수 있다. */
   | { type: "tool"; id?: string; name: string; status: "started" | "completed" | "failed"; input?: unknown }
+  /** 서브에이전트(Task/Agent 도구) 안에서 부른 도구. parent는 그 Task 도구의 id. */
+  | { type: "subtool"; parent: string; name: string; input?: unknown }
   /** 턴이 끝날 때 지금 대화가 차지한 토큰. window를 모르면 생략. */
   | { type: "context"; tokens: number; window?: number }
   /** sessionId: 다시 연결했을 때 이 대화를 이어 열 하네스 세션 id. */
@@ -55,6 +57,10 @@ export interface SessionSummary {
   id: string;
   title: string;
   updatedAt: number;
+}
+/** 내용 검색 결과. snippet은 처음 맞은 곳 앞뒤 글. */
+export interface SessionHit extends SessionSummary {
+  snippet: string;
 }
 
 /** 컴포저 / 메뉴 항목. harness = Claude Code가 직접 처리, skill = .claude/skills, custom = .claude/commands. */
@@ -130,37 +136,57 @@ export type SourceData =
   | { kind: "csv"; rows: Record<string, string>[] }
   | { kind: "json"; value: unknown };
 
+/** 폰이 받는 채팅 하나의 지금 상태. items = 지난 대화(사용자 글과 채팅 이벤트), pending = 답을 기다리는 권한 요청. */
+export interface PhoneChat {
+  chatId: string;
+  busy: boolean;
+  items: TranscriptItem[];
+  pending: { id: string; tool: string; server?: string; input?: unknown }[];
+}
+export interface PhoneWorkspace {
+  workspaceId: string;
+  name: string;
+  chats: PhoneChat[];
+}
+
 export type ClientMsg =
   | { type: "ping" }
+  /** 폰 연결용 일회용 링크를 만든다(서버가 폰 접속 포트를 연다). terminal이면 이 링크로 붙는 폰이 셸을 쓸 수 있다. 응답은 phone.pair. */
+  | { type: "phone.pair"; terminal?: boolean }
   | { type: "data.get"; source: string; workspaceId?: string }
   | { type: "files.list"; dir: string; workspaceId?: string }
   /** 폴더 선택창용. path 생략 = 홈. 워크스페이스와 무관한 절대 경로를 탐색한다. */
   | { type: "fs.list"; path?: string }
-  /** entry는 워크스페이스에 붙은 팩 폴더(.gaon/pack) 기준. */
-  | { type: "entry.get"; entry: string; workspaceId?: string }
+  /** entry는 워크스페이스에 붙은 팩 폴더(.gaon/packs/<packId>) 기준. packId를 생략하면 팩이 하나일 때만 통한다. */
+  | { type: "entry.get"; entry: string; workspaceId?: string; packId?: string }
   /** custom 위젯이 팩 MCP의 read 등급 도구를 조회한다. 서버가 등급과 위젯별 10초 간격을 검사한다. */
-  | { type: "tool.read"; workspaceId: string; requestId: string; widget: string; name: string; args?: Record<string, unknown> }
+  | { type: "tool.read"; workspaceId: string; packId?: string; requestId: string; widget: string; name: string; args?: Record<string, unknown> }
   | { type: "approval.list" }
   | { type: "approval.open"; id: string }
   | { type: "approval.approve"; id: string; nonce: string }
   | { type: "approval.reject"; id: string }
   | { type: "skill.save"; draft: SkillDraft; workspaceId?: string }
   | { type: "pack.write"; draft: PackManifest; confirmed: PackConfirmation }
-  /** 팩을 워크스페이스에 붙인다(.gaon/pack/에 사본). 그 워크스페이스의 열린 채팅은 닫힌다. */
+  /** 팩을 워크스페이스에 붙인다(.gaon/packs/<id>/에 사본). 한 워크스페이스에 여러 팩을 붙일 수 있다. 그 워크스페이스의 열린 채팅은 닫힌다. */
   | { type: "pack.attach"; workspaceId: string; packId: string }
-  /** 이름만 정한 빈 팩을 만들어 붙인다. 이후 채팅으로 .gaon/pack/을 고쳐 채운다. */
+  /** 이름만 정한 빈 팩을 만들어 붙인다. 이후 채팅으로 .gaon/packs/<id>/를 고쳐 채운다. */
   | { type: "pack.create"; workspaceId: string; name: string }
+  /** 팩을 이 워크스페이스에서 뗀다(.gaon/packs/<id>/ 삭제). 내 팩 목록에 저장한 사본은 그대로라 다시 붙일 수 있다. 그 워크스페이스의 열린 채팅은 닫힌다. */
+  | { type: "pack.detach"; workspaceId: string; packId: string }
+  /** 이 워크스페이스에서 승인된 팩을 내 팩으로 저장한다. 저장 뒤 다른 폴더의 "팩 붙이기" 목록에 나온다. */
+  | { type: "pack.share"; workspaceId: string; packId?: string }
   /** 보류 중인 팩 변경(pack.confirm)을 승인해 반영한다. 그 워크스페이스의 열린 채팅은 닫힌다. */
   /** fingerprint: 사용자가 확인 창에서 본 변경(pack.confirm)의 지문. 그 뒤에 또 바뀌었으면 거부한다. */
-  | { type: "pack.trust"; workspaceId: string; fingerprint: string }
+  | { type: "pack.trust"; workspaceId: string; packId?: string; fingerprint: string }
   /** dir 생략 = 기본 폴더(없으면 만든다). 앱을 켜자마자 폴더를 묻지 않고 시작하기 위한 것. */
   | { type: "workspace.open"; dir?: string }
   | { type: "workspace.create"; dir: string; packId: string }
   | { type: "workspace.close"; workspaceId: string }
-  | { type: "secret.set"; name: string; value: string; workspaceId?: string }
+  | { type: "secret.set"; name: string; value: string; workspaceId?: string; packId?: string }
   /** workspaceId 생략 = 마지막으로 연 워크스페이스, chatId 생략 = "main". */
   /** resume: 이어 열 지난 세션 id(history의 SessionSummary.id). */
-  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string }
+  /** worktree: 이 이름의 git worktree(가지 gaon/<이름>)를 만들거나 다시 써서 그 안에서 채팅한다. 영소문자·숫자·하이픈. */
+  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string; worktree?: string }
   /** images: Claude 채팅만 받는다. */
   | { type: "chat.send"; text: string; images?: ChatImage[]; workspaceId?: string; chatId?: string }
   | { type: "chat.interrupt"; workspaceId?: string; chatId?: string }
@@ -170,7 +196,8 @@ export type ClientMsg =
   /** answers: AskUserQuestion 같은 질문 도구에 대한 답(질문 → 고른 라벨). */
   | { type: "permission.answer"; id: string; allow: boolean; answers?: Record<string, string> }
   /** termId는 웹이 정한다. 이미 떠 있는 셸이면 크기만 맞추고 지난 출력을 replay로 돌려준다. */
-  | { type: "term.open"; termId: string; workspaceId: string; cols: number; rows: number }
+  /** agent를 주면 셸 대신 Claude Code(`claude`, resume이 있으면 `--resume`)를 그 폴더에서 띄운다. */
+  | { type: "term.open"; termId: string; workspaceId: string; cols: number; rows: number; agent?: { resume?: string } }
   | { type: "term.input"; termId: string; data: string }
   | { type: "term.resize"; termId: string; cols: number; rows: number }
   | { type: "term.close"; termId: string }
@@ -178,36 +205,51 @@ export type ClientMsg =
   | { type: "usage.get" }
   /** 워크스페이스 폴더의 지난 Claude 세션 목록. */
   | { type: "history.list"; workspaceId: string }
+  | { type: "history.search"; workspaceId: string; query: string }
   | { type: "commands.list"; workspaceId: string }
   | { type: "git.status"; workspaceId: string }
   /** path: 저장소 루트 기준(GitStatus.files의 path). */
   | { type: "git.diff"; workspaceId: string; path: string }
+  /** paths(저장소 루트 기준)를 올리거나(stage) 내린다. 끝나면 git 상태를 다시 보낸다. */
+  | { type: "git.stage"; workspaceId: string; paths: string[]; stage: boolean }
+  /** 올린 변경을 커밋한다. 응답은 git.commit, 이어서 git 상태. */
+  | { type: "git.commit"; workspaceId: string; message: string }
+  /** 올린 변경으로 AI 커밋 메시지를 만든다. */
+  | { type: "git.suggest"; workspaceId: string }
   /** 파일 탐색기. dir·path는 워크스페이스 기준("" = 루트, 폴더는 끝에 "/"). */
   | { type: "tree.list"; workspaceId: string; dir: string }
   | { type: "file.view"; workspaceId: string; path: string }
+  /** base: 편집을 시작할 때의 내용. 디스크가 그사이 바뀌었으면 저장하지 않는다. */
+  | { type: "file.save"; workspaceId: string; path: string; text: string; base: string }
   /** ⌘P 빠른 열기용 전체 파일 목록. */
   | { type: "files.all"; workspaceId: string };
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }
+  /** phone.pair 응답. link는 폰 앱에 붙여 넣는 주소, expiresAt은 epoch ms. */
+  | { type: "phone.pair"; link: string; expiresAt: number }
+  /** 채팅에 사용자 글이 들어왔다. from = "phone"이면 폰에서 보낸 것(이 화면은 모르는 글). */
+  | { type: "chat.user"; workspaceId: string; chatId: string; text: string; from?: "phone" }
   | { type: "packs"; list: PackSummary[] }
   | { type: "harnesses"; list: HarnessInfo[] }
   /**
    * 워크스페이스에 붙은 팩. 열거나 붙였을 때, 팩 파일이 바뀌어 반영했을 때 보낸다.
    * error = pack.json을 읽지 못함(manifest는 이전 정상본). reset = 서버가 그 워크스페이스의 채팅을 닫았음.
    */
-  | { type: "pack"; workspaceId: string; manifest: PackManifest | null; error?: string; reset?: true }
+  | { type: "pack"; workspaceId: string; packId?: string; manifest: PackManifest | null; error?: string; reset?: true }
+  /** pack.detach로 팩을 뗐다. 서버가 그 워크스페이스의 채팅을 닫았다. */
+  | { type: "pack.detached"; workspaceId: string; packId: string }
   /** 승인이 필요한 팩 변경을 보류했다. diff = 이전 승인본과 다른 부분. */
-  | { type: "pack.confirm"; workspaceId: string; fingerprint: string; diff: PackDiff }
+  | { type: "pack.confirm"; workspaceId: string; packId?: string; fingerprint: string; diff: PackDiff }
   /** workspaceId는 서버가 정한 식별자(열린 폴더의 실경로). 이후 메시지가 이 값을 돌려준다. */
   | { type: "workspace.ready"; dir: string; workspaceId: string }
   | { type: "workspace.closed"; workspaceId: string }
   /** 저장된 비밀 이름 목록. 값은 절대 보내지 않는다. */
-  | { type: "secrets"; workspaceId: string; names: string[] }
+  | { type: "secrets"; workspaceId: string; packId?: string; names: string[] }
   /** data null = 파일 없음, error = 읽기 실패(워크스페이스 밖 등) */
   | { type: "data.result"; source: string; data: SourceData | null; error?: string }
   /** custom 위젯 entry HTML(팩 폴더 안). error가 있으면 html 없음 */
-  | { type: "entry.result"; workspaceId: string; entry: string; html?: string; error?: string }
+  | { type: "entry.result"; workspaceId: string; packId?: string; entry: string; html?: string; error?: string }
   | { type: "tool.result"; requestId: string; result?: unknown; error?: string }
   | { type: "approval.list"; items: ApprovalView[] }
   /** 상태가 바뀌거나 새로 생긴 승인 항목 하나 */
@@ -221,7 +263,8 @@ export type ServerMsg =
   | { type: "maker.suggest"; skill?: SkillDraft; pack?: PackManifest }
   | { type: "skill.saved"; name: string }
   | { type: "pack.written"; id: string }
-  | { type: "chat.ready"; workspaceId: string; chatId: string }
+  /** worktree: worktree에서 연 채팅이면 그 폴더와 가지. */
+  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string } }
   | { type: "chat.event"; workspaceId: string; chatId: string; event: ChatEvent }
   /** chat.ready 뒤에 보낸다. permissionModes가 비면 권한 모드를 고를 수 없는 하네스. */
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
@@ -233,6 +276,8 @@ export type ServerMsg =
   /** usage.get 응답. 로그인 전·API 키 사용이라 조회할 수 없으면 보내지 않는다. */
   | { type: "usage"; claude: UsageLimits }
   | { type: "history"; workspaceId: string; sessions: SessionSummary[] }
+  /** query: 어느 검색의 답인지(입력이 바뀌는 동안 늦게 온 답을 버리려고). */
+  | { type: "history.search"; workspaceId: string; query: string; hits: SessionHit[] }
   /** resume으로 연 채팅의 지난 대화. chat.ready 전에 보낸다. */
   | { type: "chat.transcript"; workspaceId: string; chatId: string; items: TranscriptItem[] }
   | { type: "commands"; workspaceId: string; list: CommandInfo[] }
@@ -240,10 +285,16 @@ export type ServerMsg =
   | { type: "git"; workspaceId: string; status: GitStatus | null }
   /** diff null = 바뀐 게 없거나 바이너리. */
   | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null }
+  /** git.commit 결과. error가 없으면 커밋됐다. */
+  | { type: "git.commit"; workspaceId: string; error?: string }
+  /** git.suggest 결과: message나 error 중 하나. */
+  | { type: "git.suggest"; workspaceId: string; message?: string; error?: string }
   /** names: 폴더(끝에 "/") 먼저. error가 있으면 names는 []. */
   | { type: "tree"; workspaceId: string; dir: string; names: string[]; error?: string }
   /** error가 있으면 view 없음. */
   | { type: "file.view"; workspaceId: string; path: string; view?: FileView; error?: string }
+  /** 성공하면 저장한 뒤의 내용(view), 실패하면 error. */
+  | { type: "file.save"; workspaceId: string; path: string; view?: FileView; error?: string }
   /** truncated: 파일이 많아 앞부분만(얕은 폴더 먼저). */
   | { type: "files.all"; workspaceId: string; paths: string[]; truncated?: true }
   | { type: "error"; message: string };

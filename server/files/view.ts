@@ -1,4 +1,4 @@
-import { open, readdir, stat } from "node:fs/promises";
+import { open, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FileView } from "../../shared/protocol";
 import type { Workspace } from "../workspace/workspace";
@@ -44,6 +44,13 @@ export async function viewFile(ws: Workspace, rel: string): Promise<FileView> {
   if (buf.subarray(0, SNIFF).includes(0)) return { kind: "binary", size: s.size };
   const text = buf.toString("utf8");
   return s.size > MAX_TEXT ? { kind: "text", text, size: s.size, truncated: true } : { kind: "text", text, size: s.size };
+}
+
+/** 뷰어에서 고친 내용을 저장한다. 연 뒤로 디스크 내용이 base와 달라졌으면(에이전트·다른 편집기가 고침) 덮어쓰지 않고 throw. */
+export async function saveFile(ws: Workspace, rel: string, text: string, base: string): Promise<void> {
+  const abs = await ws.resolve(rel);
+  if ((await readFile(abs, "utf8")) !== base) throw new Error("파일이 다른 곳에서 바뀌었습니다. 다시 열어 고치세요");
+  await writeFile(abs, text);
 }
 
 /** 탐색기용 폴더 목록. 폴더(이름 끝 "/") 먼저, 대소문자 무시 정렬. .git은 뺀다. */

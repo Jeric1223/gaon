@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, mkdir, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { listClaudeSessions, parseTranscript, projectDirName, readClaudeSession } from "./claude";
+import { listClaudeSessions, parseTranscript, projectDirName, readClaudeSession, searchClaudeSessions } from "./claude";
 
 const line = (o: unknown) => JSON.stringify(o);
 const T = [
@@ -53,4 +53,23 @@ test("listClaudeSessions·readClaudeSession: 최근 수정순, 대화 없는 파
   expect((await readClaudeSession("/w", a, { root }))?.items.length).toBe(5);
   expect(await readClaudeSession("/w", "../x", { root })).toBeNull();
   expect(await listClaudeSessions("/없음", { root })).toEqual([]);
+});
+
+test("searchClaudeSessions: 사용자 글·응답 본문에서 대소문자 없이 찾고, 안내문·도구 입력·서브에이전트는 안 본다", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "hist-"));
+  const dir = path.join(root, projectDirName("/w"));
+  await mkdir(dir);
+  const a = "11111111-1111-1111-1111-111111111111";
+  const b = "22222222-2222-2222-2222-222222222222";
+  const long = "앞".repeat(50) + " Redis 캐시 " + "뒤".repeat(50);
+  await writeFile(path.join(dir, `${a}.jsonl`), T);
+  await writeFile(path.join(dir, `${b}.jsonl`), [line({ type: "user", message: { content: "질문" } }), line({ type: "assistant", message: { content: [{ type: "text", text: long }] } })].join("\n"));
+  await utimes(path.join(dir, `${a}.jsonl`), 1000, 1000);
+  const o = { root, strip: "[안내]\n" };
+  expect(await searchClaudeSessions("/w", "redis", o)).toEqual([{ id: b, title: "질문", updatedAt: expect.any(Number), snippet: "…" + "앞".repeat(29) + " Redis 캐시 " + "뒤".repeat(26) + "…" }]);
+  expect((await searchClaudeSessions("/w", "두 번째", o)).map((h) => [h.id, h.snippet])).toEqual([[a, "두 번째"]]);
+  expect(await searchClaudeSessions("/w", "안내", o)).toEqual([]);
+  expect(await searchClaudeSessions("/w", "ls", o)).toEqual([]);
+  expect(await searchClaudeSessions("/w", "서브에이전트", o)).toEqual([]);
+  expect(await searchClaudeSessions("/w", "  ", o)).toEqual([]);
 });

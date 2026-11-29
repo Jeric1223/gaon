@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LoadedPack } from "../shared/pack";
@@ -112,12 +112,12 @@ test("pack.attach는 그 워크스페이스의 열린 세션을 닫고 매니페
   await c.handle({ type: "pack.attach", workspaceId: dir, packId: "fin" });
   expect(calls.sessionClosed).toBe(1);
   expect(last(sent, "pack")).toMatchObject({ workspaceId: dir, manifest: { id: "fin" } });
-  expect(last(sent, "secrets")).toEqual({ type: "secrets", workspaceId: dir, names: ["TOSS_KEY"] });
+  expect(last(sent, "secrets")).toEqual({ type: "secrets", workspaceId: dir, packId: "fin", names: ["TOSS_KEY"] });
   await c.handle({ type: "chat.open", harness: "claude" });
   expect(calls.gateway).toBe(1);
 });
 
-test("pack.create는 빈 팩을 승인 창 없이 붙이고, 빈 이름·이미 팩이 붙은 워크스페이스는 error", async () => {
+test("pack.create는 빈 팩을 승인 창 없이 붙이고, 빈 이름은 error, 이미 팩이 있어도 하나 더 붙는다", async () => {
   const { c, sent } = setup();
   const dir = await open(c);
   await c.handle({ type: "pack.create", workspaceId: dir, name: "  " });
@@ -128,9 +128,11 @@ test("pack.create는 빈 팩을 승인 창 없이 붙이고, 빈 이름·이미 
   expect(m.id).toMatch(/^my-[a-z0-9]+$/);
   expect(m.mcp).toBeUndefined();
   expect(last(sent, "pack.confirm")).toBeUndefined();
-  expect(await readFile(path.join(dir, ".gaon/pack/widgets/dashboard.html"), "utf8")).toContain("gaon.openChat()");
+  expect(await readFile(path.join(dir, `.gaon/packs/${m.id}/widgets/dashboard.html`), "utf8")).toContain("gaon.openChat()");
   await c.handle({ type: "pack.create", workspaceId: dir, name: "또" });
-  expect((last(sent, "error") as { message: string }).message).toContain("이미 팩이");
+  const second = (last(sent, "pack") as { manifest: LoadedPack["manifest"] }).manifest;
+  expect(second.name).toBe("또");
+  expect(second.id).not.toBe(m.id);
 });
 
 test("팩이 붙은 폴더를 다시 열면 workspace.ready 뒤에 pack을 보낸다", async () => {
@@ -146,24 +148,58 @@ test("팩이 붙은 폴더를 다시 열면 workspace.ready 뒤에 pack을 보�
   await c.close();
 });
 
-test("pack.attach: 없는 팩·이미 팩이 붙은 워크스페이스는 error", async () => {
+test("pack.attach: 없는 팩·같은 팩 중복은 error, 다른 팩은 하나 더 붙는다", async () => {
   const { c, sent } = setup();
   const dir = await open(c, "fin");
   await c.handle({ type: "pack.attach", workspaceId: dir, packId: "nope" });
   expect((last(sent, "error") as { message: string }).message).toContain("없는 팩");
+  await c.handle({ type: "pack.attach", workspaceId: dir, packId: "fin" });
+  expect((last(sent, "error") as { message: string }).message).toContain("이미 붙어");
   await c.handle({ type: "pack.attach", workspaceId: dir, packId: "p" });
-  expect((last(sent, "error") as { message: string }).message).toContain("이미 팩");
+  expect(last(sent, "pack")).toMatchObject({ workspaceId: dir, packId: "p", manifest: { id: "p" } });
+});
+
+test("pack.detach: 그 팩 폴더만 지우고 열린 세션을 닫고 pack.detached를 보낸다. 다른 팩은 남고, 같은 팩을 다시 붙일 수 있다", async () => {
+  const { c, sent, calls } = setup();
+  const dir = await open(c, "fin");
+  await c.handle({ type: "pack.attach", workspaceId: dir, packId: "p" });
+  await c.handle({ type: "chat.open", harness: "claude" });
+  await c.handle({ type: "pack.detach", workspaceId: dir, packId: "fin" });
+  expect(last(sent, "pack.detached")).toEqual({ type: "pack.detached", workspaceId: dir, packId: "fin" });
+  expect(calls.sessionClosed).toBe(1);
+  expect(await stat(path.join(dir, ".gaon/packs/fin")).catch(() => null)).toBeNull();
+  expect(await stat(path.join(dir, ".gaon/packs/p/pack.json"))).toBeTruthy();
+  await c.handle({ type: "pack.attach", workspaceId: dir, packId: "fin" });
+  expect(last(sent, "pack")).toMatchObject({ packId: "fin" });
+});
+
+test("pack.detach: 붙지 않은 팩은 error이고 아무것도 지우지 않는다", async () => {
+  const { c, sent } = setup();
+  const dir = await open(c, "fin");
+  await c.handle({ type: "pack.detach", workspaceId: dir, packId: "p" });
+  expect((last(sent, "error") as { message: string }).message).toContain("붙지 않은 팩");
+  expect(await stat(path.join(dir, ".gaon/packs/fin/pack.json"))).toBeTruthy();
+});
+
+test("팩 없는 폴더를 열면 manifest:null인 pack을 보내 화면이 '아직 모름'과 '없음'을 구분하게 한다", async () => {
+  const { c, sent } = setup();
+  const dir = await open(c);
+  expect(last(sent, "pack")).toMatchObject({ workspaceId: dir, manifest: null });
+  expect((last(sent, "pack") as { error?: string }).error).toBeUndefined();
 });
 
 test("워크스페이스 두 개 중 팩이 붙은 쪽에서 연 채팅만 게이트웨이를 받는다", async () => {
-  const { c, sent, calls } = setup();
+  const { c, sent, calls, secretMap } = setup();
+  secretMap.set("fin:TOSS_KEY", "k");
   const a = path.join(tmp, "a");
   const b = path.join(tmp, "b");
   await mkdir(a);
   await mkdir(b);
   await open(c, "fin", a);
   await open(c, undefined, b);
-  expect(sent.filter((m) => m.type === "pack").map((m) => (m as { workspaceId: string }).workspaceId)).toEqual([a]);
+  // 팩 없는 b에는 "확인했더니 없다"는 manifest:null만 간다.
+  const packs = sent.filter((m): m is Extract<ServerMsg, { type: "pack" }> => m.type === "pack");
+  expect(packs.map((m) => [m.workspaceId, m.manifest?.id ?? null])).toEqual([[a, null], [a, "fin"], [b, null]]);
   await c.handle({ type: "chat.open", harness: "claude", workspaceId: b });
   expect(calls.gateway).toBe(0);
   expect(calls.opened.at(-1)!.mcp).toBeUndefined();
@@ -184,7 +220,8 @@ test("secret.set은 선언된 이름만 받고 값은 응답에 싣지 않는다
 });
 
 test("chat.open: 게이트웨이를 띄우고 세션에 게이트웨이 접속 정보만 준다", async () => {
-  const { c, sent, calls } = setup();
+  const { c, sent, calls, secretMap } = setup();
+  secretMap.set("fin:TOSS_KEY", "k");
   await open(c, "fin");
   await c.handle({ type: "chat.open", harness: "claude" });
   expect(calls.gateway).toBe(1);
@@ -231,7 +268,7 @@ test("팩 워크스페이스의 첫 메시지에만 팩 편집 규약을 붙인�
   await c.handle({ type: "chat.open", harness: "claude", workspaceId: dir });
   await c.handle({ type: "chat.send", text: "1번", workspaceId: dir });
   await c.handle({ type: "chat.send", text: "2번", workspaceId: dir });
-  expect(texts()[0]).toContain(".gaon/pack/pack.json");
+  expect(texts()[0]).toContain(".gaon/packs/");
   expect(texts()[0]).toContain("gaon.tool");
   expect(texts()[1]).toBe("echo:2번");
   sent.length = 0;
@@ -240,7 +277,7 @@ test("팩 워크스페이스의 첫 메시지에만 팩 편집 규약을 붙인�
   await open(c, undefined, plainDir);
   await c.handle({ type: "chat.open", harness: "claude", workspaceId: plainDir });
   await c.handle({ type: "chat.send", text: "hi", workspaceId: plainDir });
-  expect(texts()[0]).not.toContain(".gaon/pack");
+  expect(texts()[0]).not.toContain(".gaon/packs");
   await c.close();
 });
 
@@ -288,7 +325,8 @@ test("알 수 없는 권한 id 응답은 무시한다", async () => {
 });
 
 test("연결을 닫으면 대기 중인 권한은 거부되고 세션·게이트웨이가 닫힌다", async () => {
-  const { c, calls } = setup();
+  const { c, calls, secretMap } = setup();
+  secretMap.set("fin:TOSS_KEY", "k");
   await open(c, "fin");
   await c.handle({ type: "chat.open", harness: "claude" });
   const p = calls.opened[0]!.askPermission({ tool: "Bash" });
@@ -299,7 +337,8 @@ test("연결을 닫으면 대기 중인 권한은 거부되고 세션·게이트
 });
 
 test("chat.open을 다시 하면 이전 세션과 게이트웨이를 먼저 닫는다", async () => {
-  const { c, calls } = setup();
+  const { c, calls, secretMap } = setup();
+  secretMap.set("fin:TOSS_KEY", "k");
   await open(c, "fin");
   await c.handle({ type: "chat.open", harness: "claude" });
   await c.handle({ type: "chat.open", harness: "claude" });
@@ -349,7 +388,7 @@ test("files.list: 폴더 목록을 files.result로, 밖 경로는 error 필드",
   expect((last(sent, "files.result") as { error?: string }).error).toContain("워크스페이스 밖");
 });
 
-test("entry.get: 워크스페이스에 붙은 팩 폴더(.gaon/pack) 안의 위젯 HTML만 읽는다", async () => {
+test("entry.get: 워크스페이스에 붙은 팩 폴더(.gaon/packs/<id>) 안의 위젯 HTML만 읽는다", async () => {
   const packDir = path.join(tmp, "pk");
   await mkdir(path.join(packDir, "widgets"), { recursive: true });
   await writeFile(path.join(packDir, "widgets/w.html"), "<p>hi</p>");
@@ -362,7 +401,7 @@ test("entry.get: 워크스페이스에 붙은 팩 폴더(.gaon/pack) 안의 위�
   // 원본을 고쳐도 워크스페이스 사본을 읽는다.
   await writeFile(path.join(packDir, "widgets/w.html"), "<p>원본</p>");
   await c.handle({ type: "entry.get", entry: "widgets/w.html" });
-  expect(last(sent, "entry.result")).toEqual({ type: "entry.result", workspaceId: dir, entry: "widgets/w.html", html: "<p>hi</p>" });
+  expect(last(sent, "entry.result")).toEqual({ type: "entry.result", workspaceId: dir, packId: "c", entry: "widgets/w.html", html: "<p>hi</p>" });
   await c.handle({ type: "entry.get", entry: "../../secret.txt" });
   expect(last(sent, "entry.result")).toMatchObject({ entry: "../../secret.txt", error: expect.stringContaining("팩 폴더 밖") });
 });
@@ -373,7 +412,7 @@ test("이름만 같은 전역·타 팩 비밀은 이 팩의 비밀로 보이지 
   secretMap.set("TOSS_KEY", "global");
   secretMap.set("other:TOSS_KEY", "other-pack");
   const dir = await open(c, "fin");
-  expect(last(sent, "secrets")).toEqual({ type: "secrets", workspaceId: dir, names: [] });
+  expect(last(sent, "secrets")).toEqual({ type: "secrets", workspaceId: dir, packId: "fin", names: [] });
 });
 
 test("게이트웨이에는 팩 id로 한정된 비밀 저장소만 넘긴다", async () => {
@@ -424,6 +463,17 @@ test("history.list는 워크스페이스 폴더의 지난 세션을, resume으�
   expect(sent.filter((m) => m.type === "chat.event").some((m) => m.type === "chat.event" && m.event.type === "text" && m.event.text === "echo:이어서")).toBe(true);
 });
 
+test("history.search는 질문을 넘겨 찾은 세션을 질문과 함께 보낸다", async () => {
+  const asked: string[] = [];
+  const hit = { id: "s1", title: "지난 대화", updatedAt: 1, snippet: "…redis…" };
+  const { c, sent } = setup({ history: { list: async () => [], read: async () => null, search: async (cwd, q) => (asked.push(`${cwd}|${q}`), [hit]) } });
+  await c.handle({ type: "workspace.open", dir: await ws() });
+  const ready = last(sent, "workspace.ready") as Extract<ServerMsg, { type: "workspace.ready" }>;
+  await c.handle({ type: "history.search", workspaceId: ready.workspaceId, query: "redis" });
+  expect(asked).toEqual([`${ready.dir}|redis`]);
+  expect(last(sent, "history.search")).toEqual({ type: "history.search", workspaceId: ready.workspaceId, query: "redis", hits: [hit] });
+});
+
 test("commands.list는 워크스페이스의 / 메뉴 항목을 보낸다", async () => {
   const { c, sent } = setup();
   await c.handle({ type: "workspace.open", dir: await ws() });
@@ -453,6 +503,40 @@ test("git.status는 저장소가 아니면 status null, git.diff는 파일 diff�
   expect(g.status?.files).toEqual([{ path: "a.txt", xy: " M" }]);
   await c.handle({ type: "git.diff", workspaceId: ready.workspaceId, path: "a.txt" });
   expect(last(sent, "git.diff")).toMatchObject({ type: "git.diff", workspaceId: ready.workspaceId, path: "a.txt", diff: { added: 1, removed: 1 } });
+});
+
+test("git.stage·git.suggest·git.commit: 올리고, 메시지를 받아, 커밋한 뒤 상태를 다시 보낸다", async () => {
+  let asked: { diff: string; recent: string[] } | undefined;
+  const { c, sent } = setup({ commitMessage: async (s) => ((asked = s), "feat: a 바꿈") });
+  const dir = await ws();
+  const run = (...a: string[]) => Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir });
+  run("init");
+  run("config", "user.name", "t");
+  run("config", "user.email", "t@t");
+  await Bun.write(path.join(dir, "a.txt"), "1\n");
+  run("add", ".");
+  run("commit", "-m", "init");
+  await Bun.write(path.join(dir, "a.txt"), "2\n");
+  await c.handle({ type: "workspace.open", dir });
+  const id = (last(sent, "workspace.ready") as Extract<ServerMsg, { type: "workspace.ready" }>).workspaceId;
+
+  await c.handle({ type: "git.stage", workspaceId: id, paths: ["a.txt"], stage: true });
+  expect((last(sent, "git") as Extract<ServerMsg, { type: "git" }>).status?.files).toEqual([{ path: "a.txt", xy: "M " }]);
+
+  await c.handle({ type: "git.suggest", workspaceId: id });
+  expect(asked?.diff).toContain("+2");
+  expect(asked?.recent).toEqual(["init"]);
+  expect(last(sent, "git.suggest")).toEqual({ type: "git.suggest", workspaceId: id, message: "feat: a 바꿈" });
+
+  await c.handle({ type: "git.commit", workspaceId: id, message: "feat: a 바꿈" });
+  expect(last(sent, "git.commit")).toEqual({ type: "git.commit", workspaceId: id });
+  expect((last(sent, "git") as Extract<ServerMsg, { type: "git" }>).status?.files).toEqual([]);
+
+  // 올린 게 없으면 커밋 실패 이유를 그대로 돌려준다.
+  await c.handle({ type: "git.commit", workspaceId: id, message: "또" });
+  expect((last(sent, "git.commit") as { error?: string }).error).toMatch(/nothing to commit/);
+  await c.handle({ type: "git.suggest", workspaceId: id });
+  expect(last(sent, "git.suggest")).toEqual({ type: "git.suggest", workspaceId: id, error: "올린 변경이 없습니다" });
 });
 
 test("tree.list는 폴더 목록을, file.view는 파일 내용을, 밖 경로는 error를 보낸다", async () => {
@@ -491,18 +575,18 @@ const waitFor = async (ok: () => boolean, ms = 3000) => {
   }
 };
 type PackMsg = Extract<ServerMsg, { type: "pack" }>;
-const packFile = (dir: string) => path.join(dir, ".gaon", "pack", "pack.json");
-async function editPack(dir: string, fn: (m: Record<string, any>) => void) {
-  const m = JSON.parse(await readFile(packFile(dir), "utf8"));
+const packFile = (dir: string, id = "fin") => path.join(dir, ".gaon", "packs", id, "pack.json");
+async function editPack(dir: string, fn: (m: Record<string, any>) => void, id = "fin") {
+  const m = JSON.parse(await readFile(packFile(dir, id), "utf8"));
   fn(m);
-  await writeFile(packFile(dir), JSON.stringify(m));
+  await writeFile(packFile(dir, id), JSON.stringify(m));
 }
 
 test("pack.attach는 원본 지문을 신뢰로 기록한다", async () => {
   const trust = new TrustStore();
   const { c } = setup({ trust });
   const dir = await open(c, "fin");
-  expect(await trust.get(dir)).toBe(mcpFingerprint(pack.manifest));
+  expect(await trust.get(`${dir}::fin`)).toBe(mcpFingerprint(pack.manifest));
   await c.close();
 });
 
@@ -696,4 +780,134 @@ test("tool.read: mcp가 바뀌는 중에 온 조회는 새 mcp로 연결한다",
   await trusting;
   expect(specs.at(-1)).toEqual(["-y", "other-mcp"]);
   await c.close();
+});
+
+test("chat.open: 팩이 요구한 비밀값이 없으면 게이트웨이(토스 MCP)를 띄우지 않고 채팅은 연다", async () => {
+  const { c, sent, calls } = setup();
+  await open(c, "fin");
+  await c.handle({ type: "chat.open", harness: "claude" });
+  expect(calls.gateway).toBe(0);
+  expect(calls.opened[0]!.gateway).toBeUndefined();
+  expect(last(sent, "chat.ready")).toBeTruthy();
+});
+
+test("pack.share는 승인된 팩을 내 팩으로 저장하고, 다른 폴더에서 pack.attach로 붙일 수 있다", async () => {
+  const userPacksDir = path.join(tmp, "user-packs");
+  const { c, sent } = setup({ userPacksDir });
+  const a = await open(c);
+  await c.handle({ type: "pack.share", workspaceId: a });
+  expect((last(sent, "error") as { message: string }).message).toContain("붙은 팩이 없습니다");
+  await c.handle({ type: "pack.create", workspaceId: a, name: "부동산 관리" });
+  const id = (last(sent, "pack") as { manifest: LoadedPack["manifest"] }).manifest.id;
+  // 에이전트가 파일만 고친 보류 변경(network)은 저장본에 들어가지 않는다.
+  await editPack(a, (m) => void (m.network = "any"), id);
+  await c.handle({ type: "pack.share", workspaceId: a });
+  expect(last(sent, "pack.written")).toMatchObject({ id });
+  expect(JSON.parse(await readFile(path.join(userPacksDir, id, "pack.json"), "utf8")).network).toBeUndefined();
+  expect((last(sent, "packs") as { list: { id: string }[] }).list.map((p) => p.id)).toContain(id);
+  await c.handle({ type: "pack.share", workspaceId: a });
+  expect((last(sent, "error") as { message: string }).message).toContain("이미");
+  const b2 = path.join(tmp, "ws2");
+  await mkdir(b2);
+  const b = await open(c, undefined, b2);
+  await c.handle({ type: "pack.attach", workspaceId: b, packId: id });
+  expect((last(sent, "pack") as { manifest: LoadedPack["manifest"] }).manifest).toMatchObject({ id, name: "부동산 관리" });
+});
+
+test("pack.share는 저장 폴더가 없으면 error", async () => {
+  const { c, sent } = setup();
+  const a = await open(c);
+  await c.handle({ type: "pack.create", workspaceId: a, name: "x" });
+  await c.handle({ type: "pack.share", workspaceId: a });
+  expect((last(sent, "error") as { message: string }).message).toContain("저장할 폴더");
+});
+
+// --- 한 폴더에 팩 여러 개 ---
+const second: LoadedPack = {
+  dir: "",
+  manifest: {
+    id: "yt", name: "YT", description: "", onboarding: [], tabs: [], summary: [],
+    mcp: { feed: { command: "npx", args: ["feed"], tools: { list: "read" } } },
+  },
+};
+
+test("한 폴더에 팩 두 개를 붙이면 packId와 함께 각각 pack을 보내고, 채팅은 팩마다 게이트웨이를 연다", async () => {
+  const { c, sent, calls, secretMap } = setup({ packs: [pack, second, plain] });
+  secretMap.set("fin:TOSS_KEY", "k");
+  const dir = await open(c, "fin");
+  await c.handle({ type: "pack.attach", workspaceId: dir, packId: "yt" });
+  expect(sent.filter((m) => m.type === "pack").map((m) => (m as PackMsg).packId).filter(Boolean)).toEqual(["fin", "yt"]);
+  await c.handle({ type: "chat.open", harness: "claude" });
+  expect(calls.gateway).toBe(2);
+  const o = calls.opened.at(-1)!;
+  expect(o.gateway).toBeTruthy();
+  expect(o.gateways).toHaveLength(1);
+  expect(o.gateways![0]!.name).toBe("gateway-yt");
+  expect(Object.keys(o.mcp!).sort()).toEqual(["feed", "toss"]);
+  await c.close();
+  expect(calls.gatewayClosed).toBe(2);
+});
+
+test("비밀값이 빠진 팩만 도구 없이 두고 다른 팩 게이트웨이는 연다", async () => {
+  const { c, calls } = setup({ packs: [pack, second] });
+  const dir = await open(c, "fin");
+  await c.handle({ type: "pack.attach", workspaceId: dir, packId: "yt" });
+  await c.handle({ type: "chat.open", harness: "claude" });
+  expect(calls.gateway).toBe(1);
+  expect(calls.opened.at(-1)!.gateways).toBeUndefined();
+});
+
+test("팩이 여러 개면 packId 없는 팩 메시지는 거부하고, packId가 있으면 그 팩에만 적용한다", async () => {
+  const { c, sent } = setup({ packs: [pack, second] });
+  const dir = await open(c, "fin");
+  await c.handle({ type: "pack.attach", workspaceId: dir, packId: "yt" });
+  await c.handle({ type: "secret.set", name: "TOSS_KEY", value: "v", workspaceId: dir });
+  expect((last(sent, "error") as { message: string }).message).toContain("packId");
+  await c.handle({ type: "secret.set", name: "TOSS_KEY", value: "v", workspaceId: dir, packId: "fin" });
+  expect(last(sent, "secrets")).toMatchObject({ workspaceId: dir, packId: "fin", names: ["TOSS_KEY"] });
+});
+
+test("옛 .gaon/pack 폴더는 열 때 .gaon/packs/<id>로 옮겨 붙는다", async () => {
+  const dir = await ws();
+  await mkdir(path.join(dir, ".gaon", "pack"), { recursive: true });
+  await writeFile(path.join(dir, ".gaon", "pack", "pack.json"), JSON.stringify(plain.manifest));
+  const trust = new TrustStore();
+  await trust.set(dir, (await import("./packs/trust")).trustFingerprint(plain.manifest)); // 옛 기록: 워크스페이스 키
+  const { c, sent } = setup({ trust });
+  await c.handle({ type: "workspace.open", dir });
+  expect(last(sent, "pack")).toMatchObject({ workspaceId: dir, packId: "p", manifest: { id: "p" } });
+  expect(await readFile(path.join(dir, ".gaon", "packs", "p", "pack.json"), "utf8")).toContain('"id":"p"');
+  await c.close();
+});
+
+test("예약 실행: schedule이 맞는 스킬은 새 채팅을 열어 본문을 보내고, 같은 분에는 한 번만 돈다", async () => {
+  const { c, sent } = setup();
+  const dir = await open(c);
+  for (const [name, schedule] of [["morning", "30 9 * * *"], ["manual", ""]] as const) {
+    await mkdir(path.join(dir, ".claude", "skills", name), { recursive: true });
+    await writeFile(path.join(dir, ".claude", "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: d\n${schedule ? `schedule: ${schedule}\n` : ""}---\n\n${name} 본문`);
+  }
+  await c.scheduleTick(new Date(2026, 10, 30, 9, 30));
+  await c.scheduleTick(new Date(2026, 10, 30, 9, 30, 40));
+  await c.scheduleTick(new Date(2026, 10, 30, 9, 31));
+  const ready = sent.filter((m) => m.type === "chat.ready") as Extract<ServerMsg, { type: "chat.ready" }>[];
+  expect(ready).toHaveLength(1);
+  expect(ready[0]!.workspaceId).toBe(dir);
+  expect(ready[0]!.chatId).toStartWith("sched-morning-");
+  const user = sent.filter((m) => m.type === "chat.user") as Extract<ServerMsg, { type: "chat.user" }>[];
+  expect(user).toHaveLength(1);
+  expect(user[0]!.chatId).toBe(ready[0]!.chatId);
+  expect(user[0]!.text).toContain("morning 본문");
+  expect(sent.some((m) => m.type === "chat.event" && m.chatId === ready[0]!.chatId && m.event.type === "done")).toBe(true);
+});
+
+test("file.save는 저장한 내용을 보내고, 그사이 바뀐 파일이면 error를 보낸다", async () => {
+  const { c, sent } = setup();
+  const dir = await open(c);
+  await writeFile(path.join(dir, "a.md"), "hi");
+  await c.handle({ type: "file.save", workspaceId: dir, path: "a.md", text: "bye", base: "hi" });
+  expect(last(sent, "file.save")).toEqual({ type: "file.save", workspaceId: dir, path: "a.md", view: { kind: "text", text: "bye", size: 3 } });
+  await c.handle({ type: "file.save", workspaceId: dir, path: "a.md", text: "x", base: "hi" });
+  expect(last(sent, "file.save")).toMatchObject({ path: "a.md", error: expect.stringContaining("다른 곳에서 바뀌었습니다") });
+  expect(await readFile(path.join(dir, "a.md"), "utf8")).toBe("bye");
 });

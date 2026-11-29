@@ -1,0 +1,32 @@
+# XcodeGen 명세. `xcodegen generate`로 Gaon.xcodeproj를 만든다(프로젝트 파일은 커밋하지 않는다).
+name: Gaon
+options:
+  bundleIdPrefix: pro.cntech
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+targets:
+  Gaon:
+    type: application
+    platform: iOS
+    sources: [Gaon]
+    info:
+      path: Gaon/Info.plist
+      properties:
+        CFBundleDisplayName: 가온
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSLocalNetworkUsageDescription: 같은 네트워크에 있는 맥의 가온에 연결합니다.
+        # 맥은 평문 HTTP/WS(포트 7778)로 받는다. 로컬 네트워크·IP 주소 접속만 허용한다 — Tailscale 주소(100.x)가 이 예외에 드는지는 실기기 확인 필요.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    # 푸시(APNs)를 쓰려면 유료 Developer Program 계정에서 아래 entitlements를 켠다(무료 Apple ID는 서명이 실패한다).
+    # entitlements:
+    #   path: Gaon/Gaon.entitlements
+    #   properties:
+    #     aps-environment: development
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: pro.cntech.gaon.phone

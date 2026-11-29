@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-export type DeviceScope = "status" | "phone" | "order";
+export type DeviceScope = "status" | "phone" | "phone-term" | "order";
 interface Record_ {
   id: string;
   name: string;

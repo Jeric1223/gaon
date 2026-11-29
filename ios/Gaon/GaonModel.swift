@@ -1,0 +1,277 @@
+import Foundation
+import Observation
+import UIKit
+
+/// 폰 앱의 상태 전부. 맥의 폰 서버(WS /phone)에 붙어 snapshot으로 채우고 event로 갱신한다.
+@MainActor @Observable
+final class GaonModel {
+    enum Link { case offline, connecting, online }
+
+    private static let keyAccount = "device-key"
+    private static let pairingDefaults = "gaon.pairing"
+
+    private(set) var pairing: Pairing?
+    private(set) var workspaces: [WorkspaceState] = []
+    private(set) var link: Link = .offline
+    /// 이 기기가 맥의 셸(터미널)을 쓸 수 있는지. 맥에서 링크를 만들 때 "터미널 허용"을 켠 기기만 true.
+    private(set) var terminalAllowed = false
+    /// 응답 중에 입력해 둔 말. 응답이 끝나면 차례로 보낸다.
+    private(set) var queue = SendQueue()
+    /// 폰에서 연 터미널 화면(termId → 화면).
+    private(set) var terminals: [String: TerminalScreen] = [:]
+    /// 서버가 돌려준 명령 오류(phone.error). 화면이 읽고 지운다.
+    var notice: String?
+
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var socket: URLSessionWebSocketTask?
+
+    var isPaired: Bool { pairing != nil }
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.pairingDefaults),
+           let saved = try? JSONDecoder().decode(Pairing.self, from: data),
+           Keychain.read(account: Self.keyAccount) != nil {
+            pairing = saved
+        }
+    }
+
+    // MARK: 페어링
+
+    func pair(with text: String) async throws {
+        guard let link = PairLink(text) else { throw PairError.badLink }
+        let got = try await PairClient.redeem(link, deviceName: UIDevice.current.name)
+        try Keychain.save(got.key, account: Self.keyAccount)
+        // 응답한 주소를 먼저 시도하도록 앞으로 보낸다.
+        let hosts = [got.host] + link.hosts.filter { $0 != got.host }
+        let saved = Pairing(hosts: hosts, port: link.port)
+        UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: Self.pairingDefaults)
+        pairing = saved
+        connect()
+    }
+
+    func unpair() {
+        disconnect()
+        Keychain.delete(account: Self.keyAccount)
+        UserDefaults.standard.removeObject(forKey: Self.pairingDefaults)
+        pairing = nil
+        workspaces = []
+        terminalAllowed = false
+        queue.clear()
+        terminals = [:]
+    }
+
+    // MARK: 연결
+
+    func connect() {
+        guard loop == nil, let pairing, let key = Keychain.read(account: Self.keyAccount) else { return }
+        loop = Task { [weak self] in
+            var attempt = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                let reached = await self.session(pairing: pairing, key: key)
+                attempt = reached ? 0 : min(attempt + 1, 5)
+                self.link = .offline
+                try? await Task.sleep(for: .seconds(Double(1 << attempt)))
+            }
+        }
+    }
+
+    func disconnect() {
+        loop?.cancel()
+        loop = nil
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        link = .offline
+    }
+
+    /// 주소를 차례로 시도해 한 번 연결해 끊길 때까지 읽는다. 스냅샷을 한 번이라도 받았으면 true.
+    private func session(pairing: Pairing, key: String) async -> Bool {
+        for host in pairing.hosts {
+            guard !Task.isCancelled,
+                  let url = URL(string: "ws://\(host.contains(":") ? "[\(host)]" : host):\(pairing.port)/phone") else { continue }
+            var req = URLRequest(url: url, timeoutInterval: 5)
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            let task = URLSession.shared.webSocketTask(with: req)
+            socket = task
+            link = .connecting
+            task.resume()
+            var reached = false
+            while !Task.isCancelled, let msg = try? await task.receive() {
+                guard case .string(let text) = msg,
+                      let m = try? JSONDecoder().decode(WireServerMsg.self, from: Data(text.utf8)) else { continue }
+                if !reached {
+                    reached = true
+                    link = .online
+                    sendPushToken()
+                }
+                handle(m)
+            }
+            task.cancel(with: .goingAway, reason: nil)
+            if reached { return true }
+        }
+        return false
+    }
+
+    // MARK: 서버 → 폰
+
+    func handle(_ m: WireServerMsg) {
+        switch m.type {
+        case "phone.snapshot":
+            workspaces = (m.conns ?? []).flatMap { c in c.workspaces.map { Self.workspace(connId: c.connId, $0) } }
+            terminalAllowed = m.terminal ?? false
+        case "phone.event":
+            if let connId = m.connId, let msg = m.msg { apply(connId: connId, msg) }
+        case "phone.error":
+            notice = m.message
+        default:
+            break
+        }
+    }
+
+    private static func workspace(connId: String, _ w: WireWorkspace) -> WorkspaceState {
+        let chats = w.chats.map { c -> ChatState in
+            var chat = ChatState(connId: connId, workspaceId: w.workspaceId, chatId: c.chatId)
+            c.items.forEach { chat.apply($0) }
+            chat.busy = c.busy
+            chat.pending = c.pending.map { PendingPermission($0) }
+            return chat
+        }
+        return WorkspaceState(connId: connId, workspaceId: w.workspaceId, name: w.name, chats: chats)
+    }
+
+    private func apply(connId: String, _ msg: WireEventMsg) {
+        switch msg.type {
+        case "workspace.ready", "workspace.closed", "chat.ready":
+            sync() // 목록이 바뀌었다. 스냅샷을 다시 받는다.
+        case "chat.event":
+            guard let event = msg.event else { return }
+            mutate(connId, msg) { $0.apply(event) }
+            if event.type == "done" { flushQueue(connId, msg) }
+        case "chat.user":
+            mutate(connId, msg) { $0.apply(WireItem(type: "user", text: msg.text)) }
+        case "chat.transcript":
+            mutate(connId, msg) { chat in
+                chat.items = []
+                chat.busy = false
+                (msg.items ?? []).forEach { chat.apply($0) }
+                chat.busy = false
+            }
+        case "permission.request":
+            guard let id = msg.id, let tool = msg.tool else { return }
+            mutate(connId, msg) { $0.pending.append(PendingPermission(id: id, tool: tool, server: msg.server, input: msg.input)) }
+        case "term.data":
+            guard let id = msg.termId, var screen = terminals[id] else { return } // 폰이 연 터미널만 그린다
+            if msg.replay == true { screen.reset() }
+            screen.append(msg.data ?? "")
+            terminals[id] = screen
+        case "term.exit":
+            guard let id = msg.termId else { return }
+            terminals[id]?.exited = true
+        default:
+            break
+        }
+    }
+
+    /// 이벤트가 가리키는 채팅을 고친다. 모르는 채팅이면 스냅샷을 다시 받는다.
+    private func mutate(_ connId: String, _ msg: WireEventMsg, _ change: (inout ChatState) -> Void) {
+        guard let wid = msg.workspaceId, let cid = msg.chatId,
+              let wi = workspaces.firstIndex(where: { $0.connId == connId && $0.workspaceId == wid }),
+              let ci = workspaces[wi].chats.firstIndex(where: { $0.chatId == cid }) else { return sync() }
+        change(&workspaces[wi].chats[ci])
+    }
+
+    // MARK: 폰 → 서버
+
+    func workspaceState(_ key: String) -> WorkspaceState? { workspaces.first { $0.id == key } }
+
+    func chat(_ key: String) -> ChatState? {
+        workspaces.lazy.flatMap(\.chats).first { $0.id == key }
+    }
+
+    func sync() { write(["type": "phone.sync"]) }
+
+    /// APNs 기기 토큰. AppDelegate가 받아 넘기며, 연결될 때마다 맥에 알려 둔다(맥이 앱이 꺼져 있을 때 푸시를 보낸다).
+    var pushToken: String? {
+        didSet { sendPushToken() }
+    }
+
+    private func sendPushToken() {
+        guard link == .online, let t = pushToken else { return }
+        write(["type": "phone.push", "token": t])
+    }
+
+    /// 응답 중이면 큐에 쌓고, 아니면 바로 보낸다.
+    func send(_ text: String, in chat: ChatState) {
+        if chat.busy { queue.enqueue(text, key: chat.id) } else { sendNow(text, in: chat) }
+    }
+
+    func dequeue(at index: Int, in chat: ChatState) { queue.remove(at: index, key: chat.id) }
+
+    private func sendNow(_ text: String, in chat: ChatState) {
+        command(chat, ["type": "chat.send", "text": text, "workspaceId": chat.workspaceId, "chatId": chat.chatId])
+    }
+
+    /// 응답이 끝난 채팅에 큐의 다음 말을 보낸다.
+    private func flushQueue(_ connId: String, _ msg: WireEventMsg) {
+        guard let wid = msg.workspaceId, let cid = msg.chatId,
+              let chat = workspaces.first(where: { $0.connId == connId && $0.workspaceId == wid })?.chats.first(where: { $0.chatId == cid }),
+              let next = queue.next(chat.id) else { return }
+        sendNow(next, in: chat)
+    }
+
+    /// 새 채팅을 연다. 하니스는 claude로 고정(웹 기본값). 목록은 chat.ready로 다시 받는다.
+    func openChat(in ws: WorkspaceState) {
+        let chatId = "p" + UUID().uuidString.prefix(6).lowercased()
+        command(connId: ws.connId, ["type": "chat.open", "harness": "claude", "workspaceId": ws.workspaceId, "chatId": chatId])
+    }
+
+    func closeChat(_ chat: ChatState) {
+        command(chat, ["type": "chat.close", "workspaceId": chat.workspaceId, "chatId": chat.chatId])
+    }
+
+    // MARK: 터미널
+
+    static func termId(_ ws: WorkspaceState) -> String { "phone:\(ws.workspaceId)" }
+
+    /// 워크스페이스 폴더에서 셸을 연다. 이미 떠 있으면 서버가 지난 출력을 다시 보내 준다.
+    func openTerminal(in ws: WorkspaceState) {
+        let id = Self.termId(ws)
+        if terminals[id] == nil || terminals[id]?.exited == true { terminals[id] = TerminalScreen() }
+        command(connId: ws.connId, ["type": "term.open", "termId": id, "workspaceId": ws.workspaceId, "cols": 60, "rows": 30])
+    }
+
+    func terminalInput(_ data: String, in ws: WorkspaceState) {
+        command(connId: ws.connId, ["type": "term.input", "termId": Self.termId(ws), "data": data])
+    }
+
+    func closeTerminal(in ws: WorkspaceState) {
+        command(connId: ws.connId, ["type": "term.close", "termId": Self.termId(ws)])
+        terminals[Self.termId(ws)] = nil
+    }
+
+    func interrupt(_ chat: ChatState) {
+        command(chat, ["type": "chat.interrupt", "workspaceId": chat.workspaceId, "chatId": chat.chatId])
+    }
+
+    /// answers: 질문 → 답(AskUserQuestion에만). nil이면 허용/거부만 보낸다.
+    func answer(_ permission: PendingPermission, allow: Bool, answers: [String: String]? = nil, in chat: ChatState) {
+        var msg: [String: Any] = ["type": "permission.answer", "id": permission.id, "allow": allow]
+        if let answers { msg["answers"] = answers }
+        command(chat, msg)
+        guard let wi = workspaces.firstIndex(where: { $0.connId == chat.connId && $0.workspaceId == chat.workspaceId }),
+              let ci = workspaces[wi].chats.firstIndex(where: { $0.chatId == chat.chatId }) else { return }
+        workspaces[wi].chats[ci].pending.removeAll { $0.id == permission.id }
+    }
+
+    private func command(_ chat: ChatState, _ msg: [String: Any]) { command(connId: chat.connId, msg) }
+
+    private func command(connId: String, _ msg: [String: Any]) {
+        write(["type": "phone.cmd", "connId": connId, "msg": msg])
+    }
+
+    private func write(_ object: [String: Any]) {
+        guard let socket, let data = try? JSONSerialization.data(withJSONObject: object),
+              let text = String(data: data, encoding: .utf8) else { return }
+        socket.send(.string(text)) { _ in }
+    }
+}

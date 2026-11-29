@@ -5,6 +5,8 @@ export const BRAND: {
   settingsDir: string;
   tokenHeader: string;
   serverPort: number;
+  /** 폰 앱 접속 포트(맥 화면용 서버와 분리). */
+  phonePort: number;
   webPort: number;
 } = {
   name: "가온",
@@ -12,5 +14,6 @@ export const BRAND: {
   settingsDir: ".gaon",
   tokenHeader: "x-gaon-token",
   serverPort: 7777,
+  phonePort: 7778,
   webPort: 5173,
 };

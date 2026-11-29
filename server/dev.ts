@@ -4,10 +4,16 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import { Connection } from "./connection";
+import { DeviceStore } from "./devices/store";
+import { createDevSecretStore } from "./devSecrets";
 import { startGateway } from "./gateway/gateway";
 import { listHarnesses, openSession } from "./harness/manager";
 import { listPacks } from "./packs/loader";
+import { Hub } from "./phone/hub";
+import { createPhoneService } from "./phone/service";
+import { apnsSendFromEnv, createPush } from "./phone/push";
 import { TrustStore } from "./packs/trust";
+import { suggestCommitMessage } from "./git/message";
 import { fetchClaudeUsage } from "./usage/claude";
 import { claudeHistory } from "./history/claude";
 
@@ -16,18 +22,28 @@ const token = process.env.GAON_DEV_TOKEN ?? randomBytes(32).toString("hex");
 // 마법사로 만든 팩은 user-packs/<id>/에 저장된다(개발 중에는 저장소 안이며 .gitignore에 있다).
 const userPacksDir = path.resolve("user-packs");
 const packs = await listPacks([path.resolve("packs"), userPacksDir]);
-// 개발 중에만 쓰는 메모리 비밀 저장소. 프로세스가 끝나면 사라진다.
-const memory = new Map<string, string>();
-const secrets = { get: async (n: string) => memory.get(n), set: async (n: string, v: string) => void memory.set(n, v) };
+// 비밀값은 macOS 키체인에 둔다(재시작해도 유지).
+const secrets = createDevSecretStore();
 // 승인한 팩 지문은 워크스페이스 밖(~/.gaon)에 둔다. 연결마다 새로 만들지 않고 하나를 같이 쓴다.
 const trust = new TrustStore(path.join(homedir(), BRAND.settingsDir, "trusted-packs.json"));
+
+// 폰 미러링: 연결마다 Connection이 hub에 등록되고, 폰 리스너(별도 포트)는 "폰 연결"을 누르거나 페어링된 기기가 있을 때 연다.
+const hub = new Hub();
+const settingsDir = path.join(homedir(), BRAND.settingsDir);
+const phone = createPhoneService({
+  hub,
+  devices: new DeviceStore(settingsDir),
+  port: Number(process.env.GAON_PHONE_PORT ?? BRAND.phonePort),
+  push: createPush({ dir: settingsDir, hub, send: apnsSendFromEnv() }),
+});
+await phone.start();
 
 const { startServer } = await import("./index");
 const s = await startServer({
   port: BRAND.serverPort,
   localToken: token,
   makeConnection: (send) =>
-    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, history: claudeHistory, trust }),
+    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, commitMessage: suggestCommitMessage, history: claudeHistory, trust, hub, phone, worktreeRoot: path.join(settingsDir, "worktrees") }),
 });
 console.log(`server on 127.0.0.1:${s.port} (packs: ${packs.map((p) => p.manifest.id).join(", ") || "없음"})`);
 console.log(`웹 접속: http://127.0.0.1:5173/#port=${s.port}&token=${token}`);

@@ -1,0 +1,114 @@
+import { expect, test } from "bun:test";
+import type { ClientMsg, PhoneWorkspace, ServerMsg } from "../../shared/protocol";
+import { Hub } from "./hub";
+
+const member = () => {
+  const handled: Array<{ msg: ClientMsg; origin?: string }> = [];
+  const workspaces: PhoneWorkspace[] = [{ workspaceId: "/w", name: "w", chats: [] }];
+  return {
+    handled,
+    m: {
+      snapshot: () => workspaces,
+      handle: async (msg: ClientMsg, origin?: "phone") => void handled.push({ msg, origin }),
+    },
+  };
+};
+
+test("등록한 Connection마다 다른 id를 받고, 등록 해제하면 스냅샷에서 빠진다", () => {
+  const hub = new Hub();
+  const a = hub.register(member().m);
+  const b = hub.register(member().m);
+  expect(a.id).not.toBe(b.id);
+  expect(hub.snapshot().map((c) => c.connId)).toEqual([a.id, b.id]);
+  a.unregister();
+  expect(hub.snapshot().map((c) => c.connId)).toEqual([b.id]);
+});
+
+test("폰에 알리는 메시지 종류만 구독자에게 간다", () => {
+  const hub = new Hub();
+  const got: Array<{ connId: string; msg: ServerMsg }> = [];
+  hub.subscribe((e) => got.push(e));
+  const { id } = hub.register(member().m);
+  hub.emit(id, { type: "chat.event", workspaceId: "/w", chatId: "main", event: { type: "text", text: "hi" } });
+  hub.emit(id, { type: "term.data", termId: "t", data: "secret shell output" });
+  hub.emit(id, { type: "file.view", workspaceId: "/w", path: "a", error: "x" });
+  expect(got.map((e) => e.msg.type)).toEqual(["chat.event"]);
+  expect(got[0]!.connId).toBe(id);
+});
+
+test("구독 해제하면 더 받지 않는다", () => {
+  const hub = new Hub();
+  const got: ServerMsg[] = [];
+  const off = hub.subscribe((e) => got.push(e.msg));
+  const { id } = hub.register(member().m);
+  off();
+  hub.emit(id, { type: "chat.ready", workspaceId: "/w", chatId: "main" });
+  expect(got).toEqual([]);
+});
+
+test("폰 명령은 채팅 관련(send·interrupt·permission.answer·open·close)만 Connection에 전달되고 origin이 phone이다", async () => {
+  const hub = new Hub();
+  const { m, handled } = member();
+  const { id } = hub.register(m);
+  await hub.route(id, { type: "chat.send", text: "hi", workspaceId: "/w", chatId: "main" });
+  await hub.route(id, { type: "chat.interrupt" });
+  await hub.route(id, { type: "permission.answer", id: "p1", allow: true });
+  await hub.route(id, { type: "chat.open", harness: "claude", workspaceId: "/w", chatId: "c2" });
+  await hub.route(id, { type: "chat.close", workspaceId: "/w", chatId: "c2" });
+  expect(handled.map((h) => h.msg.type)).toEqual(["chat.send", "chat.interrupt", "permission.answer", "chat.open", "chat.close"]);
+  expect(handled.every((h) => h.origin === "phone")).toBe(true);
+});
+
+test("터미널·팩·파일·워크스페이스 명령은 폰에서 거부한다", async () => {
+  const hub = new Hub();
+  const { m, handled } = member();
+  const { id } = hub.register(m);
+  const blocked: ClientMsg[] = [
+    { type: "term.open", termId: "t", workspaceId: "/w", cols: 80, rows: 24 },
+    { type: "term.input", termId: "t", data: "rm -rf ~\n" },
+    { type: "pack.detach", workspaceId: "/w", packId: "p" },
+    { type: "workspace.open", dir: "/" },
+    { type: "approval.approve", id: "a", nonce: "n" },
+    { type: "secret.set", name: "k", value: "v" },
+    { type: "phone.pair" },
+  ];
+  for (const msg of blocked) await expect(hub.route(id, msg)).rejects.toThrow("폰에서 쓸 수 없는 명령");
+  expect(handled).toEqual([]);
+});
+
+test("없는 connId로 보내면 거부한다", async () => {
+  const hub = new Hub();
+  await expect(hub.route("nope", { type: "chat.interrupt" })).rejects.toThrow("연결을 찾을 수 없습니다");
+});
+
+const TERM_MSGS: ClientMsg[] = [
+  { type: "term.open", termId: "t", workspaceId: "/w", cols: 80, rows: 24 },
+  { type: "term.input", termId: "t", data: "ls\n" },
+  { type: "term.resize", termId: "t", cols: 100, rows: 30 },
+  { type: "term.close", termId: "t" },
+];
+
+test("터미널을 허용한 기기만 term.* 명령을 보낼 수 있다", async () => {
+  const hub = new Hub();
+  const { m, handled } = member();
+  const { id } = hub.register(m);
+  for (const msg of TERM_MSGS) await expect(hub.route(id, msg)).rejects.toThrow("폰에서 쓸 수 없는 명령");
+  for (const msg of TERM_MSGS) await hub.route(id, msg, { terminal: true });
+  expect(handled.map((h) => h.msg.type)).toEqual(TERM_MSGS.map((t) => t.type));
+  // 터미널을 허용해도 파일·팩·워크스페이스는 여전히 막힌다.
+  await expect(hub.route(id, { type: "workspace.open", dir: "/" }, { terminal: true })).rejects.toThrow("폰에서 쓸 수 없는 명령");
+});
+
+test("터미널 출력(term.data/exit)은 터미널을 허용한 구독자에게만 간다", () => {
+  const hub = new Hub();
+  const plain: ServerMsg[] = [];
+  const term: ServerMsg[] = [];
+  hub.subscribe((e) => plain.push(e.msg));
+  hub.subscribe((e) => term.push(e.msg), { terminal: true });
+  const { id } = hub.register(member().m);
+  hub.emit(id, { type: "term.data", termId: "t", data: "out" });
+  hub.emit(id, { type: "term.exit", termId: "t" });
+  hub.emit(id, { type: "chat.ready", workspaceId: "/w", chatId: "main" });
+  expect(plain.map((m) => m.type)).toEqual(["chat.ready"]);
+  expect(term.map((m) => m.type)).toEqual(["term.data", "term.exit", "chat.ready"]);
+});

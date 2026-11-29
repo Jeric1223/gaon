@@ -1,5 +1,5 @@
 import type { ServerMsg } from "../../shared/protocol";
-import { isVisibleChat, type State } from "./store";
+import { chatKey, chatStatus, isVisibleChat, type State } from "./store";
 
 export interface ChatNotification {
   title: string;
@@ -36,4 +36,11 @@ export function showNotification(n: ChatNotification, onClick: () => void) {
 /** 사용자가 처음 메시지를 보낼 때(사용자 동작 안에서) 한 번 묻는다. */
 export function askNotificationPermission() {
   if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
+}
+
+/** 데스크톱 앱에 넘길 상태. badge는 사용자를 기다리는 채팅(승인 대기·읽지 않음) 수, busy는 응답 중인 채팅이 있는지(잠자기 방지). */
+export function desktopStatus(s: State): { badge: number; busy: boolean } {
+  const chats = s.workspaces.flatMap((w) => w.chats.map((id) => s.chats[chatKey(w.id, id)]));
+  const badge = chats.filter((c) => ["waiting", "unread"].includes(chatStatus(c))).length;
+  return { badge, busy: chats.some((c) => c?.streaming) };
 }

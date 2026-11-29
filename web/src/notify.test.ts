@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ServerMsg } from "../../shared/protocol";
 import { initialState, reduce } from "./store";
-import { notificationFor } from "./notify";
+import { desktopStatus, notificationFor } from "./notify";
 
 const s = [
   { type: "workspace.ready", dir: "/p/app", workspaceId: "/p/app" },
@@ -24,4 +24,14 @@ test("오류·승인 요청도 알린다. 그 밖의 이벤트는 알리지 않�
   expect(notificationFor(perm, state, true)).toMatchObject({ title: "승인 필요: Bash" });
   const text: ServerMsg = { type: "chat.event", workspaceId: "/p/app", chatId: "main", event: { type: "text", text: "x" } };
   expect(notificationFor(text, state, false)).toBeNull();
+});
+
+test("독 배지는 승인 대기·읽지 않은 채팅 수, busy는 응답 중인 채팅이 하나라도 있을 때", () => {
+  expect(desktopStatus(state)).toEqual({ badge: 0, busy: false });
+  const working = reduce(state, { type: "chat.user", workspaceId: "/p/app", chatId: "c1", text: "hi" });
+  expect(desktopStatus(working)).toEqual({ badge: 0, busy: true });
+  const waiting = reduce(working, { type: "permission.request", workspaceId: "/p/app", chatId: "c1", id: "1", tool: "Bash" });
+  expect(desktopStatus(waiting)).toEqual({ badge: 1, busy: true });
+  const unread = reduce(waiting, done("main"));
+  expect(desktopStatus(unread)).toEqual({ badge: 2, busy: true });
 });

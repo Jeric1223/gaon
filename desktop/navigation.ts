@@ -3,3 +3,8 @@
 export function blocksFrameNavigation(isMainFrame: boolean, url: string): boolean {
   return !isMainFrame && url !== "about:srcdoc" && url !== "about:blank";
 }
+
+/** webview는 https 주소만 붙인다(file:·javascript: 등은 막는다). 출처 허용 여부는 팩 network 검증이 맡는다. */
+export function canAttachWebview(src: string): boolean {
+  return src.startsWith("https://");
+}

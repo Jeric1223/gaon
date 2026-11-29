@@ -1,7 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, safeStorage, shell } from "electron";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
-import { blocksFrameNavigation } from "./navigation";
+import { blocksFrameNavigation, canAttachWebview } from "./navigation";
 import { createKeychainSecretStore } from "./secrets";
 import { startEmbeddedServer } from "./serverProcess";
 
@@ -14,6 +14,17 @@ ipcMain.handle("gaon:pickFolder", async (event) => {
   const opts: Electron.OpenDialogOptions = { title: "폴더 열기", properties: ["openDirectory", "createDirectory"] };
   const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
   return r.canceled ? null : (r.filePaths[0] ?? null);
+});
+
+// 렌더러가 알려 주는 채팅 상태: 독 배지는 기다리는 채팅 수, 응답 중에는 시스템 잠자기를 막는다(화면은 꺼질 수 있다).
+let blocker: number | null = null;
+ipcMain.on("gaon:status", (_e, s: { badge: number; busy: boolean }) => {
+  app.setBadgeCount(Number(s?.badge) || 0);
+  if (s?.busy && blocker === null) blocker = powerSaveBlocker.start("prevent-app-suspension");
+  else if (!s?.busy && blocker !== null) {
+    powerSaveBlocker.stop(blocker);
+    blocker = null;
+  }
 });
 
 async function createWindow() {
@@ -38,6 +49,7 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webviewTag: true,
       preload: path.join(import.meta.dirname, "preload.cjs"),
     },
   });
@@ -45,6 +57,30 @@ async function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
     return { action: "deny" };
+  });
+  // browser 위젯의 webview: https만 붙이고, 앱의 preload·Node 권한은 주지 않는다. 새 창은 기본 브라우저로 넘긴다.
+  win.webContents.on("will-attach-webview", (e, webPreferences, params) => {
+    if (!canAttachWebview(params.src)) return e.preventDefault();
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
+    webPreferences.allowRunningInsecureContent = false;
+    params.partition = "persist:gaon-browser";
+  });
+  app.on("web-contents-created", (_e, contents) => {
+    if (contents.getType() !== "webview") return;
+    // 리다이렉트·페이지 이동으로 http 등 https가 아닌 곳에 가는 것을 막는다.
+    const https = (e: Electron.Event, url: string) => {
+      if (!canAttachWebview(url)) e.preventDefault();
+    };
+    contents.on("will-navigate", (e, url) => https(e, url));
+    contents.on("will-redirect", (e, url) => https(e, url));
+    contents.setWindowOpenHandler(({ url }) => {
+      if (url.startsWith("https://")) void shell.openExternal(url);
+      return { action: "deny" };
+    });
   });
   win.webContents.on("will-frame-navigate", (e) => {
     if (blocksFrameNavigation(e.isMainFrame, e.url)) e.preventDefault();

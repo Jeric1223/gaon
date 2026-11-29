@@ -1,9 +1,10 @@
-// Orca(stablyai/orca, MIT, Copyright (c) 2026 Lovecast Inc.)의 src/renderer/src/components/ui/button.tsx 를 그대로 복사했다. THIRD_PARTY_NOTICES.md 참조.
+// Orca(stablyai/orca, MIT, Copyright (c) 2026 Lovecast Inc.)의 src/renderer/src/components/ui/button.tsx 를 복사했다. 가온에서 tooltip prop만 더했다. THIRD_PARTY_NOTICES.md 참조.
 import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import * as Slot from 'radix-ui/slot'
 
 import { cn } from '@/lib/class-names'
+import { Tip } from '../Tip'
 
 const outlineButtonClasses =
   'border border-border bg-background text-foreground shadow-xs hover:border-muted-foreground/35 hover:bg-accent hover:text-accent-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50'
@@ -127,14 +128,16 @@ const Button = React.forwardRef<
   React.ComponentProps<'button'> &
     VariantProps<typeof buttonVariants> & {
       asChild?: boolean
+      /** 마우스를 올리면 뜨는 설명. 브라우저 기본 title 대신 쓴다. */
+      tooltip?: string
     }
 >(function Button(
-  { className, variant = 'default', size = 'default', asChild = false, ...props },
+  { className, variant = 'default', size = 'default', asChild = false, tooltip, ...props },
   ref
 ) {
   const Comp = asChild ? Slot.Root : 'button'
 
-  return (
+  const button = (
     <Comp
       ref={ref}
       data-slot="button"
@@ -144,6 +147,7 @@ const Button = React.forwardRef<
       {...props}
     />
   )
+  return tooltip ? <Tip label={tooltip}>{button}</Tip> : button
 })
 
 export { Button, buttonVariants }

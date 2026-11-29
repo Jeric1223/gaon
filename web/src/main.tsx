@@ -3,19 +3,25 @@ import type { SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import { createRoot } from "react-dom/client";
 import { ApprovalDialog } from "./components/ApprovalDialog";
-import { ChatTabs } from "./components/ChatTabs";
+import { PaneArea } from "./components/panes/PaneArea";
 import { PackConfirmDialog } from "./components/PackConfirmDialog";
 import { SuggestionCard } from "./components/SuggestionCard";
 import { Layout } from "./Layout";
+import { TooltipProvider } from "./components/ui/tooltip";
 import { pickLayout, saveLayout } from "./layoutSave";
-import { Chat } from "./screens/Chat";
+import { desktopStatus } from "./notify";
+import { startTheme } from "./theme";
 import { Onboarding } from "./screens/Onboarding";
 import { Start } from "./screens/Start";
+import { PackStart } from "./screens/PackStart";
 import { PackWizard } from "./screens/PackWizard";
 import { Settings } from "./screens/Settings";
 import { SkillWizard } from "./screens/SkillWizard";
-import { activePack, activeSecrets, selectChat, useStore } from "./store";
-import { WidgetView } from "./widgets/WidgetView";
+import { sameTab, type PaneTab } from "./panes/model";
+import { usePanes } from "./panes/store";
+import { activePacks, packChecked, secretsOf, selectChat, useStore } from "./store";
+// 한글 글꼴 Pretendard(OFL-1.1). 화면에 나온 글자가 속한 woff2 조각만 받는다. styles.css의 --font-sans에서 Geist 다음 순위.
+import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./styles.css";
 
 function App() {
@@ -25,18 +31,37 @@ function App() {
   }, []);
 
   // 에이전트와 워크스페이스는 항상 먼저, 비밀값은 워크스페이스에 붙은 팩이 요구할 때만.
-  const pack = activePack(s);
-  const secretNames = activeSecrets(s);
+  const packs = activePacks(s);
   // "나중에 하기"를 누른 워크스페이스는 이번 실행 동안 비밀값을 다시 묻지 않는다.
   const [skipped, setSkipped] = useState<string[]>([]);
-  const needsSecrets = !!pack?.onboarding.includes("secrets") && !skipped.includes(s.activeWorkspace ?? "") && (pack.secrets ?? []).some((n) => !secretNames.includes(n));
+  // 비밀값이 모자란 팩 하나(여럿이면 먼저 붙인 것부터).
+  const needy = skipped.includes(s.activeWorkspace ?? "") ? undefined : packs.find((p) => p.manifest.onboarding.includes("secrets") && (p.manifest.secrets ?? []).some((n) => !secretsOf(s, p.id).includes(n)));
+  const needsSecrets = !!needy;
   const requested = selectChat(s).requested;
   const ready = !!s.harness && !!s.workspaceDir && s.connected;
   const [wizard, setWizard] = useState<{ kind: "skill"; draft?: SkillDraft } | { kind: "pack"; draft: PackManifest } | null>(null);
-  // 고른 팩 탭이 없으면(또는 팩이 바뀌어 사라졌으면) 채팅을 보여 준다.
-  const tab = pack?.tabs.find((t) => t.id === s.packTab[s.activeWorkspace ?? ""]);
-  const openChatTab = () => s.selectPackTab(null);
-  const packError = s.wsPacks[s.activeWorkspace ?? ""]?.error;
+  // 팩을 막 만들었을 때는 채팅 옆에 새 칸을 열어 첫 탭을 보여 준다.
+  const [justCreated, setJustCreated] = useState(false);
+  // 첫 화면에서 "그냥 채팅하기"를 누른 워크스페이스는 이번 실행 동안 다시 묻지 않는다.
+  const [skippedStart, setSkippedStart] = useState<string[]>([]);
+  // + 메뉴의 "내 팩 만들기"로 연 첫 화면(팩이 이미 있어도 열린다).
+  const [starting, setStarting] = useState(false);
+  const showPackStart = starting || packs.length === 0 && packChecked(s) && !skippedStart.includes(s.activeWorkspace ?? "");
+  useEffect(() => {
+    const newest = packs[packs.length - 1];
+    const ws = s.activeWorkspace;
+    const layout = ws ? usePanes.getState().layouts[ws] : undefined;
+    if (justCreated && ws && layout && newest?.manifest.tabs[0]) {
+      const panes = usePanes.getState();
+      const tab: PaneTab = { kind: "pack", packId: newest.id, tabId: newest.manifest.tabs[0].id };
+      panes.reveal(ws, layout.focused, tab);
+      const held = usePanes.getState().layouts[ws]!;
+      const from = Object.keys(held.panes).find((id) => held.panes[id]!.tabs.some((t) => sameTab(t, tab)))!;
+      panes.split(ws, from, "vertical");
+      panes.move(ws, from, usePanes.getState().layouts[ws]!.focused, tab);
+      setJustCreated(false);
+    }
+  }, [justCreated, packs]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // ⌘, 로 설정을 열고 닫는다(macOS 앱 관례).
   useEffect(() => {
@@ -63,6 +88,14 @@ function App() {
   useEffect(() => {
     if (ready && !needsSecrets && !requested) s.openChat();
   }, [ready, needsSecrets, requested, s.activeWorkspace]);
+  // 데스크톱 앱이면 독 배지(기다리는 채팅 수)와 잠자기 방지(응답 중)를 채팅 상태에 맞춘다.
+  const { badge, busy } = desktopStatus(s);
+  useEffect(() => {
+    window.gaon?.setStatus({ badge, busy });
+  }, [badge, busy]);
+
+  const onSkill = () => setWizard({ kind: "skill", draft: s.suggestion?.skill });
+  const onPack = () => setWizard({ kind: "pack", draft: s.suggestion!.pack! });
 
   if (settingsOpen) {
     return (
@@ -78,34 +111,24 @@ function App() {
       {!ready ? (
         <Start />
       ) : needsSecrets ? (
-        <Onboarding pack={pack} step="secrets" onSkip={() => setSkipped((x) => [...x, s.activeWorkspace!])} />
+        <Onboarding pack={needy.manifest} packId={needy.id} step="secrets" onSkip={() => setSkipped((x) => [...x, s.activeWorkspace!])} />
       ) : wizard?.kind === "skill" ? (
         <SkillWizard initial={wizard.draft} onClose={() => setWizard(null)} />
       ) : wizard?.kind === "pack" ? (
         <PackWizard draft={wizard.draft} onClose={() => setWizard(null)} />
-      ) : tab ? (
-        <div className="pack-view">
-          <ChatTabs />
-          <nav className="tabs">
-            <button className="secondary" onClick={() => setWizard({ kind: "skill" })}>스킬 만들기</button>
-          </nav>
-          <SuggestionCard
-            onAcceptSkill={() => setWizard({ kind: "skill", draft: s.suggestion?.skill })}
-            onAcceptPack={() => setWizard({ kind: "pack", draft: s.suggestion!.pack! })}
-          />
-          {packError && <div className="notice failed">팩 파일을 읽지 못해 이전 버전을 보여 줍니다: {packError}</div>}
-          <div className="widgets">
-            {tab.widgets.map((w, i) => <WidgetView key={i} widget={w} onOpenChat={openChatTab} />)}
-          </div>
-        </div>
+      ) : showPackStart ? (
+        <PackStart
+          onCreated={() => {
+            setStarting(false);
+            setJustCreated(true);
+          }}
+          onSkip={() => (starting ? setStarting(false) : setSkippedStart((x) => [...x, s.activeWorkspace!]))}
+        />
       ) : (
         <>
-          {/* 팩이 없는 워크스페이스에서도 팩·스킬 제안을 받을 수 있게 채팅 위에도 띄운다. */}
-          <SuggestionCard
-            onAcceptSkill={() => setWizard({ kind: "skill", draft: s.suggestion?.skill })}
-            onAcceptPack={() => setWizard({ kind: "pack", draft: s.suggestion!.pack! })}
-          />
-          <Chat />
+          {/* 팩이 없는 워크스페이스에서도 팩·스킬 제안을 받을 수 있게 채팅 위에도 띄운다. 팩 탭 안에서는 그 탭이 직접 보여 준다. */}
+          {packs.length === 0 && <SuggestionCard onAcceptSkill={onSkill} onAcceptPack={onPack} />}
+          <PaneArea onSkill={onSkill} onPack={onPack} onNewPack={() => setStarting(true)} />
         </>
       )}
       <ApprovalDialog />
@@ -114,4 +137,9 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+startTheme();
+createRoot(document.getElementById("root")!).render(
+  <TooltipProvider>
+    <App />
+  </TooltipProvider>,
+);

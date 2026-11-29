@@ -1,16 +1,21 @@
 import { useState, type ReactNode } from "react";
-import { ArrowLeft, Bot, KeyRound, Package } from "lucide-react";
+import { ArrowLeft, Bot, ExternalLink, KeyRound, Monitor, Moon, Package, Palette, Smartphone, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/class-names";
-import { activePack, activeSecrets, useStore } from "../store";
+import type { PackManifest } from "../../../shared/pack";
+import { safeHttpsUrl } from "../safeUrl";
+import { type ThemePref, useThemePref } from "../theme";
+import { activePacks, secretsOf, useStore } from "../store";
 
 // 화면 구성(280px 내비, h2 머리말, 카드 그룹)은 Orca의 settings/navigation·section-layout을 따랐다.
 const SECTIONS = [
   { id: "agent", title: "에이전트", icon: Bot },
+  { id: "appearance", title: "화면", icon: Palette },
   { id: "packs", title: "팩", icon: Package },
   { id: "secrets", title: "비밀값", icon: KeyRound },
+  { id: "phone", title: "폰", icon: Smartphone },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -48,8 +53,10 @@ export function Settings({ onClose }: { onClose: () => void }) {
       <div className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[784px] flex-col gap-6 px-8 pt-6 pb-12">
           {active === "agent" && <AgentSection />}
+          {active === "appearance" && <AppearanceSection />}
           {active === "packs" && <PacksSection />}
           {active === "secrets" && <SecretsSection />}
+          {active === "phone" && <PhoneSection />}
         </div>
       </div>
     </div>
@@ -120,11 +127,51 @@ function AgentSection() {
   );
 }
 
+const THEMES: { id: ThemePref; label: string; icon: typeof Sun }[] = [
+  { id: "light", label: "라이트", icon: Sun },
+  { id: "dark", label: "다크", icon: Moon },
+  { id: "system", label: "시스템", icon: Monitor },
+];
+
+function AppearanceSection() {
+  const [pref, setPref] = useThemePref();
+  return (
+    <Section title="화면" description="앱의 밝기를 고릅니다. 시스템을 고르면 macOS 설정을 따라 바뀝니다.">
+      <Group title="테마">
+        <Row
+          label="테마"
+          description="이 컴퓨터에만 저장됩니다."
+          control={
+            <div role="radiogroup" aria-label="테마" className="inline-flex rounded-lg bg-muted p-0.5">
+              {THEMES.map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  data-slot="theme-option"
+                  role="radio"
+                  aria-checked={pref === id}
+                  onClick={() => setPref(id)}
+                  className={cn(
+                    "flex h-7 items-center gap-1.5 rounded-md px-3 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                    pref === id ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-3.5" />
+                  {label}
+                </button>
+              ))}
+            </div>
+          }
+        />
+      </Group>
+    </Section>
+  );
+}
+
 function PacksSection() {
   const { packs, attachPack, activeWorkspace } = useStore();
-  const pack = useStore(activePack);
+  const attached = useStore(activePacks);
   return (
-    <Section title="팩" description="팩은 특정 업무에 맞춘 탭·위젯·스킬 묶음입니다. 지금 연 워크스페이스에 붙이면 그 폴더(.gaon/pack)에 복사됩니다.">
+    <Section title="팩" description="팩은 특정 업무에 맞춘 탭·위젯·스킬 묶음입니다. 한 워크스페이스에 여러 개를 붙일 수 있고, 붙이면 그 폴더(.gaon/packs)에 복사됩니다.">
       <Group title="설치된 팩">
         {packs.map((p) => (
           <Row
@@ -132,8 +179,8 @@ function PacksSection() {
             label={p.name}
             description={p.description}
             control={
-              p.id === pack?.id ? <Badge>붙음</Badge>
-              : <Button size="sm" variant="outline" disabled={!activeWorkspace || !!pack} onClick={() => attachPack(p.id)}>이 워크스페이스에 붙이기</Button>
+              attached.some((a) => a.id === p.id) ? <Badge>붙음</Badge>
+              : <Button size="sm" variant="outline" disabled={!activeWorkspace} onClick={() => attachPack(p.id)}>이 워크스페이스에 붙이기</Button>
             }
           />
         ))}
@@ -143,39 +190,99 @@ function PacksSection() {
 }
 
 function SecretsSection() {
-  const { setSecret } = useStore();
-  const pack = useStore(activePack);
-  const secretNames = useStore(activeSecrets);
-  const [values, setValues] = useState<Record<string, string>>({});
-  const names = pack?.secrets ?? [];
+  const attached = useStore(activePacks).filter((p) => (p.manifest.secrets ?? []).length > 0);
   return (
-    <Section title="비밀값" description="팩이 쓰는 API 키 등을 저장합니다. 값은 서버에만 저장되고 화면에는 다시 보내지 않습니다.">
-      {names.length === 0 ? (
-        <p className="px-1 text-sm text-muted-foreground">{pack ? `${pack.name} 팩은 비밀값이 필요 없습니다.` : "팩이 붙은 워크스페이스를 열면 그 팩이 쓰는 비밀값이 여기에 나옵니다."}</p>
+    <Section title="비밀값" description="팩이 쓰는 API 키 등을 저장합니다. 값은 이 컴퓨터에만 저장되고 화면에는 다시 보내지 않습니다. 새로 저장한 키는 새 채팅부터 적용됩니다.">
+      {attached.length === 0 ? (
+        <p className="px-1 text-sm text-muted-foreground">비밀값이 필요한 팩이 붙은 워크스페이스를 열면 여기에 나옵니다.</p>
       ) : (
-        <Group title={`${pack!.name} 팩`}>
-          {names.map((name) => (
-            <Row
-              key={name}
-              label={<span className="font-mono text-[13px]">{name}</span>}
-              description={secretNames.includes(name) ? "저장됨. 새 값을 넣으면 바꿉니다." : "아직 저장하지 않았습니다."}
-              control={
-                <form
-                  className="flex items-center gap-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    setSecret(name, values[name]!);
-                    setValues({ ...values, [name]: "" });
-                  }}
-                >
-                  <Input type="password" autoComplete="off" className="h-8 w-56" value={values[name] ?? ""} onChange={(e) => setValues({ ...values, [name]: e.target.value })} />
-                  <Button size="sm" type="submit" disabled={!values[name]}>저장</Button>
-                </form>
-              }
-            />
-          ))}
-        </Group>
+        attached.map((p) => <PackSecrets key={p.id} packId={p.id} pack={p.manifest} />)
       )}
+    </Section>
+  );
+}
+
+function PackSecrets({ packId, pack }: { packId: string; pack: PackManifest }) {
+  const { setSecret } = useStore();
+  const secretNames = useStore((s) => secretsOf(s, packId));
+  const [values, setValues] = useState<Record<string, string>>({});
+  return (
+    <Group title={`${pack.name} 팩`}>
+      {(pack.secrets ?? []).map((name) => {
+        const help = pack.secretHelp?.[name];
+        const link = safeHttpsUrl(help?.url);
+        return (
+          <Row
+            key={name}
+            label={help?.label ?? <span className="font-mono text-[13px]">{name}</span>}
+            description={
+              <>
+                <span>{secretNames.includes(name) ? "저장됨. 새 값을 넣으면 바꿉니다." : "아직 저장하지 않았습니다."}</span>
+                {help?.hint && <span className="block">{help.hint}</span>}
+                {link && (
+                  <a href={link.href} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 underline-offset-2 hover:text-foreground hover:underline">
+                    키 발급받기 ({link.host})
+                    <ExternalLink className="size-3" />
+                  </a>
+                )}
+              </>
+            }
+            control={
+              <form
+                className="flex items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setSecret(name, values[name]!, packId);
+                  setValues({ ...values, [name]: "" });
+                }}
+              >
+                <Input type="password" autoComplete="off" className="h-8 w-56" value={values[name] ?? ""} onChange={(e) => setValues({ ...values, [name]: e.target.value })} />
+                <Button size="sm" type="submit" disabled={!values[name]}>저장</Button>
+              </form>
+            }
+          />
+        );
+      })}
+    </Group>
+  );
+}
+
+function PhoneSection() {
+  const { phonePair, requestPhonePair } = useStore();
+  const [copied, setCopied] = useState(false);
+  const [terminal, setTerminal] = useState(false);
+  const minutes = phonePair ? Math.max(0, Math.round((phonePair.expiresAt - Date.now()) / 60_000)) : 0;
+  return (
+    <Section title="폰" description="가온 iOS 앱에서 이 컴퓨터의 채팅을 보고 메시지를 보냅니다. 같은 Wi-Fi 또는 Tailscale로 연결됩니다. 파일·승인은 폰에서 열 수 없고, 터미널은 아래에서 허용한 기기만 쓸 수 있습니다.">
+      <Group title="폰 연결">
+        <Row
+          label="터미널 허용"
+          description="켜면 이 링크로 연결한 폰이 이 컴퓨터의 셸을 직접 실행할 수 있습니다. 폰 분실 시 셸이 열리는 것과 같으니 꼭 필요할 때만 켜세요."
+          control={<input type="checkbox" className="size-4" checked={terminal} onChange={(e) => setTerminal(e.target.checked)} aria-label="터미널 허용" />}
+        />
+        <Row
+          label="연결 링크"
+          description="앱의 '연결' 화면에 붙여 넣으세요. 한 번만 쓸 수 있고 15분 뒤 만료됩니다."
+          control={<Button size="sm" onClick={() => { setCopied(false); requestPhonePair(terminal); }}>{phonePair ? "새 링크 만들기" : "링크 만들기"}</Button>}
+        />
+        {phonePair && (
+          <Row
+            label={<span className="text-xs font-normal text-muted-foreground">약 {minutes}분 뒤 만료</span>}
+            control={
+              <div className="flex items-center gap-2">
+                <Input readOnly className="h-8 w-72 font-mono text-xs" value={phonePair.link} onFocus={(e) => e.currentTarget.select()} />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void navigator.clipboard.writeText(phonePair.link).then(() => setCopied(true), () => setCopied(false))}
+                >
+                  {copied ? "복사됨" : "복사"}
+                </Button>
+              </div>
+            }
+          />
+        )}
+      </Group>
     </Section>
   );
 }

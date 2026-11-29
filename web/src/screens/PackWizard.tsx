@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { riskOf } from "../../../shared/maker";
 import type { PackManifest } from "../../../shared/pack";
+import { Button } from "@/components/ui/button";
 import { useStore } from "../store";
 
 /**
@@ -15,7 +16,7 @@ export function PackWizard({ draft, onClose }: { draft: PackManifest; onClose: (
   const toggle = (k: string) => setChecked((p) => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; });
   return (
     <section className="step wizard">
-      <h2>팩 저장: {draft.name}</h2>
+      <h2 className="text-lg font-semibold tracking-tight">팩 저장: {draft.name}</h2>
       <small>{draft.description}</small>
       <pre className="perm-input">{JSON.stringify(draft, null, 2)}</pre>
       {items.length > 0 && (
@@ -28,8 +29,8 @@ export function PackWizard({ draft, onClose }: { draft: PackManifest; onClose: (
       )}
       {saved && <small>{saved}</small>}
       <div className="perm-actions">
-        <button disabled={checked.size !== items.length} onClick={() => writePack(draft, risk)}>저장</button>
-        <button className="secondary" onClick={onClose}>닫기</button>
+        <Button disabled={checked.size !== items.length} onClick={() => writePack(draft, risk)}>저장</Button>
+        <Button variant="outline" onClick={onClose}>닫기</Button>
       </div>
     </section>
   );

@@ -29,3 +29,32 @@ export function SlashMenu({ items, selected, onPick }: { items: CommandInfo[]; s
     </ul>
   );
 }
+
+/** 컴포저 위에 뜨는 @파일 목록. 모양과 키보드 분담은 SlashMenu와 같다. */
+export function FileMenu({ paths, selected, onPick }: { paths: string[]; selected: number; onPick: (path: string) => void }) {
+  return (
+    <ul className="slash-menu" role="listbox" aria-label="파일">
+      {paths.map((p, i) => {
+        const cut = p.lastIndexOf("/");
+        return (
+          <li
+            key={p}
+            role="option"
+            aria-selected={i === selected}
+            className={i === selected ? "on" : undefined}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              onPick(p);
+            }}
+            ref={(el) => {
+              if (i === selected) el?.scrollIntoView?.({ block: "nearest" });
+            }}
+          >
+            <span className="name">{p.slice(cut + 1)}</span>
+            {cut > 0 && <span className="desc">{p.slice(0, cut)}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

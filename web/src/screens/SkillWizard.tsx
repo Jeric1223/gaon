@@ -1,8 +1,16 @@
 import { useState } from "react";
 import type { SkillDraft } from "../../../shared/maker";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useStore } from "../store";
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return <Label className="flex flex-col items-stretch gap-1.5 text-xs font-medium text-muted-foreground">{label}{children}</Label>;
+}
 
 /** 입력 → 미리보기 → 저장. 에이전트 제안을 수락하면 initial로 미리 채워진다. */
 export function SkillWizard({ initial, onClose }: { initial?: SkillDraft; onClose: () => void }) {
@@ -13,17 +21,19 @@ export function SkillWizard({ initial, onClose }: { initial?: SkillDraft; onClos
   const set = (k: keyof SkillDraft) => (e: { target: { value: string } }) => setD({ ...d, [k]: e.target.value });
   return (
     <section className="step wizard">
-      <h2>스킬 만들기</h2>
+      <h2 className="text-lg font-semibold tracking-tight">스킬 만들기</h2>
       {!preview ? (
         <>
-          <label>이름 (영문 소문자·숫자·-)<input value={d.name} onChange={set("name")} /></label>
-          {d.name !== "" && !NAME_RE.test(d.name) && <small>영문 소문자·숫자·-만 쓸 수 있고 첫 글자는 문자나 숫자여야 합니다</small>}
-          <label>설명<input value={d.description} onChange={set("description")} /></label>
-          <label>지침<textarea rows={8} value={d.body} onChange={set("body")} /></label>
-          <label>반복 일정 (선택, cron)<input value={d.schedule ?? ""} onChange={set("schedule")} /></label>
+          <Field label="이름 (영문 소문자·숫자·-)">
+            <Input value={d.name} aria-invalid={d.name !== "" && !NAME_RE.test(d.name)} onChange={set("name")} />
+          </Field>
+          {d.name !== "" && !NAME_RE.test(d.name) && <small className="-mt-2 text-destructive">영문 소문자·숫자·-만 쓸 수 있고 첫 글자는 문자나 숫자여야 합니다</small>}
+          <Field label="설명"><Input value={d.description} onChange={set("description")} /></Field>
+          <Field label="지침"><Textarea rows={8} value={d.body} onChange={set("body")} /></Field>
+          <Field label="반복 일정 (선택, cron)"><Input value={d.schedule ?? ""} onChange={set("schedule")} /></Field>
           <div className="perm-actions">
-            <button disabled={!valid} onClick={() => setPreview(true)}>미리보기</button>
-            <button className="secondary" onClick={onClose}>닫기</button>
+            <Button disabled={!valid} onClick={() => setPreview(true)}>미리보기</Button>
+            <Button variant="outline" onClick={onClose}>닫기</Button>
           </div>
         </>
       ) : (
@@ -31,9 +41,9 @@ export function SkillWizard({ initial, onClose }: { initial?: SkillDraft; onClos
           <pre className="perm-input">{`# ${d.name}\n${d.description}${d.schedule ? `\n일정: ${d.schedule}` : ""}\n\n${d.body}`}</pre>
           {saved && <small>{saved}</small>}
           <div className="perm-actions">
-            <button onClick={() => saveSkill({ ...d, schedule: d.schedule || undefined })}>저장</button>
-            <button className="secondary" onClick={() => setPreview(false)}>수정</button>
-            <button className="secondary" onClick={onClose}>닫기</button>
+            <Button onClick={() => saveSkill({ ...d, schedule: d.schedule || undefined })}>저장</Button>
+            <Button variant="outline" onClick={() => setPreview(false)}>수정</Button>
+            <Button variant="outline" onClick={onClose}>닫기</Button>
           </div>
         </>
       )}

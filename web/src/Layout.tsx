@@ -5,20 +5,22 @@ import { Button } from "@/components/ui/button";
 import { CommandPalette } from "./components/CommandPalette";
 import { FilePanel } from "./components/FilePanel";
 import { FolderPicker } from "./components/FolderPicker";
+import { PackMenu } from "./components/PackMenu";
 import { GitPanel } from "./components/GitPanel";
 import { QuickOpen } from "./components/QuickOpen";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
-import { activePack, useStore } from "./store";
+import { useStore } from "./store";
+import { Tip } from "./components/Tip";
 import { useTerminals } from "./terminal/store";
 
+// 레일은 물든 틀 위라 accent 덧칠이 거의 안 보인다. 켜진 버튼은 패널과 같은 바탕으로 띄운다.
+const RAIL_PRESSED = "aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs";
+
 export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
-  const { packs, attachPack, createPack, connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
-  const pack = useStore(activePack);
+  const { connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
-  // 새 팩 이름 입력 중이면 문자열, 아니면 null
-  const [newPack, setNewPack] = useState<string | null>(null);
   // 오른쪽 패널은 하나만 연다.
   const [panel, setPanel] = useState<"git" | "files" | null>(null);
   const showGit = panel === "git" && !!activeWorkspace;
@@ -47,17 +49,18 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
         <div className="mark">{BRAND.name.slice(0, 1)}</div>
         <span className={connected ? "dot on" : "dot"} title={connected ? "연결됨" : "서버에 연결 중…"} />
         {activeWorkspace && (
-          <Button variant="ghost" size="icon-sm" className={terminalOpen ? "bg-accent" : undefined} title="터미널 (⌃`)" aria-label="터미널" aria-pressed={terminalOpen} onClick={() => toggleTerminal(activeWorkspace)}>
+          <Button variant="muted-field-icon" size="icon-sm" className={RAIL_PRESSED} tooltip="터미널 (⌃`)" aria-label="터미널" aria-pressed={terminalOpen} onClick={() => toggleTerminal(activeWorkspace)}>
             <SquareTerminal size={16} />
           </Button>
         )}
+        {activeWorkspace && <PackMenu rail />}
         {activeWorkspace && (
-          <Button variant="ghost" size="icon-sm" className={showGit ? "bg-accent" : undefined} title="Git 변경" aria-label="Git 변경" aria-pressed={showGit} onClick={() => setPanel(showGit ? null : "git")}>
+          <Button variant="muted-field-icon" size="icon-sm" className={RAIL_PRESSED} tooltip="Git 변경" aria-label="Git 변경" aria-pressed={showGit} onClick={() => setPanel(showGit ? null : "git")}>
             <GitBranch size={16} />
           </Button>
         )}
         {activeWorkspace && (
-          <Button variant="ghost" size="icon-sm" className={showFiles ? "bg-accent" : undefined} title="파일 (⌘P로 찾기)" aria-label="파일" aria-pressed={showFiles} onClick={() => setPanel(showFiles ? null : "files")}>
+          <Button variant="muted-field-icon" size="icon-sm" className={RAIL_PRESSED} tooltip="파일 (⌘P로 찾기)" aria-label="파일" aria-pressed={showFiles} onClick={() => setPanel(showFiles ? null : "files")}>
             <FolderTree size={16} />
           </Button>
         )}
@@ -66,39 +69,15 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
         <h1>{BRAND.name}</h1>
         <WorkspaceList onAdd={() => void onAdd()} />
         <div className="side-foot">
-          {/* 팩은 워크스페이스에 붙인다. 이미 붙었으면 사이드바 배지와 탭 줄이 보여 준다. */}
-          {activeWorkspace && !pack && (
-            <details className="packs">
-              <summary className="section">팩 붙이기</summary>
-              {packs.map((p) => (
-                <button key={p.id} className="item" title={p.description} onClick={() => attachPack(p.id)}>
-                  {p.name}
-                </button>
-              ))}
-              {newPack === null ? (
-                <button className="item" onClick={() => setNewPack("")}>＋ 새 팩 만들기</button>
-              ) : (
-                <form
-                  className="new-pack"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    createPack(newPack);
-                    setNewPack(null);
-                  }}
-                >
-                  <input autoFocus placeholder="팩 이름 (예: 부동산 관리)" value={newPack} onChange={(e) => setNewPack(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setNewPack(null)} />
-                  <button type="submit" disabled={!newPack.trim()}>만들기</button>
-                </form>
-              )}
-            </details>
-          )}
           {/* 연결 상태는 레일의 점이 늘 보여 준다. 여기서는 끊겼을 때만 알린다. */}
           {!connected && <small className="bad">서버에 연결 중…</small>}
           {!pickerOpen && notice && workspaces.length === 0 && <small className="bad" role="alert">{notice.message}</small>}
-          <button className="item settings-link" title="설정 (⌘,)" onClick={onOpenSettings}>
-            <SettingsIcon size={14} aria-hidden />
-            설정
-          </button>
+          <Tip label="설정 (⌘,)">
+            <button className="item settings-link" onClick={onOpenSettings}>
+              <SettingsIcon size={14} aria-hidden />
+              설정
+            </button>
+          </Tip>
         </div>
       </aside>
       <main>

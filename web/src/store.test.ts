@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ChatEvent, ServerMsg } from "../../shared/protocol";
-import { activePack, activeSecrets, chatKey, chatStatus, entryKey, initialState, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
+import { activeConfirm, activePacks, activeTab, secretsOf, chatKey, packChecked, chatStatus, entryKey, initialState, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
 
 const apply = (msgs: (ServerMsg | LocalMsg)[]) => msgs.reduce(reduce, initialState());
 const open = (dir: string): ServerMsg => ({ type: "workspace.ready", dir, workspaceId: dir });
@@ -58,12 +58,22 @@ test("서버 error 메시지는 notice로", () => {
 
 const PM = { id: "p", name: "P", description: "", onboarding: [], tabs: [], summary: [] };
 
+test("pack.detached: 그 팩만 목록·비밀 이름·선택에서 빠지고 그 워크스페이스의 채팅이 초기화된다", () => {
+  let s = apply([open("/a"), { type: "pack", workspaceId: "/a", manifest: PM }, { type: "pack", workspaceId: "/a", manifest: { ...PM, id: "q", name: "Q" } }, { type: "secrets", workspaceId: "/a", packId: "p", names: ["K"] }, { type: "chat.ready", workspaceId: "/a", chatId: "main" }]);
+  s = reduce(s, { type: "local.packTab", workspaceId: "/a", tab: { packId: "p", tabId: "t" } });
+  s = reduce(s, { type: "pack.detached", workspaceId: "/a", packId: "p" });
+  expect(activePacks(s).map((p) => p.id)).toEqual(["q"]);
+  expect(s.secretNames["/a"]?.p).toBeUndefined();
+  expect(s.packTab["/a"]).toBeUndefined();
+  expect(s.chats["/a\nmain"]).toBeUndefined();
+});
+
 test("pack은 그 워크스페이스에만 붙고, 처음 붙으면 그 워크스페이스의 채팅만 초기화된다", () => {
   let s = apply([open("/a"), { type: "chat.ready", workspaceId: "/a", chatId: "main" }, open("/b"), { type: "chat.ready", workspaceId: "/b", chatId: "main" }]);
   s = reduce(s, { type: "pack", workspaceId: "/b", manifest: PM });
-  expect(s.wsPacks["/b"]?.manifest?.id).toBe("p");
+  expect(s.wsPacks["/b"]?.map((p) => p.id)).toEqual(["p"]);
   expect(s.wsPacks["/a"]).toBeUndefined();
-  expect(activePack(s)?.id).toBe("p");
+  expect(activePacks(s).map((p) => p.id)).toEqual(["p"]);
   expect(s.chats["/b\nmain"]).toBeUndefined();
   expect(s.chats["/a\nmain"]?.ready).toBe(true);
 });
@@ -74,10 +84,10 @@ test("같은 팩을 다시 받으면(재연결) 채팅을 건드리지 않는다
   expect(s.chats["/a\nmain"]?.ready).toBe(true);
 });
 
-test("pack.json을 못 읽으면 error를 보관하고, 워크스페이스를 닫으면 팩·비밀 이름을 지운다", () => {
-  let s = apply([open("/a"), { type: "pack", workspaceId: "/a", manifest: null, error: "깨짐" }, { type: "secrets", workspaceId: "/a", names: ["K"] }]);
-  expect(s.wsPacks["/a"]).toEqual({ manifest: null, error: "깨짐" });
-  expect(activeSecrets(s)).toEqual(["K"]);
+test("비밀 이름은 팩별로 보관하고, 워크스페이스를 닫으면 팩·비밀 이름을 지운다", () => {
+  let s = apply([open("/a"), { type: "pack", workspaceId: "/a", manifest: PM }, { type: "secrets", workspaceId: "/a", packId: "p", names: ["K"] }, { type: "secrets", workspaceId: "/a", packId: "q", names: ["Z"] }]);
+  expect(secretsOf(s, "p")).toEqual(["K"]);
+  expect(secretsOf(s, "q")).toEqual(["Z"]);
   s = reduce(s, { type: "workspace.closed", workspaceId: "/a" });
   expect(s.wsPacks["/a"]).toBeUndefined();
   expect(s.secretNames["/a"]).toBeUndefined();
@@ -88,7 +98,7 @@ const html = (ws: string, entry: string): ServerMsg => ({ type: "entry.result", 
 test("같은 팩이 갱신되면 채팅은 두고 그 워크스페이스의 위젯 캐시만 비운다", () => {
   let s = apply([open("/a"), { type: "pack", workspaceId: "/a", manifest: PM }, { type: "chat.ready", workspaceId: "/a", chatId: "main" }, html("/a", "w.html"), open("/b"), html("/b", "w.html")]);
   s = reduce(s, { type: "pack", workspaceId: "/a", manifest: { ...PM, name: "새 이름" } });
-  expect(s.wsPacks["/a"]?.manifest?.name).toBe("새 이름");
+  expect(s.wsPacks["/a"]?.[0]?.manifest.name).toBe("새 이름");
   expect(s.chats["/a\nmain"]?.ready).toBe(true);
   expect(s.entries[entryKey("/a", "w.html")]).toBeUndefined();
   expect(s.entries[entryKey("/b", "w.html")]).toBeDefined();
@@ -97,7 +107,7 @@ test("같은 팩이 갱신되면 채팅은 두고 그 워크스페이스의 위�
 test("깨진 pack은 이전 정상본과 error를 같이 보관하고 위젯 캐시는 그대로 둔다", () => {
   let s = apply([open("/a"), { type: "pack", workspaceId: "/a", manifest: PM }, html("/a", "w.html")]);
   s = reduce(s, { type: "pack", workspaceId: "/a", manifest: PM, error: "깨짐" });
-  expect(s.wsPacks["/a"]).toEqual({ manifest: PM, error: "깨짐" });
+  expect(s.wsPacks["/a"]).toEqual([{ id: "p", manifest: PM, error: "깨짐" }]);
   expect(s.entries[entryKey("/a", "w.html")]).toBeDefined();
 });
 
@@ -107,17 +117,18 @@ test("reset이 붙은 pack은 같은 팩이어도 그 워크스페이스의 채�
   expect(s.chats["/a\nmain"]).toBeUndefined();
 });
 
-test("pack.confirm은 보관되고, 반영된 pack·닫기·무시로 지워진다", () => {
+test("pack.confirm은 팩별로 보관되고, 반영된 pack·닫기·무시로 지워진다", () => {
   const diff = { mcp: { before: undefined, after: { x: 1 } } };
-  const confirm: ServerMsg = { type: "pack.confirm", workspaceId: "/a", fingerprint: "fp", diff };
+  const confirm: ServerMsg = { type: "pack.confirm", workspaceId: "/a", packId: "p", fingerprint: "fp", diff };
   let s = apply([open("/a"), confirm]);
-  expect(s.packConfirm["/a"]).toEqual({ fingerprint: "fp", diff });
-  expect(reduce(s, { type: "pack", workspaceId: "/a", manifest: PM, reset: true }).packConfirm["/a"]).toBeUndefined();
+  expect(s.packConfirm["/a"]).toEqual({ p: { fingerprint: "fp", diff } });
+  expect(activeConfirm(s)).toEqual({ packId: "p", fingerprint: "fp", diff });
+  expect(reduce(s, { type: "pack", workspaceId: "/a", packId: "p", manifest: { ...PM, id: "p" }, reset: true }).packConfirm["/a"]).toBeUndefined();
   expect(reduce(s, { type: "workspace.closed", workspaceId: "/a" }).packConfirm["/a"]).toBeUndefined();
-  expect(reduce(s, { type: "local.pack.confirm.dismiss", workspaceId: "/a" }).packConfirm["/a"]).toBeUndefined();
+  expect(reduce(s, { type: "local.pack.confirm.dismiss", workspaceId: "/a", packId: "p" }).packConfirm["/a"]).toBeUndefined();
   // 깨진 pack은 확인 요청을 지우지 않는다.
-  s = reduce(s, { type: "pack", workspaceId: "/a", manifest: null, error: "깨짐" });
-  expect(s.packConfirm["/a"]).toEqual({ fingerprint: "fp", diff });
+  s = reduce(s, { type: "pack", workspaceId: "/a", packId: "p", manifest: PM, error: "깨짐" });
+  expect(s.packConfirm["/a"]).toEqual({ p: { fingerprint: "fp", diff } });
 });
 
 test("워크스페이스를 둘 열면 마지막 것이 활성이고, 선택하면 workspaceDir이 따라간다", () => {
@@ -175,20 +186,54 @@ test("마지막 워크스페이스를 닫으면 활성이 없어지고 workspace
 
 test("팩 탭을 고르면 그 워크스페이스에만 기억하고, 채팅 탭을 고르거나 새 채팅을 열면 채팅으로 돌아간다", () => {
   let s = apply([open("/a"), { type: "chat.ready", workspaceId: "/a", chatId: "main" }, open("/b")]);
-  s = reduce(s, { type: "local.packTab", workspaceId: "/a", tabId: "dashboard" });
-  expect(s.packTab).toEqual({ "/a": "dashboard" });
+  s = reduce(s, { type: "local.packTab", workspaceId: "/a", tab: { packId: "p", tabId: "dashboard" } });
+  expect(s.packTab).toEqual({ "/a": { packId: "p", tabId: "dashboard" } });
   s = reduce(s, { type: "local.chat.select", workspaceId: "/a", chatId: "main" });
   expect(s.packTab).toEqual({});
-  s = reduce(s, { type: "local.packTab", workspaceId: "/a", tabId: "dashboard" });
+  s = reduce(s, { type: "local.packTab", workspaceId: "/a", tab: { packId: "p", tabId: "dashboard" } });
   s = reduce(s, { type: "local.chat.new", workspaceId: "/a", chatId: "c2" });
   expect(s.packTab).toEqual({});
-  s = reduce(s, { type: "local.packTab", workspaceId: "/a", tabId: "dashboard" });
+  s = reduce(s, { type: "local.packTab", workspaceId: "/a", tab: { packId: "p", tabId: "dashboard" } });
   s = reduce(s, { type: "workspace.closed", workspaceId: "/a" });
   expect(s.packTab).toEqual({});
 });
 
-test("secrets 메시지는 워크스페이스별 이름 목록만 저장", () => {
-  expect(apply([{ type: "secrets", workspaceId: "/a", names: ["A"] }]).secretNames).toEqual({ "/a": ["A"] });
+test("secrets 메시지는 워크스페이스·팩별 이름 목록만 저장", () => {
+  expect(apply([{ type: "secrets", workspaceId: "/a", packId: "p", names: ["A"] }]).secretNames).toEqual({ "/a": { p: ["A"] } });
+});
+
+const PM2 = { ...PM, id: "q", name: "Q", tabs: [{ id: "t", title: "T", widgets: [] }] };
+
+test("한 워크스페이스에 팩 둘을 붙이면 둘 다 보이고, 새 팩이 붙을 때만 채팅을 초기화한다", () => {
+  let s = apply([open("/a"), { type: "pack", workspaceId: "/a", manifest: PM }, { type: "chat.ready", workspaceId: "/a", chatId: "main" }]);
+  s = reduce(s, { type: "pack", workspaceId: "/a", packId: "q", manifest: PM2 });
+  expect(activePacks(s).map((p) => p.id)).toEqual(["p", "q"]);
+  expect(s.chats["/a\nmain"]).toBeUndefined();
+  s = reduce(s, { type: "chat.ready", workspaceId: "/a", chatId: "main" });
+  s = reduce(s, { type: "pack", workspaceId: "/a", packId: "q", manifest: { ...PM2, name: "Q2" } });
+  expect(s.chats["/a\nmain"]?.ready).toBe(true);
+  expect(activePacks(s).map((p) => p.manifest.name)).toEqual(["P", "Q2"]);
+});
+
+test("activeTab은 고른 팩의 탭을 돌려주고, 팩이나 탭이 사라지면 null", () => {
+  let s = apply([open("/a"), { type: "pack", workspaceId: "/a", manifest: PM }, { type: "pack", workspaceId: "/a", packId: "q", manifest: PM2 }]);
+  s = reduce(s, { type: "local.packTab", workspaceId: "/a", tab: { packId: "q", tabId: "t" } });
+  expect(activeTab(s)?.pack.id).toBe("q");
+  expect(activeTab(s)?.tab.title).toBe("T");
+  s = reduce(s, { type: "local.packTab", workspaceId: "/a", tab: { packId: "p", tabId: "t" } });
+  expect(activeTab(s)).toBeNull();
+});
+
+test("useStore 셀렉터로 쓰는 값은 같은 상태에서 같은 참조를 돌려준다(무한 렌더 방지)", () => {
+  const s = apply([open("/a")]);
+  expect(secretsOf(s, "p")).toBe(secretsOf(s, "q"));
+  expect(activePacks(s)).toBe(activePacks(s));
+});
+
+test("entry.result는 packId별로 캐시된다", () => {
+  const s = apply([open("/a"), { type: "entry.result", workspaceId: "/a", packId: "p", entry: "w.html", html: "<p>1</p>" }, { type: "entry.result", workspaceId: "/a", packId: "q", entry: "w.html", html: "<p>2</p>" }]);
+  expect(s.entries[entryKey("/a", "w.html", "p")]).toEqual({ html: "<p>1</p>" });
+  expect(s.entries[entryKey("/a", "w.html", "q")]).toEqual({ html: "<p>2</p>" });
 });
 
 test("data.result는 source별로 저장되고 워크스페이스가 바뀌면 비운다", () => {
@@ -296,6 +341,19 @@ test("id가 있는 도구는 같은 id의 완료로 끝나고 입력을 함께 �
     { role: "tool", text: "Edit", status: "running", toolId: "a", input: { file_path: "x.ts" } },
     { role: "tool", text: "Edit", status: "done", toolId: "b" },
   ]);
+});
+
+test("서브에이전트 도구 호출은 부모 도구 칩에 개수와 마지막 호출로 쌓이고, 부모가 없으면 버린다", () => {
+  const s = inW([
+    ev({ type: "tool", id: "t", name: "Task", status: "started", input: { description: "조사" } }),
+    ev({ type: "subtool", parent: "t", name: "Read", input: { file_path: "/a/b.ts" } }),
+    ev({ type: "subtool", parent: "t", name: "Grep", input: { pattern: "foo" } }),
+    ev({ type: "subtool", parent: "없음", name: "Read" }),
+  ]);
+  expect(selectChat(s).messages).toEqual([
+    { role: "tool", text: "Task", status: "running", toolId: "t", input: { description: "조사" }, sub: { count: 2, last: { name: "Grep", input: { pattern: "foo" } } } },
+  ]);
+  expect(selectChat(s).notice).toBeNull();
 });
 
 test("시작 기록 없는 도구 완료 이벤트는 무시한다", () => {
@@ -470,6 +528,37 @@ test("파일 뷰어는 마지막으로 연 파일의 응답만 받는다", () =>
   expect(s.fileView["/w"]).toBeUndefined();
 });
 
+test("파일 저장: 저장 중 표시, 성공하면 새 내용, 실패하면 내용은 두고 오류만", () => {
+  const A = { kind: "text" as const, text: "A", size: 1 };
+  let s = reduce(inW([]), { type: "local.file.open", workspaceId: "/w", path: "a.md" });
+  s = reduce(s, { type: "file.view", workspaceId: "/w", path: "a.md", view: A });
+  s = reduce(s, { type: "local.file.saving", workspaceId: "/w", path: "a.md" });
+  expect(s.fileView["/w"]).toEqual({ path: "a.md", view: A, saving: true });
+  s = reduce(s, { type: "file.save", workspaceId: "/w", path: "a.md", error: "바뀜" });
+  expect(s.fileView["/w"]).toEqual({ path: "a.md", view: A, saveError: "바뀜" });
+  s = reduce(s, { type: "local.file.saving", workspaceId: "/w", path: "a.md" });
+  s = reduce(s, { type: "file.save", workspaceId: "/w", path: "a.md", view: { kind: "text", text: "B", size: 1 } });
+  expect(s.fileView["/w"]).toEqual({ path: "a.md", view: { kind: "text", text: "B", size: 1 } });
+  // 다른 파일을 연 뒤 늦게 온 저장 응답은 버린다.
+  s = reduce(s, { type: "local.file.open", workspaceId: "/w", path: "b.md" });
+  s = reduce(s, { type: "file.save", workspaceId: "/w", path: "a.md", view: A });
+  expect(s.fileView["/w"]).toEqual({ path: "b.md" });
+});
+
+test("내용 검색: 찾는 중 표시, 지금 질문의 답만 받고, 빈 질문은 지운다", () => {
+  const hit = { id: "s1", title: "t", updatedAt: 1, snippet: "…redis…" };
+  let s = reduce(inW([]), { type: "local.history.search", workspaceId: "/w", query: "red" });
+  expect(s.historySearch["/w"]).toEqual({ query: "red" });
+  s = reduce(s, { type: "local.history.search", workspaceId: "/w", query: "redis" });
+  // 입력이 바뀐 뒤 늦게 온 앞 질문의 답은 버린다.
+  s = reduce(s, { type: "history.search", workspaceId: "/w", query: "red", hits: [] });
+  expect(s.historySearch["/w"]).toEqual({ query: "redis" });
+  s = reduce(s, { type: "history.search", workspaceId: "/w", query: "redis", hits: [hit] });
+  expect(s.historySearch["/w"]).toEqual({ query: "redis", hits: [hit] });
+  s = reduce(s, { type: "local.history.search", workspaceId: "/w", query: " " });
+  expect(s.historySearch["/w"]).toBeUndefined();
+});
+
 test("빠른 열기 파일 목록을 워크스페이스별로 저장한다", () => {
   const s = reduce(inW([]), { type: "files.all", workspaceId: "/w", paths: ["a"], truncated: true });
   expect(s.allFiles["/w"]).toEqual({ paths: ["a"], truncated: true });
@@ -509,4 +598,60 @@ test("다시 열린 워크스페이스의 끊긴 채팅만 세션 id로 이어 �
   ]);
   const back = reduce(s, { type: "chat.ready", workspaceId: "/w", chatId: "main" });
   expect(reopenChats(back, "/w", "claude").map((m) => m.chatId)).toEqual(["c2"]);
+});
+
+test("pack(manifest:null)을 받으면 그 워크스페이스는 '팩 없음 확인됨'이 되고, 받기 전에는 아직 모른다", () => {
+  const before = apply([open("/w")]);
+  expect(packChecked(before)).toBe(false);
+  const after = reduce(before, { type: "pack", workspaceId: "/w", manifest: null });
+  expect(packChecked(after)).toBe(true);
+  expect(activePacks(after)).toEqual([]);
+});
+
+test("만들기 직후 보낼 첫 메시지는 워크스페이스별로 쌓이고 보낸 뒤 지워진다", () => {
+  let s = apply([open("/w")]);
+  s = reduce(s, { type: "local.first", workspaceId: "/w", text: "원룸 월세 관리" });
+  expect(s.firstMessage).toEqual({ "/w": "원룸 월세 관리" });
+  s = reduce(s, { type: "local.first", workspaceId: "/w", text: null });
+  expect(s.firstMessage).toEqual({});
+});
+
+test("local.user에 chatId를 주면 활성이 아닌 그 채팅에 메시지가 쌓이고 selectChat(s, id)로 읽힌다", () => {
+  const s = inW([{ type: "local.chat.new", workspaceId: "/w", chatId: "c2" }, { type: "local.user", text: "첫째에게", chatId: "main" }]);
+  expect(selectChat(s, "main").messages.map((m) => m.text)).toEqual(["첫째에게"]);
+  expect(selectChat(s).messages).toEqual([]);
+});
+
+test("폰에서 보낸 글(chat.user)은 사용자 메시지로 들어가고 응답 중이 된다", () => {
+  const s = inW([{ type: "chat.user", workspaceId: "/w", chatId: "main", text: "폰에서", from: "phone" }, ev(text("답"))]);
+  expect(selectChat(s).messages).toEqual([{ role: "user", text: "폰에서" }, { role: "assistant", text: "답" }]);
+  expect(selectChat(inW([{ type: "chat.user", workspaceId: "/w", chatId: "main", text: "q", from: "phone" }])).streaming).toBe(true);
+});
+
+test("phone.pair 응답은 폰 연결 링크로 저장된다", () => {
+  const s = apply([{ type: "phone.pair", link: "gaon://pair?x", expiresAt: 9 }]);
+  expect(s.phonePair).toEqual({ link: "gaon://pair?x", expiresAt: 9 });
+});
+
+test("커밋 칸: 제안 메시지가 초안이 되고, 커밋에 성공하면 비우고, 실패하면 초안을 두고 이유를 보인다", () => {
+  const busy = (busy: "commit" | "suggest"): LocalMsg => ({ type: "local.git.busy", workspaceId: "/w", busy });
+  let s = inW([{ type: "local.git.draft", workspaceId: "/w", draft: "손으로" }, busy("suggest")]);
+  expect(s.commitBox["/w"]).toEqual({ draft: "손으로", busy: "suggest" });
+  s = reduce(s, { type: "git.suggest", workspaceId: "/w", message: "feat: 제안" });
+  expect(s.commitBox["/w"]).toEqual({ draft: "feat: 제안" });
+  s = reduce(reduce(s, busy("commit")), { type: "git.commit", workspaceId: "/w", error: "nothing to commit" });
+  expect(s.commitBox["/w"]).toEqual({ draft: "feat: 제안", error: "nothing to commit" });
+  s = reduce(reduce(s, busy("commit")), { type: "git.commit", workspaceId: "/w" });
+  expect(s.commitBox["/w"]).toEqual({ draft: "" });
+  // 제안이 실패해도 쓰던 초안은 지우지 않는다.
+  s = reduce(reduce(s, { type: "local.git.draft", workspaceId: "/w", draft: "쓰던 것" }), { type: "git.suggest", workspaceId: "/w", error: "올린 변경이 없습니다" });
+  expect(s.commitBox["/w"]).toEqual({ draft: "쓰던 것", error: "올린 변경이 없습니다" });
+});
+
+test("worktree 채팅은 이름을 기억해 재연결 때 같은 worktree로 다시 열고, chat.ready의 가지 이름을 보여 준다", () => {
+  let s = inW([{ type: "local.chat.new", workspaceId: "/w", chatId: "c2", worktree: "ab12cd34" }]);
+  s = reduce(s, { type: "chat.ready", workspaceId: "/w", chatId: "c2", worktree: { cwd: "/wt/w/ab12cd34", branch: "gaon/ab12cd34" } });
+  expect(s.chats[chatKey("/w", "c2")]!.worktree).toEqual({ name: "ab12cd34", branch: "gaon/ab12cd34" });
+  s = reduce(s, { type: "local.connected", connected: false });
+  expect(reopenChats(s, "/w", "claude")).toContainEqual({ type: "chat.open", harness: "claude", workspaceId: "/w", chatId: "c2", worktree: "ab12cd34" });
 });

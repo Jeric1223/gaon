@@ -3,6 +3,7 @@ import { Fragment, useState } from "react";
 import { X } from "lucide-react";
 import type { FileDiff } from "../../../shared/protocol";
 import type { DiffComment } from "../review";
+import { Tip } from "./Tip";
 
 /** 줄마다 붙일 번호: 지운 줄은 이전 쪽, 나머지는 새 쪽 번호. */
 function numbersFor(hunk: FileDiff["hunks"][number]) {
@@ -58,9 +59,11 @@ export function DiffView({ diff, comments, onAdd, onRemove }: { diff: FileDiff; 
                 <Fragment key={i}>
                   <div className={`diff-line ${line.kind}`}>
                     {onAdd ? (
-                      <button className="diff-n" title="이 줄에 코멘트" onClick={() => setEditing(editing === key ? null : key)}>
-                        {nums[i]}
-                      </button>
+                      <Tip label="이 줄에 코멘트">
+                        <button className="diff-n" onClick={() => setEditing(editing === key ? null : key)}>
+                          {nums[i]}
+                        </button>
+                      </Tip>
                     ) : (
                       <span className="diff-n">{nums[i]}</span>
                     )}
@@ -71,9 +74,11 @@ export function DiffView({ diff, comments, onAdd, onRemove }: { diff: FileDiff; 
                     <div className="diff-comment" key={c.id}>
                       <span>{c.text}</span>
                       {onRemove && (
-                        <button className="diff-comment-x" title="코멘트 지우기" aria-label="코멘트 지우기" onClick={() => onRemove(c.id)}>
-                          <X className="size-3" />
-                        </button>
+                        <Tip label="코멘트 지우기">
+                          <button className="diff-comment-x" aria-label="코멘트 지우기" onClick={() => onRemove(c.id)}>
+                            <X className="size-3" />
+                          </button>
+                        </Tip>
                       )}
                     </div>
                   ))}

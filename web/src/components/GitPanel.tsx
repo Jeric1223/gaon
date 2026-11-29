@@ -1,18 +1,17 @@
 import { useEffect } from "react";
-import { GitBranch, MessageSquarePlus, RefreshCw, X } from "lucide-react";
+import { GitBranch, LoaderCircle, MessageSquarePlus, Minus, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStore } from "../store";
 import { DiffView } from "./DiffView";
+import { Tip } from "./Tip";
 
 // 에이전트가 파일을 고치는 동안에도 목록이 따라오게, 패널이 열려 있고 창이 보일 때만 주기적으로 다시 묻는다.
 const REFRESH_MS = 4000;
 
-/** git status 두 글자를 한 글자 표시로. 스테이징 쪽(x)이 비면 작업 트리 쪽(y)을 쓴다. */
-function mark(xy: string) {
-  if (xy === "??") return "U";
-  const c = xy[0] !== " " ? xy[0] : xy[1];
-  return c ?? "?";
-}
+/** git status 두 글자 중 한쪽(올린 쪽 x 또는 작업 트리 쪽 y)을 한 글자 표시로. 새 파일(??)은 U. */
+const mark = (xy: string, staged: boolean) => (xy === "??" ? "U" : (staged ? xy[0] : xy[1]) ?? "?");
+const isStaged = (xy: string) => xy[0] !== " " && xy[0] !== "?";
+const isUnstaged = (xy: string) => xy[1] !== " ";
 
 export function GitPanel({ onClose }: { onClose: () => void }) {
   const wsId = useStore((s) => s.activeWorkspace);
@@ -24,6 +23,11 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
   const addComment = useStore((s) => s.addComment);
   const removeComment = useStore((s) => s.removeComment);
   const commentsToChat = useStore((s) => s.commentsToChat);
+  const stageFiles = useStore((s) => s.stageFiles);
+  const box = useStore((s) => (wsId ? s.commitBox[wsId] : undefined));
+  const setCommitDraft = useStore((s) => s.setCommitDraft);
+  const commit = useStore((s) => s.commit);
+  const suggestCommit = useStore((s) => s.suggestCommit);
 
   useEffect(() => {
     loadGit();
@@ -49,10 +53,10 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
         </span>
         {!!status?.ahead && <span className="git-count" title="올리지 않은 커밋">↑{status.ahead}</span>}
         {!!status?.behind && <span className="git-count" title="받지 않은 커밋">↓{status.behind}</span>}
-        <Button variant="ghost" size="icon-sm" title="새로고침" aria-label="새로고침" onClick={loadGit}>
+        <Button variant="ghost" size="icon-sm" tooltip="새로고침" aria-label="새로고침" onClick={loadGit}>
           <RefreshCw className="size-3.5" />
         </Button>
-        <Button variant="ghost" size="icon-sm" title="닫기" aria-label="Git 패널 닫기" onClick={onClose}>
+        <Button variant="ghost" size="icon-sm" tooltip="닫기" aria-label="Git 패널 닫기" onClick={onClose}>
           <X className="size-3.5" />
         </Button>
       </header>
@@ -61,15 +65,40 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
       {status && status.files.length === 0 && <p className="git-empty">바뀐 파일이 없습니다.</p>}
       {status && status.files.length > 0 && (
         <ul className={open && stillChanged ? "git-files" : "git-files full"}>
-          {status.files.map((f) => {
-            const cut = f.path.lastIndexOf("/");
+          {[true, false].map((staged) => {
+            const files = status.files.filter((f) => (staged ? isStaged(f.xy) : isUnstaged(f.xy)));
+            if (files.length === 0) return null;
+            const paths = files.map((f) => f.path);
             return (
-              <li key={f.path}>
-                <button className={f.path === openPath ? "git-file on" : "git-file"} title={f.path} onClick={() => loadGitDiff(f.path)}>
-                  <span className={`git-mark m-${mark(f.xy)}`}>{mark(f.xy)}</span>
-                  <span className="git-name">{f.path.slice(cut + 1)}</span>
-                  {cut > 0 && <span className="git-dir"><bdi>{f.path.slice(0, cut)}</bdi></span>}
-                </button>
+              <li key={staged ? "staged" : "changes"}>
+                <div className="git-group">
+                  <span>{staged ? "올린 변경" : "변경"} {files.length}</span>
+                  <Tip label={staged ? "모두 내리기" : "모두 올리기"}>
+                    <button aria-label={staged ? "모두 내리기" : "모두 올리기"} onClick={() => stageFiles(paths, !staged)}>
+                      {staged ? <Minus className="size-3.5" /> : <Plus className="size-3.5" />}
+                    </button>
+                  </Tip>
+                </div>
+                <ul>
+                  {files.map((f) => {
+                    const cut = f.path.lastIndexOf("/");
+                    const m = mark(f.xy, staged);
+                    return (
+                      <li key={f.path} className="git-row">
+                        <button className={f.path === openPath ? "git-file on" : "git-file"} title={f.path} onClick={() => loadGitDiff(f.path)}>
+                          <span className={`git-mark m-${m}`}>{m}</span>
+                          <span className="git-name">{f.path.slice(cut + 1)}</span>
+                          {cut > 0 && <span className="git-dir"><bdi>{f.path.slice(0, cut)}</bdi></span>}
+                        </button>
+                        <Tip label={staged ? "내리기" : "올리기"}>
+                          <button className="git-stage" aria-label={`${f.path} ${staged ? "내리기" : "올리기"}`} onClick={() => stageFiles([f.path], !staged)}>
+                            {staged ? <Minus className="size-3.5" /> : <Plus className="size-3.5" />}
+                          </button>
+                        </Tip>
+                      </li>
+                    );
+                  })}
+                </ul>
               </li>
             );
           })}
@@ -97,6 +126,41 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
             />
           ) : <p className="git-empty">보여 줄 변경이 없습니다(바이너리이거나 내용이 같음).</p>}
         </section>
+      )}
+      {status && status.files.length > 0 && (
+        <form
+          className="git-commit"
+          onSubmit={(e) => {
+            e.preventDefault();
+            commit();
+          }}
+        >
+          <textarea
+            value={box?.draft ?? ""}
+            onChange={(e) => setCommitDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                commit();
+              }
+            }}
+            placeholder="커밋 메시지 (⌘Enter)"
+            aria-label="커밋 메시지"
+            rows={2}
+            disabled={!!box?.busy}
+          />
+          {box?.error && <p className="git-commit-error" role="alert">{box.error}</p>}
+          <div className="git-commit-actions">
+            <Button type="button" variant="ghost" size="sm" disabled={!!box?.busy || !status.files.some((f) => isStaged(f.xy))} onClick={suggestCommit} tooltip="올린 변경으로 메시지 쓰기">
+              {box?.busy === "suggest" ? <LoaderCircle className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+              AI로 쓰기
+            </Button>
+            <Button type="submit" size="sm" disabled={!!box?.busy || !box?.draft.trim() || !status.files.some((f) => isStaged(f.xy))}>
+              {box?.busy === "commit" && <LoaderCircle className="size-3.5 animate-spin" />}
+              커밋
+            </Button>
+          </div>
+        </form>
       )}
       {comments.length > 0 && (
         <footer className="git-foot">

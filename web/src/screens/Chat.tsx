@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { Paperclip } from "lucide-react";
+import { ArrowUp, Paperclip, Square, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { ChatMarkdown } from "../components/ChatMarkdown";
 import { PermissionCard } from "../components/PermissionCard";
-import { ChatTabs } from "../components/ChatTabs";
 import { ContextRing, SessionControls } from "../components/SessionControls";
 import { QuestionCard } from "../components/QuestionCard";
-import { SlashMenu } from "../components/SlashMenu";
+import { FileMenu, SlashMenu } from "../components/SlashMenu";
 import { ToolChip } from "../components/ToolChip";
-import { parseQuestions } from "../tools";
-import { selectChat, useStore } from "../store";
+import { latestTodos, parseQuestions } from "../tools";
+import { activeWorkspaceView, chatKey, selectChat, useStore } from "../store";
+import { draftFor, recall, saveDraft } from "../promptHistory";
+import { activityLabel, elapsedLabel } from "../activity";
 import { usageView } from "../usage";
 import { filterCommands, slashQuery } from "../slash";
+import { insertMention, mentionQuery } from "../mention";
+import { rankFiles } from "../quickOpen";
 import { composeMessage, readAttachment, type Attachment } from "../attach";
 import type { CommandInfo } from "../../../shared/protocol";
 
@@ -22,12 +26,47 @@ const NOTICE_TITLE = {
   failed: "문제가 생겼습니다:",
 } as const;
 
-export function Chat() {
+/** 응답 중 표시. 응답이 시작될 때 마운트돼 끝나면 사라지므로 경과 시간은 이 화면에서 본 시간이다(탭을 옮겼다 오면 0부터). */
+function Activity({ label }: { label: string | null }) {
+  const [start] = useState(Date.now);
+  const [now, setNow] = useState(start);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (!label) return null;
+  return (
+    <div className="activity">
+      <span className="status-dot working" />
+      <span role="status">{label}</span>
+      <span className="activity-time">{elapsedLabel(now - start)}</span>
+    </div>
+  );
+}
+
+/** chatId를 주면 그 채팅을, 안 주면 활성 채팅을 그린다(패널마다 다른 채팅을 띄우기 위함). */
+export function Chat({ chatId }: { chatId?: string } = {}) {
   const s = useStore();
   const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
-  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue } = selectChat(s);
-  const notice = selectChat(s).notice ?? s.notice;
-  const [text, setText] = useState("");
+  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree } = selectChat(s, chatId);
+  const notice = selectChat(s, chatId).notice ?? s.notice;
+  const w = activeWorkspaceView(s);
+  const draftKey = w ? chatKey(w.id, chatId ?? w.activeChat) : "";
+  const [text, setText] = useState(() => draftFor(draftKey));
+  // chatId 없이 쓰는 팩 chat 위젯은 활성 채팅이 바뀌어도 다시 마운트되지 않으므로 그 채팅의 초안으로 갈아 끼운다.
+  useEffect(() => setText(draftFor(draftKey)), [draftKey]);
+  useEffect(() => saveDraft(draftKey, text), [text]);
+  // ↑/↓로 보낸 프롬프트를 고르는 중이면 그 위치와 고르기 전에 쓰던 글.
+  const [hist, setHist] = useState<{ index: number; draft: string } | null>(null);
+  const sent = messages.filter((m) => m.role === "user").map((m) => m.text);
+  const browse = (dir: -1 | 1) => {
+    const draft = hist?.draft ?? text;
+    const r = recall(sent, hist?.index ?? null, dir, draft);
+    if (!r) return false;
+    setHist(r.index === null ? null : { index: r.index, draft });
+    setText(r.text);
+    return true;
+  };
   // / 메뉴: Claude 채팅에서 "/이름"만 쳤을 때 뜬다. Esc로 닫으면 글을 고칠 때까지 다시 뜨지 않는다.
   const [menuClosed, setMenuClosed] = useState(false);
   const [picked, setPicked] = useState(0);
@@ -40,12 +79,28 @@ export function Chat() {
   }, [query !== null, s.activeWorkspace]);
   const edit = (t: string) => {
     setText(t);
+    setHist(null);
     setMenuClosed(false);
     setPicked(0);
   };
   const pick = (c: CommandInfo) => edit(`/${c.name} `);
-  // Git 패널의 "채팅에 넣기": 쓰던 글 뒤에 붙이고 입력칸으로 옮긴다. 보내는 건 사용자가 한다.
   const textarea = useRef<HTMLTextAreaElement>(null);
+  // @ 메뉴: 커서 앞이 @단어면 ⌘P와 같은 순위로 파일을 보여 준다. 고르면 "@경로"가 글에 들어간다.
+  const [caret, setCaret] = useState(0);
+  const mention = query === null && !menuClosed ? mentionQuery(text, caret) : null;
+  const fileHits = mention && w ? rankFiles(s.allFiles[w.id]?.paths ?? [], mention.query, 8) : [];
+  useEffect(() => {
+    if (mention) s.loadAllFiles();
+  }, [mention !== null, s.activeWorkspace]);
+  const pickFile = (path: string) => {
+    const r = insertMention(text, mention!, path);
+    edit(r.text);
+    setCaret(r.caret);
+    requestAnimationFrame(() => textarea.current?.setSelectionRange(r.caret, r.caret));
+  };
+  const menuCount = menu.length || fileHits.length;
+  const choose = (i: number) => (menu.length ? pick(menu[i]!) : pickFile(fileHits[i]!));
+  // Git 패널의 "채팅에 넣기": 쓰던 글 뒤에 붙이고 입력칸으로 옮긴다. 보내는 건 사용자가 한다.
   const fill = s.composerFill;
   useEffect(() => {
     if (!fill) return;
@@ -85,11 +140,12 @@ export function Chat() {
     return () => window.removeEventListener("focus", onFocus);
   }, [connected, refreshUsage]);
   const usage = s.usage && usageView(s.usage.claude);
+  const todos = latestTodos(messages);
   const submit = () => {
     const m = composeMessage(text.trim(), attachments);
     if ((!m.text && !m.images.length) || !chatReady) return;
-    if (streaming) queueChat(m.text, m.images);
-    else sendChat(m.text, m.images);
+    if (streaming) queueChat(m.text, m.images, chatId);
+    else sendChat(m.text, m.images, chatId);
     edit("");
     setAttachments([]);
     setAttachError(null);
@@ -112,8 +168,21 @@ export function Chat() {
         if (chatReady) void attach([...e.dataTransfer.files]);
       }}
     >
-      <ChatTabs />
       <div className="messages">
+        {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}
+        {messages.length === 0 && !streaming && (
+          <div className="chat-empty">
+            <p className="title">무엇을 할까요?</p>
+            {w && <p className="dir" title={w.dir}>{w.dir}</p>}
+            {worktree && <p className="dir">worktree · {worktree.branch ?? "준비 중"} (다른 채팅의 변경과 섞이지 않습니다)</p>}
+            <ul>
+              <li><kbd>/</kbd> 명령·스킬</li>
+              <li><kbd>@</kbd> 파일 붙이기</li>
+              <li><kbd>↑</kbd> 보낸 프롬프트 다시</li>
+              <li>이미지는 끌어다 놓기</li>
+            </ul>
+          </div>
+        )}
         {messages.map((m, i) =>
           m.role === "tool" ? (
             <ToolChip key={i} m={m} />
@@ -144,15 +213,23 @@ export function Chat() {
             <pre>{notice.message}</pre>
           </div>
         )}
+        {streaming && <Activity label={activityLabel(messages, pendingPermissions.length)} />}
         <div ref={bottom} />
       </div>
       <div className="composer">
+        {todos && (
+          <ol className="todos" aria-label="할 일">
+            {todos.map((t, i) => (
+              <li key={i} className={t.status}>{t.status === "in_progress" && t.activeForm ? t.activeForm : t.content}</li>
+            ))}
+          </ol>
+        )}
         {queue.length > 0 && (
           <ol className="queue" aria-label="대기 중인 메시지">
             {queue.map((q, i) => (
               <li key={i}>
                 <span>{q.images ? `[이미지 ${q.images.length}장] ` : ""}{q.text}</span>
-                <button className="secondary" aria-label="대기열에서 빼기" onClick={() => unqueueChat(i)}>×</button>
+                <Button variant="ghost" size="icon-xs" aria-label="대기열에서 빼기" onClick={() => unqueueChat(i, chatId)}><X /></Button>
               </li>
             ))}
           </ol>
@@ -163,35 +240,40 @@ export function Chat() {
               <li key={i}>
                 {a.kind === "image" && <img src={`data:${a.mediaType};base64,${a.data}`} alt="" />}
                 <span>{a.name}</span>
-                <button className="secondary" aria-label={`${a.name} 빼기`} onClick={() => setAttachments((l) => l.filter((_, j) => j !== i))}>×</button>
+                <Button variant="ghost" size="icon-xs" aria-label={`${a.name} 빼기`} onClick={() => setAttachments((l) => l.filter((_, j) => j !== i))}><X /></Button>
               </li>
             ))}
           </ul>
         )}
         {attachError && <p className="attach-error" role="alert">{attachError}</p>}
         {menu.length > 0 && <SlashMenu items={menu} selected={Math.min(picked, menu.length - 1)} onPick={pick} />}
+        {menu.length === 0 && fileHits.length > 0 && <FileMenu paths={fileHits} selected={Math.min(picked, fileHits.length - 1)} onPick={pickFile} />}
         <textarea
           ref={textarea}
           value={text}
           placeholder={!chatReady ? "채팅을 여는 중…" : streaming ? "응답이 끝나면 보낼 메시지를 입력하세요" : "메시지를 입력하세요"}
           disabled={!chatReady}
-          onChange={(e) => edit(e.target.value)}
+          onChange={(e) => {
+            edit(e.target.value);
+            setCaret(e.target.selectionStart);
+          }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onPaste={(e) => {
             if (!e.clipboardData.files.length) return;
             e.preventDefault();
             void attach([...e.clipboardData.files]);
           }}
           onKeyDown={(e) => {
-            if (menu.length > 0 && !e.nativeEvent.isComposing) {
+            if (menuCount > 0 && !e.nativeEvent.isComposing) {
               const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
               if (step) {
                 e.preventDefault();
-                setPicked((p) => (Math.min(p, menu.length - 1) + step + menu.length) % menu.length);
+                setPicked((p) => (Math.min(p, menuCount - 1) + step + menuCount) % menuCount);
                 return;
               }
               if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
                 e.preventDefault();
-                pick(menu[Math.min(picked, menu.length - 1)]!);
+                choose(Math.min(picked, menuCount - 1));
                 return;
               }
               if (e.key === "Escape") {
@@ -200,6 +282,14 @@ export function Chat() {
                 return;
               }
             }
+            // 커서가 첫 줄이면 ↑, 고르는 중이고 마지막 줄이면 ↓로 보낸 프롬프트를 오간다.
+            if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.nativeEvent.isComposing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+              const el = e.currentTarget;
+              const up = e.key === "ArrowUp";
+              const edge = up ? !el.value.slice(0, el.selectionStart).includes("\n") : !el.value.slice(el.selectionEnd).includes("\n");
+              if (edge && browse(up ? -1 : 1)) e.preventDefault();
+              return;
+            }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               submit();
@@ -207,9 +297,9 @@ export function Chat() {
           }}
         />
         <div className="composer-bar">
-          <button className="attach-button" aria-label="파일 붙이기" title="파일 붙이기 (끌어다 놓기·붙여넣기도 됩니다)" disabled={!chatReady} onClick={() => fileInput.current?.click()}>
-            <Paperclip className="size-3.5" />
-          </button>
+          <Button variant="ghost-muted" size="icon-xs" aria-label="파일 붙이기" tooltip="파일 붙이기 (끌어다 놓기·붙여넣기도 됩니다)" disabled={!chatReady} onClick={() => fileInput.current?.click()}>
+            <Paperclip />
+          </Button>
           <input
             ref={fileInput}
             type="file"
@@ -220,11 +310,13 @@ export function Chat() {
               e.target.value = "";
             }}
           />
-          {options && <SessionControls options={options} settings={settings} onChange={configureChat} />}
+          {options && <SessionControls options={options} settings={settings} onChange={(v) => configureChat(v, chatId)} />}
           <span className="spacer" />
           {usage && <span className={`usage-chip ${usage.level}`} title={usage.title} aria-label={usage.title.replaceAll("\n", ", ")}>{usage.label}</span>}
           {context && <ContextRing tokens={context.tokens} window={context.window} />}
-          {streaming ? <button onClick={interrupt}>중단</button> : <button onClick={submit} disabled={!chatReady}>보내기</button>}
+          {streaming
+            ? <Button size="icon-round" aria-label="중단" tooltip="중단" onClick={() => interrupt(chatId)}><Square className="fill-current" /></Button>
+            : <Button size="icon-round" className="bg-gaon text-gaon-foreground hover:bg-gaon/90" aria-label="보내기" tooltip="보내기 (Enter)" onClick={submit} disabled={!chatReady}><ArrowUp /></Button>}
         </div>
       </div>
     </section>

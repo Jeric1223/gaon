@@ -3,6 +3,7 @@ import { Activity, ChevronDown, Folder, FolderPlus, MessageSquare, ShieldAlert, 
 import { cn } from "@/lib/class-names";
 import { chatKey, useStore, workspaceStatus, type WorkspaceView } from "../store";
 import { StatusDot } from "./StatusDot";
+import { Tip } from "./Tip";
 
 // 접이식 섹션 머리말 + 활성 워크스페이스만 카드로 펼치는 구성은 Orca 사이드바(SidebarSectionHeader, WorktreeCard)를 따랐다.
 export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
@@ -20,19 +21,28 @@ export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
           <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", folded && "-rotate-90")} />
           워크스페이스
         </button>
-        <button
-          data-slot="section-action"
-          className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-          aria-label="폴더 열기"
-          title="폴더 열기"
-          onClick={onAdd}
-        >
-          <FolderPlus className="size-4" />
-        </button>
+        <Tip label="폴더 열기">
+          <button
+            data-slot="section-action"
+            className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-foreground/8 hover:text-foreground"
+            aria-label="폴더 열기"
+            onClick={onAdd}
+          >
+            <FolderPlus className="size-4" />
+          </button>
+        </Tip>
       </div>
       {!folded && (
         <div className="flex flex-col gap-0.5">
-          {workspaces.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">폴더를 열어 시작하세요</p>}
+          {workspaces.length === 0 && (
+            <button
+              className="flex flex-col items-start gap-0.5 rounded-lg border border-dashed border-foreground/15 px-3 py-2.5 text-left text-xs text-muted-foreground outline-none hover:border-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={onAdd}
+            >
+              <span className="flex items-center gap-1.5 font-medium text-foreground"><FolderPlus className="size-3.5" />폴더 열기</span>
+              열린 워크스페이스가 없습니다. 작업할 폴더를 고르세요.
+            </button>
+          )}
           {workspaces.map((w) => (w.id === activeWorkspace ? <ActiveCard key={w.id} w={w} /> : <Row key={w.id} w={w} />))}
         </div>
       )}
@@ -46,7 +56,7 @@ function Row({ w }: { w: WorkspaceView }) {
   const { selectWorkspace, closeWorkspace } = useStore();
   const status = useStore((s) => workspaceStatus(s, w));
   return (
-    <div className="group/row relative flex h-8 items-center rounded-lg hover:bg-accent/60">
+    <div className="group/row relative flex h-8 items-center rounded-lg hover:bg-foreground/6">
       <button data-slot="ws-row" className="flex min-w-0 flex-1 items-center gap-2 px-2 text-left text-[13px] font-semibold" title={w.dir} onClick={() => selectWorkspace(w.id)}>
         <Folder className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{nameOf(w.dir)}</span>
@@ -59,13 +69,14 @@ function Row({ w }: { w: WorkspaceView }) {
 
 function ActiveCard({ w }: { w: WorkspaceView }) {
   const { closeWorkspace } = useStore();
-  const pack = useStore((s) => s.wsPacks[w.id]?.manifest);
+  const packs = useStore((s) => s.wsPacks[w.id]);
   const busy = useBusy(w);
   const pending = usePending(w);
   return (
-    <div className="group/row relative rounded-lg border border-foreground/40 bg-accent px-2 py-2 text-accent-foreground ring-1 ring-inset ring-ring/60">
+    // 활성 카드는 물든 틀 위에 작업 패널과 같은 바탕으로 떠 있고, 폴더 아이콘만 가온 색을 쓴다.
+    <div className="group/row relative rounded-lg bg-background px-2 py-2 shadow-panel">
       <div className="flex items-center gap-2">
-        <Folder className="size-4 shrink-0" />
+        <Folder className="size-4 shrink-0 text-gaon" />
         <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{nameOf(w.dir)}</span>
         <CloseButton w={w} onClose={() => closeWorkspace(w.id)} />
       </div>
@@ -84,27 +95,28 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
             <ShieldAlert className="size-3" />승인 {pending}
           </Chip>
         )}
-        {pack && <Chip>{pack.name}</Chip>}
+        {packs?.map((p) => <Chip key={p.id}>{p.manifest.name}</Chip>)}
       </div>
     </div>
   );
 }
 
 function Chip({ className, children }: { className?: string; children: React.ReactNode }) {
-  return <span className={cn("inline-flex h-5 items-center gap-1 rounded-md bg-background/60 px-1.5 text-[11px] text-muted-foreground", className)}>{children}</span>;
+  return <span className={cn("inline-flex h-5 items-center gap-1 rounded-md bg-muted px-1.5 text-[11px] text-muted-foreground", className)}>{children}</span>;
 }
 
 function CloseButton({ w, onClose, className }: { w: WorkspaceView; onClose: () => void; className?: string }) {
   return (
-    <button
-      data-slot="ws-close"
-      className={cn("grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-background/60 hover:text-foreground", className)}
-      aria-label={`${w.dir} 닫기`}
-      title="워크스페이스 닫기"
-      onClick={onClose}
-    >
-      <X className="size-3.5" />
-    </button>
+    <Tip label="워크스페이스 닫기">
+      <button
+        data-slot="ws-close"
+        className={cn("grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-foreground/8 hover:text-foreground", className)}
+        aria-label={`${w.dir} 닫기`}
+        onClick={onClose}
+      >
+        <X className="size-3.5" />
+      </button>
+    </Tip>
   );
 }
 

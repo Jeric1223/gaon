@@ -91,3 +91,10 @@ test("워크스페이스가 다시 열릴 때마다 그 워크스페이스의 �
   t.workspaceReady("w2");
   expect(useTerminals.getState().generation).toEqual({ w1: 2, w2: 1 });
 });
+
+test("출력이 들어오면 그 터미널은 응답 중, 닫히면 상태도 지운다", () => {
+  routeTerminal({ type: "term.data", termId: "tx", data: "working…" });
+  expect(useTerminals.getState().activity.tx).toBe("working");
+  routeTerminal({ type: "term.exit", termId: "tx" });
+  expect(useTerminals.getState().activity.tx).toBeUndefined();
+});

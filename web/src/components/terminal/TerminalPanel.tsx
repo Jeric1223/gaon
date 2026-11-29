@@ -89,16 +89,16 @@ export function TerminalPanel() {
       <header className="term-head">
         <span>터미널</span>
         <div className="term-actions">
-          <Button variant="ghost" size="icon-xs" title="오른쪽으로 나누기 (⌘D)" aria-label="오른쪽으로 나누기" onClick={() => splitPane(workspaceId, "vertical")}>
+          <Button variant="ghost" size="icon-xs" tooltip="오른쪽으로 나누기 (⌘D)" aria-label="오른쪽으로 나누기" onClick={() => splitPane(workspaceId, "vertical")}>
             <Columns2 />
           </Button>
-          <Button variant="ghost" size="icon-xs" title="아래로 나누기 (⌘⇧D)" aria-label="아래로 나누기" onClick={() => splitPane(workspaceId, "horizontal")}>
+          <Button variant="ghost" size="icon-xs" tooltip="아래로 나누기 (⌘⇧D)" aria-label="아래로 나누기" onClick={() => splitPane(workspaceId, "horizontal")}>
             <Rows2 />
           </Button>
-          <Button variant="ghost" size="icon-xs" title="이 칸 닫기 (⌘W)" aria-label="이 칸 닫기" onClick={() => closePane(workspaceId, layout.active)}>
+          <Button variant="ghost" size="icon-xs" tooltip="이 칸 닫기 (⌘W)" aria-label="이 칸 닫기" onClick={() => closePane(workspaceId, layout.active)}>
             <X />
           </Button>
-          <Button variant="ghost" size="icon-xs" title="패널 숨기기 (⌃`)" aria-label="패널 숨기기" onClick={() => toggle(workspaceId)}>
+          <Button variant="ghost" size="icon-xs" tooltip="패널 숨기기 (⌃`)" aria-label="패널 숨기기" onClick={() => toggle(workspaceId)}>
             <PanelBottomClose />
           </Button>
         </div>

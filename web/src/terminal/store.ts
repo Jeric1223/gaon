@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { ClientMsg, ServerMsg } from "../../../shared/protocol";
+import { BUSY_MS, TermActivity, type TermStatus } from "./activity";
 import { type PaneNode, leaves, removeLeaf, setRatio, split } from "./layout";
 
 /**
@@ -21,6 +22,8 @@ interface TerminalState {
   layouts: Record<string, TerminalLayout>;
   /** 서버에 워크스페이스가 열린 횟수. 재연결로 셸이 사라졌을 때 칸들이 이 값을 보고 term.open을 다시 보낸다. */
   generation: Record<string, number>;
+  /** termId별 탭 상태 점(출력으로 추정). 저장하지 않는다. */
+  activity: Record<string, TermStatus>;
   workspaceReady(workspaceId: string): void;
   toggle(workspaceId: string): void;
   splitPane(workspaceId: string, direction: "vertical" | "horizontal"): void;
@@ -44,9 +47,39 @@ export function bindTerminalSocket(send: (m: ClientMsg) => void): void {
   sender = send;
 }
 
+const trackers = new Map<string, TermActivity>();
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** 추정한 상태가 바뀌었을 때만 스토어를 고친다. 출력이 멈춘 뒤 한 번 더 봐서 응답 중을 푼다. */
+function refreshActivity(termId: string): void {
+  const t = trackers.get(termId);
+  if (!t) return;
+  const status = t.status(Date.now());
+  if (useTerminals.getState().activity[termId] !== status) useTerminals.setState((s) => ({ activity: { ...s.activity, [termId]: status } }));
+  clearTimeout(timers.get(termId));
+  if (status === "working") timers.set(termId, setTimeout(() => refreshActivity(termId), BUSY_MS + 50));
+}
+
+function forgetActivity(termId: string): void {
+  trackers.delete(termId);
+  clearTimeout(timers.get(termId));
+  timers.delete(termId);
+  useTerminals.setState((s) => {
+    const { [termId]: _, ...rest } = s.activity;
+    return { activity: rest };
+  });
+}
+
 /** 메인 스토어가 받은 term.* 메시지를 넘긴다. */
 export function routeTerminal(m: Extract<ServerMsg, { type: "term.data" | "term.exit" }>): void {
-  if (m.type === "term.data") return listeners.get(m.termId)?.(m.data, m.replay === true);
+  if (m.type === "term.data") {
+    let t = trackers.get(m.termId);
+    if (!t) trackers.set(m.termId, (t = new TermActivity()));
+    t.onData(m.data, Date.now(), m.replay === true);
+    refreshActivity(m.termId);
+    return listeners.get(m.termId)?.(m.data, m.replay === true);
+  }
+  forgetActivity(m.termId);
   const ws = Object.entries(useTerminals.getState().layouts).find(([, l]) => leaves(l.root).includes(m.termId))?.[0];
   if (ws) useTerminals.setState((s) => withoutPane(s, ws, m.termId));
 }
@@ -75,6 +108,7 @@ export const useTerminals = create<TerminalState>()(persist((set, get) => {
     height: 260,
     layouts: {},
     generation: {},
+    activity: {},
     toggle(workspaceId) {
       set((s) => {
         // 다른 워크스페이스에서 열어 둔 패널이면 닫지 않고 이 워크스페이스의 칸을 연다.
@@ -89,6 +123,7 @@ export const useTerminals = create<TerminalState>()(persist((set, get) => {
     },
     closePane(workspaceId, termId) {
       get().send({ type: "term.close", termId });
+      forgetActivity(termId);
       set((s) => withoutPane(s, workspaceId, termId));
     },
     focusPane(workspaceId, termId) {
@@ -114,6 +149,10 @@ export const useTerminals = create<TerminalState>()(persist((set, get) => {
       };
     },
     send(m) {
+      if (m.type === "term.input") {
+        trackers.get(m.termId)?.onInput(Date.now());
+        refreshActivity(m.termId);
+      }
       sender?.(m);
     },
   };

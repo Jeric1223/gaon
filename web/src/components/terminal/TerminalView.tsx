@@ -30,8 +30,11 @@ function contextText(term: Xterm) {
   return lines.join("\n").trimEnd();
 }
 
-/** 칸 하나의 셸 화면. 마운트되면 서버에 term.open을 보내고(이미 떠 있으면 replay를 받는다) 언마운트돼도 셸은 남는다. */
-export function TerminalView({ workspaceId, termId, focused }: { workspaceId: string; termId: string; focused: boolean }) {
+/**
+ * 칸 하나의 셸 화면. 마운트되면 서버에 term.open을 보내고(이미 떠 있으면 replay를 받는다) 언마운트돼도 셸은 남는다.
+ * agent를 주면 셸 대신 Claude Code를 띄운다(패널 탭의 Claude 터미널). termId마다 고정이라 바뀌어도 다시 열지 않는다.
+ */
+export function TerminalView({ workspaceId, termId, focused, agent }: { workspaceId: string; termId: string; focused: boolean; agent?: { resume?: string } }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Xterm | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
@@ -86,7 +89,7 @@ export function TerminalView({ workspaceId, termId, focused }: { workspaceId: st
       if (replay) term.reset();
       term.write(data);
     });
-    send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows });
+    send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows, agent });
     const typing = term.onData((data) => send({ type: "term.input", termId, data }));
 
     let last = `${term.cols}x${term.rows}`;
@@ -102,15 +105,15 @@ export function TerminalView({ workspaceId, termId, focused }: { workspaceId: st
       send({ type: "term.resize", termId, cols: term.cols, rows: term.rows });
     });
     observer.observe(host);
-    const dark = matchMedia("(prefers-color-scheme: dark)");
-    const retheme = () => (term.options.theme = theme());
-    dark.addEventListener("change", retheme);
+    // 테마는 루트의 data-theme이 바뀔 때 바뀐다(theme.ts). 그때 색을 다시 읽는다.
+    const themeWatch = new MutationObserver(() => (term.options.theme = theme()));
+    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
     return () => {
       observer.disconnect();
       host.removeEventListener("contextmenu", onMenu);
       searchRef.current = null;
-      dark.removeEventListener("change", retheme);
+      themeWatch.disconnect();
       typing.dispose();
       stop();
       termRef.current = null;
@@ -125,7 +128,7 @@ export function TerminalView({ workspaceId, termId, focused }: { workspaceId: st
     const term = termRef.current;
     if (generation === seenGeneration.current || !term) return;
     seenGeneration.current = generation;
-    useTerminals.getState().send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows });
+    useTerminals.getState().send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows, agent });
   }, [generation, termId, workspaceId]);
 
   useEffect(() => {

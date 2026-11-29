@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react";
 import type { ChatMessage } from "../store";
 import { diffExtras, lineDiff, toolDiff, toolLabel, toolSummary, type ToolDiff } from "../tools";
 
@@ -39,6 +40,12 @@ export function ToolChip({ m }: { m: ChatMessage }) {
       <span className={`tool-dot ${m.status ?? "done"}`} />
       <span className="tool-name">{toolLabel(m.text)}</span>
       <span className="tool-summary">{toolSummary(m.text, m.input)}</span>
+      {m.input !== undefined && <ChevronRight className="tool-chev" aria-hidden />}
+      {m.sub && (
+        <div className="tool-sub">
+          ↳ 도구 {m.sub.count}개 · {toolLabel(m.sub.last.name)} {toolSummary(m.sub.last.name, m.sub.last.input)}
+        </div>
+      )}
     </>
   );
   if (m.input === undefined) return <div className="msg tool">{head}</div>;

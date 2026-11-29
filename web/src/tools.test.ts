@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { diffExtras, joinAnswer, lineDiff, parseQuestions, toolDiff, toolLabel, toolSummary } from "./tools";
+import { diffExtras, joinAnswer, latestTodos, lineDiff, parseQuestions, toolDiff, toolLabel, toolSummary } from "./tools";
 
 test("toolSummary: 도구별로 한 줄 요약을 뽑는다", () => {
   expect(toolSummary("Bash", { command: "ls -la" })).toBe("ls -la");
@@ -65,4 +65,23 @@ test("joinAnswer: 고른 라벨과 직접 입력을 쉼표로 잇는다", () => 
   expect(joinAnswer(["A", "B"], "")).toBe("A, B");
   expect(joinAnswer(["A"], " 기타 ")).toBe("A, 기타");
   expect(joinAnswer([], "")).toBe("");
+});
+
+test("toolSummary: 서브에이전트는 종류와 설명, TodoWrite는 완료 개수", () => {
+  expect(toolSummary("Task", { description: "코드 조사", subagent_type: "Explore" })).toBe("Explore: 코드 조사");
+  expect(toolSummary("Agent", { description: "코드 조사" })).toBe("코드 조사");
+  expect(toolSummary("TodoWrite", { todos: [{ content: "a", status: "completed" }, { content: "b", status: "pending" }] })).toBe("1/2 완료");
+});
+
+test("latestTodos: 마지막 TodoWrite의 목록, 다 끝났거나 없으면 null", () => {
+  const todo = (todos: unknown) => ({ role: "tool" as const, text: "TodoWrite", status: "done" as const, input: { todos } });
+  const first = todo([{ content: "a", status: "pending", activeForm: "a 하는 중" }]);
+  const second = todo([{ content: "a", status: "completed" }, { content: "b", status: "in_progress", activeForm: "b 하는 중" }]);
+  expect(latestTodos([first, { role: "assistant", text: "x" }, second])).toEqual([
+    { content: "a", status: "completed", activeForm: "" },
+    { content: "b", status: "in_progress", activeForm: "b 하는 중" },
+  ]);
+  expect(latestTodos([todo([{ content: "a", status: "completed" }])])).toBeNull();
+  expect(latestTodos([{ role: "user", text: "q" }])).toBeNull();
+  expect(latestTodos([todo("깨진 입력")])).toBeNull();
 });

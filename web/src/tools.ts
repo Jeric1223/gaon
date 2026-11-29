@@ -1,4 +1,5 @@
 // 도구 칩·권한 카드가 도구 입력을 사람이 읽기 좋게 보여 주기 위한 순수 함수들.
+import type { ChatMessage } from "./store";
 
 type Input = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -17,6 +18,8 @@ export function toolSummary(name: string, input: unknown): string {
     const [first, ...rest] = str(i.command).split("\n");
     return rest.length ? `${first} …` : first!;
   }
+  if (name === "Task" || name === "Agent") return i.subagent_type ? `${str(i.subagent_type)}: ${str(i.description)}` : str(i.description);
+  if (name === "TodoWrite" && Array.isArray(i.todos)) return `${(i.todos as Input[]).filter((t) => t.status === "completed").length}/${i.todos.length} 완료`;
   if (i.file_path || i.notebook_path) return base(str(i.file_path || i.notebook_path));
   if (i.pattern) return str(i.pattern);
   if (i.url) return str(i.url);
@@ -104,4 +107,24 @@ export function parseQuestions(input: unknown): Question[] | null {
 export function joinAnswer(picked: string[], typed: string): string {
   const t = typed.trim();
   return (t ? [...picked, t] : picked).join(", ");
+}
+
+export interface Todo {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+  /** 진행 중일 때 보일 문구("~하는 중"). 없으면 빈 문자열. */
+  activeForm: string;
+}
+
+/** 채팅의 마지막 TodoWrite 목록. 없거나 입력이 깨졌거나 다 끝났으면 null(목록을 치운다). */
+export function latestTodos(messages: ChatMessage[]): Todo[] | null {
+  const m = messages.filter((x) => x.role === "tool" && x.text === "TodoWrite").at(-1);
+  const raw = (m?.input as Input | undefined)?.todos;
+  if (!Array.isArray(raw)) return null;
+  const todos = (raw as Input[]).map((t): Todo => ({
+    content: str(t.content),
+    status: t.status === "completed" || t.status === "in_progress" ? t.status : "pending",
+    activeForm: str(t.activeForm),
+  }));
+  return todos.some((t) => t.status !== "completed") ? todos : null;
 }

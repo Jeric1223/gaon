@@ -18,9 +18,9 @@ const MAX_NEW_FILE = 1024 * 1024;
 // 서브모듈 안쪽은 --ignore-submodules=dirty로 들여다보지 않아 막는다).
 const SAFE = ["-c", "core.quotePath=false", "-c", "core.fsmonitor=false"];
 
-const exec = (cwd: string, args: string[], env: Record<string, string> = {}) =>
+export const exec = (cwd: string, args: string[], env: Record<string, string> = {}, timeout = 5000) =>
   new Promise<string>((resolve, reject) =>
-    execFile("git", [...SAFE, ...args], { cwd, env: { ...ENV, ...env }, timeout: 5000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (err, out) =>
+    execFile("git", [...SAFE, ...args], { cwd, env: { ...ENV, ...env }, timeout, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (err, out) =>
       err ? reject(err) : resolve(out),
     ),
   );
@@ -45,9 +45,9 @@ async function filtersOff(cwd: string): Promise<Record<string, string>> {
   return env;
 }
 
-const run = async (cwd: string, args: string[]) => exec(cwd, args, await filtersOff(cwd));
+export const run = async (cwd: string, args: string[]) => exec(cwd, args, await filtersOff(cwd));
 
-const root = async (dir: string) => (await run(dir, ["rev-parse", "--show-toplevel"])).trim();
+export const root = async (dir: string) => (await run(dir, ["rev-parse", "--show-toplevel"])).trim();
 
 /** dir이 속한 저장소의 상태. git 저장소가 아니면 null. */
 export async function gitStatus(dir: string): Promise<GitStatus | null> {

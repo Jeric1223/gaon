@@ -4,7 +4,7 @@ import { connectUpstream, type SecretStore, type Upstream } from "../gateway/ups
 export type Connect = (spec: PackMcp, secrets: SecretStore) => Promise<Upstream>;
 
 export interface PackReader {
-  /** widget은 호출한 위젯의 entry. 같은 위젯·도구는 10초에 한 번만 허용한다. */
+  /** widget은 호출한 위젯의 entry. 같은 위젯이 같은 도구를 같은 인자로 부르는 건 10초에 한 번만 허용한다. */
   read(widget: string, name: string, args: Record<string, unknown>): Promise<unknown>;
   close(): Promise<void>;
 }
@@ -26,9 +26,9 @@ export function createPackReader(
     async read(widget, name, args) {
       const server = Object.keys(mcp).find((k) => mcp[k]!.tools[name] === "read");
       if (!server) throw new Error(`read 등급 도구가 아닙니다: ${name}`);
-      const key = `${widget}\0${name}`;
+      const key = `${widget}\0${name}\0${JSON.stringify(args)}`;
       const prev = lastCall.get(key);
-      if (prev !== undefined && now() - prev < INTERVAL_MS) throw new Error(`${name}은 위젯마다 10초에 한 번만 조회할 수 있습니다`);
+      if (prev !== undefined && now() - prev < INTERVAL_MS) throw new Error(`${name}은 같은 조회를 위젯마다 10초에 한 번만 할 수 있습니다`);
       lastCall.set(key, now());
       let up = upstreams.get(server);
       if (!up) upstreams.set(server, (up = connect(mcp[server]!, secrets)));

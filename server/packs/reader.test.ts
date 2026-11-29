@@ -59,3 +59,11 @@ test("업스트림은 한 번만 띄우고 close에 닫는다", async () => {
   await r.close();
   expect(f.counts()).toEqual({ connects: 1, closed: 1 });
 });
+
+test("같은 도구라도 인자가 다르면 10초 안에 함께 부를 수 있다", async () => {
+  const f = fake();
+  const r = createPackReader(mcp, secrets, { connect: f.connect, now: () => 1_000 });
+  await Promise.all([r.read("w.html", "get_price", { status: "OPEN" }), r.read("w.html", "get_price", { status: "CLOSED" })]);
+  await expect(r.read("w.html", "get_price", { status: "OPEN" })).rejects.toThrow("10초");
+  expect(f.calls.length).toBe(2);
+});

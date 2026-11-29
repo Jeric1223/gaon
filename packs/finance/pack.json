@@ -2,6 +2,7 @@
   "id": "finance",
   "name": "Rock Lee 금융",
   "description": "목표 점검·주문 초안·승인 흐름을 갖춘 개인 금융 팩",
+  "theme": { "accent": "#16a34a" },
   "onboarding": [
     "harness",
     "workspace",
@@ -11,6 +12,17 @@
     "TOSS_CLIENT_ID",
     "TOSS_CLIENT_SECRET"
   ],
+  "secretHelp": {
+    "TOSS_CLIENT_ID": {
+      "label": "토스증권 Client ID",
+      "hint": "토스증권 Open API에서 발급받는 키입니다. 발급 페이지에서 Client ID와 Client Secret을 만든 뒤 각각 붙여 넣으세요.",
+      "url": "https://corp.tossinvest.com/ko/open-api"
+    },
+    "TOSS_CLIENT_SECRET": {
+      "label": "토스증권 Client Secret",
+      "hint": "Client ID와 같은 곳에서 함께 발급됩니다. 이 컴퓨터에만 저장되며 채팅 모델에는 전달되지 않습니다."
+    }
+  },
   "guard": "finance",
   "records": [
     {

@@ -67,3 +67,12 @@ test("packDiff는 바뀐 항목의 이전 값과 새 값을 준다", () => {
   expect(packDiff(base, next)).toEqual({ mcp: { before: base.mcp, after: next.mcp } });
   expect(packDiff(undefined, base).secrets).toEqual({ before: undefined, after: ["A"] });
 });
+
+test("network가 바뀌면 승인 지문이 바뀌고 diff에 나온다. 없던 팩의 지문은 그대로다", () => {
+  const fp = trustFingerprint(base);
+  expect(trustFingerprint({ ...base, network: undefined })).toBe(fp);
+  expect(trustFingerprint({ ...base, network: "any" })).not.toBe(fp);
+  expect(trustFingerprint({ ...base, network: ["https://a.com"] })).not.toBe(trustFingerprint({ ...base, network: ["https://b.com"] }));
+  expect(packDiff(base, { ...base, network: "any" }).network).toEqual({ before: undefined, after: "any" });
+  expect(packDiff(base, base)).toEqual({});
+});

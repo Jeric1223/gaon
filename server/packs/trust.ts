@@ -30,7 +30,7 @@ function recordGrants(m: PackManifest) {
 }
 
 function trusted(m: PackManifest) {
-  return { id: m.id, mcp: m.mcp, guard: m.guard, secrets: m.secrets, widgets: widgetGrants(m), records: recordGrants(m) };
+  return { id: m.id, mcp: m.mcp, guard: m.guard, secrets: m.secrets, network: m.network, widgets: widgetGrants(m), records: recordGrants(m) };
 }
 
 /** 사용자가 승인한 내용의 지문. mcpFingerprint에 위젯의 도구 권한과 기록의 도구·주기까지 더한다. */
@@ -43,7 +43,7 @@ export function packDiff(prev: PackManifest | undefined, next: PackManifest): Pa
   const before = prev && trusted(prev);
   const after = trusted(next);
   const diff: PackDiff = {};
-  for (const k of ["id", "mcp", "guard", "secrets", "widgets", "records"] as const) {
+  for (const k of ["id", "mcp", "guard", "secrets", "network", "widgets", "records"] as const) {
     if (JSON.stringify(sorted(before?.[k])) !== JSON.stringify(sorted(after[k]))) diff[k] = { before: before?.[k], after: after[k] };
   }
   return diff;

@@ -29,9 +29,16 @@ test("name·description·본문을 파싱한다 (description 안의 콜론 보�
   expect(s.body).toContain("# 목표 점검");
 });
 
-test("schedule은 보존만 한다", async () => {
+test("schedule은 그대로 읽는다", async () => {
   const [s] = await listSkills(ws);
   expect(s.schedule).toBe("weekly");
+});
+
+test("YAML 따옴표로 감싼 schedule은 따옴표를 벗긴다(* 로 시작하는 cron은 YAML에서 따옴표가 필요하다)", async () => {
+  await mkdir(path.join(ws.dir, ".claude", "skills", "q"), { recursive: true });
+  await writeFile(path.join(ws.dir, ".claude", "skills", "q", "SKILL.md"), '---\nname: q\nschedule: "*/5 * * * *"\n---\n\n본문');
+  const q = (await listSkills(ws)).find((s) => s.name === "q");
+  expect(q?.schedule).toBe("*/5 * * * *");
 });
 
 test("저장 후 다시 읽으면 같다", async () => {

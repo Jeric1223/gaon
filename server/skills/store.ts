@@ -5,7 +5,7 @@ import type { Workspace } from "../workspace/workspace";
 export interface Skill {
   name: string;
   description: string;
-  /** 예약 필드. 보존만 하고 실행하지 않는다(스케줄러는 v2). */
+  /** cron 식(분 시 일 월 요일). 앱이 켜져 있으면 Connection.scheduleTick이 맞는 분에 새 채팅으로 돌린다. */
   schedule?: string;
   body: string;
 }
@@ -25,7 +25,7 @@ function parse(text: string): Skill | null {
     if (i > 0) fm[line.slice(0, i).trim()] = line.slice(i + 1).trim();
   }
   if (!fm.name) return null;
-  return { name: fm.name, description: fm.description ?? "", schedule: fm.schedule, body: m[2].replace(/^\n/, "") };
+  return { name: fm.name, description: fm.description ?? "", schedule: fm.schedule?.replace(/^(["'])(.*)\1$/, "$2"), body: m[2].replace(/^\n/, "") };
 }
 
 export async function listSkills(ws: Workspace): Promise<Skill[]> {

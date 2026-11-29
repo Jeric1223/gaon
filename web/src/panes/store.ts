@@ -1,0 +1,59 @@
+import { create } from "zustand";
+import { setRatio } from "../terminal/layout";
+import { type Edge, type PaneLayout, type PaneTab, closeTab, dropTerm, initialLayout, moveTab, openTab, reconcile, revealTab, splitPane, splitToEdge } from "./model";
+
+type PanesState = {
+  /** 워크스페이스별 패널 배치. 채팅 id가 새로고침마다 바뀌므로 저장하지 않는다. */
+  layouts: Record<string, PaneLayout>;
+  /** 실제 채팅·팩 탭 목록에 배치를 맞춘다. 배치가 아직 없으면 채팅 탭을 모아 하나 만든다. */
+  sync(workspaceId: string, chatIds: string[], packTabs: PaneTab[], activeChat: string): void;
+  focus(workspaceId: string, paneId: string): void;
+  activate(workspaceId: string, paneId: string, tab: PaneTab): void;
+  reveal(workspaceId: string, paneId: string, tab: PaneTab): void;
+  close(workspaceId: string, paneId: string, tab: PaneTab): void;
+  split(workspaceId: string, paneId: string, direction: "vertical" | "horizontal"): void;
+  move(workspaceId: string, from: string, to: string, tab: PaneTab): void;
+  moveToEdge(workspaceId: string, from: string, target: string, edge: Edge, tab: PaneTab): void;
+  resize(workspaceId: string, splitId: string, ratio: number): void;
+  /** paneId에 Claude Code 터미널 탭을 새로 연다. resume을 주면 그 세션을 이어 연다. */
+  openTerm(workspaceId: string, paneId: string, resume?: string): void;
+  /** 셸이 끝난 터미널 탭을 모든 워크스페이스에서 뺀다. */
+  dropTerm(termId: string): void;
+};
+
+let seq = 1;
+const newId = (prefix: string) => `${prefix}${++seq}`;
+// 서버 셸 id라 새로고침 뒤에도 겹치지 않게 시각을 섞는다(패널 id는 화면 안에서만 쓰여 순번으로 충분하다).
+const newTermId = () => `agent-${Date.now().toString(36)}-${++seq}`;
+
+export const usePanes = create<PanesState>((set) => {
+  const update = (workspaceId: string, fn: (l: PaneLayout) => PaneLayout) =>
+    set((s) => {
+      const l = s.layouts[workspaceId];
+      if (!l) return s;
+      const next = fn(l);
+      return next === l ? s : { layouts: { ...s.layouts, [workspaceId]: next } };
+    });
+  return {
+    layouts: {},
+    sync(workspaceId, chatIds, packTabs, activeChat) {
+      set((s) => {
+        const cur = s.layouts[workspaceId];
+        const next = cur ? reconcile(cur, chatIds, packTabs) : initialLayout(chatIds, activeChat);
+        return next === cur ? s : { layouts: { ...s.layouts, [workspaceId]: next } };
+      });
+    },
+    focus: (w, paneId) => update(w, (l) => (l.focused === paneId || !l.panes[paneId] ? l : { ...l, focused: paneId })),
+    activate: (w, paneId, tab) => update(w, (l) => openTab(l, paneId, tab)),
+    reveal: (w, paneId, tab) => update(w, (l) => revealTab(l, paneId, tab)),
+    close: (w, paneId, tab) => update(w, (l) => closeTab(l, paneId, tab)),
+    split: (w, paneId, direction) => update(w, (l) => splitPane(l, paneId, direction, newId("p"), newId("s"))),
+    move: (w, from, to, tab) => update(w, (l) => moveTab(l, from, to, tab)),
+    moveToEdge: (w, from, target, edge, tab) => update(w, (l) => splitToEdge(l, from, target, edge, newId("p"), newId("s"), tab)),
+    resize: (w, splitId, ratio) => update(w, (l) => ({ ...l, root: setRatio(l.root, splitId, ratio) })),
+    openTerm: (w, paneId, resume) => update(w, (l) => openTab(l, paneId, resume ? { kind: "term", termId: newTermId(), resume } : { kind: "term", termId: newTermId() })),
+    dropTerm: (termId) => {
+      for (const w of Object.keys(usePanes.getState().layouts)) update(w, (l) => dropTerm(l, termId));
+    },
+  };
+});

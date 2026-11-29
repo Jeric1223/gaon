@@ -1,10 +1,12 @@
 import type { Widget } from "../../../shared/pack";
 import { Chat } from "../screens/Chat";
 import { Approvals } from "./Approvals";
+import { Browser } from "./Browser";
 import { Custom } from "./Custom";
+import { Terminals } from "./Terminals";
 import { registry } from "./registry";
 
-export function WidgetView({ widget, onOpenChat }: { widget: Widget; onOpenChat: () => void }) {
+export function WidgetView({ widget, packId, onOpenChat }: { widget: Widget; packId: string; onOpenChat: () => void }) {
   switch (widget.type) {
     case "chat":
       return <Chat />;
@@ -17,7 +19,11 @@ export function WidgetView({ widget, onOpenChat }: { widget: Widget; onOpenChat:
       return <C widget={widget} />;
     }
     case "custom":
-      return <Custom widget={widget} onOpenChat={onOpenChat} />;
+      return <Custom widget={widget} packId={packId} onOpenChat={onOpenChat} />;
+    case "browser":
+      return <Browser widget={widget} />;
+    case "terminal":
+      return <Terminals widget={widget} packId={packId} />;
     case "approvals":
       return <Approvals />;
   }

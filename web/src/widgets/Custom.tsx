@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import uplotCss from "uplot/dist/uPlot.min.css?raw";
 import uplotJs from "uplot/dist/uPlot.iife.min.js?raw";
 import type { Widget } from "../../../shared/pack";
-import { entryKey, useStore } from "../store";
+import { activePacks, entryKey, useStore } from "../store";
 import { createBridgeHandler } from "./bridge";
 import { buildSrcDoc } from "./srcdoc";
 
@@ -28,27 +28,29 @@ function readWorkspace(path: string): Promise<unknown> {
   });
 }
 
-export function Custom({ widget, onOpenChat }: { widget: CustomWidget; onOpenChat: () => void }) {
+export function Custom({ widget, packId, onOpenChat }: { widget: CustomWidget; packId: string; onOpenChat: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const entry = useStore((s) => s.entries[entryKey(s.activeWorkspace ?? "", widget.entry)]);
+  const entry = useStore((s) => s.entries[entryKey(s.activeWorkspace ?? "", widget.entry, packId)]);
   const getEntry = useStore((s) => s.getEntry);
+  // 승인된 팩의 network만 반영된다(승인 전 변경은 store의 팩에 들어오지 않는다).
+  const network = useStore((s) => activePacks(s).find((p) => p.id === packId)?.manifest.network);
   const [crash, setCrash] = useState<string | null>(null);
   // 팩이 갱신되면 캐시가 비워지므로(entry가 없어짐) 다시 받는다.
   useEffect(() => {
-    if (!entry) getEntry(widget.entry);
-  }, [widget.entry, entry]);
+    if (!entry) getEntry(widget.entry, packId);
+  }, [widget.entry, packId, entry]);
 
   const handle = useMemo(
     () =>
       createBridgeHandler(widget.permissions, {
         read: readWorkspace,
-        tool: (name, args) => useStore.getState().readTool(widget.entry, name, args),
+        tool: (name, args) => useStore.getState().readTool(widget.entry, name, args, packId),
         runSkill: async () => {
           throw new Error("skill.run은 아직 연결되지 않았습니다");
         },
         openChat: onOpenChat,
       }, widget.tools),
-    [widget.permissions, widget.tools, widget.entry, onOpenChat],
+    [widget.permissions, widget.tools, widget.entry, packId, onOpenChat],
   );
 
   useEffect(() => {
@@ -67,8 +69,8 @@ export function Custom({ widget, onOpenChat }: { widget: CustomWidget; onOpenCha
     if (!entry?.html) return "";
     const cs = getComputedStyle(document.body);
     const theme = `<style>:root{--fg:${cs.color};--bg:${cs.backgroundColor};color-scheme:${cs.colorScheme}}body{color:var(--fg);background:var(--bg)}</style>`;
-    return buildSrcDoc(entry.html, `${theme}<style>${uplotCss}</style><script>${uplotJs}</script>`);
-  }, [entry?.html]);
+    return buildSrcDoc(entry.html, `${theme}<style>${uplotCss}</style><script>${uplotJs}</script>`, network);
+  }, [entry?.html, network]);
   useEffect(() => setCrash(null), [srcDoc]);
 
   const askFix = () => {

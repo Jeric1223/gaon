@@ -6,9 +6,9 @@ import { Markdown } from "./Markdown";
 import { Metric } from "./Metric";
 import { Table } from "./Table";
 
-type Declarative = Exclude<Widget["type"], "approvals" | "chat" | "custom">;
+type Declarative = Exclude<Widget["type"], "approvals" | "chat" | "custom" | "browser" | "terminal">;
 
-/** 선언형 위젯. approvals(Task 14)·chat(Chat 화면)·custom(Task 13)은 각자 등록한다. */
+/** 선언형 위젯. approvals(Task 14)·chat(Chat 화면)·custom(Task 13)·browser(Electron 전용)·terminal은 각자 등록한다. */
 export const registry = {
   markdown: Markdown,
   table: Table,

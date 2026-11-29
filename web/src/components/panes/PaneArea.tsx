@@ -1,0 +1,404 @@
+import { ChevronDown, Columns2, GitBranch, History, Plus, Rows2, SquareDashed, SquareTerminal, X } from "lucide-react";
+import { useEffect, useMemo, useState, type DragEvent, type PointerEvent } from "react";
+import { create } from "zustand";
+import { cn } from "@/lib/class-names";
+import { Button } from "../ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { Chat } from "../../screens/Chat";
+import { type Edge, type PaneLayout, type PaneTab, cycleTab, sameTab, tabKey } from "../../panes/model";
+import { usePanes } from "../../panes/store";
+import { activePacks, activeWorkspaceView, chatKey, chatStatus, useStore } from "../../store";
+import type { PaneNode } from "../../terminal/layout";
+import { useTerminals } from "../../terminal/store";
+import { TerminalView } from "../terminal/TerminalView";
+import { StatusDot } from "../StatusDot";
+import { PackTabView } from "./PackTabView";
+import { packAccent } from "../../packAccent";
+
+/** 끌고 있는 탭. 패널 안의 iframe·webview가 drag 이벤트를 삼키므로 끄는 동안에는 패널 위에 덮개를 씌운다. */
+const useDrag = create<{ d: { from: string; tab: PaneTab } | null }>(() => ({ d: null }));
+
+/** 팩 대표색 점. 같은 이름의 탭이 여러 팩에 있어도 구분된다. */
+const Dot = ({ color }: { color: string }) => <span className="size-2 shrink-0 rounded-full" style={{ background: color }} />;
+
+const ago = (t: number) => {
+  const m = Math.round((Date.now() - t) / 60_000);
+  if (m < 60) return `${Math.max(1, m)}분 전`;
+  if (m < 60 * 24) return `${Math.round(m / 60)}시간 전`;
+  return `${Math.round(m / 60 / 24)}일 전`;
+};
+
+function drag(e: PointerEvent, move: (ev: globalThis.PointerEvent) => void) {
+  e.preventDefault();
+  const target = e.currentTarget as HTMLElement;
+  target.setPointerCapture(e.pointerId);
+  const up = () => {
+    target.removeEventListener("pointermove", move);
+    target.removeEventListener("pointerup", up);
+  };
+  target.addEventListener("pointermove", move);
+  target.addEventListener("pointerup", up);
+}
+
+type Actions = { onSkill: () => void; onPack: () => void; onNewPack: () => void };
+type Ctx = Actions & { workspaceId: string; layout: PaneLayout; chatIds: string[]; packs: ReturnType<typeof activePacks>; tabs: { pack: ReturnType<typeof activePacks>[number]; tab: ReturnType<typeof activePacks>[number]["manifest"]["tabs"][number] }[] };
+
+/** 채팅·팩 탭을 칸마다 자기 탭 줄로 나눠 보여 준다(VS Code 편집기 그룹과 같은 방식). */
+export function PaneArea(actions: Actions) {
+  const w = useStore(activeWorkspaceView);
+  const packs = useStore(activePacks);
+  const layout = usePanes((s) => (w ? s.layouts[w.id] : undefined));
+  // 채팅 위젯만 있는 팩 탭은 채팅 탭과 겹치므로 목록에서 뺀다.
+  const tabs = useMemo(() => packs.flatMap((pack) => pack.manifest.tabs.filter((t) => !t.widgets.every((x) => x.type === "chat")).map((tab) => ({ pack, tab }))), [packs]);
+  const chatIds = w ? (w.chats.length > 0 ? w.chats : [w.activeChat]) : [];
+  const chatKeyList = chatIds.join("\n");
+  const packTabKeys = tabs.map((t) => `${t.pack.id}/${t.tab.id}`).join("\n");
+
+  useEffect(() => {
+    if (!w) return;
+    usePanes.getState().sync(w.id, chatIds, tabs.map((t): PaneTab => ({ kind: "pack", packId: t.pack.id, tabId: t.tab.id })), w.activeChat);
+  }, [w?.id, chatKeyList, packTabKeys]);
+
+  // 알림 등 다른 곳에서 활성 채팅이 바뀌면 그 채팅이 있는 칸으로 포커스를 옮긴다.
+  useEffect(() => {
+    if (w && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "chat", chatId: w.activeChat });
+  }, [w?.id, w?.activeChat]);
+
+  // Ctrl+Tab / Ctrl+Shift+Tab: 포커스된 칸 안에서 탭을 돌아가며 연다.
+  useEffect(() => {
+    if (!w) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.metaKey || e.altKey || e.key !== "Tab") return;
+      const l = usePanes.getState().layouts[w.id];
+      const t = l && cycleTab(l, e.shiftKey ? -1 : 1);
+      if (!l || !t) return;
+      e.preventDefault();
+      usePanes.getState().activate(w.id, l.focused, t);
+      if (t.kind === "chat") useStore.getState().selectChat(t.chatId);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [w?.id]);
+
+  if (!w || !layout) return null;
+  const ctx: Ctx = { ...actions, workspaceId: w.id, layout, chatIds, packs, tabs };
+  return (
+    <div className="pane-area">
+      <PaneNodeView node={layout.root} ctx={ctx} />
+    </div>
+  );
+}
+
+function PaneNodeView({ node, ctx }: { node: PaneNode; ctx: Ctx }) {
+  const resize = usePanes((s) => s.resize);
+  if (node.type === "leaf") return <PaneLeaf paneId={node.id} ctx={ctx} />;
+  const row = node.direction === "vertical";
+  const onDivider = (e: PointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.parentElement!.getBoundingClientRect();
+    drag(e, (ev) => resize(ctx.workspaceId, node.id, row ? (ev.clientX - box.left) / box.width : (ev.clientY - box.top) / box.height));
+  };
+  return (
+    <div className={row ? "term-split term-split-row" : "term-split term-split-col"}>
+      <div className="term-split-part" style={{ flexBasis: `${node.ratio * 100}%` }}>
+        <PaneNodeView node={node.first} ctx={ctx} />
+      </div>
+      <div className="term-divider" role="separator" aria-orientation={row ? "vertical" : "horizontal"} onPointerDown={onDivider} />
+      <div className="term-split-part" style={{ flexBasis: `${(1 - node.ratio) * 100}%` }}>
+        <PaneNodeView node={node.second} ctx={ctx} />
+      </div>
+    </div>
+  );
+}
+
+const ZONE_RATIO = 0.25;
+const zoneAt = (e: DragEvent, el: HTMLElement): Edge | "center" => {
+  const r = el.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width;
+  const y = (e.clientY - r.top) / r.height;
+  if (x < ZONE_RATIO) return "left";
+  if (x > 1 - ZONE_RATIO) return "right";
+  if (y < ZONE_RATIO) return "top";
+  if (y > 1 - ZONE_RATIO) return "bottom";
+  return "center";
+};
+
+function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
+  const { workspaceId, layout, chatIds } = ctx;
+  const pane = layout.panes[paneId];
+  const { focus, activate, close, split, move, moveToEdge, reveal } = usePanes();
+  const { selectChat, closeChat, newChat } = useStore();
+  const chats = useStore((s) => s.chats);
+  const dragging = useDrag((s) => s.d);
+  const [zone, setZone] = useState<Edge | "center" | null>(null);
+  const termActivity = useTerminals((s) => s.activity);
+  if (!pane) return null;
+  const focused = layout.focused === paneId;
+  const current = pane.tabs[pane.active];
+  const multiChat = chatIds.length > 1;
+
+  const labelOf = (t: PaneTab) => {
+    if (t.kind === "chat") return `채팅 ${Math.max(0, chatIds.indexOf(t.chatId)) + 1}`;
+    if (t.kind === "term") return t.resume ? "Claude 터미널 · 이어서" : "Claude 터미널";
+    const hit = ctx.tabs.find((x) => x.pack.id === t.packId && x.tab.id === t.tabId);
+    return hit ? `${hit.pack.manifest.name} · ${hit.tab.title}` : t.tabId;
+  };
+  const focusPane = (tab: PaneTab | undefined) => {
+    focus(workspaceId, paneId);
+    if (tab?.kind === "chat") selectChat(tab.chatId);
+  };
+  const open = (t: PaneTab) => {
+    activate(workspaceId, paneId, t);
+    if (t.kind === "chat") selectChat(t.chatId);
+  };
+  // 터미널 탭은 닫을 때 서버의 claude 프로세스도 끝낸다(하단 터미널과 달리 숨겨 두지 않는다).
+  const closeAny = (t: PaneTab) => {
+    if (t.kind === "chat") return closeChat(t.chatId);
+    close(workspaceId, paneId, t);
+    if (t.kind === "term") useTerminals.getState().send({ type: "term.close", termId: t.termId });
+  };
+  const newChatHere = (opts?: { worktree?: boolean }) => {
+    focus(workspaceId, paneId);
+    newChat(opts);
+  };
+  const onTabDrop = (e: DragEvent) => {
+    const d = useDrag.getState().d;
+    if (!d) return;
+    e.preventDefault();
+    move(workspaceId, d.from, paneId, d.tab);
+    if (d.tab.kind === "chat") selectChat(d.tab.chatId);
+    useDrag.setState({ d: null });
+  };
+  const onBodyDrop = (e: DragEvent) => {
+    const d = useDrag.getState().d;
+    const z = zone;
+    setZone(null);
+    useDrag.setState({ d: null });
+    if (!d || !z) return;
+    e.preventDefault();
+    if (z === "center") move(workspaceId, d.from, paneId, d.tab);
+    else moveToEdge(workspaceId, d.from, paneId, z, d.tab);
+    if (d.tab.kind === "chat") selectChat(d.tab.chatId);
+  };
+
+  return (
+    <div className={cn("pane-leaf", focused && "on")} onPointerDownCapture={() => focusPane(current)}>
+      {/* 아래 경계선은 inset 그림자로 그린다. 선택된 탭의 배경이 그 위를 덮어 본문과 이어진다. */}
+      <div className="flex h-9 shrink-0 items-center gap-1 bg-muted/40 px-2 shadow-[inset_0_-1px_0_var(--border)]" onDragOver={(e) => dragging && e.preventDefault()} onDrop={onTabDrop}>
+        <PackChips ctx={ctx} onPick={(t) => reveal(workspaceId, paneId, t)} />
+        <div className="flex min-w-0 flex-1 self-stretch overflow-x-auto" role="tablist">
+        {pane.tabs.map((t, i) => {
+          const on = i === pane.active;
+          const c = t.kind === "chat" ? chats[chatKey(workspaceId, t.chatId)] : undefined;
+          const closable = t.kind !== "chat" || multiChat;
+          const pack = t.kind === "pack" ? ctx.packs.find((p) => p.id === t.packId) : undefined;
+          const accent = pack ? packAccent(pack.manifest) : undefined;
+          return (
+            <div
+              key={tabKey(t)}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData("text/plain", tabKey(t));
+                e.dataTransfer.effectAllowed = "move";
+                useDrag.setState({ d: { from: paneId, tab: t } });
+              }}
+              onDragEnd={() => useDrag.setState({ d: null })}
+              onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+              onAuxClick={(e) => {
+                if (e.button !== 1 || !closable) return;
+                e.preventDefault();
+                closeAny(t);
+              }}
+              className={cn(
+                "group/tab relative flex h-full max-w-56 shrink-0 items-center border-x text-[13px] transition-colors",
+                on ? "border-border bg-background text-foreground" : "border-transparent text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
+              )}
+            >
+              {/* 선택된 탭 위 줄: 팩 탭은 팩 대표색, 그 밖에는 이 칸에 포커스가 있을 때만 가온 색. */}
+              {on && (
+                <span
+                  className="pointer-events-none absolute inset-x-0 top-0 h-0.5"
+                  style={{ background: accent ?? (focused ? "var(--gaon)" : "var(--border)") }}
+                />
+              )}
+              <button role="tab" aria-selected={on} className={cn("flex h-full min-w-0 items-center gap-1.5 border-0 bg-transparent px-3 text-inherit outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", closable && "pr-1")} onClick={() => open(t)}>
+                {t.kind === "chat" ? <StatusDot status={chatStatus(c)} /> : t.kind === "term" ? (
+                  <>
+                    <SquareTerminal className="size-3.5 shrink-0" />
+                    <StatusDot status={termActivity[t.termId] ?? "idle"} />
+                  </>
+                ) : accent && <Dot color={accent} />}
+                <span className="truncate">{labelOf(t)}</span>
+                {c?.worktree && (
+                  <span className="shrink-0 text-muted-foreground" title={c.worktree.branch ?? "worktree 준비 중"} aria-label={`worktree ${c.worktree.branch ?? ""}`}>
+                    <GitBranch className="size-3" />
+                  </span>
+                )}
+              </button>
+              {closable && (
+                <button
+                  className={cn(
+                    "mr-1.5 flex size-5 shrink-0 items-center justify-center rounded border-0 bg-transparent p-0 text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/tab:opacity-100",
+                    on ? "opacity-70" : "opacity-0",
+                  )}
+                  aria-label={`${labelOf(t)} 닫기`}
+                  onClick={() => closeAny(t)}
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+            </div>
+          );
+        })}
+        </div>
+        <AddMenu ctx={ctx} paneId={paneId} onNewChat={newChatHere} />
+        <div className="flex shrink-0 items-center">
+          <Button variant="ghost-muted" size="icon-sm" aria-label="오른쪽으로 나누기" tooltip="오른쪽으로 나누기" onClick={() => split(workspaceId, paneId, "vertical")}><Columns2 /></Button>
+          <Button variant="ghost-muted" size="icon-sm" aria-label="아래로 나누기" tooltip="아래로 나누기" onClick={() => split(workspaceId, paneId, "horizontal")}><Rows2 /></Button>
+        </div>
+      </div>
+      <div className="pane-body">
+        {!current ? (
+          // 빈 칸: 여기서 할 수 있는 일(채팅·터미널 열기, 탭 끌어오기)을 바로 보여 준다.
+          <div className="pane-empty">
+            <SquareDashed className="size-7 text-muted-foreground/60" aria-hidden />
+            <p className="font-medium text-foreground">빈 칸</p>
+            <p>새로 열거나, 다른 칸의 탭을 여기로 끌어 오세요.</p>
+            <div className="mt-1 flex gap-2">
+              <Button size="sm" onClick={() => newChatHere()}><Plus />새 채팅</Button>
+              <Button size="sm" variant="outline" onClick={() => usePanes.getState().openTerm(workspaceId, paneId)}><SquareTerminal />Claude 터미널</Button>
+            </div>
+            <small className="mt-1">⌘K 명령 팔레트 · ⌘P 파일 찾기</small>
+          </div>
+        ) : current.kind === "chat" ? (
+          <Chat key={current.chatId} chatId={current.chatId} />
+        ) : current.kind === "term" ? (
+          <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} agent={current.resume ? { resume: current.resume } : {}} />
+        ) : (
+          (() => {
+            const hit = ctx.tabs.find((x) => x.pack.id === current.packId && x.tab.id === current.tabId);
+            return hit ? <PackTabView pack={hit.pack} tab={hit.tab} onOpenChat={() => reveal(workspaceId, paneId, { kind: "chat", chatId: activeChatOf(workspaceId) })} onSkill={ctx.onSkill} onPack={ctx.onPack} /> : null;
+          })()
+        )}
+        {dragging && (
+          <div
+            className="pane-drop"
+            onDragOver={(e) => {
+              e.preventDefault();
+              setZone(zoneAt(e, e.currentTarget));
+            }}
+            onDragLeave={() => setZone(null)}
+            onDrop={onBodyDrop}
+          >
+            {zone && <div className={`pane-drop-hint ${zone}`} />}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function activeChatOf(workspaceId: string): string {
+  return useStore.getState().workspaces.find((w) => w.id === workspaceId)?.activeChat ?? "main";
+}
+
+/** 팩마다 칩 하나. 누르면 그 팩의 탭 목록이 뜨고, 고른 탭만 이 칸에 열린다. */
+function PackChips({ ctx, onPick }: { ctx: Ctx; onPick: (t: PaneTab) => void }) {
+  const detachPack = useStore((s) => s.detachPack);
+  const [removing, setRemoving] = useState<Ctx["packs"][number] | null>(null);
+  const opened = (t: PaneTab) => Object.values(ctx.layout.panes).some((p) => p.tabs.some((x) => sameTab(x, t)));
+  const groups = ctx.packs.map((pack) => ({ pack, tabs: ctx.tabs.filter((x) => x.pack.id === pack.id) })).filter((g) => g.tabs.length > 0);
+  return (
+    <>
+      {groups.map(({ pack, tabs }) => (
+        <DropdownMenu key={pack.id}>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost-muted" size="sm" className="shrink-0 gap-1.5" tooltip={`${pack.manifest.name} 탭 열기`}>
+              <Dot color={packAccent(pack.manifest)} />
+              {pack.manifest.name}
+              <ChevronDown className="size-3" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-56">
+            {tabs.map(({ tab }) => {
+              const t: PaneTab = { kind: "pack", packId: pack.id, tabId: tab.id };
+              return <DropdownMenuItem key={tab.id} onSelect={() => onPick(t)}>{tab.title}{opened(t) && <span className="ml-auto text-xs text-muted-foreground">열림</span>}</DropdownMenuItem>;
+            })}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-destructive" onSelect={() => setRemoving(pack)}>
+              이 워크스페이스에서 제거
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ))}
+      <Dialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>'{removing?.manifest.name}' 팩을 제거할까요?</DialogTitle>
+            <DialogDescription>
+              이 워크스페이스의 <code>.gaon/packs/{removing?.id}/</code> 폴더가 지워지고 열린 팩 채팅이 닫힙니다.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRemoving(null)}>취소</Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (removing) detachPack(removing.id);
+                setRemoving(null);
+              }}
+            >
+              제거
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {groups.length > 0 && <span className="mx-0.5 h-4 w-px shrink-0 bg-border" />}
+    </>
+  );
+}
+
+/** 이 칸에 채팅을 더하고 스킬·지난 세션을 연다. */
+function AddMenu({ ctx, paneId, onNewChat }: { ctx: Ctx; paneId: string; onNewChat: (opts?: { worktree?: boolean }) => void }) {
+  const { loadHistory, resumeSession } = useStore();
+  const history = useStore((s) => s.history[ctx.workspaceId]);
+  const { focus, openTerm } = usePanes();
+  return (
+    <DropdownMenu onOpenChange={(o) => o && loadHistory()}>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost-muted" size="icon-sm" aria-label="탭 추가" tooltip="채팅·터미널·팩 탭 추가"><Plus /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="max-h-96 w-72 overflow-y-auto">
+          <DropdownMenuItem onSelect={() => onNewChat()}><Plus />새 채팅</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => onNewChat({ worktree: true })}><GitBranch />새 채팅 (worktree)</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => openTerm(ctx.workspaceId, paneId)}><SquareTerminal />새 Claude 터미널</DropdownMenuItem>
+          {history && history.length > 0 && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger><SquareTerminal />지난 세션을 터미널로</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="max-h-80 w-72 overflow-y-auto">
+                {history.slice(0, 8).map((x) => (
+                  <DropdownMenuItem key={x.id} onSelect={() => openTerm(ctx.workspaceId, paneId, x.id)}>
+                    <span className="min-w-0 flex-1 truncate">{x.title}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground">{ago(x.updatedAt)}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={ctx.onNewPack}>내 팩 만들기</DropdownMenuItem>
+          <DropdownMenuItem onSelect={ctx.onSkill}>스킬 만들기</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel className="flex items-center gap-1.5"><History className="size-3.5" />지난 세션</DropdownMenuLabel>
+          {!history && <DropdownMenuItem disabled>불러오는 중…</DropdownMenuItem>}
+          {history?.length === 0 && <DropdownMenuItem disabled>이 폴더의 기록이 없습니다</DropdownMenuItem>}
+          {history?.slice(0, 8).map((x) => (
+            <DropdownMenuItem key={x.id} onSelect={() => { focus(ctx.workspaceId, paneId); resumeSession(x.id); }}>
+              <span className="min-w-0 flex-1 truncate">{x.title}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">{ago(x.updatedAt)}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}

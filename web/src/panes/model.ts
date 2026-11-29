@@ -1,0 +1,141 @@
+import { type PaneNode, leaves, removeLeaf, split } from "../terminal/layout";
+
+/**
+ * 채팅·팩·Claude 터미널 탭을 담는 패널 배치. 칸 나누기 트리는 터미널과 같은 PaneNode를 쓰고,
+ * 칸(leaf)마다 자기 탭 줄(Pane)을 가진다. 순수 함수만 두어 상태 저장소와 화면이 따로 테스트된다.
+ */
+/** term: Claude Code를 터미널로 띄운 탭(resume이 있으면 그 세션을 이어 연다). 배치가 직접 들고 있어 reconcile이 지우지 않는다. */
+export type PaneTab =
+  | { kind: "chat"; chatId: string }
+  | { kind: "pack"; packId: string; tabId: string }
+  | { kind: "term"; termId: string; resume?: string };
+export type Pane = { tabs: PaneTab[]; active: number };
+export type PaneLayout = { root: PaneNode; focused: string; panes: Record<string, Pane> };
+
+export const sameTab = (a: PaneTab, b: PaneTab) =>
+  a.kind === "chat"
+    ? b.kind === "chat" && a.chatId === b.chatId
+    : a.kind === "term"
+      ? b.kind === "term" && a.termId === b.termId
+      : b.kind === "pack" && a.packId === b.packId && a.tabId === b.tabId;
+
+export const tabKey = (t: PaneTab) => (t.kind === "chat" ? `c:${t.chatId}` : t.kind === "term" ? `t:${t.termId}` : `p:${t.packId}/${t.tabId}`);
+
+export function initialLayout(chatIds: string[], activeChat?: string): PaneLayout {
+  const active = Math.max(0, chatIds.indexOf(activeChat ?? ""));
+  return { root: { type: "leaf", id: "p1" }, focused: "p1", panes: { p1: { tabs: chatIds.map((chatId) => ({ kind: "chat", chatId })), active } } };
+}
+
+/** 패널을 트리에서 빼고(마지막 패널이면 그대로) 포커스를 남은 첫 패널로 옮긴다. */
+function withoutPane(l: PaneLayout, paneId: string): PaneLayout {
+  const root = removeLeaf(l.root, paneId);
+  if (!root) return l;
+  const { [paneId]: _, ...panes } = l.panes;
+  return { root, panes, focused: l.focused === paneId ? leaves(root)[0]! : l.focused };
+}
+
+export function openTab(l: PaneLayout, paneId: string, tab: PaneTab): PaneLayout {
+  const pane = l.panes[paneId];
+  if (!pane) return l;
+  const at = pane.tabs.findIndex((t) => sameTab(t, tab));
+  const next: Pane = at === -1 ? { tabs: [...pane.tabs, tab], active: pane.tabs.length } : { ...pane, active: at };
+  return { ...l, focused: paneId, panes: { ...l.panes, [paneId]: next } };
+}
+
+export function closeTab(l: PaneLayout, paneId: string, tab: PaneTab): PaneLayout {
+  const pane = l.panes[paneId];
+  const at = pane?.tabs.findIndex((t) => sameTab(t, tab)) ?? -1;
+  if (!pane || at === -1) return l;
+  const tabs = pane.tabs.filter((_, i) => i !== at);
+  const active = Math.max(0, Math.min(at < pane.active ? pane.active - 1 : pane.active, tabs.length - 1));
+  const next = { ...l, panes: { ...l.panes, [paneId]: { tabs, active } } };
+  return tabs.length === 0 ? withoutPane(next, paneId) : next;
+}
+
+/** paneId 옆(vertical = 오른쪽, horizontal = 아래)에 새 패널을 만들고 포커스한다. tab을 주면 그 탭으로 시작한다. */
+export function splitPane(l: PaneLayout, paneId: string, direction: "vertical" | "horizontal", newPaneId: string, splitId: string, tab?: PaneTab): PaneLayout {
+  if (!leaves(l.root).includes(paneId)) return l;
+  return {
+    root: split(l.root, paneId, direction, newPaneId, splitId),
+    focused: newPaneId,
+    panes: { ...l.panes, [newPaneId]: { tabs: tab ? [tab] : [], active: 0 } },
+  };
+}
+
+export function moveTab(l: PaneLayout, from: string, to: string, tab: PaneTab): PaneLayout {
+  if (from === to || !l.panes[to] || !l.panes[from]?.tabs.some((t) => sameTab(t, tab))) return l;
+  return openTab(closeTab(l, from, tab), to, tab);
+}
+
+/**
+ * 실제 채팅·팩 탭 목록에 배치를 맞춘다: 사라진 탭을 빼고, 어느 패널에도 없는 새 채팅은 포커스된 패널에 붙여 활성으로 만들고,
+ * 비게 된 패널은 접는다. 바뀐 게 없으면 같은 객체를 돌려준다(상태 갱신이 렌더를 되먹이지 않도록).
+ */
+export function reconcile(l: PaneLayout, chatIds: string[], packTabs: PaneTab[]): PaneLayout {
+  const valid = (t: PaneTab) => (t.kind === "chat" ? chatIds.includes(t.chatId) : t.kind === "term" || packTabs.some((p) => sameTab(p, t)));
+  let changed = false;
+  const panes: Record<string, Pane> = {};
+  for (const [id, pane] of Object.entries(l.panes)) {
+    const tabs = pane.tabs.filter(valid);
+    if (tabs.length === pane.tabs.length) {
+      panes[id] = pane;
+      continue;
+    }
+    changed = true;
+    const was = pane.tabs[pane.active];
+    const kept = was ? tabs.findIndex((t) => sameTab(t, was)) : -1;
+    panes[id] = { tabs, active: kept !== -1 ? kept : Math.max(0, Math.min(pane.active, tabs.length - 1)) };
+  }
+  const shown = new Set(Object.values(panes).flatMap((p) => p.tabs.flatMap((t) => (t.kind === "chat" ? [t.chatId] : []))));
+  const added = chatIds.filter((c) => !shown.has(c));
+  const focus = panes[l.focused];
+  if (added.length > 0 && focus) {
+    changed = true;
+    panes[l.focused] = { tabs: [...focus.tabs, ...added.map((chatId): PaneTab => ({ kind: "chat", chatId }))], active: focus.tabs.length + added.length - 1 };
+  }
+  if (!changed) return l;
+  let next: PaneLayout = { ...l, panes };
+  for (const id of leaves(next.root)) {
+    if (next.panes[id]!.tabs.length === 0 && leaves(next.root).length > 1) next = withoutPane(next, id);
+  }
+  return next;
+}
+
+/** 탭이 이미 어느 패널에 열려 있으면 거기를 활성·포커스하고, 없으면 paneId에 연다(같은 탭을 두 패널에 중복해서 열지 않는다). */
+export function revealTab(l: PaneLayout, paneId: string, tab: PaneTab): PaneLayout {
+  const at = Object.entries(l.panes).find(([, p]) => p.tabs.some((t) => sameTab(t, tab)))?.[0];
+  return openTab(l, at ?? paneId, tab);
+}
+
+/** 셸이 끝난 터미널 탭을 어느 패널에 있든 닫는다. */
+export function dropTerm(l: PaneLayout, termId: string): PaneLayout {
+  const tab: PaneTab = { kind: "term", termId };
+  const at = Object.entries(l.panes).find(([, p]) => p.tabs.some((t) => sameTab(t, tab)))?.[0];
+  return at ? closeTab(l, at, tab) : l;
+}
+
+/** 포커스된 패널에서 step(±1)만큼 옆 탭. 탭이 하나뿐이면 null. */
+export function cycleTab(l: PaneLayout, step: number): PaneTab | null {
+  const p = l.panes[l.focused];
+  if (!p || p.tabs.length < 2) return null;
+  return p.tabs[(p.active + step + p.tabs.length) % p.tabs.length]!;
+}
+
+export type Edge = "left" | "right" | "top" | "bottom";
+
+function swapChildren(node: PaneNode, splitId: string): PaneNode {
+  if (node.type === "leaf") return node;
+  if (node.id === splitId) return { ...node, first: node.second, second: node.first };
+  return { ...node, first: swapChildren(node.first, splitId), second: swapChildren(node.second, splitId) };
+}
+
+/** from 패널의 탭을 target 패널의 가장자리에 새 패널로 떼어 낸다(탭을 칸 가장자리로 끌 때). */
+export function splitToEdge(l: PaneLayout, from: string, target: string, edge: Edge, newPaneId: string, splitId: string, tab: PaneTab): PaneLayout {
+  const src = l.panes[from];
+  if (!src?.tabs.some((t) => sameTab(t, tab)) || !leaves(l.root).includes(target)) return l;
+  if (from === target && src.tabs.length === 1) return l;
+  const direction = edge === "left" || edge === "right" ? "vertical" : "horizontal";
+  let next = splitPane(l, target, direction, newPaneId, splitId);
+  if (edge === "left" || edge === "top") next = { ...next, root: swapChildren(next.root, splitId) };
+  return moveTab(next, from, newPaneId, tab);
+}

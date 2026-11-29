@@ -14,7 +14,7 @@ import { startRecords, type RecordClock } from "./packs/records";
 import { mcpFingerprint, packDiff, trustFingerprint, TrustStore } from "./packs/trust";
 import { watchPack } from "./packs/watch";
 import { cronMatches } from "./skills/cron";
-import { listSkills, saveSkill, skillPrompt } from "./skills/store";
+import { listSkills, saveSkill, skillFingerprint, skillPrompt } from "./skills/store";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -143,6 +143,8 @@ export class Connection {
   private harnessId?: string;
   /** 이미 돌린 예약(워크스페이스·스킬·분). 같은 분에 두 번 돌지 않게 한다. */
   private scheduled = new Set<string>();
+  /** 승인 필요 알림을 이미 보낸 스킬 지문. 같은 내용으로는 30초마다 반복해 알리지 않는다. */
+  private skillNotified = new Set<string>();
   private scheduleTimer: ReturnType<typeof setInterval>;
 
   constructor(rawSend: (m: ServerMsg) => void, private deps: ConnectionDeps) {
@@ -231,6 +233,8 @@ export class Connection {
 
   /** 승인 기록의 키. 옛 기록(워크스페이스 키)은 읽기만 한다: 지문에 팩 id가 들어 있어 다른 팩에는 맞지 않는다. */
   private trustKey = (workspaceId: string, packId: string) => `${workspaceId}::${packId}`;
+  /** 예약 스킬 승인 키. 팩 키와 겹치지 않게 접두사를 두고, 열 때마다 달라지는 workspaceId 대신 폴더 경로를 쓴다. */
+  private skillKey = (wsDir: string, name: string) => `skill::${wsDir}::${name}`;
   private async trusted(workspaceId: string, packId: string): Promise<string | undefined> {
     return (await this.trust.get(this.trustKey(workspaceId, packId))) ?? (await this.trust.get(workspaceId));
   }
@@ -558,7 +562,13 @@ export class Connection {
       case "skill.save": {
         const { ws } = this.requireWorkspace(msg.workspaceId);
         await saveSkill(ws, msg.draft);
+        await this.approveSkill(ws, msg.draft.name);
         this.send({ type: "skill.saved", name: msg.draft.name });
+        return;
+      }
+      case "skill.approve": {
+        const { ws } = this.requireWorkspace(msg.workspaceId);
+        await this.approveSkill(ws, msg.name);
         return;
       }
       case "pack.write": {
@@ -832,6 +842,13 @@ export class Connection {
     }
   }
 
+  /** 디스크에 있는 스킬의 지금 내용을 승인으로 기록한다. 저장한 직후 읽어 파싱된 값으로 지문을 만든다(저장 전후 줄바꿈 차이를 피한다). */
+  private async approveSkill(ws: Workspace, name: string): Promise<void> {
+    const skill = (await listSkills(ws)).find((s) => s.name === name);
+    if (!skill) throw new Error(`없는 스킬: ${name}`);
+    await this.trust.set(this.skillKey(ws.dir, name), skillFingerprint(skill));
+  }
+
   /** 열린 워크스페이스에서 schedule이 지금(분 단위)과 맞는 스킬마다 새 채팅을 열어 본문을 보낸다. 앱이 켜져 있을 때만 돈다. */
   async scheduleTick(now: Date): Promise<void> {
     const minute = Math.floor(now.getTime() / 60_000);
@@ -843,6 +860,15 @@ export class Connection {
       for (const skill of await listSkills(w.ws)) {
         const key = `${w.id}\0${skill.name}\0${minute}`;
         if (!skill.schedule || !cronMatches(skill.schedule, now) || this.scheduled.has(key)) continue;
+        // 저장소가 들고 온 SKILL.md가 열기만 해도 에이전트를 돌리지 못하게, 사용자가 승인한 내용과 지문이 같을 때만 돈다.
+        const fingerprint = skillFingerprint(skill);
+        if ((await this.trust.get(this.skillKey(w.ws.dir, skill.name))) !== fingerprint) {
+          if (!this.skillNotified.has(fingerprint)) {
+            this.skillNotified.add(fingerprint);
+            this.send({ type: "error", message: `예약 스킬 '${skill.name}'은 승인되지 않아 실행하지 않았습니다. 앱에서 저장한 스킬만 예약 실행되며, 디스크에서 만들거나 바뀐 스킬은 승인이 필요합니다.` });
+          }
+          continue;
+        }
         this.scheduled.add(key);
         const chatId = `sched-${skill.name}-${now.getTime().toString(36)}`;
         runs.push(

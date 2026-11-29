@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Workspace } from "../workspace/workspace";
@@ -55,4 +56,9 @@ export async function saveSkill(ws: Workspace, skill: Skill, opts: { overwrite?:
 
 export function skillPrompt(skill: Skill): string {
   return skill.body;
+}
+
+/** 예약 실행을 승인한 내용의 지문. 실행에 영향을 주는 이름·schedule·본문만 본다(description은 실행되지 않는다). */
+export function skillFingerprint(skill: Skill): string {
+  return createHash("sha256").update(JSON.stringify([skill.name, skill.schedule ?? "", skill.body])).digest("hex");
 }

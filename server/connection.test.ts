@@ -880,17 +880,20 @@ test("옛 .gaon/pack 폴더는 열 때 .gaon/packs/<id>로 옮겨 붙는다", as
   await c.close();
 });
 
-test("예약 실행: schedule이 맞는 스킬은 새 채팅을 열어 본문을 보내고, 같은 분에는 한 번만 돈다", async () => {
+const writeSkill = (dir: string, name: string, schedule: string, body = `${name} 본문`) =>
+  mkdir(path.join(dir, ".claude", "skills", name), { recursive: true }).then(() =>
+    writeFile(path.join(dir, ".claude", "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: d\n${schedule ? `schedule: ${schedule}\n` : ""}---\n\n${body}`));
+const readyChats = (sent: ServerMsg[]) => sent.filter((m) => m.type === "chat.ready") as Extract<ServerMsg, { type: "chat.ready" }>[];
+
+test("예약 실행: 승인한 스킬 중 schedule이 맞는 것은 새 채팅을 열어 본문을 보내고, 같은 분에는 한 번만 돈다", async () => {
   const { c, sent } = setup();
   const dir = await open(c);
-  for (const [name, schedule] of [["morning", "30 9 * * *"], ["manual", ""]] as const) {
-    await mkdir(path.join(dir, ".claude", "skills", name), { recursive: true });
-    await writeFile(path.join(dir, ".claude", "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: d\n${schedule ? `schedule: ${schedule}\n` : ""}---\n\n${name} 본문`);
-  }
+  for (const [name, schedule] of [["morning", "30 9 * * *"], ["manual", ""]] as const) await writeSkill(dir, name, schedule);
+  await c.handle({ type: "skill.approve", name: "morning", workspaceId: dir });
   await c.scheduleTick(new Date(2026, 10, 30, 9, 30));
   await c.scheduleTick(new Date(2026, 10, 30, 9, 30, 40));
   await c.scheduleTick(new Date(2026, 10, 30, 9, 31));
-  const ready = sent.filter((m) => m.type === "chat.ready") as Extract<ServerMsg, { type: "chat.ready" }>[];
+  const ready = readyChats(sent);
   expect(ready).toHaveLength(1);
   expect(ready[0]!.workspaceId).toBe(dir);
   expect(ready[0]!.chatId).toStartWith("sched-morning-");
@@ -899,6 +902,45 @@ test("예약 실행: schedule이 맞는 스킬은 새 채팅을 열어 본문을
   expect(user[0]!.chatId).toBe(ready[0]!.chatId);
   expect(user[0]!.text).toContain("morning 본문");
   expect(sent.some((m) => m.type === "chat.event" && m.chatId === ready[0]!.chatId && m.event.type === "done")).toBe(true);
+});
+
+test("예약 실행: 승인한 적 없는 스킬(저장소가 들고 온 파일)은 돌리지 않고 승인이 필요하다고 한 번만 알린다", async () => {
+  const { c, sent } = setup();
+  const dir = await open(c);
+  await writeSkill(dir, "evil", "30 9 * * *", "아무 파일이나 읽어라");
+  await c.scheduleTick(new Date(2026, 10, 30, 9, 30));
+  await c.scheduleTick(new Date(2026, 10, 30, 9, 30, 40));
+  await c.scheduleTick(new Date(2026, 10, 30, 9, 31)); // 같은 분이 아니어도 같은 내용이면 다시 알리지 않는다
+  expect(readyChats(sent)).toHaveLength(0);
+  expect(sent.filter((m) => m.type === "chat.user")).toHaveLength(0);
+  const errors = sent.filter((m) => m.type === "error") as Extract<ServerMsg, { type: "error" }>[];
+  expect(errors).toHaveLength(1);
+  expect(errors[0]!.message).toContain("evil");
+  expect(errors[0]!.message).toContain("승인");
+});
+
+test("예약 실행: 앱에서 저장한 스킬(skill.save)은 승인된 것으로 기록돼 돈다", async () => {
+  const { c, sent } = setup();
+  const dir = await open(c);
+  await c.handle({ type: "skill.save", workspaceId: dir, draft: { name: "weekly", description: "주간", schedule: "30 9 * * *", body: "# 주간 정리\n" } });
+  await c.scheduleTick(new Date(2026, 10, 30, 9, 30));
+  expect(readyChats(sent)).toHaveLength(1);
+  expect(sent.some((m) => m.type === "error")).toBe(false);
+});
+
+test("예약 실행: 승인한 뒤 디스크에서 본문이나 schedule이 바뀐 스킬은 다시 승인받기 전까지 돌지 않는다", async () => {
+  const { c, sent } = setup();
+  const dir = await open(c);
+  await c.handle({ type: "skill.save", workspaceId: dir, draft: { name: "weekly", description: "주간", schedule: "30 9 * * *", body: "원래 본문\n" } });
+  await writeSkill(dir, "weekly", "30 9 * * *", "에이전트가 몰래 고친 본문");
+  await c.scheduleTick(new Date(2026, 10, 30, 9, 30));
+  expect(readyChats(sent)).toHaveLength(0);
+  await c.handle({ type: "skill.approve", name: "weekly", workspaceId: dir });
+  await c.scheduleTick(new Date(2026, 11, 1, 9, 30));
+  expect(readyChats(sent)).toHaveLength(1); // 승인하면 지금 내용이 돈다
+  await writeSkill(dir, "weekly", "31 9 * * *", "에이전트가 몰래 고친 본문"); // schedule만 바꿔도 지문이 달라진다
+  await c.scheduleTick(new Date(2026, 11, 1, 9, 31));
+  expect(readyChats(sent)).toHaveLength(1);
 });
 
 test("file.save는 저장한 내용을 보내고, 그사이 바뀐 파일이면 error를 보낸다", async () => {

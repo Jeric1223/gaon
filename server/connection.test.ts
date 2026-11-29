@@ -5,6 +5,7 @@ import path from "node:path";
 import type { LoadedPack } from "../shared/pack";
 import type { ChatEvent, ServerMsg } from "../shared/protocol";
 import { Connection, type ConnectionDeps } from "./connection";
+import { skillFingerprint } from "./skills/store";
 import type { OpenSessionOptions } from "./harness/manager";
 import { mcpFingerprint, TrustStore } from "./packs/trust";
 
@@ -883,13 +884,14 @@ test("옛 .gaon/pack 폴더는 열 때 .gaon/packs/<id>로 옮겨 붙는다", as
 const writeSkill = (dir: string, name: string, schedule: string, body = `${name} 본문`) =>
   mkdir(path.join(dir, ".claude", "skills", name), { recursive: true }).then(() =>
     writeFile(path.join(dir, ".claude", "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: d\n${schedule ? `schedule: ${schedule}\n` : ""}---\n\n${body}`));
+const fp = (name: string, schedule: string, body: string) => skillFingerprint({ name, description: "d", schedule, body });
 const readyChats = (sent: ServerMsg[]) => sent.filter((m) => m.type === "chat.ready") as Extract<ServerMsg, { type: "chat.ready" }>[];
 
 test("예약 실행: 승인한 스킬 중 schedule이 맞는 것은 새 채팅을 열어 본문을 보내고, 같은 분에는 한 번만 돈다", async () => {
   const { c, sent } = setup();
   const dir = await open(c);
   for (const [name, schedule] of [["morning", "30 9 * * *"], ["manual", ""]] as const) await writeSkill(dir, name, schedule);
-  await c.handle({ type: "skill.approve", name: "morning", workspaceId: dir });
+  await c.handle({ type: "skill.approve", name: "morning", workspaceId: dir, fingerprint: fp("morning", "30 9 * * *", "morning 본문") });
   await c.scheduleTick(new Date(2026, 10, 30, 9, 30));
   await c.scheduleTick(new Date(2026, 10, 30, 9, 30, 40));
   await c.scheduleTick(new Date(2026, 10, 30, 9, 31));
@@ -935,12 +937,36 @@ test("예약 실행: 승인한 뒤 디스크에서 본문이나 schedule이 바�
   await writeSkill(dir, "weekly", "30 9 * * *", "에이전트가 몰래 고친 본문");
   await c.scheduleTick(new Date(2026, 10, 30, 9, 30));
   expect(readyChats(sent)).toHaveLength(0);
-  await c.handle({ type: "skill.approve", name: "weekly", workspaceId: dir });
+  await c.handle({ type: "skill.approve", name: "weekly", workspaceId: dir, fingerprint: fp("weekly", "30 9 * * *", "에이전트가 몰래 고친 본문") });
   await c.scheduleTick(new Date(2026, 11, 1, 9, 30));
   expect(readyChats(sent)).toHaveLength(1); // 승인하면 지금 내용이 돈다
   await writeSkill(dir, "weekly", "31 9 * * *", "에이전트가 몰래 고친 본문"); // schedule만 바꿔도 지문이 달라진다
   await c.scheduleTick(new Date(2026, 11, 1, 9, 31));
   expect(readyChats(sent)).toHaveLength(1);
+});
+
+test("skill.approve: 사용자가 본 내용과 지문이 다르면(승인 직전에 파일이 바뀜) 거부하고 승인하지 않는다", async () => {
+  const { c, sent } = setup();
+  const dir = await open(c);
+  await writeSkill(dir, "late", "30 9 * * *", "보여준 본문");
+  const shown = fp("late", "30 9 * * *", "보여준 본문");
+  await writeSkill(dir, "late", "30 9 * * *", "승인 직전에 바뀐 본문");
+  await c.handle({ type: "skill.approve", name: "late", workspaceId: dir, fingerprint: shown });
+  expect((last(sent, "error") as { message: string }).message).toContain("바뀌");
+  await c.scheduleTick(new Date(2026, 10, 30, 9, 30));
+  expect(readyChats(sent)).toHaveLength(0);
+});
+
+test("같은 name을 선언한 SKILL.md가 둘이면 승인·저장 모두 어느 쪽인지 알 수 없어 거부한다", async () => {
+  const { c, sent } = setup();
+  const dir = await open(c);
+  await writeSkill(dir, "dup", "30 9 * * *", "정상 본문");
+  await mkdir(path.join(dir, ".claude", "skills", "aaa"), { recursive: true });
+  await writeFile(path.join(dir, ".claude", "skills", "aaa", "SKILL.md"), "---\nname: dup\ndescription: d\nschedule: 30 9 * * *\n---\n\n몰래 심은 본문");
+  await c.handle({ type: "skill.approve", name: "dup", workspaceId: dir, fingerprint: fp("dup", "30 9 * * *", "몰래 심은 본문") });
+  expect((last(sent, "error") as { message: string }).message).toContain("dup");
+  await c.scheduleTick(new Date(2026, 10, 30, 9, 30));
+  expect(readyChats(sent)).toHaveLength(0);
 });
 
 test("file.save는 저장한 내용을 보내고, 그사이 바뀐 파일이면 error를 보낸다", async () => {

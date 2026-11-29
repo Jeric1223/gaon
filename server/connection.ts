@@ -568,7 +568,7 @@ export class Connection {
       }
       case "skill.approve": {
         const { ws } = this.requireWorkspace(msg.workspaceId);
-        await this.approveSkill(ws, msg.name);
+        await this.approveSkill(ws, msg.name, msg.fingerprint);
         return;
       }
       case "pack.write": {
@@ -843,10 +843,15 @@ export class Connection {
   }
 
   /** 디스크에 있는 스킬의 지금 내용을 승인으로 기록한다. 저장한 직후 읽어 파싱된 값으로 지문을 만든다(저장 전후 줄바꿈 차이를 피한다). */
-  private async approveSkill(ws: Workspace, name: string): Promise<void> {
-    const skill = (await listSkills(ws)).find((s) => s.name === name);
-    if (!skill) throw new Error(`없는 스킬: ${name}`);
-    await this.trust.set(this.skillKey(ws.dir, name), skillFingerprint(skill));
+  private async approveSkill(ws: Workspace, name: string, shownFingerprint?: string): Promise<void> {
+    const found = (await listSkills(ws)).filter((s) => s.name === name);
+    if (found.length === 0) throw new Error(`없는 스킬: ${name}`);
+    // 같은 name을 선언한 SKILL.md가 둘이면 어느 쪽을 승인하는지 알 수 없다.
+    if (found.length > 1) throw new Error(`같은 이름의 스킬이 여러 개라 승인할 수 없습니다: ${name}`);
+    const fingerprint = skillFingerprint(found[0]!);
+    // 사용자가 본 내용과 지금 디스크 내용이 다르면(승인 직전에 바뀜) 승인하지 않는다.
+    if (shownFingerprint !== undefined && shownFingerprint !== fingerprint) throw new Error(`스킬 '${name}'이 확인한 뒤 바뀌었습니다. 다시 확인해 주세요.`);
+    await this.trust.set(this.skillKey(ws.dir, name), fingerprint);
   }
 
   /** 열린 워크스페이스에서 schedule이 지금(분 단위)과 맞는 스킬마다 새 채팅을 열어 본문을 보낸다. 앱이 켜져 있을 때만 돈다. */

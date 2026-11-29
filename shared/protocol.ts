@@ -166,8 +166,8 @@ export type ClientMsg =
   | { type: "approval.approve"; id: string; nonce: string }
   | { type: "approval.reject"; id: string }
   | { type: "skill.save"; draft: SkillDraft; workspaceId?: string }
-  /** 디스크에 있는 스킬의 지금 내용을 예약 실행해도 된다고 승인한다(앱에서 저장한 스킬은 저장할 때 이미 승인된다). */
-  | { type: "skill.approve"; name: string; workspaceId?: string }
+  /** 디스크에 있는 스킬의 지금 내용을 예약 실행해도 된다고 승인한다fingerprint는 사용자가 본 내용의 skillFingerprint이며 디스크 내용과 다르면 거부한다(앱에서 저장한 스킬은 저장할 때 이미 승인된다). */
+  | { type: "skill.approve"; name: string; fingerprint: string; workspaceId?: string }
   | { type: "pack.write"; draft: PackManifest; confirmed: PackConfirmation }
   /** 팩을 워크스페이스에 붙인다(.gaon/packs/<id>/에 사본). 한 워크스페이스에 여러 팩을 붙일 수 있다. 그 워크스페이스의 열린 채팅은 닫힌다. */
   | { type: "pack.attach"; workspaceId: string; packId: string }

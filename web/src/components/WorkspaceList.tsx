@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Activity, ChevronDown, Folder, FolderPlus, MessageSquare, ShieldAlert, X } from "lucide-react";
+import { Activity, ChevronDown, Folder, FolderPlus, GitBranch, MessageSquare, ShieldAlert, X } from "lucide-react";
 import { cn } from "@/lib/class-names";
 import { chatKey, useStore, workspaceStatus, type WorkspaceView } from "../store";
+import { chatGroups } from "../chatGroups";
 import { StatusDot } from "./StatusDot";
 import { Tip } from "./Tip";
 
@@ -97,6 +98,38 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
         )}
         {packs?.map((p) => <Chip key={p.id}>{p.manifest.name}</Chip>)}
       </div>
+      <ChatTree w={w} />
+    </div>
+  );
+}
+
+// Orca처럼 프로젝트 아래에 worktree 묶음, 그 아래에 채팅 행을 둔다. 기본 묶음은 폴더 자체.
+function ChatTree({ w }: { w: WorkspaceView }) {
+  const state = useStore();
+  const groups = chatGroups(state, w);
+  return (
+    <div className="mt-2 flex flex-col gap-1.5 border-t border-foreground/8 pt-2">
+      {groups.map((g) => (
+        <div key={g.worktree ?? ""} className="flex flex-col gap-0.5">
+          <div className="flex h-5 items-center gap-1.5 px-1 text-[11px] font-semibold text-muted-foreground" title={g.branch}>
+            <GitBranch className="size-3 shrink-0" />
+            <span className="truncate">{g.worktree ? g.branch ?? g.worktree : "기본"}</span>
+            {!g.worktree && <span className="rounded bg-muted px-1 text-[10px] font-normal">기본</span>}
+          </div>
+          {g.chats.map((c) => (
+            <button
+              key={c.id}
+              data-slot="chat-row"
+              className={cn("flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs hover:bg-foreground/6", c.id === w.activeChat && "bg-foreground/8 font-medium")}
+              onClick={() => state.selectChat(c.id)}
+            >
+              <StatusDot status={c.status} />
+              <span className="min-w-0 flex-1 truncate">{c.title}</span>
+              {c.model && <span className="shrink-0 text-[10px] text-muted-foreground">{c.model.replace(/^claude-/, "")}</span>}
+            </button>
+          ))}
+        </div>
+      ))}
     </div>
   );
 }

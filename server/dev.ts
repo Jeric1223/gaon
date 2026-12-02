@@ -14,6 +14,7 @@ import { createPhoneService } from "./phone/service";
 import { apnsSendFromEnv, createPush } from "./phone/push";
 import { TrustStore } from "./packs/trust";
 import { suggestCommitMessage } from "./git/message";
+import { readItermProfile } from "./terminal/itermProfile";
 import { fetchClaudeUsage } from "./usage/claude";
 import { claudeHistory } from "./history/claude";
 
@@ -43,7 +44,7 @@ const s = await startServer({
   port: BRAND.serverPort,
   localToken: token,
   makeConnection: (send) =>
-    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, commitMessage: suggestCommitMessage, history: claudeHistory, trust, hub, phone, worktreeRoot: path.join(settingsDir, "worktrees") }),
+    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, history: claudeHistory, trust, hub, phone, worktreeRoot: path.join(settingsDir, "worktrees") }),
 });
 console.log(`server on 127.0.0.1:${s.port} (packs: ${packs.map((p) => p.manifest.id).join(", ") || "없음"})`);
 console.log(`웹 접속: http://127.0.0.1:5173/#port=${s.port}&token=${token}`);

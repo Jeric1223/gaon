@@ -13,6 +13,7 @@ import { startServer } from "../server/index";
 import { applyLoginPath } from "../server/loginPath";
 import { listPacks } from "../server/packs/loader";
 import { suggestCommitMessage } from "../server/git/message";
+import { readItermProfile } from "../server/terminal/itermProfile";
 import { fetchClaudeUsage } from "../server/usage/claude";
 import { claudeHistory } from "../server/history/claude";
 
@@ -42,6 +43,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
         harness: { list: listHarnesses, open: openSession },
         startGateway,
         usage: fetchClaudeUsage,
+        termProfile: readItermProfile,
         commitMessage: suggestCommitMessage,
         history: claudeHistory,
         hub,

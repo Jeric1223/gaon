@@ -84,7 +84,7 @@ function App() {
   // 복원을 보낸 뒤부터 저장한다. 그 전에 저장하면 빈 목록이 지난번 기록을 덮는다.
   useEffect(() => {
     if (autoOpened.current) saveLayout(pickLayout(s));
-  }, [s.workspaces, s.activeWorkspace]);
+  }, [s.workspaces, s.activeWorkspace, s.chats]);
   useEffect(() => {
     if (ready && !needsSecrets && !requested) s.openChat();
   }, [ready, needsSecrets, requested, s.activeWorkspace]);

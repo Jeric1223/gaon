@@ -1,16 +1,39 @@
 import type { ClientMsg } from "../../shared/protocol";
-import type { State } from "./store";
+import { type State, chatKey } from "./store";
 
-/** 다음 실행 때 다시 열 워크스페이스. 채팅 탭은 저장하지 않는다(지난 세션 메뉴로 이어 연다). */
+/** sessionId가 있으면 그 세션을 이어 열어 지난 대화를 다시 받는다. 없으면(아직 보낸 글이 없으면) 빈 채팅으로 연다. */
+export interface SavedChat {
+  id: string;
+  sessionId?: string;
+  worktree?: string;
+}
+
+export interface SavedChats {
+  list: SavedChat[];
+  active: string;
+}
+
+/** 다음 실행 때 다시 열 워크스페이스와 그 채팅 탭. */
 export interface SavedLayout {
   dirs: string[];
   active: string | null;
+  /** 폴더별 채팅 탭(탭 순서). 이 키가 생기기 전에 저장된 값에는 없다. */
+  chats?: Record<string, SavedChats>;
 }
 
 const KEY = "gaon.layout";
 
-export function pickLayout(s: Pick<State, "workspaces" | "activeWorkspace">): SavedLayout {
-  return { dirs: s.workspaces.map((w) => w.dir), active: s.workspaces.find((w) => w.id === s.activeWorkspace)?.dir ?? null };
+export function pickLayout(s: Pick<State, "workspaces" | "activeWorkspace" | "chats">): SavedLayout {
+  const chats = Object.fromEntries(
+    s.workspaces.map((w) => {
+      const list = w.chats.map((id): SavedChat => {
+        const c = s.chats[chatKey(w.id, id)];
+        return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}) };
+      });
+      return [w.dir, { list, active: w.activeChat }];
+    }),
+  );
+  return { dirs: s.workspaces.map((w) => w.dir), active: s.workspaces.find((w) => w.id === s.activeWorkspace)?.dir ?? null, chats };
 }
 
 /** workspace.ready를 받은 폴더가 활성이 되므로 활성 폴더를 마지막에 연다. */
@@ -29,9 +52,15 @@ export function loadLayout(): SavedLayout | null {
   }
 }
 
+let lastSaved = "";
+
+/** 채팅 상태가 바뀔 때마다(응답 스트리밍 중에도) 불리므로 내용이 같으면 쓰지 않는다. */
 export function saveLayout(l: SavedLayout): void {
+  const raw = JSON.stringify(l);
+  if (raw === lastSaved) return;
+  lastSaved = raw;
   try {
-    localStorage.setItem(KEY, JSON.stringify(l));
+    localStorage.setItem(KEY, raw);
   } catch {
     // 저장 공간을 쓸 수 없으면 다음 실행 때 기본 폴더로 시작한다.
   }

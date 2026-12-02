@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack, PackManifest } from "../shared/pack";
-import type { ChatImage, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SessionHit, SessionSummary, TranscriptItem, UsageLimits } from "../shared/protocol";
+import type { ChatImage, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
@@ -48,6 +48,8 @@ export interface ConnectionDeps {
   shell?: string;
   /** Claude 요금제 사용량 조회. 없으면 usage.get을 무시한다. */
   usage?: () => Promise<UsageLimits | null>;
+  /** 터미널 모양(iTerm 프로필). 없으면 term.profile.get에 null을 보낸다. */
+  termProfile?: () => Promise<TermProfile | null>;
   /** 올린 변경으로 커밋 메시지를 만든다. 없으면 git.suggest에 error를 보낸다. */
   commitMessage?: (s: { diff: string; recent: string[] }) => Promise<string>;
   /** 작업 폴더의 지난 세션 목록과 내용. strip은 첫 메시지 앞의 가온 안내문. */
@@ -630,6 +632,9 @@ export class Connection {
         return this.terminals.resize(msg.termId, msg.cols, msg.rows);
       case "term.close":
         return this.terminals.close(msg.termId);
+      case "term.profile.get":
+        this.send({ type: "term.profile", profile: (await this.deps.termProfile?.()) ?? null });
+        return;
       case "usage.get": {
         const claude = await this.deps.usage?.();
         if (claude) this.send({ type: "usage", claude });

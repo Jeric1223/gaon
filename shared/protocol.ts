@@ -38,6 +38,13 @@ export interface UsageLimits {
   resets?: { fiveHour?: number; weekly?: number; scoped?: number };
 }
 
+/** iTerm2 기본 프로필에서 가져온 터미널 모양. theme 키는 xterm ITheme 이름(background, red, brightBlue …)을 그대로 쓴다. */
+export interface TermProfile {
+  fontFamily?: string;
+  fontSize?: number;
+  theme: Record<string, string>;
+}
+
 export type ChatEvent =
   | { type: "text"; text: string }
   /** id가 있으면 같은 id의 started와 completed/failed가 짝이다. 완료 이벤트의 name은 비어 있을 수 있다. */
@@ -203,6 +210,7 @@ export type ClientMsg =
   | { type: "term.input"; termId: string; data: string }
   | { type: "term.resize"; termId: string; cols: number; rows: number }
   | { type: "term.close"; termId: string }
+  | { type: "term.profile.get" }
   /** Claude 요금제 사용량 조회. 서버가 조회 간격을 제한하므로 자주 보내도 된다. */
   | { type: "usage.get" }
   /** 워크스페이스 폴더의 지난 Claude 세션 목록. */
@@ -275,6 +283,8 @@ export type ServerMsg =
   | { type: "term.data"; termId: string; data: string; replay?: true }
   /** 셸이 스스로 끝났다(exit, ^D). */
   | { type: "term.exit"; termId: string }
+  /** term.profile.get 응답. iTerm 설정을 읽지 못하면 null(앱 기본 모양을 쓴다). */
+  | { type: "term.profile"; profile: TermProfile | null }
   /** usage.get 응답. 로그인 전·API 키 사용이라 조회할 수 없으면 보내지 않는다. */
   | { type: "usage"; claude: UsageLimits }
   | { type: "history"; workspaceId: string; sessions: SessionSummary[] }

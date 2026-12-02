@@ -5,10 +5,11 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal as Xterm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
+import type { TermProfile } from "../../../../shared/protocol";
 import { useTerminals } from "../../terminal/store";
 
-/** xterm은 실제 색 값을 원하므로 CSS 변수를 읽어 넘긴다. ANSI 16색은 xterm 기본값을 쓴다. */
-function theme() {
+/** xterm은 실제 색 값을 원하므로 CSS 변수를 읽어 넘긴다. iTerm 프로필이 있으면 그 색(ANSI 16색 포함)이 앞선다. */
+function theme(profile: TermProfile | null) {
   const css = getComputedStyle(document.documentElement);
   const token = (name: string) => css.getPropertyValue(name).trim();
   return {
@@ -17,7 +18,14 @@ function theme() {
     cursor: token("--foreground"),
     cursorAccent: token("--background"),
     selectionBackground: token("--accent"),
+    ...profile?.theme,
   };
+}
+
+/** iTerm 글꼴이 이 맥에 없으면 앱 모노 글꼴로 그린다. */
+function font(profile: TermProfile | null) {
+  const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim();
+  return { fontFamily: profile?.fontFamily ? `"${profile.fontFamily}", ${mono}` : mono, fontSize: profile?.fontSize ?? 12 };
 }
 
 /** 선택한 글자, 없으면 지금 화면에 보이는 줄들(끝의 빈 줄 제외). 에이전트에게 붙여 넣을 맥락으로 쓴다. */
@@ -45,13 +53,12 @@ export function TerminalView({ workspaceId, termId, focused, agent }: { workspac
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const { send, listen } = useTerminals.getState();
+    const { send, listen, profile } = useTerminals.getState();
     const term = new Xterm({
       cursorBlink: true,
-      fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim(),
-      fontSize: 12,
+      ...font(profile),
       lineHeight: 1.2,
-      theme: theme(),
+      theme: theme(profile),
       scrollback: 5000,
     });
     termRef.current = term;
@@ -93,7 +100,7 @@ export function TerminalView({ workspaceId, termId, focused, agent }: { workspac
     const typing = term.onData((data) => send({ type: "term.input", termId, data }));
 
     let last = `${term.cols}x${term.rows}`;
-    const observer = new ResizeObserver(() => {
+    const refit = () => {
       try {
         fit.fit();
       } catch {
@@ -103,17 +110,25 @@ export function TerminalView({ workspaceId, termId, focused, agent }: { workspac
       if (size === last) return;
       last = size;
       send({ type: "term.resize", termId, cols: term.cols, rows: term.rows });
-    });
+    };
+    const observer = new ResizeObserver(refit);
     observer.observe(host);
     // 테마는 루트의 data-theme이 바뀔 때 바뀐다(theme.ts). 그때 색을 다시 읽는다.
-    const themeWatch = new MutationObserver(() => (term.options.theme = theme()));
+    const themeWatch = new MutationObserver(() => (term.options.theme = theme(useTerminals.getState().profile)));
     themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    // iTerm 프로필이 칸보다 늦게 오면 그때 입힌다. 글꼴 크기가 바뀌면 칸 수도 바뀌므로 다시 맞춘다.
+    const stopProfile = useTerminals.subscribe((s, prev) => {
+      if (s.profile === prev.profile) return;
+      term.options = { ...font(s.profile), theme: theme(s.profile) };
+      refit();
+    });
 
     return () => {
       observer.disconnect();
       host.removeEventListener("contextmenu", onMenu);
       searchRef.current = null;
       themeWatch.disconnect();
+      stopProfile();
       typing.dispose();
       stop();
       termRef.current = null;

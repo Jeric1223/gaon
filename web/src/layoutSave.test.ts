@@ -1,9 +1,19 @@
 import { expect, test } from "bun:test";
 import { pickLayout, restoreMsgs } from "./layoutSave";
+import { chatKey, initialState, selectChat } from "./store";
 
-test("pickLayout은 열린 폴더 순서와 활성 폴더만 남긴다", () => {
-  const w = (id: string) => ({ id, dir: id, chats: ["c1"], activeChat: "c1" });
-  expect(pickLayout({ workspaces: [w("/a"), w("/b")], activeWorkspace: "/a" })).toEqual({ dirs: ["/a", "/b"], active: "/a" });
+test("pickLayout은 열린 폴더 순서·활성 폴더와 폴더별 채팅 탭(세션 id·worktree)을 남긴다", () => {
+  const w = (id: string, chats: string[], activeChat: string) => ({ id, dir: id, chats, activeChat });
+  const s = initialState();
+  const chats = {
+    [chatKey("/a", "c1")]: { ...selectChat(s), sessionId: "s1" },
+    [chatKey("/a", "c2")]: { ...selectChat(s), worktree: { name: "ab12", branch: "b" } },
+  };
+  expect(pickLayout({ workspaces: [w("/a", ["c1", "c2"], "c2"), w("/b", [], "main")], activeWorkspace: "/a", chats })).toEqual({
+    dirs: ["/a", "/b"],
+    active: "/a",
+    chats: { "/a": { list: [{ id: "c1", sessionId: "s1" }, { id: "c2", worktree: "ab12" }], active: "c2" }, "/b": { list: [], active: "main" } },
+  });
 });
 
 test("restoreMsgs는 저장된 폴더를 열고 활성 폴더를 마지막에 열어 활성으로 만든다", () => {

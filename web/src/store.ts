@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
+import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
@@ -223,6 +223,8 @@ export type LocalMsg =
   | { type: "local.git.busy"; workspaceId: string; busy: "commit" | "suggest" }
   | { type: "local.workspace.select"; id: string }
   | { type: "local.chat.new"; workspaceId: string; chatId: string; worktree?: string }
+  /** 지난 실행에서 열어 두었던 채팅 탭을 되살린다. */
+  | ({ type: "local.chats.restore"; workspaceId: string } & SavedChats)
   | { type: "local.chat.select"; workspaceId: string; chatId: string }
   | { type: "local.packTab"; workspaceId: string; tab: { packId: string; tabId: string } | null }
   | { type: "local.first"; workspaceId: string; text: string | null }
@@ -422,6 +424,14 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true, ...(m.worktree ? { worktree: { name: m.worktree } } : {}) }));
       return { ...s2, packTab: omit(s.packTab, m.workspaceId), workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId ? { ...w, activeChat: m.chatId } : w)) };
     }
+    case "local.chats.restore": {
+      // 끊겼다 붙은 채팅과 같은 모양(requested·stale)으로 두면 reopenChats가 sessionId로 이어 열고 서버가 지난 대화를 보낸다.
+      const s2 = m.list.reduce(
+        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}) })),
+        s,
+      );
+      return { ...s2, workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.active) ? { ...w, activeChat: m.active } : w)) };
+    }
     case "local.chat.select":
       return markSeen({ ...s, packTab: omit(s.packTab, m.workspaceId), workspaces: s.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.chatId) ? { ...w, activeChat: m.chatId } : w)) });
     case "local.chat.configure":
@@ -604,6 +614,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     // 터미널은 terminal/store가 따로 다룬다(dispatch가 넘겨준다).
     case "term.data":
     case "term.exit":
+    case "term.profile":
       return s;
   }
 }
@@ -704,6 +715,8 @@ interface Actions {
 
 let socket: { send(m: ClientMsg): void } | undefined;
 let chatSeq = 0;
+/** 앱을 켤 때 읽은 폴더별 채팅 탭. 그 폴더의 workspace.ready를 받으면 한 번 되살리고 지운다. */
+const savedChats = new Map<string, SavedChats>();
 let commentSeq = 0;
 let toolSeq = 0;
 const toolWaits = new Map<string, { resolve(v: unknown): void; reject(e: Error): void }>();
@@ -712,6 +725,7 @@ export const useStore = create<State & Actions>((set, get) => {
   const dispatch = (m: ServerMsg | LocalMsg) => {
     if (m.type === "term.exit") usePanes.getState().dropTerm(m.termId);
     if (m.type === "term.data" || m.type === "term.exit") return routeTerminal(m);
+    if (m.type === "term.profile") return useTerminals.setState({ profile: m.profile });
     if (m.type === "tool.result") {
       const w = toolWaits.get(m.requestId);
       toolWaits.delete(m.requestId);
@@ -730,6 +744,13 @@ export const useStore = create<State & Actions>((set, get) => {
     }
     if (m.type === "workspace.ready") {
       useTerminals.getState().workspaceReady(m.workspaceId);
+      const saved = savedChats.get(m.dir);
+      savedChats.delete(m.dir);
+      if (saved?.list.length) {
+        // 새로 여는 채팅 id(c1, c2 …)가 되살린 탭과 겹치지 않게 순번을 넘긴다.
+        for (const c of saved.list) chatSeq = Math.max(chatSeq, Number(/^c(\d+)$/.exec(c.id)?.[1] ?? 0));
+        dispatch({ type: "local.chats.restore", workspaceId: m.workspaceId, ...saved });
+      }
       const { harness } = get();
       if (harness) reopenChats(get(), m.workspaceId, harness).forEach((o) => socket?.send(o));
     }
@@ -755,6 +776,7 @@ export const useStore = create<State & Actions>((set, get) => {
       if (socket) return;
       socket = connectSocket(dispatch, (connected) => {
         dispatch({ type: "local.connected", connected });
+        if (connected) socket?.send({ type: "term.profile.get" });
         // 다시 붙은 서버는 아무것도 열려 있지 않다. 열어 두었던 워크스페이스를 다시 열고, 채팅은 workspace.ready를 받으면 잇는다.
         if (connected && get().workspaces.length) restoreMsgs(pickLayout(get())).forEach((o) => socket?.send(o));
       });
@@ -793,7 +815,11 @@ export const useStore = create<State & Actions>((set, get) => {
     },
     chooseHarness: (id) => dispatch({ type: "local.harness", id }),
     openWorkspace: (dir, packId) => socket?.send(packId ? { type: "workspace.create", dir, packId } : { type: "workspace.open", dir }),
-    restoreWorkspaces: () => restoreMsgs(loadLayout()).forEach((m) => socket?.send(m)),
+    restoreWorkspaces() {
+      const saved = loadLayout();
+      for (const [dir, chats] of Object.entries(saved?.chats ?? {})) savedChats.set(dir, chats);
+      restoreMsgs(saved).forEach((m) => socket?.send(m));
+    },
     closeWorkspace: (id) => socket?.send({ type: "workspace.close", workspaceId: id }),
     selectWorkspace: (id) => dispatch({ type: "local.workspace.select", id }),
     newChat(opts) {

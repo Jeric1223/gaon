@@ -600,6 +600,20 @@ test("다시 열린 워크스페이스의 끊긴 채팅만 세션 id로 이어 �
   expect(reopenChats(back, "/w", "claude").map((m) => m.chatId)).toEqual(["c2"]);
 });
 
+test("앱을 다시 켜면 저장해 둔 채팅 탭을 되살려 sessionId·worktree로 이어 열고, 활성 탭도 그대로 둔다", () => {
+  const s = apply([
+    open("/w"),
+    { type: "local.chats.restore", workspaceId: "/w", list: [{ id: "main", sessionId: "s1" }, { id: "c3" }, { id: "c4", sessionId: "s4", worktree: "ab12" }], active: "c3" },
+  ]);
+  expect(s.workspaces[0]).toMatchObject({ chats: ["main", "c3", "c4"], activeChat: "c3" });
+  expect(selectChat(s).requested).toBe(true);
+  expect(reopenChats(s, "/w", "claude")).toEqual([
+    { type: "chat.open", harness: "claude", workspaceId: "/w", chatId: "main", resume: "s1" },
+    { type: "chat.open", harness: "claude", workspaceId: "/w", chatId: "c3" },
+    { type: "chat.open", harness: "claude", workspaceId: "/w", chatId: "c4", resume: "s4", worktree: "ab12" },
+  ]);
+});
+
 test("pack(manifest:null)을 받으면 그 워크스페이스는 '팩 없음 확인됨'이 되고, 받기 전에는 아직 모른다", () => {
   const before = apply([open("/w")]);
   expect(packChecked(before)).toBe(false);

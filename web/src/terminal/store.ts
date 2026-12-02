@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import type { ClientMsg, ServerMsg } from "../../../shared/protocol";
+import type { ClientMsg, ServerMsg, TermProfile } from "../../../shared/protocol";
 import { BUSY_MS, TermActivity, type TermStatus } from "./activity";
 import { type PaneNode, leaves, removeLeaf, setRatio, split } from "./layout";
 
@@ -24,6 +24,8 @@ interface TerminalState {
   generation: Record<string, number>;
   /** termId별 탭 상태 점(출력으로 추정). 저장하지 않는다. */
   activity: Record<string, TermStatus>;
+  /** iTerm 프로필의 글꼴·색. 서버가 보내 주기 전이거나 없으면 null(앱 기본 모양). 저장하지 않는다. */
+  profile: TermProfile | null;
   workspaceReady(workspaceId: string): void;
   toggle(workspaceId: string): void;
   splitPane(workspaceId: string, direction: "vertical" | "horizontal"): void;
@@ -109,6 +111,7 @@ export const useTerminals = create<TerminalState>()(persist((set, get) => {
     layouts: {},
     generation: {},
     activity: {},
+    profile: null,
     toggle(workspaceId) {
       set((s) => {
         // 다른 워크스페이스에서 열어 둔 패널이면 닫지 않고 이 워크스페이스의 칸을 연다.

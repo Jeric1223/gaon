@@ -12,7 +12,8 @@ type PanesState = {
   reveal(workspaceId: string, paneId: string, tab: PaneTab): void;
   close(workspaceId: string, paneId: string, tab: PaneTab): void;
   split(workspaceId: string, paneId: string, direction: "vertical" | "horizontal"): void;
-  move(workspaceId: string, from: string, to: string, tab: PaneTab): void;
+  /** index: to 패널에서 끼울 자리(없으면 맨 끝). */
+  move(workspaceId: string, from: string, to: string, tab: PaneTab, index?: number): void;
   moveToEdge(workspaceId: string, from: string, target: string, edge: Edge, tab: PaneTab): void;
   resize(workspaceId: string, splitId: string, ratio: number): void;
   /** paneId에 Claude Code 터미널 탭을 새로 연다. resume을 주면 그 세션을 이어 연다. */
@@ -48,7 +49,7 @@ export const usePanes = create<PanesState>((set) => {
     reveal: (w, paneId, tab) => update(w, (l) => revealTab(l, paneId, tab)),
     close: (w, paneId, tab) => update(w, (l) => closeTab(l, paneId, tab)),
     split: (w, paneId, direction) => update(w, (l) => splitPane(l, paneId, direction, newId("p"), newId("s"))),
-    move: (w, from, to, tab) => update(w, (l) => moveTab(l, from, to, tab)),
+    move: (w, from, to, tab, index) => update(w, (l) => moveTab(l, from, to, tab, index)),
     moveToEdge: (w, from, target, edge, tab) => update(w, (l) => splitToEdge(l, from, target, edge, newId("p"), newId("s"), tab)),
     resize: (w, splitId, ratio) => update(w, (l) => ({ ...l, root: setRatio(l.root, splitId, ratio) })),
     openTerm: (w, paneId, resume) => update(w, (l) => openTab(l, paneId, resume ? { kind: "term", termId: newTermId(), resume } : { kind: "term", termId: newTermId() })),

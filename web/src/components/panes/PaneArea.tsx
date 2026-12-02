@@ -131,6 +131,11 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
   const chats = useStore((s) => s.chats);
   const dragging = useDrag((s) => s.d);
   const [zone, setZone] = useState<Edge | "center" | null>(null);
+  /** 끄는 탭을 놓을 자리(이 index의 탭 왼쪽, tabs.length면 맨 끝). 그 자리에 세로 선을 그린다. */
+  const [insertAt, setInsertAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (!dragging) setInsertAt(null);
+  }, [dragging]);
   const termActivity = useTerminals((s) => s.activity);
   if (!pane) return null;
   const focused = layout.focused === paneId;
@@ -163,12 +168,17 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
   };
   const onTabDrop = (e: DragEvent) => {
     const d = useDrag.getState().d;
+    const index = insertAt;
+    setInsertAt(null);
     if (!d) return;
     e.preventDefault();
-    move(workspaceId, d.from, paneId, d.tab);
+    move(workspaceId, d.from, paneId, d.tab, index ?? undefined);
     if (d.tab.kind === "chat") selectChat(d.tab.chatId);
     useDrag.setState({ d: null });
   };
+  // 같은 칸의 끄는 탭 바로 양옆은 놓아도 그대로라 선을 그리지 않는다.
+  const dragFrom = dragging?.from === paneId ? pane.tabs.findIndex((t) => sameTab(t, dragging.tab)) : -1;
+  const showMarker = (i: number) => insertAt === i && (dragFrom === -1 || (i !== dragFrom && i !== dragFrom + 1));
   const onBodyDrop = (e: DragEvent) => {
     const d = useDrag.getState().d;
     const z = zone;
@@ -184,9 +194,13 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
   return (
     <div className={cn("pane-leaf", focused && "on")} onPointerDownCapture={() => focusPane(current)}>
       {/* 아래 경계선은 inset 그림자로 그린다. 선택된 탭의 배경이 그 위를 덮어 본문과 이어진다. */}
-      <div className="flex h-9 shrink-0 items-center gap-1 bg-muted/40 px-2 shadow-[inset_0_-1px_0_var(--border)]" onDragOver={(e) => dragging && e.preventDefault()} onDrop={onTabDrop}>
+      <div className="flex h-9 shrink-0 items-center gap-1 bg-muted/40 px-2 shadow-[inset_0_-1px_0_var(--border)]" onDragOver={(e) => dragging && e.preventDefault()}
+        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setInsertAt(null)}
+        onDrop={onTabDrop}
+      >
         <PackChips ctx={ctx} onPick={(t) => reveal(workspaceId, paneId, t)} />
-        <div className="flex min-w-0 flex-1 self-stretch overflow-x-auto" role="tablist">
+        {/* 탭이 아닌 빈 자리 위에서는 맨 끝에 놓는다. 탭 위에서는 탭의 onDragOver가 자리를 정한다. */}
+        <div className="flex min-w-0 flex-1 self-stretch overflow-x-auto" role="tablist" onDragOver={() => dragging && setInsertAt(pane.tabs.length)}>
         {pane.tabs.map((t, i) => {
           const on = i === pane.active;
           const c = t.kind === "chat" ? chats[chatKey(workspaceId, t.chatId)] : undefined;
@@ -203,6 +217,14 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                 useDrag.setState({ d: { from: paneId, tab: t } });
               }}
               onDragEnd={() => useDrag.setState({ d: null })}
+              onDragOver={(e) => {
+                if (!dragging) return;
+                e.preventDefault();
+                e.stopPropagation();
+                // 탭의 왼쪽 절반이면 이 탭 앞, 오른쪽 절반이면 뒤.
+                const r = e.currentTarget.getBoundingClientRect();
+                setInsertAt(e.clientX < r.left + r.width / 2 ? i : i + 1);
+              }}
               onMouseDown={(e) => e.button === 1 && e.preventDefault()}
               onAuxClick={(e) => {
                 if (e.button !== 1 || !closable) return;
@@ -214,6 +236,8 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                 on ? "border-border bg-background text-foreground" : "border-transparent text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
               )}
             >
+              {showMarker(i) && <span className="tab-insert left" />}
+              {i === pane.tabs.length - 1 && showMarker(i + 1) && <span className="tab-insert right" />}
               {/* 선택된 탭 위 줄: 팩 탭은 팩 대표색, 그 밖에는 이 칸에 포커스가 있을 때만 가온 색. */}
               {on && (
                 <span

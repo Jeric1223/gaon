@@ -62,9 +62,28 @@ export function splitPane(l: PaneLayout, paneId: string, direction: "vertical" |
   };
 }
 
-export function moveTab(l: PaneLayout, from: string, to: string, tab: PaneTab): PaneLayout {
-  if (from === to || !l.panes[to] || !l.panes[from]?.tabs.some((t) => sameTab(t, tab))) return l;
-  return openTab(closeTab(l, from, tab), to, tab);
+/**
+ * tab을 to 패널로 옮겨 활성으로 만든다. index는 옮기기 전 to의 탭 기준 끼울 자리(그 탭의 왼쪽)이고, 없으면 맨 끝에 붙인다.
+ * 같은 패널이면 index 자리로 순서만 바꾼다.
+ */
+export function moveTab(l: PaneLayout, from: string, to: string, tab: PaneTab, index?: number): PaneLayout {
+  const src = l.panes[from];
+  const at = src?.tabs.findIndex((t) => sameTab(t, tab)) ?? -1;
+  if (!src || !l.panes[to] || at === -1) return l;
+  if (from === to) {
+    // 자기 자리(바로 왼쪽이나 오른쪽 경계)에 놓으면 그대로.
+    const pos = index === undefined ? at : index > at ? index - 1 : index;
+    if (pos === at) return l;
+    const tabs = src.tabs.filter((_, i) => i !== at);
+    tabs.splice(pos, 0, tab);
+    return { ...l, focused: to, panes: { ...l.panes, [to]: { tabs, active: pos } } };
+  }
+  const left = closeTab(l, from, tab);
+  const dst = left.panes[to]!;
+  const pos = Math.min(index ?? dst.tabs.length, dst.tabs.length);
+  const tabs = [...dst.tabs];
+  tabs.splice(pos, 0, tab);
+  return { ...left, focused: to, panes: { ...left.panes, [to]: { tabs, active: pos } } };
 }
 
 /**

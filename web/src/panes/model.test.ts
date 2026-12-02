@@ -59,6 +59,24 @@ test("탭을 다른 패널로 옮긴다. 원래 패널이 비면 사라지고, �
   expect(l2.panes.p2!.tabs).toEqual([pack("fin", "dash"), chat("c2"), chat("c1")]);
 });
 
+test("같은 패널 안에서 index 자리로 탭 순서를 바꾸고, 자기 자리에 놓으면 그대로 둔다", () => {
+  const l0 = initialLayout(["c1", "c2", "c3"], "c1");
+  const l1 = moveTab(l0, "p1", "p1", chat("c1"), 3);
+  expect(l1.panes.p1).toEqual({ tabs: [chat("c2"), chat("c3"), chat("c1")], active: 2 });
+  const l2 = moveTab(l1, "p1", "p1", chat("c1"), 0);
+  expect(l2.panes.p1).toEqual({ tabs: [chat("c1"), chat("c2"), chat("c3")], active: 0 });
+  expect(moveTab(l0, "p1", "p1", chat("c2"), 1)).toBe(l0);
+  expect(moveTab(l0, "p1", "p1", chat("c2"), 2)).toBe(l0);
+  expect(moveTab(l0, "p1", "p1", chat("c2"))).toBe(l0);
+});
+
+test("다른 패널로 옮길 때 index를 주면 그 자리에 끼운다", () => {
+  const l0 = splitPane(initialLayout(["c1", "c2"], "c1"), "p1", "vertical", "p2", "s1", pack("fin", "dash"));
+  const l1 = moveTab(l0, "p1", "p2", chat("c2"), 0);
+  expect(l1.panes.p2).toEqual({ tabs: [chat("c2"), pack("fin", "dash")], active: 0 });
+  expect(l1.focused).toBe("p2");
+});
+
 test("reconcile: 사라진 채팅·팩 탭은 빼고, 새 채팅은 포커스된 패널에 붙여 활성으로 만든다", () => {
   const l0 = splitPane(initialLayout(["c1", "c2"], "c1"), "p1", "vertical", "p2", "s1", pack("fin", "dash"));
   const l1 = reconcile(l0, ["c1", "c2", "c3"], [pack("fin", "dash")]);

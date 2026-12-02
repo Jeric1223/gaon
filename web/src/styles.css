@@ -380,6 +380,9 @@ aside.side form.new-pack input { flex: 1; min-width: 0; }
 .pane-drop-hint { position: absolute; background: color-mix(in srgb, var(--ring) 22%, transparent); border: 2px solid var(--ring); border-radius: 4px; pointer-events: none; }
 .pane-drop-hint.center { inset: 0; }
 .pane-drop-hint.left { inset: 0 50% 0 0; } .pane-drop-hint.right { inset: 0 0 0 50%; }
+/* 탭을 끌 때 놓을 자리. 탭 목록이 가로 스크롤로 잘리므로 탭 안쪽 가장자리에 그린다. */
+.tab-insert { position: absolute; top: 4px; bottom: 4px; z-index: 2; width: 2px; border-radius: 1px; background: var(--gaon); pointer-events: none; }
+.tab-insert.left { left: 0; } .tab-insert.right { right: 0; }
 .pane-drop-hint.top { inset: 0 0 50% 0; } .pane-drop-hint.bottom { inset: 50% 0 0 0; }
 
 /* 얇은 스크롤바. Orca(MIT) shared/styles/scrollbar-sleek.css 값을 따랐다. */

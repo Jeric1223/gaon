@@ -22,6 +22,10 @@ export interface JudgeInput {
 export type Judge = (i: JudgeInput) => Promise<{ decision?: Decision; costUsd: number }>;
 
 const MAX_REPLY_BYTES = 8192;
+const MAX_INPUT_CHARS = 4000;
+const inputText = (input: unknown) => JSON.stringify(input ?? {}, null, 2);
+/** 비서가 입력 전체를 볼 수 있는지. 못 보는 요청은 비서가 허용하면 안 된다. */
+export const fitsJudge = (input: unknown) => inputText(input).length <= MAX_INPUT_CHARS;
 /** 앞이 잘려도 결론이 남게 뒤에서부터 남긴다. 잘린 첫 글자 조각은 버린다. */
 const tail = (s: string) => {
   const b = Buffer.from(s);
@@ -44,7 +48,7 @@ export function judgePrompt({ goal, lastReply, diffStat, pending, userNotes }: J
     userNotes.length ? `\n## 사용자가 직접 한 말(우선한다)\n${userNotes.join("\n")}` : "",
     `\n## 작업 채팅의 마지막 답\n${tail(lastReply) || "(없음)"}`,
     diffStat ? `\n## git diff --stat\n${diffStat}` : "",
-    pending ? `\n## 대기 중인 요청\n${pending.tool}\n${JSON.stringify(pending.input ?? {}, null, 2).slice(0, 4000)}` : "",
+    pending ? `\n## 대기 중인 요청\n${pending.tool}\n${inputText(pending.input).slice(0, MAX_INPUT_CHARS)}` : "",
     `\n${ask}`,
   ].join("\n");
 }

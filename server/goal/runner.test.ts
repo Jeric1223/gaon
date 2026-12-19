@@ -27,7 +27,7 @@ function setup(decisions: Array<Decision | undefined | Promise<Decision>>, turns
   const start = (over = {}) => runner.start({ text: "목표", workspaceId: "/w", chatId: "main", cwd: "/w", ...over });
   const get = async () => (await runner.list("/w"))[0]!;
   const settle = (status: string) => until(async () => (await get()).status === status);
-  return { runner, start, get, settle, inputs, sent };
+  return { runner, start, get, settle, inputs, sent, host };
 }
 
 test("instruct, instruct, done", async () => {
@@ -172,4 +172,17 @@ test("지시를 보내기 직전(저장 중)에 중단하면 지시가 나가지
   release();
   await Bun.sleep(10);
   expect(sent).toEqual([]);
+});
+
+test("A라도 비서가 다 못 보는 긴 입력은 사람에게 묻는다", async () => {
+  let release = () => {};
+  const t = setup([go(), { action: "permit", allow: true, note }]);
+  const turn = new Promise<TurnResult>((r) => (release = () => r({ reply: "ok" })));
+  t.host.instruct = async () => turn;
+  await t.start({ autonomy: "auto" });
+  await t.settle("running");
+  const answer = await t.runner.permission("/w", "main", { tool: "Bash", input: { command: "x".repeat(5000) } });
+  expect([answer, (await t.get()).status, t.inputs.length]).toEqual([null, "waiting-user", 1]);
+  await t.runner.stop((await t.get()).id);
+  release();
 });

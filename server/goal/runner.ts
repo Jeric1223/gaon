@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Goal, GoalStart } from "../../shared/protocol";
 import type { PermissionReply } from "../harness/manager";
-import type { Judge } from "./judge";
+import { fitsJudge, type Judge } from "./judge";
 import type { GoalStore } from "./store";
 
 export interface TurnResult {
@@ -172,7 +172,7 @@ export class GoalRunner {
     const goal = await this.active(workspaceId, chatId);
     if (!goal || goal.status !== "running") return null;
     const question = req.tool === "AskUserQuestion";
-    if (!question && goal.autonomy === "ask-user") {
+    if (!question && (goal.autonomy === "ask-user" || !fitsJudge(req.input))) {
       goal.status = "waiting-user";
       await this.save(goal);
       return null;

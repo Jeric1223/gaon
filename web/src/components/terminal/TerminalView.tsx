@@ -2,6 +2,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal as Xterm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
@@ -42,7 +43,7 @@ function contextText(term: Xterm) {
  * 칸 하나의 셸 화면. 마운트되면 서버에 term.open을 보내고(이미 떠 있으면 replay를 받는다) 언마운트돼도 셸은 남는다.
  * agent를 주면 셸 대신 Claude Code를 띄운다(패널 탭의 Claude 터미널). termId마다 고정이라 바뀌어도 다시 열지 않는다.
  */
-export function TerminalView({ workspaceId, termId, focused, agent }: { workspaceId: string; termId: string; focused: boolean; agent?: { resume?: string } }) {
+export function TerminalView({ workspaceId, termId, focused, agent }: { workspaceId: string; termId: string; focused: boolean; agent?: { session?: string } }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Xterm | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
@@ -77,6 +78,14 @@ export function TerminalView({ workspaceId, termId, focused, agent }: { workspac
       return true;
     });
     term.open(host);
+    // Orca처럼 WebGL로 그린다(DOM보다 출력이 많을 때 훨씬 빠르다). 못 쓰거나 GPU 컨텍스트를 잃으면 기본(DOM) 렌더러로 돌아간다.
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      term.loadAddon(webgl);
+    } catch {
+      // WebGL2가 없는 환경
+    }
     const onMenu = (e: MouseEvent) => {
       e.preventDefault();
       void navigator.clipboard.writeText(contextText(term)).then(() => {

@@ -38,9 +38,11 @@ export function askNotificationPermission() {
   if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
 }
 
-/** 데스크톱 앱에 넘길 상태. badge는 사용자를 기다리는 채팅(승인 대기·읽지 않음) 수, busy는 응답 중인 채팅이 있는지(잠자기 방지). */
-export function desktopStatus(s: State): { badge: number; busy: boolean } {
+/** 데스크톱 앱에 넘길 상태. badge는 사용자를 기다리는 채팅(승인 대기·읽지 않음) 수, responding은 응답 중인 채팅 수, drafts는 저장하지 않은 편집 수. */
+export function desktopStatus(s: State): { badge: number; responding: number; goals: number; drafts: number } {
   const chats = s.workspaces.flatMap((w) => w.chats.map((id) => s.chats[chatKey(w.id, id)]));
   const badge = chats.filter((c) => ["waiting", "unread"].includes(chatStatus(c))).length;
-  return { badge, busy: chats.some((c) => c?.streaming) };
+  const goals = Object.values(s.goals).filter((g) => g.status === "running" || g.status === "deciding" || g.status === "waiting-user").length;
+  const drafts = Object.values(s.drafts).reduce((n, files) => n + Object.keys(files).length, 0);
+  return { badge, responding: chats.filter((c) => c?.streaming).length, goals, drafts };
 }

@@ -1,7 +1,15 @@
 # 가온 (Gaon) — Rock Lee 팩
 
-ruri 스타일의 에이전트 셸(하네스·채팅·워크스페이스·스킬·MCP·승인 게이트) 위에, 도메인별 **팩**을 얹는 데스크톱 앱.
+Claude Code 위에서 도는 에이전트 작업 환경(ADE). 워크스페이스 여러 개, 채팅 탭과 분할 칸, 터미널, git·파일 패널을 기본으로 갖추고, 그 위에 도메인별 **팩**을 얹는다.
 첫 번째 팩은 금융(Rock Lee)이다. 개인용으로 시작하며, 설치형 배포는 이후 단계다.
+
+## 주요 기능
+
+- **워크스페이스·채팅**: 폴더별 워크스페이스에서 채팅 탭을 여러 개 연다. 채팅마다 git worktree에서 돌릴 수 있다. 앱을 껐다 켜도 열어 둔 폴더와 채팅 탭이 돌아오고, 지난 대화는 세션을 이어 열어 다시 받는다(`web/src/layoutSave.ts`).
+- **분할 칸·탭**: 칸을 좌우·위아래로 나누고, 탭을 끌어 순서를 바꾸거나 다른 칸으로 옮긴다. 놓을 자리는 파란 선으로 보인다. 칸 배치와 바꾼 탭 순서는 아직 저장하지 않는다.
+- **터미널**: node-pty로 로그인 셸(`$SHELL -il`)을 열어 `.zshrc`·프롬프트가 그대로 적용되고, xterm을 WebGL로 그린다. iTerm2 기본 프로필의 글꼴·색(ANSI 16색 포함)을 읽어 입힌다(`server/terminal/itermProfile.ts`). Claude 터미널 탭은 셸을 거치지 않고 `claude`를 바로 띄운다.
+- **git·파일**: 변경 diff 보기·코멘트, 커밋 메시지 제안·커밋, 파일 보기·저장, ⌘K 명령 팔레트·⌘P 파일 찾기.
+- **팩**: 팩이 위젯 탭과 MCP 도구를 얹는다. 되돌리기 어려운 도구(commit 등급)는 앱의 승인 창을 거쳐야만 실행된다.
 
 ## 구조
 
@@ -25,12 +33,15 @@ ruri 스타일의 에이전트 셸(하네스·채팅·워크스페이스·스킬
 | vite / @vitejs/plugin-react | ^8.3.8 / ^6.3.0 | 웹 번들 |
 | electron | ^45.5.0 | 데스크톱 셸 |
 | electron-builder | ^26.18.0 | .dmg 패키징 |
+| @xterm/xterm (+ addon-fit·search·web-links·webgl) | 5.5.0 (addon-webgl 0.18.0) | 터미널 화면, WebGL 렌더링 |
+| node-pty | 1.1.0 | 터미널 pty(네이티브 모듈, darwin prebuild 사용) |
 | typescript / tsx / concurrently | ^7.0.2 / ^4.23.15 / ^10.0.7 | 개발 도구 |
 | bun (런타임, `bun test`, `Bun.build`) | — | 테스트 러너, Electron 메인 번들 |
 
 ## 참고한 프로젝트 / 크레딧
 
 - **[ruri](https://github.com/justin06lee/ruri)** (MIT, © 2026 justin06lee) — 앱 구조(Electron + Node 서버 + React), iOS·Tailscale 접속 설계를 참고했다.
+- **[Orca](https://github.com/stablyai/orca)** (MIT) — ui 부품과 토큰·치수를 가져왔고(`THIRD_PARTY_NOTICES.md`), 터미널 구성(node-pty + xterm WebGL)을 참고했다.
 - **[yagami](https://github.com/justin06lee/yagami)** (MIT, © 2026 justin06lee) — 라이브러리로 사용해 각 사용자의 로그인된 CLI를 구동한다. yagami README에 "Personal use only" 안내가 있으므로 **본인 계정으로만 사용**한다. 배포 전 약관 검토 필요.
 
 라이선스 고지는 `THIRD_PARTY_NOTICES.md` 참고.
@@ -53,6 +64,10 @@ bun run build:app   # dist/*.dmg 생성(서명 안 함, 개인용)
 bun run typecheck
 bun test
 ```
+
+- **앱 설치·업데이트**: `bun run build:app` 뒤 실행 중인 가온을 끄고 `dist/Gaon-<버전>-arm64.dmg`를 열어 Applications로 끌어 넣는다(또는 `dist/mac-arm64/Gaon.app`을 `/Applications`에 덮어쓴다). 서명하지 않아 처음 열 때 막히면 우클릭 → 열기.
+- **node-pty**: `bun install` 뒤 `postinstall`이 prebuild의 `spawn-helper`에 실행 권한을 붙인다(1.1.0 prebuild에 빠져 있어 `posix_spawnp failed`가 난다). bun에서는 node-pty가 동작하지 않으므로 서버는 node(tsx)·Electron에서만 돌리고, `bun test`의 터미널 테스트는 파이프로 도는 `server/terminal/pipePty.ts`를 쓴다.
+- **아이콘**: `build/icon.png`(1024px 원본)와 `build/icon.icns`. 시안은 Claude Design 캔버스에서 골랐다(A안 · ㄱㅇ 모노그램).
 
 Electron 바이너리 설치가 막혀 있으면 `node node_modules/electron/install.js`를 한 번 실행한다(`package.json`의 `trustedDependencies`에 electron이 있어 새 `bun install`은 자동으로 받는다).
 

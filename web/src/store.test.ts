@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ChatEvent, ServerMsg } from "../../shared/protocol";
+import type { ChatEvent, Goal, ServerMsg } from "../../shared/protocol";
 import { activeConfirm, activePacks, activeTab, secretsOf, chatKey, packChecked, chatStatus, entryKey, initialState, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
 
 const apply = (msgs: (ServerMsg | LocalMsg)[]) => msgs.reduce(reduce, initialState());
@@ -668,4 +668,31 @@ test("worktree 채팅은 이름을 기억해 재연결 때 같은 worktree로 �
   expect(s.chats[chatKey("/w", "c2")]!.worktree).toEqual({ name: "ab12cd34", branch: "gaon/ab12cd34" });
   s = reduce(s, { type: "local.connected", connected: false });
   expect(reopenChats(s, "/w", "claude")).toContainEqual({ type: "chat.open", harness: "claude", workspaceId: "/w", chatId: "c2", worktree: "ab12cd34" });
+});
+
+test("워크스페이스를 열며 받은 pack은 되살린 채팅의 sessionId를 지우지 않는다", () => {
+  const s = apply([open("/a"), { type: "local.chats.restore", workspaceId: "/a", list: [{ id: "main", sessionId: "s1" }], active: "main" }, { type: "pack", workspaceId: "/a", manifest: PM, opened: true }]);
+  expect(selectChat(s).sessionId).toBe("s1");
+});
+
+test("지난 세션을 이어 연 탭은 보낸 글이 없어도 sessionId를 갖는다(껐다 켜도 이어진다)", () => {
+  const s = apply([open("/a"), { type: "local.chat.new", workspaceId: "/a", chatId: "c1", sessionId: "s9" }]);
+  expect(s.chats[chatKey("/a", "c1")]?.sessionId).toBe("s9");
+});
+
+test("일반 채팅 워크스페이스는 chat으로 표시한다", () => {
+  const s = apply([{ type: "workspace.ready", dir: "/c", workspaceId: "/c", chat: true }, open("/a")]);
+  expect(s.workspaces.map((w) => !!w.chat)).toEqual([true, false]);
+});
+
+test("목표는 채팅마다 하나: 새 목표가 보이고, 늦게 온 옛 목표의 알림은 덮지 않는다", () => {
+  const goal = (id: string, createdAt: number, status: "running" | "stopped"): Goal => ({
+    id, workspaceId: "/w", chatId: "main", cwd: "/w", text: id, autonomy: "ask-user", model: "sonnet",
+    step: 0, maxSteps: 30, costUsd: 0, status, log: [], createdAt, updatedAt: createdAt,
+  });
+  const update = (g: Goal): ServerMsg => ({ type: "goal.update", goal: g });
+  const s = inW([update(goal("새", 2, "running")), update(goal("옛", 1, "stopped"))]);
+  expect(s.goals[chatKey("/w", "main")]?.id).toBe("새");
+  const listed = inW([{ type: "goal.list", workspaceId: "/w", goals: [goal("옛", 1, "stopped"), goal("새", 2, "running")] }]);
+  expect(listed.goals[chatKey("/w", "main")]?.id).toBe("새");
 });

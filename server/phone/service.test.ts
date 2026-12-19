@@ -37,6 +37,18 @@ test("pair는 리스너를 열고 gaon://pair 링크를 돌려준다", async () 
   expect(res.status).toBe(200);
 });
 
+test("포트를 이미 다른 프로세스가 쓰고 있으면 pair가 거부되고(앱이 죽지 않게), 포트가 비면 다시 열 수 있다", async () => {
+  const { createServer } = await import("node:net");
+  const taken = createServer();
+  await new Promise<void>((r) => taken.listen(0, "127.0.0.1", r));
+  const port = (taken.address() as { port: number }).port;
+  svc = createPhoneService({ hub: new Hub(), devices: new DeviceStore(tmp), port, host: "127.0.0.1", addresses: () => ["127.0.0.1"] });
+  await expect(svc.pair()).rejects.toThrow();
+  await new Promise<void>((r) => taken.close(() => r()));
+  const { link } = await svc.pair();
+  expect(new URL(link).searchParams.get("port")).toBe(String(port));
+});
+
 test("pair를 두 번 불러도 리스너는 하나이고 티켓은 서로 다르다", async () => {
   const s = make();
   const a = new URL((await s.pair()).link);

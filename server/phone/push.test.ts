@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { ServerMsg } from "../../shared/protocol";
 import { Hub } from "./hub";
 import { apnsJwt, createPush, type PushSend } from "./push";
 
@@ -102,4 +103,24 @@ test("apnsJwt는 ES256 서명이 붙은 3 조각 토큰이고 헤더에 kid, 본
   expect(JSON.parse(Buffer.from(h, "base64url").toString())).toEqual({ alg: "ES256", kid: "KEY1" });
   expect(JSON.parse(Buffer.from(b, "base64url").toString())).toEqual({ iss: "TEAM1", iat: 1_700_000_000 });
   expect(Buffer.from(sig, "base64url")).toHaveLength(64); // ieee-p1363: r||s
+});
+
+test("목표는 상태가 바뀔 때 한 번만 알리고, 목표가 도는 채팅의 턴 완료는 따로 알리지 않는다", async () => {
+  const { hub, push, sent } = setup();
+  await push.register("d1", "tok1");
+  const update = (status: string, question?: string) =>
+    hub.emit("c", { type: "goal.update", goal: { id: "g1", workspaceId: "/w", chatId: "main", text: "테스트 고치기", status, question } } as ServerMsg);
+  update("running");
+  hub.emit("c", done);
+  update("waiting-user"); // 권한 대기는 권한 요청 푸시가 따로 간다
+  update("running");
+  update("waiting-user", "어느 쪽으로 할까요?");
+  update("waiting-user", "어느 쪽으로 할까요?");
+  update("done");
+  update("done");
+  await tick();
+  expect(sent.map((s) => s.title)).toEqual(["목표 확인 필요", "목표 완료"]);
+  hub.emit("c", done);
+  await tick();
+  expect(sent.map((s) => s.title)).toEqual(["목표 확인 필요", "목표 완료", "응답 완료"]);
 });

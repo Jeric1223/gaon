@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Chat } from "../../screens/Chat";
 import { type Edge, type PaneLayout, type PaneTab, cycleTab, sameTab, tabKey } from "../../panes/model";
 import { usePanes } from "../../panes/store";
+import { closeTarget, closeWarning, isCloseTabKey } from "../../panes/closeShortcut";
 import { activePacks, activeWorkspaceView, chatKey, chatStatus, useStore } from "../../store";
 import type { PaneNode } from "../../terminal/layout";
 import { useTerminals } from "../../terminal/store";
@@ -15,19 +16,13 @@ import { TerminalView } from "../terminal/TerminalView";
 import { StatusDot } from "../StatusDot";
 import { PackTabView } from "./PackTabView";
 import { packAccent } from "../../packAccent";
+import { ago } from "../../ago";
 
 /** 끌고 있는 탭. 패널 안의 iframe·webview가 drag 이벤트를 삼키므로 끄는 동안에는 패널 위에 덮개를 씌운다. */
 const useDrag = create<{ d: { from: string; tab: PaneTab } | null }>(() => ({ d: null }));
 
 /** 팩 대표색 점. 같은 이름의 탭이 여러 팩에 있어도 구분된다. */
 const Dot = ({ color }: { color: string }) => <span className="size-2 shrink-0 rounded-full" style={{ background: color }} />;
-
-const ago = (t: number) => {
-  const m = Math.round((Date.now() - t) / 60_000);
-  if (m < 60) return `${Math.max(1, m)}분 전`;
-  if (m < 60 * 24) return `${Math.round(m / 60)}시간 전`;
-  return `${Math.round(m / 60 / 24)}일 전`;
-};
 
 function drag(e: PointerEvent, move: (ev: globalThis.PointerEvent) => void) {
   e.preventDefault();
@@ -81,6 +76,27 @@ export function PaneArea(actions: Actions) {
     return () => window.removeEventListener("keydown", onKey);
   }, [w?.id]);
 
+  // ⌘W: 포커스된 칸의 탭을 닫는다. 창은 닫지 않는다(창 닫기는 ⇧⌘W, desktop/menu.ts).
+  useEffect(() => {
+    if (!w) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!isCloseTabKey(e)) return;
+      e.preventDefault();
+      // 대화상자가 떠 있으면 뒤의 탭을 닫지 않는다. 하단 터미널 패널의 ⌘W는 패널 몫이다.
+      if (document.querySelector('[role="dialog"]') || (e.target as Element | null)?.closest?.(".term-panel")) return;
+      const l = usePanes.getState().layouts[w.id];
+      const { workspaces, chats } = useStore.getState();
+      const hit = l && closeTarget(l, workspaces.find((x) => x.id === w.id)?.chats.length ?? 0);
+      if (!hit) return;
+      const status = hit.tab.kind === "chat" ? chatStatus(chats[chatKey(w.id, hit.tab.chatId)]) : "idle";
+      const warning = closeWarning(hit.tab, status);
+      if (warning && !window.confirm(warning)) return;
+      closePaneTab(w.id, hit.paneId, hit.tab);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [w?.id]);
+
   if (!w || !layout) return null;
   const ctx: Ctx = { ...actions, workspaceId: w.id, layout, chatIds, packs, tabs };
   return (
@@ -88,6 +104,13 @@ export function PaneArea(actions: Actions) {
       <PaneNodeView node={layout.root} ctx={ctx} />
     </div>
   );
+}
+
+/** 터미널 탭은 닫을 때 서버의 claude 프로세스도 끝낸다(하단 터미널과 달리 숨겨 두지 않는다). */
+function closePaneTab(workspaceId: string, paneId: string, t: PaneTab) {
+  if (t.kind === "chat") return useStore.getState().closeChat(t.chatId);
+  usePanes.getState().close(workspaceId, paneId, t);
+  if (t.kind === "term") useTerminals.getState().send({ type: "term.close", termId: t.termId });
 }
 
 function PaneNodeView({ node, ctx }: { node: PaneNode; ctx: Ctx }) {
@@ -126,8 +149,8 @@ const zoneAt = (e: DragEvent, el: HTMLElement): Edge | "center" => {
 function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
   const { workspaceId, layout, chatIds } = ctx;
   const pane = layout.panes[paneId];
-  const { focus, activate, close, split, move, moveToEdge, reveal } = usePanes();
-  const { selectChat, closeChat, newChat } = useStore();
+  const { focus, activate, split, move, moveToEdge, reveal } = usePanes();
+  const { selectChat, newChat } = useStore();
   const chats = useStore((s) => s.chats);
   const dragging = useDrag((s) => s.d);
   const [zone, setZone] = useState<Edge | "center" | null>(null);
@@ -144,7 +167,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
 
   const labelOf = (t: PaneTab) => {
     if (t.kind === "chat") return `채팅 ${Math.max(0, chatIds.indexOf(t.chatId)) + 1}`;
-    if (t.kind === "term") return t.resume ? "Claude 터미널 · 이어서" : "Claude 터미널";
+    if (t.kind === "term") return t.resumed ? "Claude 터미널 · 이어서" : "Claude 터미널";
     const hit = ctx.tabs.find((x) => x.pack.id === t.packId && x.tab.id === t.tabId);
     return hit ? `${hit.pack.manifest.name} · ${hit.tab.title}` : t.tabId;
   };
@@ -156,12 +179,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
     activate(workspaceId, paneId, t);
     if (t.kind === "chat") selectChat(t.chatId);
   };
-  // 터미널 탭은 닫을 때 서버의 claude 프로세스도 끝낸다(하단 터미널과 달리 숨겨 두지 않는다).
-  const closeAny = (t: PaneTab) => {
-    if (t.kind === "chat") return closeChat(t.chatId);
-    close(workspaceId, paneId, t);
-    if (t.kind === "term") useTerminals.getState().send({ type: "term.close", termId: t.termId });
-  };
+  const closeAny = (t: PaneTab) => closePaneTab(workspaceId, paneId, t);
   const newChatHere = (opts?: { worktree?: boolean }) => {
     focus(workspaceId, paneId);
     newChat(opts);
@@ -297,7 +315,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
         ) : current.kind === "chat" ? (
           <Chat key={current.chatId} chatId={current.chatId} />
         ) : current.kind === "term" ? (
-          <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} agent={current.resume ? { resume: current.resume } : {}} />
+          <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} agent={current.session ? { session: current.session } : {}} />
         ) : (
           (() => {
             const hit = ctx.tabs.find((x) => x.pack.id === current.packId && x.tab.id === current.tabId);
@@ -386,6 +404,7 @@ function PackChips({ ctx, onPick }: { ctx: Ctx; onPick: (t: PaneTab) => void }) 
 function AddMenu({ ctx, paneId, onNewChat }: { ctx: Ctx; paneId: string; onNewChat: (opts?: { worktree?: boolean }) => void }) {
   const { loadHistory, resumeSession } = useStore();
   const history = useStore((s) => s.history[ctx.workspaceId]);
+  const chatSpace = useStore((s) => !!s.workspaces.find((w) => w.id === ctx.workspaceId)?.chat);
   const { focus, openTerm } = usePanes();
   return (
     <DropdownMenu onOpenChange={(o) => o && loadHistory()}>
@@ -394,24 +413,28 @@ function AddMenu({ ctx, paneId, onNewChat }: { ctx: Ctx; paneId: string; onNewCh
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="max-h-96 w-72 overflow-y-auto">
           <DropdownMenuItem onSelect={() => onNewChat()}><Plus />새 채팅</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => onNewChat({ worktree: true })}><GitBranch />새 채팅 (worktree)</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => openTerm(ctx.workspaceId, paneId)}><SquareTerminal />새 Claude 터미널</DropdownMenuItem>
-          {history && history.length > 0 && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger><SquareTerminal />지난 세션을 터미널로</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="max-h-80 w-72 overflow-y-auto">
-                {history.slice(0, 8).map((x) => (
-                  <DropdownMenuItem key={x.id} onSelect={() => openTerm(ctx.workspaceId, paneId, x.id)}>
-                    <span className="min-w-0 flex-1 truncate">{x.title}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground">{ago(x.updatedAt)}</span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
+          {!chatSpace && (
+            <>
+              <DropdownMenuItem onSelect={() => onNewChat({ worktree: true })}><GitBranch />새 채팅 (worktree)</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => openTerm(ctx.workspaceId, paneId)}><SquareTerminal />새 Claude 터미널</DropdownMenuItem>
+              {history && history.length > 0 && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger><SquareTerminal />지난 세션을 터미널로</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="max-h-80 w-72 overflow-y-auto">
+                    {history.slice(0, 8).map((x) => (
+                      <DropdownMenuItem key={x.id} onSelect={() => openTerm(ctx.workspaceId, paneId, x.id)}>
+                        <span className="min-w-0 flex-1 truncate">{x.title}</span>
+                        <span className="shrink-0 text-xs text-muted-foreground">{ago(x.updatedAt)}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={ctx.onNewPack}>내 팩 만들기</DropdownMenuItem>
+              <DropdownMenuItem onSelect={ctx.onSkill}>스킬 만들기</DropdownMenuItem>
+            </>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={ctx.onNewPack}>내 팩 만들기</DropdownMenuItem>
-          <DropdownMenuItem onSelect={ctx.onSkill}>스킬 만들기</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuLabel className="flex items-center gap-1.5"><History className="size-3.5" />지난 세션</DropdownMenuLabel>
           {!history && <DropdownMenuItem disabled>불러오는 중…</DropdownMenuItem>}

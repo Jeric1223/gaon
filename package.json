@@ -11,7 +11,8 @@
     "build:web": "vite build",
     "build:main": "bun scripts/build-main.ts",
     "build:app": "bun run build:web && bun run build:main && electron-builder",
-    "desktop": "bun run build:web && bun run build:main && electron ."
+    "desktop": "bun run build:web && bun run build:main && electron .",
+    "postinstall": "chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper"
   },
   "dependencies": {
     "@justin06lee/yagami": "^0.14.0",
@@ -19,11 +20,13 @@
     "@xterm/addon-fit": "0.10.0",
     "@xterm/addon-search": "0.15.0",
     "@xterm/addon-web-links": "0.11.0",
+    "@xterm/addon-webgl": "0.18.0",
     "@xterm/xterm": "5.5.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "lucide-react": "^0.577.0",
+    "node-pty": "1.1.0",
     "radix-ui": "^1.6.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -52,6 +55,7 @@
     "vite": "^8.3.8"
   },
   "trustedDependencies": [
-    "electron"
+    "electron",
+    "node-pty"
   ]
 }

@@ -979,3 +979,53 @@ test("file.save는 저장한 내용을 보내고, 그사이 바뀐 파일이면 
   expect(last(sent, "file.save")).toMatchObject({ path: "a.md", error: expect.stringContaining("다른 곳에서 바뀌었습니다") });
   expect(await readFile(path.join(dir, "a.md"), "utf8")).toBe("bye");
 });
+
+test("다시 켜서 workspace.ready를 받자마자 이어 연 채팅은 팩을 다 읽은 뒤 열리고 닫히지 않는다", async () => {
+  const trust = new TrustStore();
+  const first = setup({ trust });
+  const dir = await open(first.c, "fin");
+  await first.c.close();
+  const { c, sent, calls, secretMap } = setup({ trust });
+  secretMap.set("fin:TOSS_KEY", "v");
+  let reopening: Promise<void> | undefined;
+  const push = sent.push.bind(sent);
+  sent.push = (m) => {
+    const n = push(m);
+    // 화면은 workspace.ready를 받는 즉시 지난 채팅을 이어 연다.
+    if (m.type === "workspace.ready") reopening = c.handle({ type: "chat.open", harness: "claude", workspaceId: dir, chatId: "main", resume: "s1" });
+    return n;
+  };
+  await c.handle({ type: "workspace.open", dir });
+  await reopening;
+  expect(calls.sessionClosed).toBe(0);
+  expect(calls.gateway).toBe(1);
+  expect(last(sent, "pack")).toMatchObject({ manifest: { id: "fin" }, opened: true });
+  expect(last(sent, "chat.ready")).toBeTruthy();
+  await c.close();
+});
+
+test("일반 채팅: chat 폴더를 만들어 열고 대화 전용 세션을 안내문 없이 연다", async () => {
+  const chatDir = path.join(tmp, "chats");
+  const { c, sent, calls } = setup({ chatDir });
+  await c.handle({ type: "workspace.open", chat: true });
+  expect(last(sent, "workspace.ready")).toMatchObject({ dir: chatDir, chat: true });
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: chatDir });
+  expect(calls.opened[0]).toMatchObject({ cwd: chatDir, chatOnly: true });
+  await c.handle({ type: "chat.send", workspaceId: chatDir, text: "안녕" });
+  expect(last(sent, "chat.event")).toBeTruthy();
+  expect(sent.find((m) => m.type === "chat.event" && m.event.type === "text")).toMatchObject({ event: { text: "echo:안녕" } });
+  await c.close();
+});
+
+test("일반 채팅 폴더는 경로로 열어도 대화 전용이고, 다른 폴더는 아니다", async () => {
+  const chatDir = path.join(tmp, "chats");
+  await mkdir(chatDir);
+  const { c, sent, calls } = setup({ chatDir });
+  await c.handle({ type: "workspace.open", dir: chatDir });
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: chatDir });
+  const dir = await open(c);
+  expect(last(sent, "workspace.ready")).not.toHaveProperty("chat");
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: dir });
+  expect(calls.opened.map((o) => !!o.chatOnly)).toEqual([true, false]);
+  await c.close();
+});

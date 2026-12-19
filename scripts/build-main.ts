@@ -5,7 +5,7 @@ const builds = [
   { entrypoints: ["desktop/preload.ts"], format: "cjs" as const, naming: "[name].cjs" },
 ];
 for (const b of builds) {
-  const r = await Bun.build({ ...b, outdir: "dist/main", target: "node", external: ["electron"] });
+  const r = await Bun.build({ ...b, outdir: "dist/main", target: "node", external: ["electron", "node-pty"] });
   if (!r.success) {
     for (const l of r.logs) console.error(l);
     process.exit(1);

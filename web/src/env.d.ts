@@ -8,8 +8,8 @@ interface GaonBridge {
   /** Electron 데스크톱 앱이면 true. browser 위젯(webview)은 여기서만 열린다. */
   webview?: true;
   pickFolder(): Promise<string | null>;
-  /** 독 배지 숫자와, 응답 중이라 시스템이 잠들면 안 되는지. */
-  setStatus(s: { badge: number; busy: boolean }): void;
+  /** 독 배지 숫자, 응답 중인 채팅 수와 진행 중인 목표 수(잠자기 방지, 목표가 있으면 창을 닫아도 숨기기만 한다), 저장하지 않은 편집 수(닫기 전에 묻는다). */
+  setStatus(s: { badge: number; responding: number; goals: number; drafts: number }): void;
 }
 
 interface Window {

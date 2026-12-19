@@ -17,6 +17,8 @@ import { suggestCommitMessage } from "./git/message";
 import { readItermProfile } from "./terminal/itermProfile";
 import { fetchClaudeUsage } from "./usage/claude";
 import { claudeHistory } from "./history/claude";
+import { createJudge } from "./goal/judge";
+import { GoalStore } from "./goal/store";
 
 // 고정 토큰이면 로컬의 어떤 프로세스든 접속해 승인까지 보낼 수 있다. 실행마다 무작위로 만들고 접속 URL로 알려 준다.
 const token = process.env.GAON_DEV_TOKEN ?? randomBytes(32).toString("hex");
@@ -31,6 +33,7 @@ const trust = new TrustStore(path.join(homedir(), BRAND.settingsDir, "trusted-pa
 // 폰 미러링: 연결마다 Connection이 hub에 등록되고, 폰 리스너(별도 포트)는 "폰 연결"을 누르거나 페어링된 기기가 있을 때 연다.
 const hub = new Hub();
 const settingsDir = path.join(homedir(), BRAND.settingsDir);
+const goals = new GoalStore(path.join(settingsDir, "goals.json"));
 const phone = createPhoneService({
   hub,
   devices: new DeviceStore(settingsDir),
@@ -44,7 +47,7 @@ const s = await startServer({
   port: BRAND.serverPort,
   localToken: token,
   makeConnection: (send) =>
-    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, history: claudeHistory, trust, hub, phone, worktreeRoot: path.join(settingsDir, "worktrees") }),
+    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, history: claudeHistory, goals, judge: createJudge(openSession), trust, hub, phone, worktreeRoot: path.join(settingsDir, "worktrees") }),
 });
 console.log(`server on 127.0.0.1:${s.port} (packs: ${packs.map((p) => p.manifest.id).join(", ") || "없음"})`);
 console.log(`웹 접속: http://127.0.0.1:5173/#port=${s.port}&token=${token}`);

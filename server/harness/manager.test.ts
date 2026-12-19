@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { claudeDecision, claudeEvents, claudeModelOptions, codexModelOptions, contextTokens, openSession } from "./manager";
+import { CHAT_ONLY, claudeDecision, claudeEvents, claudeModelOptions, codexModelOptions, contextTokens, openSession } from "./manager";
 
 const base = {
   cwd: "/tmp",
@@ -83,4 +83,14 @@ test("claudeDecision: 허용·거부, 질문 답변은 updatedInput.answers로 �
     behavior: "allow",
     updatedInput: { questions: [{ question: "Q" }], answers: { Q: "A" } },
   });
+});
+
+test("대화 전용 세션은 파일·셸 도구가 없고 사용자 설정을 읽지 않는다", () => {
+  expect(CHAT_ONLY.parity).toBe("isolated");
+  expect(CHAT_ONLY.options.tools).toEqual(["WebSearch", "WebFetch", "AskUserQuestion"]);
+});
+
+test("대화 전용은 Claude가 아니면 거부", async () => {
+  const ev = await first(openSession({ ...base, harness: "codex", mcp: undefined, chatOnly: true }));
+  expect(ev).toMatchObject({ type: "error", kind: "refused" });
 });

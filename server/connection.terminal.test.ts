@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ServerMsg } from "../shared/protocol";
 import { Connection } from "./connection";
+import { pipePty } from "./terminal/pipePty";
 
 let tmp: string;
 let c: Connection | undefined;
@@ -23,6 +24,7 @@ function setup() {
     harness: { list: () => [], open: () => { throw new Error("채팅은 이 테스트에서 쓰지 않는다"); } },
     startGateway: async () => { throw new Error("게이트웨이는 이 테스트에서 쓰지 않는다"); },
     shell: "/bin/sh",
+    spawnPty: pipePty,
   });
   const output = (termId: string) =>
     sent.filter((m): m is Extract<ServerMsg, { type: "term.data" }> => m.type === "term.data" && m.termId === termId).map((m) => m.data).join("");
@@ -75,6 +77,30 @@ test("셸이 끝나면 term.exit, 워크스페이스를 닫으면 셸도 끝난�
 test("Claude Code 터미널: 형식이 아닌 세션 id는 셸을 띄우지 않고 거부한다", async () => {
   const { c, sent } = setup();
   await c.handle({ type: "workspace.open", dir: tmp });
-  await c.handle({ type: "term.open", termId: "a1", workspaceId: tmp, cols: 80, rows: 24, agent: { resume: "x; rm -rf ~" } });
+  await c.handle({ type: "term.open", termId: "a1", workspaceId: tmp, cols: 80, rows: 24, agent: { session: "x; rm -rf ~" } });
   expect(sent.at(-1)).toEqual({ type: "error", message: "세션 id 형식이 아닙니다" });
+});
+
+test("Claude Code 터미널: 세션 기록이 있으면 --resume, 없으면 --session-id로 그 id를 쓴다", async () => {
+  const spawned: string[][] = [];
+  const known = "85e633b4-7f4e-4c23-8a5b-f380332dcac2";
+  const fresh = "0b8a3f2e-1c4d-4e5f-9a6b-7c8d9e0f1a2b";
+  c = new Connection(() => {}, {
+    packs: [],
+    secrets: { get: async () => undefined, set: async () => {} },
+    harness: { list: () => [], open: () => { throw new Error("채팅은 이 테스트에서 쓰지 않는다"); } },
+    startGateway: async () => { throw new Error("게이트웨이는 이 테스트에서 쓰지 않는다"); },
+    history: { list: async () => [], read: async () => null, has: async (_cwd, id) => id === known },
+    spawnPty: (file, args) => {
+      spawned.push([file, ...args]);
+      return { onData: () => {}, onExit: () => {}, write: () => {}, resize: () => {}, kill: () => {} };
+    },
+  });
+  await c.handle({ type: "workspace.open", dir: tmp });
+  await c.handle({ type: "term.open", termId: "a1", workspaceId: tmp, cols: 80, rows: 24, agent: { session: known } });
+  await c.handle({ type: "term.open", termId: "a2", workspaceId: tmp, cols: 80, rows: 24, agent: { session: fresh } });
+  expect(spawned).toEqual([
+    ["claude", "--resume", known],
+    ["claude", "--session-id", fresh],
+  ]);
 });

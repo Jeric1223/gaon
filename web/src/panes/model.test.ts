@@ -147,7 +147,7 @@ test("Claude 터미널 탭은 reconcile이 지우지 않고, 셸이 끝나면 dr
   const term: PaneTab = { kind: "term", termId: "k1" };
   let l = openTab(initialLayout(["c1"]), "p1", term);
   expect(reconcile(l, ["c1"], [])).toBe(l);
-  l = splitPane(l, "p1", "vertical", "p2", "s1", { kind: "term", termId: "k2", resume: "abc" });
+  l = splitPane(l, "p1", "vertical", "p2", "s1", { kind: "term", termId: "k2", session: "85e633b4-7f4e-4c23-8a5b-f380332dcac2", resumed: true });
   l = dropTerm(l, "k2");
   expect(leaves(l.root)).toEqual(["p1"]);
   l = dropTerm(l, "k1");

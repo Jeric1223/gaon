@@ -10,4 +10,5 @@ extraResources:
     filter: ["**/*", "!**/*.test.ts"]
 mac:
   target: dmg
+  icon: build/icon.icns # 원본 1024px: build/icon.png
   identity: null # 서명하지 않는다(개인용)

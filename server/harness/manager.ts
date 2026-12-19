@@ -1,3 +1,4 @@
+import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import {
   AgentSession,
   AuthRequiredError,
@@ -32,7 +33,29 @@ export interface OpenSessionOptions {
   askPermission: (req: { tool: string; server?: string; input?: unknown }) => Promise<PermissionReply>;
   /** 이어 열 세션 id. */
   resume?: string;
+  /** 일반 채팅: 대화 전용. 파일·셸 도구와 사용자 설정 없이 연다(Claude만). */
+  chatOnly?: boolean;
+  /** 목표 비서: 읽기 도구와 결정 도구(in-process MCP)만 가진 판단용 세션. */
+  judge?: { tools: McpSdkServerConfigWithInstance };
 }
+
+/** 목표 비서의 Claude 세션 설정. */
+export const JUDGE = {
+  parity: "isolated" as const,
+  options: { tools: ["Read", "Grep", "Glob"], allowedTools: ["mcp__goal__goal_decide"] },
+};
+
+/** total_cost_usd는 세션 누적값이다. 기준값을 모르면(이어 연 세션의 첫 턴) 세지 않는다. */
+export const turnCost = (total: number, last: number | undefined): number | undefined => (last === undefined ? undefined : Math.max(0, total - last));
+
+/** 일반 채팅의 Claude 세션 설정. tools에 없는 내장 도구는 모델에게 아예 보이지 않는다. */
+export const CHAT_ONLY = {
+  parity: "isolated" as const,
+  options: {
+    tools: ["WebSearch", "WebFetch", "AskUserQuestion"],
+    systemPrompt: "You are Claude, a helpful assistant in a general chat. You have no access to the user's files or shell; answer conversationally and search the web when you need current information.",
+  },
+};
 
 /** answers는 질문 도구(AskUserQuestion)에 대한 답. 질문 → 고른 라벨. */
 export interface PermissionReply {
@@ -117,9 +140,22 @@ export function openSession(opts: OpenSessionOptions): ChatSession {
   if (hasCommit && !SUPPORTED.has(opts.harness)) {
     return refused(`${opts.harness}는 주문 도구 차단을 보장할 수 없어 이 팩에서 사용할 수 없습니다`);
   }
+  if (opts.chatOnly && opts.harness !== "claude") return refused("일반 채팅은 Claude에서만 쓸 수 있습니다");
   if (opts.harness === "claude") return openClaude(opts);
   if (opts.harness === "codex") return openCodex(opts);
   return refused(`지원하지 않는 하네스: ${opts.harness}`);
+}
+
+type ErrorKind = Extract<ChatEvent, { type: "error" }>["kind"];
+type ResultMessage = { subtype?: string; is_error?: boolean; result?: string; errors?: string[]; api_error_status?: number | null };
+
+/** 실패한 턴의 result를 오류 이벤트 내용으로. apiError는 마지막 assistant 메시지의 error 값. 성공이면 undefined. */
+function turnFailure(r: ResultMessage, apiError?: string): { kind: ErrorKind; message: string } | undefined {
+  if (!r.is_error && (r.subtype ?? "success") === "success") return undefined;
+  const message = r.result || r.errors?.join("; ") || r.subtype || "알 수 없는 오류";
+  if (apiError === "authentication_failed" || r.api_error_status === 401) return { kind: "needs-login", message: "claude (then /login)" };
+  if (apiError === "rate_limit" || apiError === "billing_error" || r.api_error_status === 429) return { kind: "limit", message };
+  return { kind: "failed", message };
 }
 
 type Block = { type: string; text?: string; id?: string; name?: string; input?: unknown; tool_use_id?: string; is_error?: boolean };
@@ -157,7 +193,7 @@ function openClaude(o: OpenSessionOptions): ChatSession {
   const make = (s: ChatSettings, resume?: string) =>
     new AgentSession({
       cwd: o.cwd,
-      parity: "project",
+      parity: o.judge ? JUDGE.parity : o.chatOnly ? CHAT_ONLY.parity : "project",
       model: s.model,
       onPermission: async (req) => claudeDecision(req, await o.askPermission({ tool: req.toolName, input: req.input })),
       options: {
@@ -169,22 +205,38 @@ function openClaude(o: OpenSessionOptions): ChatSession {
         ...(s.permissionMode ? { permissionMode: s.permissionMode } : {}),
         ...(s.effort ? { effort: s.effort as "low" | "medium" | "high" | "xhigh" | "max" } : {}),
         ...(resume ? { resume } : {}),
+        ...(o.chatOnly ? CHAT_ONLY.options : {}),
+        ...(o.judge ? { ...JUDGE.options, mcpServers: { goal: o.judge.tools } } : {}),
       },
     });
+  // 비용 기준값. 새 세션은 0에서, 이어 연 세션은 첫 결과에서 정해진다.
+  let lastCost: number | undefined = o.resume ? undefined : 0;
   let applied: ChatSettings = {};
   let wanted: ChatSettings = {};
   let session = make(applied, o.resume);
   // AgentSession은 모든 턴의 메시지를 하나의 이터레이터로 내보낸다. 턴 경계는 result 메시지.
   let it = session[Symbol.asyncIterator]();
+  // 이터레이터는 한 번 throw하거나 끝나면 다시 값을 주지 않으므로, 그 뒤에는 세션을 새로 만든다.
+  let dead = false;
+  let closed = false;
+  let interrupted = false;
+
+  /** 지금까지의 대화를 이어 새 세션을 만든다. */
+  const remake = (s: ChatSettings) => {
+    // 첫 턴 전에는 sessionId가 아직 없으므로 처음 받은 resume을 쓴다.
+    const resume = session.sessionId ?? o.resume;
+    session.close();
+    session = make(s, resume);
+    lastCost = resume ? undefined : 0;
+    it = session[Symbol.asyncIterator]();
+    dead = false;
+  };
 
   const apply = async () => {
     if (sameSettings(wanted, applied)) return;
     // 추론 강도는 세션을 만들 때만 정할 수 있어 다시 만들고 resume으로 대화를 잇는다(ruri와 같은 방식).
     if (wanted.effort !== applied.effort || !session.sessionId || (applied.model && !wanted.model)) {
-      const resume = session.sessionId;
-      session.close();
-      session = make(wanted, resume);
-      it = session[Symbol.asyncIterator]();
+      remake(wanted);
     } else {
       if (wanted.model && wanted.model !== applied.model) await session.setModel(wanted.model);
       if (wanted.permissionMode !== applied.permissionMode) await session.setPermissionMode(wanted.permissionMode ?? "default");
@@ -195,28 +247,51 @@ function openClaude(o: OpenSessionOptions): ChatSession {
   return {
     async *send(text, images) {
       try {
+        interrupted = false;
+        if (dead) remake(applied);
         await apply();
         session.send(text, images?.length ? { images } : undefined);
         let usage: Usage | undefined;
+        let apiError: string | undefined;
         for (;;) {
           const { value, done } = await it.next();
-          if (done) return;
-          const m = value as unknown as { type: string; parent_tool_use_id?: string | null; message?: { content?: unknown; usage?: Usage } };
-          // 서브에이전트 응답은 주 대화의 컨텍스트가 아니다.
-          if (m.type === "assistant" && !m.parent_tool_use_id && m.message?.usage) usage = m.message.usage;
+          if (done) {
+            // 닫은 채팅에 이벤트를 보내면 화면에 탭이 되살아난다.
+            if (closed) return;
+            throw new Error("Claude 세션이 종료됐습니다. 다시 보내면 새 세션에서 이어 갑니다.");
+          }
+          const m = value as unknown as { type: string; parent_tool_use_id?: string | null; error?: string; message?: { content?: unknown; usage?: Usage } };
+          if (m.type === "assistant" && !m.parent_tool_use_id) {
+            // 서브에이전트 응답은 주 대화의 컨텍스트가 아니다.
+            if (m.message?.usage) usage = m.message.usage;
+            apiError = m.error;
+          }
           if (m.type === "result") {
             if (usage) yield { type: "context", tokens: contextTokens(usage), ...(session.contextWindow ? { window: session.contextWindow } : {}) };
-            yield { type: "done", ...(session.sessionId ? { sessionId: session.sessionId } : {}) };
+            const total = (m as { total_cost_usd?: number }).total_cost_usd;
+            const costUsd = total === undefined ? undefined : turnCost(total, lastCost);
+            if (total !== undefined) lastCost = total;
+            const end = { ...(session.sessionId ? { sessionId: session.sessionId } : {}), ...(costUsd !== undefined ? { costUsd } : {}) };
+            // 사용자가 중단한 턴도 SDK는 오류 result로 끝내므로 실패로 치지 않는다.
+            const failure = interrupted ? undefined : turnFailure(m as ResultMessage, apiError);
+            yield failure ? { type: "error", ...failure, ...end } : { type: "done", ...end };
             return;
           }
           yield* claudeEvents(m);
         }
       } catch (e) {
-        yield toErrorEvent(e);
+        dead = true;
+        if (!closed) yield toErrorEvent(e);
       }
     },
-    interrupt: () => session.interrupt(),
-    close: async () => session.close(),
+    interrupt: () => {
+      interrupted = true;
+      return session.interrupt();
+    },
+    close: async () => {
+      closed = true;
+      session.close();
+    },
     async options() {
       try {
         return { models: claudeModelOptions(await session.supportedModels()), permissionModes: PERMISSION_MODES };

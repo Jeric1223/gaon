@@ -1,5 +1,7 @@
-import { useState } from "react";
-import { Activity, ChevronDown, Folder, FolderPlus, GitBranch, MessageSquare, ShieldAlert, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ago } from "../ago";
+import { resumable } from "../slash";
+import { Activity, ChevronDown, Folder, FolderPlus, GitBranch, MessageSquare, Plus, ShieldAlert, X } from "lucide-react";
 import { cn } from "@/lib/class-names";
 import { chatKey, useStore, workspaceStatus, type WorkspaceView } from "../store";
 import { chatGroups } from "../chatGroups";
@@ -8,10 +10,12 @@ import { Tip } from "./Tip";
 
 // 접이식 섹션 머리말 + 활성 워크스페이스만 카드로 펼치는 구성은 Orca 사이드바(SidebarSectionHeader, WorktreeCard)를 따랐다.
 export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
-  const { workspaces, activeWorkspace } = useStore();
+  const { workspaces: all, activeWorkspace } = useStore();
+  const workspaces = all.filter((w) => !w.chat);
   const [folded, setFolded] = useState(false);
   return (
-    <div className="flex min-h-0 flex-col">
+    <div className="flex min-h-0 flex-col overflow-y-auto">
+      <ChatSection />
       <div className="group mt-2 flex h-8 items-center justify-between gap-1.5 pr-1">
         <button
           data-slot="section-fold"
@@ -47,6 +51,62 @@ export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
           {workspaces.map((w) => (w.id === activeWorkspace ? <ActiveCard key={w.id} w={w} /> : <Row key={w.id} w={w} />))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** 워크스페이스와 별개인 일반 채팅: 새 채팅, 열린 채팅, 지난 대화. */
+function ChatSection() {
+  const state = useStore();
+  const w = state.workspaces.find((x) => x.chat);
+  const active = !!w && w.id === state.activeWorkspace;
+  const busy = !!w && w.chats.some((c) => state.chats[chatKey(w.id, c)]?.streaming);
+  // 지난 대화 목록은 이 묶음을 보고 있을 때 읽고, 응답이 끝날 때마다 새로 읽는다.
+  useEffect(() => {
+    if (active && !busy) state.loadHistory();
+  }, [active, busy]);
+  const newChat = () => {
+    if (!w) return state.openChatSpace();
+    state.selectWorkspace(w.id);
+    state.newChat();
+  };
+  const open = new Set((w?.chats ?? []).flatMap((c) => state.chats[chatKey(w!.id, c)]?.sessionId ?? []));
+  const past = w ? resumable(state.history[w.id] ?? [], "", open) : [];
+  const rows = w ? chatGroups(state, w).flatMap((g) => g.chats) : [];
+  const row = "flex h-7 min-w-0 shrink-0 items-center gap-2 rounded-md px-2 text-left text-xs hover:bg-foreground/6";
+  return (
+    <div className="flex shrink-0 flex-col gap-0.5">
+      <div className="mt-2 flex h-8 items-center justify-between gap-1.5 pr-1">
+        <button className="flex min-w-0 flex-1 items-center gap-1 rounded-md text-xs font-semibold text-muted-foreground/80 hover:text-foreground" onClick={() => (w ? state.selectWorkspace(w.id) : state.openChatSpace())}>
+          <MessageSquare className="size-3.5 shrink-0" />
+          채팅
+        </button>
+        <Tip label="새 채팅">
+          <button className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-foreground/8 hover:text-foreground" aria-label="새 일반 채팅" onClick={newChat}>
+            <Plus className="size-4" />
+          </button>
+        </Tip>
+      </div>
+      {w && rows.map((c) => (
+        <button
+          key={c.id}
+          data-slot="chat-row"
+          className={cn(row, active && c.id === w.activeChat && "bg-foreground/8 font-medium")}
+          onClick={() => {
+            state.selectWorkspace(w.id);
+            state.selectChat(c.id);
+          }}
+        >
+          <StatusDot status={c.status} />
+          <span className="min-w-0 flex-1 truncate">{c.title}</span>
+        </button>
+      ))}
+      {active && past.slice(0, 15).map((x) => (
+        <button key={x.id} className={cn(row, "text-muted-foreground")} title={x.title} onClick={() => state.resumeSession(x.id)}>
+          <span className="min-w-0 flex-1 truncate">{x.title}</span>
+          <span className="shrink-0 text-[10px]">{ago(x.updatedAt)}</span>
+        </button>
+      ))}
     </div>
   );
 }

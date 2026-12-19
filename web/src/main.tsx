@@ -46,7 +46,8 @@ function App() {
   const [skippedStart, setSkippedStart] = useState<string[]>([]);
   // + 메뉴의 "내 팩 만들기"로 연 첫 화면(팩이 이미 있어도 열린다).
   const [starting, setStarting] = useState(false);
-  const showPackStart = starting || packs.length === 0 && packChecked(s) && !skippedStart.includes(s.activeWorkspace ?? "");
+  const chatSpace = s.workspaces.find((w) => w.id === s.activeWorkspace)?.chat;
+  const showPackStart = !chatSpace && (starting || packs.length === 0 && packChecked(s) && !skippedStart.includes(s.activeWorkspace ?? ""));
   useEffect(() => {
     const newest = packs[packs.length - 1];
     const ws = s.activeWorkspace;
@@ -88,11 +89,11 @@ function App() {
   useEffect(() => {
     if (ready && !needsSecrets && !requested) s.openChat();
   }, [ready, needsSecrets, requested, s.activeWorkspace]);
-  // 데스크톱 앱이면 독 배지(기다리는 채팅 수)와 잠자기 방지(응답 중)를 채팅 상태에 맞춘다.
-  const { badge, busy } = desktopStatus(s);
+  // 데스크톱 앱이면 독 배지(기다리는 채팅 수), 잠자기 방지(응답 중·목표 진행 중), 창 닫기 동작(숨기기·확인 창)을 맞춘다.
+  const { badge, responding, goals, drafts } = desktopStatus(s);
   useEffect(() => {
-    window.gaon?.setStatus({ badge, busy });
-  }, [badge, busy]);
+    window.gaon?.setStatus({ badge, responding, goals, drafts });
+  }, [badge, responding, goals, drafts]);
 
   const onSkill = () => setWizard({ kind: "skill", draft: s.suggestion?.skill });
   const onPack = () => setWizard({ kind: "pack", draft: s.suggestion!.pack! });

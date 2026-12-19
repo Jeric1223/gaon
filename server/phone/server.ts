@@ -109,7 +109,14 @@ export async function startPhoneServer(opts: {
     });
   });
 
-  await new Promise<void>((resolve) => http.listen(opts.port, opts.host, resolve));
+  // 포트를 다른 프로세스(예: 개발 서버)가 쓰고 있으면 거부한다. error를 듣지 않으면 앱 전체의 uncaught 예외가 된다.
+  await new Promise<void>((resolve, reject) => {
+    http.once("error", reject);
+    http.listen(opts.port, opts.host, () => {
+      http.off("error", reject);
+      resolve();
+    });
+  });
   return {
     port: (http.address() as AddressInfo).port,
     close: () =>

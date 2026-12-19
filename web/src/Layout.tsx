@@ -23,8 +23,10 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   const [pickerOpen, setPickerOpen] = useState(false);
   // 오른쪽 패널은 하나만 연다.
   const [panel, setPanel] = useState<"git" | "files" | null>(null);
-  const showGit = panel === "git" && !!activeWorkspace;
-  const showFiles = panel === "files" && !!activeWorkspace;
+  // 일반 채팅에는 폴더 도구(터미널·팩·Git·파일)를 보이지 않는다.
+  const folder = activeWorkspace && !workspaces.find((w) => w.id === activeWorkspace)?.chat ? activeWorkspace : null;
+  const showGit = panel === "git" && !!folder;
+  const showFiles = panel === "files" && !!folder;
   const openFile = useStore((s) => s.openFile);
   const terminalOpen = useTerminals((s) => s.open && !!activeWorkspace && !!s.layouts[activeWorkspace]);
   const toggleTerminal = useTerminals((s) => s.toggle);
@@ -48,18 +50,18 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       <nav className="rail" aria-label={BRAND.name}>
         <div className="mark">{BRAND.name.slice(0, 1)}</div>
         <span className={connected ? "dot on" : "dot"} title={connected ? "연결됨" : "서버에 연결 중…"} />
-        {activeWorkspace && (
-          <Button variant="muted-field-icon" size="icon-sm" className={RAIL_PRESSED} tooltip="터미널 (⌃`)" aria-label="터미널" aria-pressed={terminalOpen} onClick={() => toggleTerminal(activeWorkspace)}>
+        {folder && (
+          <Button variant="muted-field-icon" size="icon-sm" className={RAIL_PRESSED} tooltip="터미널 (⌃`)" aria-label="터미널" aria-pressed={terminalOpen} onClick={() => toggleTerminal(folder)}>
             <SquareTerminal size={16} />
           </Button>
         )}
-        {activeWorkspace && <PackMenu rail />}
-        {activeWorkspace && (
+        {folder && <PackMenu rail />}
+        {folder && (
           <Button variant="muted-field-icon" size="icon-sm" className={RAIL_PRESSED} tooltip="Git 변경" aria-label="Git 변경" aria-pressed={showGit} onClick={() => setPanel(showGit ? null : "git")}>
             <GitBranch size={16} />
           </Button>
         )}
-        {activeWorkspace && (
+        {folder && (
           <Button variant="muted-field-icon" size="icon-sm" className={RAIL_PRESSED} tooltip="파일 (⌘P로 찾기)" aria-label="파일" aria-pressed={showFiles} onClick={() => setPanel(showFiles ? null : "files")}>
             <FolderTree size={16} />
           </Button>

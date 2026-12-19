@@ -5,14 +5,16 @@ import { ChatMarkdown } from "../components/ChatMarkdown";
 import { PermissionCard } from "../components/PermissionCard";
 import { ContextRing, SessionControls } from "../components/SessionControls";
 import { QuestionCard } from "../components/QuestionCard";
-import { FileMenu, SlashMenu } from "../components/SlashMenu";
+import { GoalBar } from "../components/GoalBar";
+import { GoalStartBox } from "../components/GoalStartBox";
+import { FileMenu, SessionMenu, SlashMenu } from "../components/SlashMenu";
 import { ToolChip } from "../components/ToolChip";
 import { latestTodos, parseQuestions } from "../tools";
 import { activeWorkspaceView, chatKey, selectChat, useStore } from "../store";
 import { draftFor, recall, saveDraft } from "../promptHistory";
 import { activityLabel, elapsedLabel } from "../activity";
 import { usageView } from "../usage";
-import { filterCommands, slashQuery } from "../slash";
+import { filterCommands, goalQuery, resumable, resumeQuery, slashQuery } from "../slash";
 import { insertMention, mentionQuery } from "../mention";
 import { rankFiles } from "../quickOpen";
 import { composeMessage, readAttachment, type Attachment } from "../attach";
@@ -44,6 +46,9 @@ function Activity({ label }: { label: string | null }) {
   );
 }
 
+const RESUME: CommandInfo = { name: "resume", kind: "gaon", description: "지난 세션 이어하기" };
+const GOAL: CommandInfo = { name: "goal", kind: "gaon", description: "목표를 주면 끝날 때까지 지시" };
+
 /** chatId를 주면 그 채팅을, 안 주면 활성 채팅을 그린다(패널마다 다른 채팅을 띄우기 위함). */
 export function Chat({ chatId }: { chatId?: string } = {}) {
   const s = useStore();
@@ -72,7 +77,15 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const [picked, setPicked] = useState(0);
   const query = s.harness === "claude" ? slashQuery(text) : null;
   const allCommands = s.activeWorkspace ? s.commands[s.activeWorkspace] : undefined;
-  const menu = query !== null && !menuClosed && allCommands ? filterCommands(allCommands, query) : [];
+  // /resume은 CLI가 아니라 gaon이 처리한다: 이 폴더의 지난 세션을 골라 새 탭으로 이어 연다.
+  const resume = s.harness === "claude" ? resumeQuery(text) : null;
+  const menu = query !== null && resume === null && !menuClosed ? filterCommands([RESUME, ...(w?.chat ? [] : [GOAL]), ...(allCommands ?? []).filter((c) => c.name !== RESUME.name && c.name !== GOAL.name)], query) : [];
+  const history = w ? s.history[w.id] : undefined;
+  const openSessions = new Set((w?.chats ?? []).flatMap((id) => s.chats[chatKey(w!.id, id)]?.sessionId ?? []));
+  const sessions = resume !== null && !menuClosed && history ? resumable(history, resume, openSessions) : [];
+  useEffect(() => {
+    if (resume !== null) s.loadHistory();
+  }, [resume !== null, s.activeWorkspace]);
   // 메뉴가 열릴 때마다 다시 받는다(그사이 만든 스킬도 보이게).
   useEffect(() => {
     if (query !== null) s.loadCommands();
@@ -87,7 +100,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const textarea = useRef<HTMLTextAreaElement>(null);
   // @ 메뉴: 커서 앞이 @단어면 ⌘P와 같은 순위로 파일을 보여 준다. 고르면 "@경로"가 글에 들어간다.
   const [caret, setCaret] = useState(0);
-  const mention = query === null && !menuClosed ? mentionQuery(text, caret) : null;
+  const mention = query === null && resume === null && !menuClosed ? mentionQuery(text, caret) : null;
   const fileHits = mention && w ? rankFiles(s.allFiles[w.id]?.paths ?? [], mention.query, 8) : [];
   useEffect(() => {
     if (mention) s.loadAllFiles();
@@ -98,8 +111,14 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     setCaret(r.caret);
     requestAnimationFrame(() => textarea.current?.setSelectionRange(r.caret, r.caret));
   };
-  const menuCount = menu.length || fileHits.length;
-  const choose = (i: number) => (menu.length ? pick(menu[i]!) : pickFile(fileHits[i]!));
+  const pickSession = (id: string) => {
+    // 새 탭으로 옮겨 가기 전에 이 탭의 초안을 비운다.
+    saveDraft(draftKey, "");
+    edit("");
+    s.resumeSession(id);
+  };
+  const menuCount = menu.length || sessions.length || fileHits.length;
+  const choose = (i: number) => (menu.length ? pick(menu[i]!) : sessions.length ? pickSession(sessions[i]!.id) : pickFile(fileHits[i]!));
   // Git 패널의 "채팅에 넣기": 쓰던 글 뒤에 붙이고 입력칸으로 옮긴다. 보내는 건 사용자가 한다.
   const fill = s.composerFill;
   useEffect(() => {
@@ -141,9 +160,22 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   }, [connected, refreshUsage]);
   const usage = s.usage && usageView(s.usage.claude);
   const todos = latestTodos(messages);
+  // /goal 뒤에 뜨는 설정 상자에 담아 둔 목표. 채팅을 옮기면 버린다.
+  const [goalDraft, setGoalDraft] = useState<string | null>(null);
+  useEffect(() => setGoalDraft(null), [draftKey]);
+  const goal = s.goals[draftKey];
   const submit = () => {
+    const g = s.harness === "claude" ? goalQuery(text.trim()) : null;
+    if (g !== null) {
+      if (w?.chat) return setAttachError("일반 채팅에서는 /goal을 쓸 수 없습니다");
+      if (!g) return setAttachError("목표를 함께 적어 주세요: /goal 할 일");
+      setGoalDraft(g);
+      setAttachError(null);
+      edit("");
+      return;
+    }
     const m = composeMessage(text.trim(), attachments);
-    if ((!m.text && !m.images.length) || !chatReady) return;
+    if (resume !== null || (!m.text && !m.images.length) || !chatReady) return;
     if (streaming) queueChat(m.text, m.images, chatId);
     else sendChat(m.text, m.images, chatId);
     edit("");
@@ -168,16 +200,18 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         if (chatReady) void attach([...e.dataTransfer.files]);
       }}
     >
+      {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} />}
       <div className="messages">
         {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}
         {messages.length === 0 && !streaming && (
           <div className="chat-empty">
             <p className="title">무엇을 할까요?</p>
-            {w && <p className="dir" title={w.dir}>{w.dir}</p>}
+            {w && <p className="dir" title={w.dir}>{w.chat ? "파일을 건드리지 않는 대화 전용 채팅" : w.dir}</p>}
             {worktree && <p className="dir">worktree · {worktree.branch ?? "준비 중"} (다른 채팅의 변경과 섞이지 않습니다)</p>}
             <ul>
               <li><kbd>/</kbd> 명령·스킬</li>
-              <li><kbd>@</kbd> 파일 붙이기</li>
+              {s.harness === "claude" && <li><kbd>/resume</kbd> 지난 세션 이어하기</li>}
+              {!w?.chat && <li><kbd>@</kbd> 파일 붙이기</li>}
               <li><kbd>↑</kbd> 보낸 프롬프트 다시</li>
               <li>이미지는 끌어다 놓기</li>
             </ul>
@@ -245,8 +279,20 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             ))}
           </ul>
         )}
+        {goalDraft !== null && (
+          <GoalStartBox
+            text={goalDraft}
+            busy={streaming}
+            onCancel={() => setGoalDraft(null)}
+            onStart={(start) => {
+              s.startGoal(start, chatId);
+              setGoalDraft(null);
+            }}
+          />
+        )}
         {attachError && <p className="attach-error" role="alert">{attachError}</p>}
         {menu.length > 0 && <SlashMenu items={menu} selected={Math.min(picked, menu.length - 1)} onPick={pick} />}
+        {resume !== null && !menuClosed && <SessionMenu list={history && sessions} selected={Math.min(picked, sessions.length - 1)} onPick={pickSession} />}
         {menu.length === 0 && fileHits.length > 0 && <FileMenu paths={fileHits} selected={Math.min(picked, fileHits.length - 1)} onPick={pickFile} />}
         <textarea
           ref={textarea}

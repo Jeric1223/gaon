@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { usePanes } from "./panes/store";
@@ -68,6 +68,8 @@ export interface WorkspaceView {
   /** 이 워크스페이스에서 열린 채팅 id(탭 순서) */
   chats: string[];
   activeChat: string;
+  /** 일반 채팅(대화 전용) 워크스페이스. */
+  chat?: boolean;
 }
 
 export const DEFAULT_CHAT = "main";
@@ -92,6 +94,8 @@ export interface State {
   phonePair: { link: string; expiresAt: number } | null;
   /** entryKey(워크스페이스, entry) → 위젯 HTML */
   entries: Record<string, { html?: string; error?: string }>;
+  /** chatKey → 그 채팅의 가장 최근 목표. */
+  goals: Record<string, Goal>;
   /** 워크스페이스별 지난 세션 목록(history.list 응답). */
   history: Record<string, SessionSummary[]>;
   /** 워크스페이스별 지난 세션 내용 검색. hits가 없으면 찾는 중. */
@@ -110,6 +114,8 @@ export interface State {
   tree: Record<string, Record<string, { names: string[]; error?: string }>>;
   /** 워크스페이스별 뷰어에 연 파일. view·error 둘 다 없으면 불러오는 중. */
   fileView: Record<string, { path: string; view?: FileView; error?: string; saving?: true; saveError?: string }>;
+  /** 워크스페이스·파일별 저장하지 않은 편집. base = 편집을 시작할 때의 내용. 화면을 옮겨도 남고 앱을 끄면 사라진다. */
+  drafts: Record<string, Record<string, { base: string; text: string }>>;
   /** 워크스페이스별 ⌘P 빠른 열기 파일 목록. */
   allFiles: Record<string, { paths: string[]; truncated?: true }>;
   /** 컴포저에 넣을 글. n이 바뀔 때마다 Chat이 한 번 받아 간다. */
@@ -222,7 +228,7 @@ export type LocalMsg =
   | { type: "local.git.draft"; workspaceId: string; draft: string }
   | { type: "local.git.busy"; workspaceId: string; busy: "commit" | "suggest" }
   | { type: "local.workspace.select"; id: string }
-  | { type: "local.chat.new"; workspaceId: string; chatId: string; worktree?: string }
+  | { type: "local.chat.new"; workspaceId: string; chatId: string; worktree?: string; sessionId?: string }
   /** 지난 실행에서 열어 두었던 채팅 탭을 되살린다. */
   | ({ type: "local.chats.restore"; workspaceId: string } & SavedChats)
   | { type: "local.chat.select"; workspaceId: string; chatId: string }
@@ -245,10 +251,23 @@ export type LocalMsg =
   | { type: "local.composerFill"; text: string }
   /** path null = 뷰어 닫기. */
   | { type: "local.file.open"; workspaceId: string; path: string | null }
+  | { type: "local.file.draft"; workspaceId: string; path: string; draft: { base: string; text: string } | null }
   | { type: "local.file.saving"; workspaceId: string; path: string }
   | { type: "local.history.search"; workspaceId: string; query: string };
 
+/** 채팅마다 가장 나중에 만든 목표만 둔다. 늦게 온 옛 목표의 알림이 새 목표를 덮지 않는다. */
+function withGoals(s: State, list: Goal[]): State {
+  const goals = { ...s.goals };
+  for (const g of list) {
+    const key = chatKey(g.workspaceId, g.chatId);
+    const now = goals[key];
+    if (!now || now.id === g.id || now.createdAt <= g.createdAt) goals[key] = g;
+  }
+  return { ...s, goals };
+}
+
 export const initialState = (): State => ({
+  goals: {},
   connected: false,
   packs: [],
   harnesses: [],
@@ -273,6 +292,7 @@ export const initialState = (): State => ({
   diffComments: {},
   tree: {},
   fileView: {},
+  drafts: {},
   allFiles: {},
   composerFill: null,
   data: {},
@@ -336,7 +356,7 @@ function onChatEvent(c: ChatState, e: ChatEvent): ChatState {
   }
   if (e.type === "context") return { ...c, context: e.window ? { tokens: e.tokens, window: e.window } : { tokens: e.tokens } };
   if (e.type === "done") return { ...c, streaming: false, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };
-  return { ...c, streaming: false, notice: { kind: e.kind, message: e.message } };
+  return { ...c, streaming: false, notice: { kind: e.kind, message: e.message }, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };
 }
 
 const omit = <T,>(r: Record<string, T>, k: string): Record<string, T> => {
@@ -353,6 +373,15 @@ function withoutConfirm(all: State["packConfirm"], workspaceId: string, packId: 
 
 const resetWorkspaceViews: Pick<State, "data" | "files" | "approvals" | "dialog"> = { data: {}, files: {}, approvals: [], dialog: null };
 
+// 편집기(textarea)는 CRLF를 LF로 바꿔 돌려주므로, 내용이 같은지는 LF로 맞춰 본다.
+const sameText = (disk: string, text: string) => disk.replace(/\r\n/g, "\n") === text;
+
+/** 초안을 두거나(draft) 지운다(null, 또는 base와 내용이 같을 때). */
+function withDraft(s: State, workspaceId: string, path: string, draft: { base: string; text: string } | null): State {
+  const { [path]: _, ...rest } = s.drafts[workspaceId] ?? {};
+  return { ...s, drafts: { ...s.drafts, [workspaceId]: draft && !sameText(draft.base, draft.text) ? { ...rest, [path]: draft } : rest } };
+}
+
 export function reduce(s: State, m: ServerMsg | LocalMsg): State {
   switch (m.type) {
     case "local.file.saving": {
@@ -362,6 +391,9 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, fileView: { ...s.fileView, [m.workspaceId]: { ...rest, saving: true } } };
     }
     case "file.save": {
+      // 다른 파일로 옮긴 뒤에 온 응답이어도 저장된 초안은 지운다. 기다리며 더 쓴 내용은 저장된 내용을 base로 남긴다.
+      const draft = s.drafts[m.workspaceId]?.[m.path];
+      if (!m.error && draft) s = withDraft(s, m.workspaceId, m.path, m.view?.kind === "text" && !m.view.truncated ? { base: m.view.text, text: draft.text } : null);
       const f = s.fileView[m.workspaceId];
       if (f?.path !== m.path) return s;
       const { saving: _, ...rest } = f;
@@ -371,6 +403,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const { [m.workspaceId]: _, ...rest } = s.fileView;
       return { ...s, fileView: m.path === null ? rest : { ...s.fileView, [m.workspaceId]: { path: m.path } } };
     }
+    case "local.file.draft":
+      return withDraft(s, m.workspaceId, m.path, m.draft);
     case "local.comment.add":
       return { ...s, diffComments: { ...s.diffComments, [m.workspaceId]: [...(s.diffComments[m.workspaceId] ?? []), m.comment] } };
     case "local.comment.remove":
@@ -421,13 +455,13 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.packTab":
       return { ...s, packTab: m.tab === null ? omit(s.packTab, m.workspaceId) : { ...s.packTab, [m.workspaceId]: m.tab } };
     case "local.chat.new": {
-      const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true, ...(m.worktree ? { worktree: { name: m.worktree } } : {}) }));
+      const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true, ...(m.worktree ? { worktree: { name: m.worktree } } : {}), ...(m.sessionId ? { sessionId: m.sessionId } : {}) }));
       return { ...s2, packTab: omit(s.packTab, m.workspaceId), workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId ? { ...w, activeChat: m.chatId } : w)) };
     }
     case "local.chats.restore": {
       // 끊겼다 붙은 채팅과 같은 모양(requested·stale)으로 두면 reopenChats가 sessionId로 이어 열고 서버가 지난 대화를 보낸다.
       const s2 = m.list.reduce(
-        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}) })),
+        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}), ...(c.settings ? { settings: c.settings } : {}) })),
         s,
       );
       return { ...s2, workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.active) ? { ...w, activeChat: m.active } : w)) };
@@ -481,6 +515,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const drop = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith(prefix)));
       // 같은 팩의 갱신(위젯·탭 수정, 재연결): 채팅은 두고 위젯을 다시 받게 캐시만 비운다.
       if (!m.reset && !isNew) return { ...s, wsPacks, packConfirm, entries: drop(s.entries) };
+      // 폴더를 열며 처음 받은 팩(opened): 서버가 팩을 반영한 뒤에 세션을 열므로 되살린 채팅을 그대로 둔다.
+      if (!m.reset && m.opened) return { ...s, wsPacks, packConfirm, entries: drop(s.entries) };
       // 새로 붙었거나 서버가 세션을 닫았으면(reset) 그 워크스페이스의 채팅만 새로 시작한다(서버가 도구 구성이 바뀌어 세션을 닫는다).
       return {
         ...s, wsPacks, packConfirm, approvals: [], dialog: null, entries: drop(s.entries), chats: drop(s.chats),
@@ -505,7 +541,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "workspace.ready": {
       // 이미 열린 폴더를 다시 열면 채팅은 그대로 두고 활성화만 한다.
       const known = s.workspaces.some((w) => w.id === m.workspaceId);
-      const workspaces = known ? s.workspaces : [...s.workspaces, { id: m.workspaceId, dir: m.dir, chats: [], activeChat: DEFAULT_CHAT }];
+      const workspaces = known ? s.workspaces : [...s.workspaces, { id: m.workspaceId, dir: m.dir, chats: [], activeChat: DEFAULT_CHAT, ...(m.chat ? { chat: true } : {}) }];
       return { ...s, ...resetWorkspaceViews, workspaces, activeWorkspace: m.workspaceId, workspaceDir: m.dir, notice: null };
     }
     case "workspace.closed": {
@@ -588,6 +624,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, fileView: { ...s.fileView, [m.workspaceId]: m.error ? { path: m.path, error: m.error } : { path: m.path, view: m.view } } };
     case "files.all":
       return { ...s, allFiles: { ...s.allFiles, [m.workspaceId]: m.truncated ? { paths: m.paths, truncated: true } : { paths: m.paths } } };
+    case "goal.update":
+      return withGoals(s, [m.goal]);
+    case "goal.list":
+      return withGoals(s, m.goals);
     case "history":
       return { ...s, history: { ...s.history, [m.workspaceId]: m.sessions } };
     case "local.history.search":
@@ -636,6 +676,7 @@ interface Actions {
   chooseHarness(id: string): void;
   /** packId를 주면 빈 폴더에 그 팩 템플릿으로 새로 만들고 팩을 붙인다. */
   openWorkspace(dir: string, packId?: string): void;
+  openChatSpace(): void;
   /** 폴더를 묻지 않고 기본 폴더로 시작한다. */
   /** 지난번에 열어 둔 폴더들을 다시 연다(없으면 기본 폴더). */
   restoreWorkspaces(): void;
@@ -664,12 +705,18 @@ interface Actions {
   loadTree(dir: string): void;
   /** 활성 워크스페이스의 파일을 뷰어에 연다. null = 닫기. */
   openFile(path: string | null): void;
+  /** 활성 워크스페이스 파일의 저장하지 않은 편집을 둔다. null = 버린다. */
+  editDraft(path: string, draft: { base: string; text: string } | null): void;
   /** 뷰어에서 고친 내용을 저장한다. base = 편집을 시작할 때의 내용. */
   saveFile(path: string, text: string, base: string): void;
   /** 활성 워크스페이스의 ⌘P용 전체 파일 목록을 받는다. */
   loadAllFiles(): void;
   /** 지난 세션을 새 탭으로 이어 연다. */
   resumeSession(sessionId: string): void;
+  /** 보고 있는 채팅에 목표를 건다. */
+  startGoal(start: GoalStart, chatId?: string): void;
+  goalAction(goalId: string, action: "pause" | "resume" | "stop"): void;
+  replyGoal(goalId: string, text: string): void;
   selectChat(chatId: string): void;
   closeChat(chatId: string): void;
   /** 보고 있는 채팅의 설정을 바꾼다. 다음 턴부터 적용된다. */
@@ -735,6 +782,10 @@ export const useStore = create<State & Actions>((set, get) => {
     set((s) => reduce(s, m));
     // 팩을 만들며 말해 둔 첫 문장은 새 채팅이 열리는 때 한 번만 보낸다.
     if (m.type === "chat.ready") {
+      socket?.send({ type: "goal.list", workspaceId: m.workspaceId });
+      // 다시 연 세션은 설정을 모른다. 화면이 갖고 있는 설정을 알려 준다.
+      const settings = get().chats[chatKey(m.workspaceId, m.chatId)]?.settings;
+      if (settings && Object.values(settings).some(Boolean)) socket?.send({ type: "chat.configure", settings, workspaceId: m.workspaceId, chatId: m.chatId });
       const first = get().firstMessage[m.workspaceId];
       if (first) {
         dispatch({ type: "local.first", workspaceId: m.workspaceId, text: null });
@@ -815,6 +866,7 @@ export const useStore = create<State & Actions>((set, get) => {
     },
     chooseHarness: (id) => dispatch({ type: "local.harness", id }),
     openWorkspace: (dir, packId) => socket?.send(packId ? { type: "workspace.create", dir, packId } : { type: "workspace.open", dir }),
+    openChatSpace: () => socket?.send({ type: "workspace.open", chat: true }),
     restoreWorkspaces() {
       const saved = loadLayout();
       for (const [dir, chats] of Object.entries(saved?.chats ?? {})) savedChats.set(dir, chats);
@@ -875,6 +927,10 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.file.open", workspaceId: w.id, path });
       if (path !== null) socket?.send({ type: "file.view", workspaceId: w.id, path });
     },
+    editDraft(path, draft) {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.file.draft", workspaceId: w.id, path, draft });
+    },
     saveFile(path, text, base) {
       const w = activeWorkspaceView(get());
       if (!w) return;
@@ -900,7 +956,7 @@ export const useStore = create<State & Actions>((set, get) => {
       const w = activeWorkspaceView(get());
       if (!harness || !w) return;
       const chatId = `c${++chatSeq}`;
-      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId });
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, sessionId });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, resume: sessionId });
     },
     selectChat(chatId) {
@@ -947,6 +1003,14 @@ export const useStore = create<State & Actions>((set, get) => {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "chat.interrupt", workspaceId: w.id, chatId: chatId ?? w.activeChat });
     },
+    startGoal(start, chatId) {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      askNotificationPermission();
+      socket?.send({ type: "goal.start", ...start, workspaceId: w.id, chatId: chatId ?? w.activeChat });
+    },
+    goalAction: (goalId, action) => socket?.send({ type: `goal.${action}`, goalId }),
+    replyGoal: (goalId, text) => socket?.send({ type: "goal.reply", goalId, text }),
     listApprovals: () => socket?.send({ type: "approval.list" }),
     openApproval: (id) => socket?.send({ type: "approval.open", id }),
     approve: (id, nonce) => socket?.send({ type: "approval.approve", id, nonce }),

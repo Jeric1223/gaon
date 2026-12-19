@@ -30,6 +30,43 @@ async function head(abs: string, n: number): Promise<Buffer> {
   }
 }
 
+const BOMS = [
+  { encoding: "utf-8", bom: Buffer.from([0xef, 0xbb, 0xbf]) },
+  { encoding: "utf-16le", bom: Buffer.from([0xff, 0xfe]) },
+  { encoding: "utf-16be", bom: Buffer.from([0xfe, 0xff]) },
+] as const;
+
+/**
+ * 텍스트 파일을 읽는다. 바이너리면 null. 인코딩은 BOM이 있거나 바른 UTF-8일 때만 안다.
+ * 저장해도 원본 바이트를 되살릴 수 없으면 readOnly에 이유를 담는다. partial은 앞부분만 읽어 글자가 중간에 잘렸을 수 있다는 뜻.
+ */
+function decode(buf: Buffer, partial = false) {
+  const found = BOMS.find((b) => buf.subarray(0, b.bom.length).equals(b.bom));
+  const encoding = found?.encoding ?? "utf-8";
+  const bom = found?.bom ?? Buffer.alloc(0);
+  const utf16 = encoding !== "utf-8";
+  if (!utf16 && buf.subarray(0, SNIFF).includes(0)) return null;
+  const body = buf.subarray(bom.length);
+  let text: string;
+  let readOnly: string | undefined;
+  try {
+    text = new TextDecoder(encoding, { fatal: !partial, ignoreBOM: true }).decode(body);
+  } catch {
+    text = new TextDecoder(encoding, { ignoreBOM: true }).decode(body);
+    readOnly = found ? `BOM은 ${encoding.toUpperCase()}인데 읽을 수 없는 바이트가 있습니다` : "UTF-8이 아니어서 인코딩을 확실히 알 수 없습니다(EUC-KR 등)";
+  }
+  if (utf16 && text.includes("\0")) return null;
+  // 편집기(textarea)는 줄바꿈을 모두 LF로 바꾼다. 전부 CRLF면 저장할 때 되돌리고, 섞였거나 CR만 있으면 되돌릴 수 없다.
+  const crlf = text.includes("\r\n");
+  if (/\r(?!\n)/.test(text) || (crlf && /(?<!\r)\n/.test(text))) readOnly ??= "줄바꿈이 섞여 있거나 CR만 써서 그대로 저장할 수 없습니다";
+  const encode = (next: string) => {
+    const out = Buffer.from(crlf ? next.replace(/\r?\n/g, "\r\n") : next, utf16 ? "utf16le" : "utf8");
+    if (encoding === "utf-16be") out.swap16();
+    return Buffer.concat([bom, out]);
+  };
+  return { text, readOnly, encode };
+}
+
 /** 파일 뷰어에 보낼 내용. 워크스페이스 밖이면 throw. */
 export async function viewFile(ws: Workspace, rel: string): Promise<FileView> {
   const abs = await ws.resolve(rel);
@@ -41,16 +78,19 @@ export async function viewFile(ws: Workspace, rel: string): Promise<FileView> {
     return { kind: "image", mediaType, data: (await head(abs, s.size)).toString("base64"), size: s.size };
   }
   const buf = await head(abs, Math.min(s.size, MAX_TEXT));
-  if (buf.subarray(0, SNIFF).includes(0)) return { kind: "binary", size: s.size };
-  const text = buf.toString("utf8");
-  return s.size > MAX_TEXT ? { kind: "text", text, size: s.size, truncated: true } : { kind: "text", text, size: s.size };
+  const truncated = s.size > MAX_TEXT;
+  const doc = decode(buf, truncated);
+  if (!doc) return { kind: "binary", size: s.size };
+  return { kind: "text", text: doc.text, size: s.size, ...(truncated && { truncated }), ...(doc.readOnly && { readOnly: doc.readOnly }) };
 }
 
-/** 뷰어에서 고친 내용을 저장한다. 연 뒤로 디스크 내용이 base와 달라졌으면(에이전트·다른 편집기가 고침) 덮어쓰지 않고 throw. */
+/** 뷰어에서 고친 내용을 저장한다. 연 뒤로 디스크 내용이 base와 달라졌으면(에이전트·다른 편집기가 고침) 덮어쓰지 않고 throw. 인코딩·BOM·줄바꿈은 원본을 따른다. */
 export async function saveFile(ws: Workspace, rel: string, text: string, base: string): Promise<void> {
   const abs = await ws.resolve(rel);
-  if ((await readFile(abs, "utf8")) !== base) throw new Error("파일이 다른 곳에서 바뀌었습니다. 다시 열어 고치세요");
-  await writeFile(abs, text);
+  const doc = decode(await readFile(abs));
+  if (!doc || doc.readOnly) throw new Error(`읽기 전용 파일입니다: ${doc?.readOnly ?? "바이너리 파일입니다"}`);
+  if (doc.text !== base) throw new Error("파일이 다른 곳에서 바뀌었습니다. 다시 열어 고치세요");
+  await writeFile(abs, doc.encode(text));
 }
 
 /** 탐색기용 폴더 목록. 폴더(이름 끝 "/") 먼저, 대소문자 무시 정렬. .git은 뺀다. */

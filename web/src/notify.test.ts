@@ -26,12 +26,24 @@ test("오류·승인 요청도 알린다. 그 밖의 이벤트는 알리지 않�
   expect(notificationFor(text, state, false)).toBeNull();
 });
 
-test("독 배지는 승인 대기·읽지 않은 채팅 수, busy는 응답 중인 채팅이 하나라도 있을 때", () => {
-  expect(desktopStatus(state)).toEqual({ badge: 0, busy: false });
+test("독 배지는 승인 대기·읽지 않은 채팅 수, 응답 중인 채팅 수", () => {
+  expect(desktopStatus(state)).toEqual({ badge: 0, responding: 0, goals: 0, drafts: 0 });
   const working = reduce(state, { type: "chat.user", workspaceId: "/p/app", chatId: "c1", text: "hi" });
-  expect(desktopStatus(working)).toEqual({ badge: 0, busy: true });
+  expect(desktopStatus(working)).toEqual({ badge: 0, responding: 1, goals: 0, drafts: 0 });
   const waiting = reduce(working, { type: "permission.request", workspaceId: "/p/app", chatId: "c1", id: "1", tool: "Bash" });
-  expect(desktopStatus(waiting)).toEqual({ badge: 1, busy: true });
+  expect(desktopStatus(waiting)).toEqual({ badge: 1, responding: 1, goals: 0, drafts: 0 });
   const unread = reduce(waiting, done("main"));
-  expect(desktopStatus(unread)).toEqual({ badge: 2, busy: true });
+  expect(desktopStatus(unread)).toEqual({ badge: 2, responding: 1, goals: 0, drafts: 0 });
+});
+
+test("돌고 있거나 답을 기다리는 목표만 센다", () => {
+  const goal = (chatId: string, status: string) => ({ type: "goal.update", goal: { id: chatId, workspaceId: "/p/app", chatId, status, createdAt: 1 } }) as ServerMsg;
+  const s2 = [goal("a", "running"), goal("b", "waiting-user"), goal("c", "deciding"), goal("d", "paused"), goal("e", "done")].reduce(reduce, state);
+  expect(desktopStatus(s2).goals).toBe(3);
+});
+
+test("저장하지 않은 편집은 모든 워크스페이스의 것을 센다(닫은 워크스페이스 포함)", () => {
+  const edit = (workspaceId: string, path: string) => ({ type: "local.file.draft", workspaceId, path, draft: { base: "a", text: "b" } }) as const;
+  const s2 = [edit("/p/app", "a.md"), edit("/p/app", "b.md"), edit("/closed", "a.md")].reduce(reduce, state);
+  expect(desktopStatus(s2).drafts).toBe(3);
 });

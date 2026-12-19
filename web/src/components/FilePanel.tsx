@@ -15,6 +15,7 @@ function Folder({ dir, depth, expanded, toggle }: { dir: string; depth: number; 
   const list = useStore((s) => (wsId ? s.tree[wsId]?.[dir] : undefined));
   const openPath = useStore((s) => (wsId ? s.fileView[wsId]?.path : undefined));
   const openFile = useStore((s) => s.openFile);
+  const drafts = useStore((s) => (wsId ? s.drafts[wsId] : undefined));
   const pad = { paddingLeft: 8 + depth * 12 };
   if (!list) return <li className="git-empty" style={pad}>불러오는 중…</li>;
   if (list.error) return <li className="git-empty bad" style={pad}>{list.error}</li>;
@@ -25,11 +26,14 @@ function Folder({ dir, depth, expanded, toggle }: { dir: string; depth: number; 
         const path = dir + name;
         const isDir = name.endsWith("/");
         const open = isDir && expanded.has(path);
+        // 접힌 폴더도 안에 초안이 있으면 표시한다.
+        const edited = isDir ? Object.keys(drafts ?? {}).some((p) => p.startsWith(path)) : !!drafts?.[path];
         return (
           <li key={name}>
             <button className={path === openPath ? "git-file on" : "git-file"} style={pad} title={path} onClick={() => (isDir ? toggle(path) : openFile(path))}>
               <span className="tree-chev">{isDir && (open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />)}</span>
               <span className="git-name">{isDir ? name.slice(0, -1) : name}</span>
+              {edited && <span className="ml-auto text-[8px]" role="img" aria-label="저장하지 않은 편집" title="저장하지 않은 편집">●</span>}
             </button>
             {open && (
               <ul className="tree-sub">
@@ -62,8 +66,12 @@ function Viewer({ view }: { view: FileView }) {
 }
 
 /** 뷰어 안 편집기. 저장이 끝나면(saving이 풀리고 오류가 없으면) 보기로 돌아간다. */
-function Editor({ path, base, onDone }: { path: string; base: string; onDone: () => void }) {
-  const [draft, setDraft] = useState(base);
+function Editor({ path, text, onDone }: { path: string; text: string | undefined; onDone: () => void }) {
+  // 초안은 스토어에 둔다. 다른 파일·워크스페이스·화면으로 옮겼다 와도 남는다.
+  const kept = useStore((s) => (s.activeWorkspace ? s.drafts[s.activeWorkspace]?.[path] : undefined));
+  const editDraft = useStore((s) => s.editDraft);
+  const base = kept?.base ?? text ?? "";
+  const draft = kept?.text ?? base;
   const saving = useStore((s) => (s.activeWorkspace ? s.fileView[s.activeWorkspace]?.saving : undefined));
   const saveError = useStore((s) => (s.activeWorkspace ? s.fileView[s.activeWorkspace]?.saveError : undefined));
   const saveFile = useStore((s) => s.saveFile);
@@ -73,7 +81,11 @@ function Editor({ path, base, onDone }: { path: string; base: string; onDone: ()
     wasSaving.current = !!saving;
   }, [saving, saveError, onDone]);
   const save = () => {
-    if (!saving && draft !== base) saveFile(path, draft, base);
+    if (!saving && kept) saveFile(path, draft, base);
+  };
+  const cancel = () => {
+    editDraft(path, null);
+    onDone();
   };
   return (
     <div className="file-edit">
@@ -82,7 +94,7 @@ function Editor({ path, base, onDone }: { path: string; base: string; onDone: ()
         value={draft}
         spellCheck={false}
         autoFocus
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => editDraft(path, { base, text: e.target.value })}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === "s") {
             e.preventDefault();
@@ -90,10 +102,11 @@ function Editor({ path, base, onDone }: { path: string; base: string; onDone: ()
           }
         }}
       />
+      {kept && text !== undefined && text !== base && <p className="git-commit-error" role="alert">편집을 시작한 뒤 디스크의 파일이 바뀌었습니다. 저장할 수 없으니 쓴 내용을 복사한 뒤 취소하고 다시 편집하세요.</p>}
       {saveError && <p className="git-commit-error" role="alert">{saveError}</p>}
       <div className="git-commit-actions">
-        <Button variant="ghost" size="sm" onClick={onDone}>취소</Button>
-        <Button size="sm" disabled={!!saving || draft === base} onClick={save} aria-keyshortcuts="Meta+S">{saving ? "저장 중…" : "저장"}</Button>
+        <Button variant="ghost" size="sm" onClick={cancel}>취소</Button>
+        <Button size="sm" disabled={!!saving || !kept} onClick={save} aria-keyshortcuts="Meta+S">{saving ? "저장 중…" : "저장"}</Button>
       </div>
     </div>
   );
@@ -111,6 +124,9 @@ export function FilePanel({ onClose }: { onClose: () => void }) {
   const path = file?.path;
   useEffect(() => setEditing(false), [path, wsId]);
   const text = file?.view?.kind === "text" && !file.view.truncated ? file.view.text : undefined;
+  const readOnly = file?.view?.kind === "text" ? file.view.readOnly : undefined;
+  const hasDraft = useStore((s) => !!(wsId && path && s.drafts[wsId]?.[path]));
+  const showEditor = hasDraft || (editing && text !== undefined);
   const isMd = !!path && /\.(md|markdown)$/i.test(path);
 
   useEffect(() => {
@@ -131,7 +147,7 @@ export function FilePanel({ onClose }: { onClose: () => void }) {
   const refresh = () => {
     loadTree("");
     expanded.forEach(loadTree);
-    // 편집 중에 다시 읽으면 쓰던 내용이 사라진다.
+    // 편집 중에는 다시 읽지 않는다.
     if (file && !editing) openFile(file.path);
   };
 
@@ -155,12 +171,12 @@ export function FilePanel({ onClose }: { onClose: () => void }) {
           <div className="git-diff-head" title={file.path}>
             <span className="git-name"><bdi>{file.path}</bdi></span>
             {file.view && file.view.kind !== "binary" && <span className="git-count">{bytes(file.view.size)}</span>}
-            {isMd && text !== undefined && !editing && (
+            {isMd && text !== undefined && !showEditor && (
               <Button variant="ghost" size="icon-sm" tooltip={raw ? "미리보기" : "원문 보기"} aria-label={raw ? "미리보기" : "원문 보기"} onClick={() => setRaw(!raw)}>
                 {raw ? <Eye className="size-3" /> : <Code className="size-3" />}
               </Button>
             )}
-            {text !== undefined && !editing && (
+            {text !== undefined && !readOnly && !showEditor && (
               <Button variant="ghost" size="icon-sm" tooltip="편집" aria-label="편집" onClick={() => setEditing(true)}>
                 <Pencil className="size-3" />
               </Button>
@@ -169,10 +185,12 @@ export function FilePanel({ onClose }: { onClose: () => void }) {
               <X className="size-3" />
             </Button>
           </div>
-          {file.error ? (
+          {readOnly && <p className="git-empty">읽기 전용: {readOnly}</p>}
+          {showEditor ? (
+            // 파일이 지워졌거나 못 읽어도 초안은 보여 줘야 복사할 수 있다.
+            <Editor key={path} path={file.path} text={text} onDone={stopEditing} />
+          ) : file.error ? (
             <p className="git-empty bad">{file.error}</p>
-          ) : editing && text !== undefined ? (
-            <Editor key={path} path={file.path} base={text} onDone={stopEditing} />
           ) : isMd && !raw && text !== undefined ? (
             <div className="file-md"><ChatMarkdown text={text} /></div>
           ) : file.view ? (

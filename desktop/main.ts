@@ -1,6 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, shell } from "electron";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
+import { closeHandler, closeWarning, type Unfinished } from "./closeGuard";
+import { menuTemplate } from "./menu";
 import { blocksFrameNavigation, canAttachWebview } from "./navigation";
 import { createKeychainSecretStore } from "./secrets";
 import { startEmbeddedServer } from "./serverProcess";
@@ -16,12 +18,17 @@ ipcMain.handle("gaon:pickFolder", async (event) => {
   return r.canceled ? null : (r.filePaths[0] ?? null);
 });
 
-// 렌더러가 알려 주는 채팅 상태: 독 배지는 기다리는 채팅 수, 응답 중에는 시스템 잠자기를 막는다(화면은 꺼질 수 있다).
+// 렌더러가 알려 주는 채팅 상태: 독 배지는 기다리는 채팅 수, 응답 중이거나 목표가 도는 동안은 시스템 잠자기를 막는다(화면은 꺼질 수 있다).
 let blocker: number | null = null;
-ipcMain.on("gaon:status", (_e, s: { badge: number; busy: boolean }) => {
+let status = { drafts: 0, responding: 0, goals: 0 };
+let quitting = false;
+app.on("before-quit", () => (quitting = true));
+ipcMain.on("gaon:status", (_e, s: { badge: number; responding: number; goals: number; drafts: number }) => {
   app.setBadgeCount(Number(s?.badge) || 0);
-  if (s?.busy && blocker === null) blocker = powerSaveBlocker.start("prevent-app-suspension");
-  else if (!s?.busy && blocker !== null) {
+  status = { drafts: Number(s?.drafts) || 0, responding: Number(s?.responding) || 0, goals: Number(s?.goals) || 0 };
+  const awake = status.responding > 0 || status.goals > 0;
+  if (awake && blocker === null) blocker = powerSaveBlocker.start("prevent-app-suspension");
+  else if (!awake && blocker !== null) {
     powerSaveBlocker.stop(blocker);
     blocker = null;
   }
@@ -39,7 +46,8 @@ async function createWindow() {
       file: path.join(userData, "secrets.json"),
     }),
   });
-  app.on("before-quit", () => void server.close());
+  // 종료를 확인 창에서 취소할 수 있으므로, 창이 모두 닫혀 종료가 확정된 뒤에 닫는다.
+  app.on("will-quit", () => void server.close());
 
   const win = new BrowserWindow({
     width: 1200,
@@ -53,6 +61,16 @@ async function createWindow() {
       preload: path.join(import.meta.dirname, "preload.cjs"),
     },
   });
+  const unfinished = (): Unfinished => ({ ...status, terminals: server.busyTerminals() });
+  const ask = async (o: Electron.MessageBoxOptions) => (await dialog.showMessageBox(win, o)).response === 1;
+  const reload = async () => {
+    if (await ask(closeWarning("reload", unfinished())!)) win.webContents.reload();
+  };
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(() => void reload())));
+  // 목표가 돌고 있으면 창을 닫아도 앱은 계속 돈다. 독 아이콘을 누르면 다시 보인다.
+  // 그 밖에 창 닫기·종료로 잃는 것이 있으면 먼저 묻는다.
+  win.on("close", closeHandler(win, { state: unfinished, quitting: () => quitting, cancelQuit: () => void (quitting = false), quit: () => app.quit(), ask }));
+  app.on("activate", () => win.show());
   // 외부 링크는 앱 안에서 열지 않는다.
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);

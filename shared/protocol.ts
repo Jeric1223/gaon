@@ -54,8 +54,9 @@ export type ChatEvent =
   /** 턴이 끝날 때 지금 대화가 차지한 토큰. window를 모르면 생략. */
   | { type: "context"; tokens: number; window?: number }
   /** sessionId: 다시 연결했을 때 이 대화를 이어 열 하네스 세션 id. */
-  | { type: "done"; sessionId?: string }
-  | { type: "error"; kind: "needs-login" | "not-installed" | "limit" | "refused" | "failed"; message: string };
+  | { type: "done"; sessionId?: string; costUsd?: number }
+  /** 실패한 턴. 턴이 끝까지 돌았으면 done처럼 sessionId·costUsd를 싣는다. done은 따로 오지 않는다. */
+  | { type: "error"; kind: "needs-login" | "not-installed" | "limit" | "refused" | "failed"; message: string; sessionId?: string; costUsd?: number };
 
 /** 지난 대화 기록 한 줄. 사용자 글이거나 채팅 이벤트. */
 export type TranscriptItem = { type: "user"; text: string } | ChatEvent;
@@ -70,10 +71,10 @@ export interface SessionHit extends SessionSummary {
   snippet: string;
 }
 
-/** 컴포저 / 메뉴 항목. harness = Claude Code가 직접 처리, skill = .claude/skills, custom = .claude/commands. */
+/** 컴포저 / 메뉴 항목. gaon = 화면이 직접 처리, harness = Claude Code가 직접 처리, skill = .claude/skills, custom = .claude/commands. */
 export interface CommandInfo {
   name: string;
-  kind: "harness" | "skill" | "custom";
+  kind: "gaon" | "harness" | "skill" | "custom";
   description?: string;
 }
 
@@ -116,9 +117,9 @@ export interface GitStatus {
   truncated?: boolean;
 }
 
-/** 파일 뷰어 내용. size는 파일 전체 바이트. 텍스트가 길면 앞부분만(truncated), 이미지는 base64. */
+/** 파일 뷰어 내용. size는 파일 전체 바이트. 텍스트가 길면 앞부분만(truncated), 이미지는 base64. readOnly는 저장할 수 없는 이유. */
 export type FileView =
-  | { kind: "text"; text: string; size: number; truncated?: boolean }
+  | { kind: "text"; text: string; size: number; truncated?: boolean; readOnly?: string }
   | { kind: "image"; mediaType: string; data: string; size: number }
   | { kind: "binary"; size: number };
 
@@ -188,7 +189,7 @@ export type ClientMsg =
   /** fingerprint: 사용자가 확인 창에서 본 변경(pack.confirm)의 지문. 그 뒤에 또 바뀌었으면 거부한다. */
   | { type: "pack.trust"; workspaceId: string; packId?: string; fingerprint: string }
   /** dir 생략 = 기본 폴더(없으면 만든다). 앱을 켜자마자 폴더를 묻지 않고 시작하기 위한 것. */
-  | { type: "workspace.open"; dir?: string }
+  | { type: "workspace.open"; dir?: string; chat?: true }
   | { type: "workspace.create"; dir: string; packId: string }
   | { type: "workspace.close"; workspaceId: string }
   | { type: "secret.set"; name: string; value: string; workspaceId?: string; packId?: string }
@@ -205,8 +206,8 @@ export type ClientMsg =
   /** answers: AskUserQuestion 같은 질문 도구에 대한 답(질문 → 고른 라벨). */
   | { type: "permission.answer"; id: string; allow: boolean; answers?: Record<string, string> }
   /** termId는 웹이 정한다. 이미 떠 있는 셸이면 크기만 맞추고 지난 출력을 replay로 돌려준다. */
-  /** agent를 주면 셸 대신 Claude Code(`claude`, resume이 있으면 `--resume`)를 그 폴더에서 띄운다. */
-  | { type: "term.open"; termId: string; workspaceId: string; cols: number; rows: number; agent?: { resume?: string } }
+  /** agent를 주면 셸 대신 Claude Code를 그 폴더에서 띄운다. session(UUID)이 있으면 그 세션 기록이 있을 때 이어 열고, 없으면 그 id로 새로 시작한다. */
+  | { type: "term.open"; termId: string; workspaceId: string; cols: number; rows: number; agent?: { session?: string } }
   | { type: "term.input"; termId: string; data: string }
   | { type: "term.resize"; termId: string; cols: number; rows: number }
   | { type: "term.close"; termId: string }
@@ -215,6 +216,12 @@ export type ClientMsg =
   | { type: "usage.get" }
   /** 워크스페이스 폴더의 지난 Claude 세션 목록. */
   | { type: "history.list"; workspaceId: string }
+  | ({ type: "goal.start"; workspaceId: string; chatId: string } & GoalStart)
+  | { type: "goal.pause"; goalId: string }
+  | { type: "goal.resume"; goalId: string }
+  | { type: "goal.stop"; goalId: string }
+  | { type: "goal.reply"; goalId: string; text: string }
+  | { type: "goal.list"; workspaceId: string }
   | { type: "history.search"; workspaceId: string; query: string }
   | { type: "commands.list"; workspaceId: string }
   | { type: "git.status"; workspaceId: string }
@@ -245,14 +252,15 @@ export type ServerMsg =
   /**
    * 워크스페이스에 붙은 팩. 열거나 붙였을 때, 팩 파일이 바뀌어 반영했을 때 보낸다.
    * error = pack.json을 읽지 못함(manifest는 이전 정상본). reset = 서버가 그 워크스페이스의 채팅을 닫았음.
+   * opened = 폴더를 여는 중에 처음 읽은 팩(채팅은 이 뒤에 열린다).
    */
-  | { type: "pack"; workspaceId: string; packId?: string; manifest: PackManifest | null; error?: string; reset?: true }
+  | { type: "pack"; workspaceId: string; packId?: string; manifest: PackManifest | null; error?: string; reset?: true; opened?: true }
   /** pack.detach로 팩을 뗐다. 서버가 그 워크스페이스의 채팅을 닫았다. */
   | { type: "pack.detached"; workspaceId: string; packId: string }
   /** 승인이 필요한 팩 변경을 보류했다. diff = 이전 승인본과 다른 부분. */
   | { type: "pack.confirm"; workspaceId: string; packId?: string; fingerprint: string; diff: PackDiff }
   /** workspaceId는 서버가 정한 식별자(열린 폴더의 실경로). 이후 메시지가 이 값을 돌려준다. */
-  | { type: "workspace.ready"; dir: string; workspaceId: string }
+  | { type: "workspace.ready"; dir: string; workspaceId: string; chat?: true }
   | { type: "workspace.closed"; workspaceId: string }
   /** 저장된 비밀 이름 목록. 값은 절대 보내지 않는다. */
   | { type: "secrets"; workspaceId: string; packId?: string; names: string[] }
@@ -278,6 +286,8 @@ export type ServerMsg =
   | { type: "chat.event"; workspaceId: string; chatId: string; event: ChatEvent }
   /** chat.ready 뒤에 보낸다. permissionModes가 비면 권한 모드를 고를 수 없는 하네스. */
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
+  | { type: "goal.update"; goal: Goal }
+  | { type: "goal.list"; workspaceId: string; goals: Goal[] }
   | { type: "permission.request"; workspaceId: string; chatId: string; id: string; tool: string; server?: string; input?: unknown }
   /** replay = 다시 붙은 화면에 보내는 지난 출력 전체(화면을 비우고 그린다). */
   | { type: "term.data"; termId: string; data: string; replay?: true }
@@ -310,3 +320,37 @@ export type ServerMsg =
   /** truncated: 파일이 많아 앞부분만(얕은 폴더 먼저). */
   | { type: "files.all"; workspaceId: string; paths: string[]; truncated?: true }
   | { type: "error"; message: string };
+
+export type GoalStatus = "running" | "deciding" | "waiting-user" | "paused" | "done" | "stopped" | "failed";
+
+export interface Goal {
+  id: string;
+  workspaceId: string;
+  chatId: string;
+  /** 작업 채팅이 도는 폴더(worktree면 그 경로). */
+  cwd: string;
+  text: string;
+  /** ask-user(B): 권한은 사람에게. auto(A): 비서가 권한까지 답한다. */
+  autonomy: "ask-user" | "auto";
+  /** 비서 모델. */
+  model: string;
+  step: number;
+  maxSteps: number;
+  costUsd: number;
+  maxUsd?: number;
+  status: GoalStatus;
+  pauseReason?: string;
+  /** 비서가 ask_user로 물은 질문. */
+  question?: string;
+  log: { at: number; step: number; action: string; note: string }[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GoalStart {
+  text: string;
+  autonomy?: Goal["autonomy"];
+  maxSteps?: number;
+  maxUsd?: number;
+  model?: string;
+}

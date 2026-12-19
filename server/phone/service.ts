@@ -36,10 +36,17 @@ export function createPhoneService(opts: {
   let port: number | null = null;
 
   const listen = () =>
-    (server ??= startPhoneServer({ port: opts.port, host: opts.host ?? "0.0.0.0", hub: opts.hub, devices: opts.devices, pairing, push: opts.push }).then((s) => {
-      port = s.port;
-      return s;
-    }));
+    (server ??= startPhoneServer({ port: opts.port, host: opts.host ?? "0.0.0.0", hub: opts.hub, devices: opts.devices, pairing, push: opts.push }).then(
+      (s) => {
+        port = s.port;
+        return s;
+      },
+      (e) => {
+        // 실패한 시도를 붙잡아 두지 않는다. 포트가 비면 다음 pair·start가 다시 연다.
+        server = null;
+        throw e;
+      },
+    ));
 
   return {
     async pair(o) {
@@ -53,7 +60,7 @@ export function createPhoneService(opts: {
     },
     port: () => port,
     async close() {
-      const s = await server;
+      const s = await server?.catch(() => null);
       server = null;
       port = null;
       await s?.close();

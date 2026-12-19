@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { pickLayout, restoreMsgs } from "./layoutSave";
-import { chatKey, initialState, selectChat } from "./store";
+import { chatKey, initialState, reduce, selectChat } from "./store";
 
 test("pickLayout은 열린 폴더 순서·활성 폴더와 폴더별 채팅 탭(세션 id·worktree)을 남긴다", () => {
   const w = (id: string, chats: string[], activeChat: string) => ({ id, dir: id, chats, activeChat });
@@ -27,4 +27,14 @@ test("restoreMsgs는 저장된 폴더를 열고 활성 폴더를 마지막에 �
 test("저장된 폴더가 없으면 기본 폴더를 연다", () => {
   expect(restoreMsgs(null)).toEqual([{ type: "workspace.open" }]);
   expect(restoreMsgs({ dirs: [], active: null })).toEqual([{ type: "workspace.open" }]);
+});
+
+test("채팅 설정(모델·effort·권한 모드)은 저장했다가 되살린다", () => {
+  const settings = { model: "opus", effort: "high", permissionMode: "acceptEdits" as const };
+  const s = initialState();
+  const w = { id: "/a", dir: "/a", chats: ["main"], activeChat: "main" };
+  const saved = pickLayout({ workspaces: [w], activeWorkspace: "/a", chats: { [chatKey("/a", "main")]: { ...selectChat(s), settings } } });
+  expect(saved.chats!["/a"]!.list).toEqual([{ id: "main", settings }]);
+  const restored = reduce(reduce(s, { type: "workspace.ready", dir: "/a", workspaceId: "/a" }), { type: "local.chats.restore", workspaceId: "/a", ...saved.chats!["/a"]! });
+  expect(selectChat(restored).settings).toEqual(settings);
 });

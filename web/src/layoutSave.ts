@@ -1,4 +1,4 @@
-import type { ClientMsg } from "../../shared/protocol";
+import type { ChatSettings, ClientMsg } from "../../shared/protocol";
 import { type State, chatKey } from "./store";
 
 /** sessionId가 있으면 그 세션을 이어 열어 지난 대화를 다시 받는다. 없으면(아직 보낸 글이 없으면) 빈 채팅으로 연다. */
@@ -6,6 +6,7 @@ export interface SavedChat {
   id: string;
   sessionId?: string;
   worktree?: string;
+  settings?: ChatSettings;
 }
 
 export interface SavedChats {
@@ -28,7 +29,7 @@ export function pickLayout(s: Pick<State, "workspaces" | "activeWorkspace" | "ch
     s.workspaces.map((w) => {
       const list = w.chats.map((id): SavedChat => {
         const c = s.chats[chatKey(w.id, id)];
-        return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}) };
+        return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}), ...(c && Object.values(c.settings).some(Boolean) ? { settings: c.settings } : {}) };
       });
       return [w.dir, { list, active: w.activeChat }];
     }),

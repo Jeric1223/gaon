@@ -127,9 +127,15 @@ export async function searchClaudeSessions(cwd: string, query: string, o: Opts =
   return out;
 }
 
+/** 그 폴더에 이 세션의 기록 파일이 있는가(한 번이라도 대화했는가). */
+export async function hasClaudeSession(cwd: string, id: string, o: Opts = {}): Promise<boolean> {
+  return stat(path.join(rootOf(o), projectDirName(cwd), `${id}.jsonl`)).then(() => true, () => false);
+}
+
 /** Connection deps.history에 그대로 넘기는 묶음. */
 export const claudeHistory = {
   list: (cwd: string, strip: string) => listClaudeSessions(cwd, { strip }),
   read: (cwd: string, id: string, strip: string) => readClaudeSession(cwd, id, { strip }),
   search: (cwd: string, query: string, strip: string) => searchClaudeSessions(cwd, query, { strip }),
+  has: (cwd: string, id: string) => hasClaudeSession(cwd, id),
 };

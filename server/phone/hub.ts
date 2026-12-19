@@ -10,9 +10,10 @@ const PHONE_EVENTS = new Set<ServerMsg["type"]>([
   "chat.user",
   "chat.transcript",
   "permission.request",
+  "goal.update",
 ]);
-/** 폰이 보낼 수 있는 명령. 채팅(보내기·중단·권한/질문 답·열기·닫기)만 — 터미널(셸), 파일, 팩, 승인은 맥에서만 한다. */
-const PHONE_COMMANDS = new Set<ClientMsg["type"]>(["chat.send", "chat.interrupt", "permission.answer", "chat.open", "chat.close"]);
+/** 폰이 보낼 수 있는 명령. 채팅(보내기·중단·권한/질문 답·열기·닫기)만 — 터미널(셸), 파일, 팩, 승인, 목표 시작은 맥에서만 한다. */
+const PHONE_COMMANDS = new Set<ClientMsg["type"]>(["chat.send", "chat.interrupt", "permission.answer", "chat.open", "chat.close", "goal.pause", "goal.resume", "goal.stop", "goal.reply"]);
 
 /** 터미널을 허용한 폰만 보내는 명령. 셸을 여는 것과 같으므로 기기별로 따로 허용한다. */
 const TERMINAL_COMMANDS = new Set<ClientMsg["type"]>(["term.open", "term.input", "term.resize", "term.close"]);

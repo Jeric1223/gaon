@@ -2,10 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pipePty } from "./pipePty";
 import { agentCommand, dimension, Terminals } from "./terminals";
 
 // dimension 테스트는 ruri server/terminal.test.ts에서 가져왔다.
-// 크기 값은 expect(Tcl) 스크립트에 그대로 들어가므로 범위 안 정수가 아니면 기본값으로 바꾼다.
+// 크기 값은 범위 안 정수가 아니면 기본값으로 바꾼다.
 test("1~1000 정수는 그대로 쓴다", () => {
   expect(dimension(80, 120)).toBe(80);
   expect(dimension(1, 120)).toBe(1);
@@ -21,7 +22,7 @@ test("범위 밖이나 정수가 아닌 값은 기본값", () => {
   expect(dimension(undefined, 24)).toBe(24);
 });
 
-// 아래는 실제 셸을 띄운다. rc 파일 영향이 없도록 /bin/sh를 쓴다.
+// 아래는 실제 셸을 띄운다. rc 파일 영향이 없도록 /bin/sh를, bun에서 node-pty가 동작하지 않아 파이프 pty를 쓴다.
 let terms: Terminals | undefined;
 afterEach(() => terms?.closeAll());
 
@@ -34,6 +35,7 @@ function harness() {
       onExit: (termId) => exits.push(termId),
     },
     "/bin/sh",
+    pipePty,
   );
   const waitFor = async (termId: string, text: string) => {
     for (let i = 0; i < 100; i++) {
@@ -85,15 +87,18 @@ test("워크스페이스를 닫으면 그 워크스페이스의 셸만 끝난다
 
 test("명령을 주면 셸 대신 그 명령을 돌리고, 끝나면 onExit", async () => {
   const { terms, exits, waitFor } = harness();
-  terms.open("agent", "w1", tmpdir(), 80, 24, "echo AGENT_$((2+3))");
+  terms.open("agent", "w1", tmpdir(), 80, 24, { file: "/bin/sh", args: ["-c", "echo AGENT_$((2+3))"] });
   await waitFor("agent", "AGENT_5");
   for (let i = 0; i < 60 && exits.length === 0; i++) await Bun.sleep(50);
   expect(exits).toEqual(["agent"]);
 });
 
-test("Claude Code 명령: 이어 열 세션 id는 영숫자·-·_만 받는다", () => {
-  expect(agentCommand()).toBe("exec claude");
-  expect(agentCommand("3f2a-b_1")).toBe("exec claude --resume 3f2a-b_1");
+test("Claude Code 명령: 셸 없이 claude를 띄우고, 세션 기록이 있으면 이어 열고 없으면 그 id로 시작한다. id는 UUID만 받는다", () => {
+  const id = "85e633b4-7f4e-4c23-8a5b-f380332dcac2";
+  expect(agentCommand()).toEqual({ file: "claude", args: [] });
+  expect(agentCommand(id)).toEqual({ file: "claude", args: ["--session-id", id] });
+  expect(agentCommand(id, true)).toEqual({ file: "claude", args: ["--resume", id] });
   expect(() => agentCommand("x; rm -rf ~")).toThrow();
+  expect(() => agentCommand("../../etc/passwd")).toThrow();
   expect(() => agentCommand("")).toThrow();
 });

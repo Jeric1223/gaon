@@ -16,6 +16,9 @@ import { suggestCommitMessage } from "../server/git/message";
 import { readItermProfile } from "../server/terminal/itermProfile";
 import { fetchClaudeUsage } from "../server/usage/claude";
 import { claudeHistory } from "../server/history/claude";
+import { createJudge } from "../server/goal/judge";
+import { GoalStore } from "../server/goal/store";
+import { TrustStore } from "../server/packs/trust";
 
 /** 서버를 Electron 메인 프로세스 안에서 띄운다. 127.0.0.1의 임의 포트 + 매 실행마다 새 난수 토큰. */
 export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacksDir: string; secrets: SecretStore }) {
@@ -24,6 +27,9 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   const token = randomBytes(32).toString("hex");
   const hub = new Hub();
   const settingsDir = path.join(homedir(), BRAND.settingsDir);
+  // 팩·스킬 승인을 파일에 남긴다(개발 서버와 같은 파일). 없으면 연결마다 메모리에만 있어 앱을 켤 때마다 다시 물었다.
+  const trust = new TrustStore(path.join(settingsDir, "trusted-packs.json"));
+  const goals = new GoalStore(path.join(settingsDir, "goals.json"));
   const phone = createPhoneService({
     hub,
     devices: new DeviceStore(settingsDir),
@@ -32,11 +38,13 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   });
   // 이미 페어링된 폰이 있으면 바로 연다. 포트가 막혀 있어도 앱은 떠야 하므로 실패는 기록만 한다.
   phone.start().catch((e) => console.error("폰 연결을 시작하지 못했습니다:", e));
+  // 닫힌 연결은 터미널을 모두 끝냈으므로 0으로 센다.
+  const connections: Connection[] = [];
   const s = await startServer({
     port: 0,
     localToken: token,
-    makeConnection: (send) =>
-      new Connection(send, {
+    makeConnection: (send) => {
+      const connection = new Connection(send, {
         packs,
         userPacksDir: opts.userPacksDir,
         secrets: opts.secrets,
@@ -46,10 +54,17 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
         termProfile: readItermProfile,
         commitMessage: suggestCommitMessage,
         history: claudeHistory,
+        goals,
+        judge: createJudge(openSession),
+        trust,
         hub,
         phone,
         worktreeRoot: path.join(settingsDir, "worktrees"),
-      }),
+      });
+      connections.push(connection);
+      return connection;
+    },
   });
-  return { port: s.port, token, close: () => Promise.all([s.close(), phone.close()]).then(() => {}) };
+  const busyTerminals = () => connections.reduce((n, c) => n + c.busyTerminals(), 0);
+  return { port: s.port, token, busyTerminals, close: () => Promise.all([s.close(), phone.close()]).then(() => {}) };
 }

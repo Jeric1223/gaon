@@ -4,11 +4,14 @@ import { type PaneNode, leaves, removeLeaf, split } from "../terminal/layout";
  * 채팅·팩·Claude 터미널 탭을 담는 패널 배치. 칸 나누기 트리는 터미널과 같은 PaneNode를 쓰고,
  * 칸(leaf)마다 자기 탭 줄(Pane)을 가진다. 순수 함수만 두어 상태 저장소와 화면이 따로 테스트된다.
  */
-/** term: Claude Code를 터미널로 띄운 탭(resume이 있으면 그 세션을 이어 연다). 배치가 직접 들고 있어 reconcile이 지우지 않는다. */
+/**
+ * term: Claude Code를 터미널로 띄운 탭. 배치가 직접 들고 있어 reconcile이 지우지 않는다.
+ * session은 이 탭의 Claude 세션 id라 앱을 다시 켜면 그 대화를 이어 연다. resumed는 지난 세션을 골라 연 탭(이름 표시용).
+ */
 export type PaneTab =
   | { kind: "chat"; chatId: string }
   | { kind: "pack"; packId: string; tabId: string }
-  | { kind: "term"; termId: string; resume?: string };
+  | { kind: "term"; termId: string; session?: string; resumed?: true };
 export type Pane = { tabs: PaneTab[]; active: number };
 export type PaneLayout = { root: PaneNode; focused: string; panes: Record<string, Pane> };
 

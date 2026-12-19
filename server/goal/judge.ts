@@ -1,0 +1,102 @@
+import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+import type { Goal } from "../../shared/protocol";
+import type { ChatSession, OpenSessionOptions } from "../harness/manager";
+
+export type Decision = { note: string } & (
+  | { action: "instruct"; text: string }
+  | { action: "done"; evidence: string }
+  | { action: "ask_user"; question: string }
+  | { action: "answer"; answers: Record<string, string> }
+  | { action: "permit"; allow: boolean }
+);
+
+export interface JudgeInput {
+  goal: Goal;
+  lastReply: string;
+  diffStat: string;
+  pending?: { tool: string; input?: unknown };
+  userNotes: string[];
+}
+
+export type Judge = (i: JudgeInput) => Promise<{ decision?: Decision; costUsd: number }>;
+
+const MAX_REPLY_BYTES = 8192;
+/** 앞이 잘려도 결론이 남게 뒤에서부터 남긴다. 잘린 첫 글자 조각은 버린다. */
+const tail = (s: string) => {
+  const b = Buffer.from(s);
+  return b.length <= MAX_REPLY_BYTES ? s : b.subarray(b.length - MAX_REPLY_BYTES).toString("utf8").replace(/^\uFFFD+/, "");
+};
+
+export function judgePrompt({ goal, lastReply, diffStat, pending, userNotes }: JudgeInput): string {
+  const log = goal.log.slice(-30).map((l) => `- [${l.step}] ${l.action}: ${l.note}`).join("\n");
+  const ask = !pending
+    ? "다음 행동을 정해 goal_decide를 instruct, done, ask_user 중 하나로 부르세요."
+    : pending.tool === "AskUserQuestion"
+      ? "작업 채팅이 아래 질문의 답을 기다립니다. goal_decide를 answer로 부르고 answers의 키는 질문 문장 그대로 쓰세요."
+      : "작업 채팅이 아래 도구의 실행 허가를 기다립니다. 목표에 필요하고 되돌릴 수 있을 때만 허용하세요. goal_decide를 permit으로 부르세요.";
+  return [
+    "당신은 사용자를 대신해 작업 채팅(다른 Claude)을 감독하는 비서입니다. 직접 작업하지 않고 지시만 합니다.",
+    "증거 없이 done을 고르지 마세요. 테스트 결과 같은 증거가 필요하면 작업 채팅에 실행해서 출력을 붙이라고 지시하세요.",
+    "같은 실패가 반복되거나 사용자만 정할 수 있는 일이면 ask_user를 고르세요. note에는 판단 이유를 한 줄로 적습니다.",
+    `\n## 목표\n${goal.text}`,
+    `\n## 진행\n지시 ${goal.step}/${goal.maxSteps}\n${log || "(아직 없음)"}`,
+    userNotes.length ? `\n## 사용자가 직접 한 말(우선한다)\n${userNotes.join("\n")}` : "",
+    `\n## 작업 채팅의 마지막 답\n${tail(lastReply) || "(없음)"}`,
+    diffStat ? `\n## git diff --stat\n${diffStat}` : "",
+    pending ? `\n## 대기 중인 요청\n${pending.tool}\n${JSON.stringify(pending.input ?? {}, null, 2).slice(0, 4000)}` : "",
+    `\n${ask}`,
+  ].join("\n");
+}
+
+const shape = {
+  action: z.enum(["instruct", "done", "ask_user", "answer", "permit"]),
+  text: z.string().optional(),
+  evidence: z.string().optional(),
+  question: z.string().optional(),
+  answers: z.record(z.string(), z.string()).optional(),
+  allow: z.boolean().optional(),
+  note: z.string(),
+};
+
+export function parseDecision(args: unknown): Decision | undefined {
+  const r = z.object(shape).safeParse(args);
+  if (!r.success || !r.data.note.trim()) return undefined;
+  const { action, note, text, evidence, question, answers, allow } = r.data;
+  if (action === "instruct") return text?.trim() ? { action, text, note } : undefined;
+  if (action === "done") return evidence?.trim() ? { action, evidence, note } : undefined;
+  if (action === "ask_user") return question?.trim() ? { action, question, note } : undefined;
+  if (action === "answer") return answers && Object.keys(answers).length ? { action, answers, note } : undefined;
+  return allow === undefined ? undefined : { action, allow, note };
+}
+
+export function createJudge(open: (o: OpenSessionOptions) => ChatSession): Judge {
+  return async (input) => {
+    let costUsd = 0;
+    let decision: Decision | undefined;
+    for (let attempt = 0; attempt < 2 && !decision; attempt++) {
+      const server = createSdkMcpServer({
+        name: "goal",
+        tools: [
+          tool("goal_decide", "판단 결과를 한 번만 알립니다.", shape, async (args) => {
+            const d = parseDecision(args);
+            if (!d) return { isError: true, content: [{ type: "text", text: "action에 맞는 필드와 note를 채워 다시 부르세요." }] };
+            decision ??= d;
+            return { content: [{ type: "text", text: "받았습니다. 더 할 일은 없습니다." }] };
+          }),
+        ],
+      });
+      const session = open({ harness: "claude", cwd: input.goal.cwd, mcp: undefined, judge: { tools: server }, askPermission: async () => ({ allow: false }) });
+      try {
+        session.configure?.({ model: input.goal.model });
+        for await (const e of session.send(judgePrompt(input))) {
+          if (e.type === "done") costUsd += e.costUsd ?? 0;
+          if (e.type === "error") throw new Error(e.message);
+        }
+      } finally {
+        await session.close();
+      }
+    }
+    return { decision, costUsd };
+  };
+}

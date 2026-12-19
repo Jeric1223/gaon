@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { connect } from "node:http2";
 import path from "node:path";
+import type { GoalStatus } from "../../shared/protocol";
 import type { Hub } from "./hub";
 
 export interface Notice {
@@ -94,9 +95,25 @@ export function createPush(opts: { dir: string; hub: Hub; send: PushSend | null 
   };
 
   if (opts.send) {
+    // 목표 id → 마지막으로 본 상태. 도는 동안의 채팅은 턴마다 알리지 않고 목표 상태만 알린다.
+    const goals = new Map<string, string>();
+    const moving = new Map<string, string>(); // 워크스페이스+채팅 → 도는 목표 id
+    const GOAL_TITLE: Partial<Record<GoalStatus, string>> = { "waiting-user": "목표 확인 필요", done: "목표 완료", paused: "목표 일시정지", failed: "목표 실패" };
     opts.hub.subscribe(({ msg }) => {
-      if (msg.type === "chat.event" && msg.event.type === "done") notify({ title: "응답 완료", body: "에이전트가 응답을 마쳤습니다." });
-      else if (msg.type === "permission.request") notify({ title: "권한 요청", body: `${msg.tool} 실행 허용이 필요합니다.` });
+      if (msg.type === "goal.update") {
+        const g = msg.goal;
+        const chat = `${g.workspaceId}\n${g.chatId}`;
+        if (g.status === "running" || g.status === "deciding" || g.status === "waiting-user") moving.set(chat, g.id);
+        else if (moving.get(chat) === g.id) moving.delete(chat);
+        // 권한 대기(질문 없음)는 permission.request 알림이 따로 간다.
+        const seen = g.status === "waiting-user" && !g.question ? "permission" : g.status;
+        if (goals.get(g.id) === seen) return;
+        goals.set(g.id, seen);
+        const title = seen === "permission" ? undefined : GOAL_TITLE[g.status];
+        if (title) notify({ title, body: g.text.slice(0, 100) });
+      } else if (msg.type === "chat.event" && msg.event.type === "done") {
+        if (!moving.has(`${msg.workspaceId}\n${msg.chatId}`)) notify({ title: "응답 완료", body: "에이전트가 응답을 마쳤습니다." });
+      } else if (msg.type === "permission.request") notify({ title: "권한 요청", body: `${msg.tool} 실행 허용이 필요합니다.` });
     });
   }
 

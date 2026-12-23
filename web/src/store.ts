@@ -42,6 +42,8 @@ export interface ChatState {
   requested: boolean;
   /** 하네스 세션 id. 연결이 끊겼다 붙으면 이 값으로 이어 연다. */
   sessionId?: string;
+  /** 사용자가 붙인 채팅 이름. 없으면 첫 메시지로 제목을 만든다. */
+  title?: string;
   /** 연결이 끊겨 서버 쪽 세션이 사라졌다. 워크스페이스가 다시 열리면 이어 연다. */
   stale?: true;
   ready: boolean;
@@ -243,6 +245,7 @@ export type LocalMsg =
   /** 지난 실행에서 열어 두었던 채팅 탭을 되살린다. */
   | ({ type: "local.chats.restore"; workspaceId: string } & SavedChats)
   | { type: "local.chat.select"; workspaceId: string; chatId: string }
+  | { type: "local.chat.rename"; workspaceId: string; chatId: string; title: string }
   | { type: "local.packTab"; workspaceId: string; tab: { packId: string; tabId: string } | null }
   | { type: "local.first"; workspaceId: string; text: string | null }
   | { type: "local.chat.closed"; workspaceId: string; chatId: string }
@@ -482,13 +485,15 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.chats.restore": {
       // 끊겼다 붙은 채팅과 같은 모양(requested·stale)으로 두면 reopenChats가 sessionId로 이어 열고 서버가 지난 대화를 보낸다.
       const s2 = m.list.reduce(
-        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}), ...(c.settings ? { settings: c.settings } : {}) })),
+        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}), ...(c.settings ? { settings: c.settings } : {}), ...(c.title ? { title: c.title } : {}) })),
         s,
       );
       return { ...s2, workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.active) ? { ...w, activeChat: m.active } : w)) };
     }
     case "local.chat.select":
       return markSeen({ ...s, packTab: omit(s.packTab, m.workspaceId), workspaces: s.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.chatId) ? { ...w, activeChat: m.chatId } : w)) });
+    case "local.chat.rename":
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, title: m.title.trim() || undefined }));
     case "local.chat.configure":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, settings: m.settings }));
     case "local.queue.add":
@@ -756,6 +761,7 @@ interface Actions {
   goalAction(goalId: string, action: "pause" | "resume" | "stop"): void;
   replyGoal(goalId: string, text: string): void;
   selectChat(chatId: string): void;
+  renameChat(chatId: string, title: string): void;
   closeChat(chatId: string): void;
   /** 보고 있는 채팅의 설정을 바꾼다. 다음 턴부터 적용된다. */
   configureChat(settings: ChatSettings, chatId?: string): void;
@@ -1016,6 +1022,10 @@ export const useStore = create<State & Actions>((set, get) => {
       const chatId = `c${++chatSeq}`;
       dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, sessionId });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, resume: sessionId });
+    },
+    renameChat(chatId, title) {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.chat.rename", workspaceId: w.id, chatId, title });
     },
     selectChat(chatId) {
       const w = activeWorkspaceView(get());

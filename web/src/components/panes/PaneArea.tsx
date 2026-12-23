@@ -166,7 +166,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
   const multiChat = chatIds.length > 1;
 
   const labelOf = (t: PaneTab) => {
-    if (t.kind === "chat") return `채팅 ${Math.max(0, chatIds.indexOf(t.chatId)) + 1}`;
+    if (t.kind === "chat") return chats[chatKey(workspaceId, t.chatId)]?.title ?? `채팅 ${Math.max(0, chatIds.indexOf(t.chatId)) + 1}`;
     if (t.kind === "term") return t.resumed ? "Claude 터미널 · 이어서" : "Claude 터미널";
     const hit = ctx.tabs.find((x) => x.pack.id === t.packId && x.tab.id === t.tabId);
     return hit ? `${hit.pack.manifest.name} · ${hit.tab.title}` : t.tabId;

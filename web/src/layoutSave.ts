@@ -7,6 +7,7 @@ export interface SavedChat {
   sessionId?: string;
   worktree?: string;
   settings?: ChatSettings;
+  title?: string;
 }
 
 export interface SavedChats {
@@ -29,7 +30,7 @@ export function pickLayout(s: Pick<State, "workspaces" | "activeWorkspace" | "ch
     s.workspaces.map((w) => {
       const list = w.chats.map((id): SavedChat => {
         const c = s.chats[chatKey(w.id, id)];
-        return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}), ...(c && Object.values(c.settings).some(Boolean) ? { settings: c.settings } : {}) };
+        return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}), ...(c && Object.values(c.settings).some(Boolean) ? { settings: c.settings } : {}), ...(c?.title ? { title: c.title } : {}) };
       });
       return [w.dir, { list, active: w.activeChat }];
     }),

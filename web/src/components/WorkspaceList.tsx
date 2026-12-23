@@ -196,6 +196,7 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
 function ChatTree({ w }: { w: WorkspaceView }) {
   const state = useStore();
   const groups = chatGroups(state, w);
+  const [renaming, setRenaming] = useState<string | null>(null);
   return (
     <div className="mt-2 flex flex-col gap-1.5 border-t border-foreground/8 pt-2">
       {groups.map((g) => (
@@ -205,12 +206,34 @@ function ChatTree({ w }: { w: WorkspaceView }) {
             <span className="truncate">{g.worktree ? g.branch ?? g.worktree : "기본"}</span>
             {!g.worktree && <span className="rounded bg-muted px-1 text-[10px] font-normal">기본</span>}
           </div>
-          {g.chats.map((c) => (
+          {g.chats.map((c) => c.id === renaming ? (
+            <input
+              key={c.id}
+              autoFocus
+              aria-label="채팅 이름"
+              placeholder="비우면 첫 메시지를 씁니다"
+              defaultValue={c.title}
+              className="h-7 min-w-0 rounded-md border border-foreground/20 bg-transparent px-2 text-xs"
+              onFocus={(e) => e.currentTarget.select()}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") setRenaming(null);
+              }}
+              onBlur={(e) => {
+                // 고치지 않고 나가면 자동 제목을 고정하지 않는다.
+                if (e.currentTarget.value !== c.title) state.renameChat(c.id, e.currentTarget.value);
+                setRenaming(null);
+              }}
+            />
+          ) : (
             <button
               key={c.id}
               data-slot="chat-row"
               className={cn("flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs hover:bg-foreground/6", c.id === w.activeChat && "bg-foreground/8 font-medium")}
+              title="두 번 눌러 이름 바꾸기"
               onClick={() => state.selectChat(c.id)}
+              onDoubleClick={() => setRenaming(c.id)}
             >
               <StatusDot status={c.status} />
               <span className="min-w-0 flex-1 truncate">{c.title}</span>

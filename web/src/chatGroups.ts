@@ -21,6 +21,7 @@ const TITLE_MAX = 40;
 
 /** 첫 사용자 메시지의 첫 줄을 제목으로 쓴다. 아직 말한 게 없으면 '새 채팅'. */
 export function chatTitle(c: ChatState | undefined): string {
+  if (c?.title) return c.title;
   const first = c?.messages.find((m) => m.role === "user")?.text.split("\n").map((l) => l.trim()).find(Boolean);
   if (!first) return "새 채팅";
   return first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX)}…` : first;

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { chatTitle } from "./chatGroups";
 import { pickLayout, restoreMsgs } from "./layoutSave";
 import { chatKey, initialState, reduce, selectChat } from "./store";
 
@@ -37,4 +38,16 @@ test("채팅 설정(모델·effort·권한 모드)은 저장했다가 되살린�
   expect(saved.chats!["/a"]!.list).toEqual([{ id: "main", settings }]);
   const restored = reduce(reduce(s, { type: "workspace.ready", dir: "/a", workspaceId: "/a" }), { type: "local.chats.restore", workspaceId: "/a", ...saved.chats!["/a"]! });
   expect(selectChat(restored).settings).toEqual(settings);
+});
+
+test("채팅 이름은 바꾸면 제목이 되고 저장했다가 되살리며, 비우면 자동 제목으로 돌아간다", () => {
+  const ready = reduce(initialState(), { type: "workspace.ready", dir: "/a", workspaceId: "/a" });
+  const rename = (s: typeof ready, title: string) => reduce(s, { type: "local.chat.rename", workspaceId: "/a", chatId: "main", title });
+  const named = rename(ready, "  로그 정리  ");
+  expect(chatTitle(selectChat(named))).toBe("로그 정리");
+  const saved = pickLayout(named);
+  expect(saved.chats!["/a"]!.list).toEqual([{ id: "main", title: "로그 정리" }]);
+  const restored = reduce(ready, { type: "local.chats.restore", workspaceId: "/a", ...saved.chats!["/a"]! });
+  expect(chatTitle(selectChat(restored))).toBe("로그 정리");
+  expect(chatTitle(selectChat(rename(named, "  ")))).toBe("새 채팅");
 });

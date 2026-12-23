@@ -5,7 +5,7 @@ import path from "node:path";
 import type { ChatEvent, Goal, ServerMsg } from "../../shared/protocol";
 import { Connection, type ConnectionDeps } from "../connection";
 import type { OpenSessionOptions } from "../harness/manager";
-import type { Decision } from "./judge";
+import type { Decision, JudgeInput } from "./judge";
 import { GoalStore } from "./store";
 
 let tmp: string;
@@ -143,4 +143,120 @@ test("B: 도구 권한은 사람에게 묻고, 질문은 비서가 답한다", a
   expect(await bash).toEqual({ allow: true });
   await until(() => t.goal()?.status === "running");
   t.release();
+});
+
+test("나갔다 와서 같은 채팅을 이어 열면 목표가 그 채팅에 다시 붙고, 비서가 마지막 답을 본다", async () => {
+  const store = new GoalStore();
+  const inputs: JudgeInput[] = [];
+  // 첫 판단만 지시하고, 두 번째 판단은 끝나지 않는 사이에 연결이 끊긴다.
+  const decisions: Decision[] = [go];
+  const sent2: ServerMsg[] = [];
+  const texts: string[] = [];
+  const base = (): ConnectionDeps => ({
+    packs: [],
+    secrets: { get: async () => undefined, set: async () => {} },
+    harness: {
+      list: () => [{ id: "claude", label: "Claude", installed: true, loginCommand: "", installHint: "" }],
+      open: () => ({
+        async *send(text: string): AsyncGenerator<ChatEvent> {
+          texts.push(text);
+          yield { type: "text", text: `답${texts.length}` };
+          yield { type: "done", costUsd: 0 };
+        },
+        interrupt: async () => {},
+        close: async () => {},
+      }),
+    },
+    startGateway: async () => {
+      throw new Error("안 씀");
+    },
+    goals: store,
+    history: { list: async () => [], read: async () => ({ items: [{ type: "user", text: "README 써" }, { type: "text", text: "답1" }] }), search: async () => [] } as unknown as ConnectionDeps["history"],
+    judge: async (i) => {
+      inputs.push(structuredClone(i));
+      const decision = decisions.shift();
+      if (!decision) await new Promise(() => {});
+      return { decision, costUsd: 0 };
+    },
+    chatDir: path.join(tmp, "chats"),
+  });
+  const c1 = new Connection(() => {}, base());
+  await c1.handle({ type: "workspace.open", dir: tmp });
+  await c1.handle({ type: "chat.open", harness: "claude", workspaceId: tmp });
+  await c1.handle({ type: "goal.start", workspaceId: tmp, chatId: "main", text: "목표" });
+  await until(() => texts.length === 1 && inputs.length === 2);
+  await c1.close();
+  const goalId = (await store.all())[0]!.id;
+  expect((await store.all())[0]).toMatchObject({ status: "paused", pauseReason: "연결 끊김" });
+
+  // 두 번째 연결: 화면이 같은 채팅을 세션 이어 열기로 다시 연다.
+  decisions.push(go);
+  const c2 = new Connection((m) => sent2.push(m), base());
+  await c2.handle({ type: "workspace.open", dir: tmp });
+  await c2.handle({ type: "chat.open", harness: "claude", workspaceId: tmp, resume: "s1" });
+  await c2.handle({ type: "goal.list", workspaceId: tmp });
+  expect(sent2.find((m) => m.type === "goal.list")).toMatchObject({ goals: [{ id: goalId, chatId: "main", status: "paused" }] });
+  await c2.handle({ type: "goal.resume", goalId });
+  await until(() => inputs.length === 3);
+  expect(inputs[2]!.lastReply).toBe("답1");
+  await c2.close();
+});
+
+test("앱을 껐다 켜도 같은 채팅을 다시 열면 목표가 그 채팅에 붙고, 재개하면 비서가 이어서 지시한다", async () => {
+  const file = path.join(tmp, "goals.json");
+  const inputs: JudgeInput[] = [];
+  const decisions: Decision[] = [go];
+  const texts: string[] = [];
+  const sent2: ServerMsg[] = [];
+  const base = (store: GoalStore): ConnectionDeps => ({
+    packs: [],
+    secrets: { get: async () => undefined, set: async () => {} },
+    harness: {
+      list: () => [{ id: "claude", label: "Claude", installed: true, loginCommand: "", installHint: "" }],
+      open: () => ({
+        async *send(text: string): AsyncGenerator<ChatEvent> {
+          texts.push(text);
+          yield { type: "text", text: `답${texts.length}` };
+          yield { type: "done", costUsd: 0 };
+        },
+        interrupt: async () => {},
+        close: async () => {},
+      }),
+    },
+    startGateway: async () => {
+      throw new Error("안 씀");
+    },
+    goals: store,
+    history: { list: async () => [], read: async () => ({ items: [{ type: "user", text: "README 써" }, { type: "text", text: "답1" }] }), search: async () => [] } as unknown as ConnectionDeps["history"],
+    judge: async (i) => {
+      inputs.push(structuredClone(i));
+      const decision = decisions.shift();
+      if (!decision) await new Promise(() => {});
+      return { decision, costUsd: 0 };
+    },
+    chatDir: path.join(tmp, "chats"),
+  });
+  // 첫 실행: 비서가 한 번 지시하고 다음 판단 중에 앱이 꺼진다(연결 정리 없이 프로세스가 끝남).
+  const c1 = new Connection(() => {}, base(new GoalStore(file)));
+  await c1.handle({ type: "workspace.open", dir: tmp });
+  await c1.handle({ type: "chat.open", harness: "claude", workspaceId: tmp, chatId: "c1" });
+  await c1.handle({ type: "goal.start", workspaceId: tmp, chatId: "c1", text: "목표" });
+  await until(() => texts.length === 1 && inputs.length === 2);
+
+  // 다시 켠 앱: 같은 파일을 새로 읽고, 화면이 저장해 둔 채팅(c1, 세션 s1)을 다시 연다.
+  decisions.push(go);
+  const store2 = new GoalStore(file);
+  const c2 = new Connection((m) => sent2.push(m), base(store2));
+  await c2.handle({ type: "workspace.open", dir: tmp });
+  await c2.handle({ type: "chat.open", harness: "claude", workspaceId: tmp, chatId: "c1", resume: "s1" });
+  await c2.handle({ type: "goal.list", workspaceId: tmp });
+  const goal = (await store2.all())[0]!;
+  expect(sent2.find((m) => m.type === "goal.list")).toMatchObject({ goals: [{ id: goal.id, chatId: "c1", status: "paused", pauseReason: "앱 재시작" }] });
+  await c2.handle({ type: "goal.resume", goalId: goal.id });
+  await until(() => inputs.length === 3);
+  expect(inputs[2]!.lastReply).toBe("답1");
+  await until(() => texts.length === 2);
+  expect(sent2.some((m) => m.type === "chat.event" && m.chatId === "c1" && m.event.type === "text")).toBe(true);
+  // c1은 꺼진 앱이라 닫지 않는다(닫으면 같은 파일에 두 연결이 동시에 써서 서로의 임시 파일을 덮는다).
+  await c2.close();
 });

@@ -677,7 +677,7 @@ export class Connection {
         const chat = this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
         if (!chat) throw new Error("목표의 채팅을 먼저 열어 주세요");
         if (chat.busy) throw new Error("응답이 끝난 뒤에 재개해 주세요");
-        return this.goals.resume(goal.id);
+        return this.goals.resume(goal.id, this.lastReply(goal.workspaceId, goal.chatId));
       }
       case "goal.reply":
         await this.goals?.reply(msg.goalId, msg.text);

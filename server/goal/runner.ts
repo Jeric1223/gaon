@@ -163,11 +163,13 @@ export class GoalRunner {
     await this.save(goal);
   }
 
-  async resume(id: string): Promise<void> {
+  /** lastReply: 채팅 기록의 마지막 답. 다시 연결해 실행 상태를 잃었으면 이것으로 비서가 이어서 판단한다. */
+  async resume(id: string, lastReply?: string): Promise<void> {
     const goal = await this.get(id);
     if (goal.status !== "paused") return;
     const run = this.run(id);
     run.errors = 0;
+    if (!run.lastReply && lastReply) run.lastReply = lastReply;
     goal.pauseReason = undefined;
     goal.question = undefined;
     // 아직 시작하지 않은 반복 목표는 바로 돌리지 않고 다음 시각에 다시 건다.

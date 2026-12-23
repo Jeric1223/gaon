@@ -41,6 +41,11 @@ test("작업 폴더 안의 링크가 밖을 가리키면 사람에게 묻는다"
   symlinkSync(join(root, "outside", "nope"), join(repo, "dangling-dir"));
   expect(needsHuman("Write", { file_path: join(repo, "dangling.ts") }, repo)).toBe(true);
   expect(needsHuman("Write", { file_path: join(repo, "dangling-dir", "a.ts") }, repo)).toBe(true);
+  // 링크 대상의 ..는 앞 링크를 먼저 따라간 뒤에 적용된다: outside-dir/../new.ts는 root/new.ts다.
+  mkdirSync(join(root, "outside", "deep"));
+  symlinkSync(join(root, "outside", "deep"), join(repo, "dirlink"));
+  symlinkSync("dirlink/../new.ts", join(repo, "tricky.ts"));
+  expect(needsHuman("Write", { file_path: join(repo, "tricky.ts") }, repo)).toBe(true);
   expect(needsHuman("Write", { file_path: join(repo, "link", "a.ts") }, repo)).toBe(true);
   expect(needsHuman("Write", { file_path: join(repo, "link", "new", "a.ts") }, repo)).toBe(true);
   expect(needsHuman("Write", { file_path: join(repo, "src", "new.ts") }, repo)).toBe(false);

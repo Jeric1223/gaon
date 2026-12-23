@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
@@ -22,16 +22,18 @@ const WRITERS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 /** 작업 폴더 안이어도 git 내부나 Claude 설정·훅을 바꾸는 곳. 하위 폴더(서브모듈·중첩 프로젝트)에 있어도 같다. */
 const GUARDED = new Set([".git", ".claude"]);
 
-/** 링크를 풀어 실제 경로로 바꾼다. 아직 없는 파일이면 있는 가장 가까운 상위 폴더까지 풀고, 가리키는 곳이 없는 링크도 따라간다. */
-function real(p: string, depth = 0): string {
-  if (depth > 40) throw new Error("링크가 너무 많이 이어집니다");
+/**
+ * 링크를 풀어 실제 경로로 바꾼다. 아직 없는 파일이면 있는 가장 가까운 상위 폴더까지 푼다.
+ * 가리키는 곳이 없는 링크는 어디에 써질지 글자만으로 알 수 없어(대상 안의 ..는 앞 링크를 따라간 뒤 적용된다) throw한다.
+ */
+function real(p: string): string {
   try {
     return realpathSync.native(p);
   } catch {}
   const up = dirname(p);
   if (up === p) return p;
-  const parent = real(up, depth);
-  if (lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) return real(resolve(parent, readlinkSync(p)), depth + 1);
+  const parent = real(up);
+  if (lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`가리키는 곳이 없는 링크입니다: ${p}`);
   return join(parent, basename(p));
 }
 

@@ -36,6 +36,11 @@ test("작업 폴더 안의 링크가 밖을 가리키면 사람에게 묻는다"
   mkdirSync(join(root, "outside"));
   symlinkSync(join(root, "outside"), join(repo, "link"));
   symlinkSync(repo, join(root, "repo-link"));
+  // 가리키는 파일이 아직 없는 링크로 써도 밖에 만들어진다.
+  symlinkSync(join(root, "outside", "new.ts"), join(repo, "dangling.ts"));
+  symlinkSync(join(root, "outside", "nope"), join(repo, "dangling-dir"));
+  expect(needsHuman("Write", { file_path: join(repo, "dangling.ts") }, repo)).toBe(true);
+  expect(needsHuman("Write", { file_path: join(repo, "dangling-dir", "a.ts") }, repo)).toBe(true);
   expect(needsHuman("Write", { file_path: join(repo, "link", "a.ts") }, repo)).toBe(true);
   expect(needsHuman("Write", { file_path: join(repo, "link", "new", "a.ts") }, repo)).toBe(true);
   expect(needsHuman("Write", { file_path: join(repo, "src", "new.ts") }, repo)).toBe(false);
@@ -46,7 +51,7 @@ test("작업 폴더 안의 링크가 밖을 가리키면 사람에게 묻는다"
 
 test(".git·.claude 안을 고치면 사람에게 묻는다", () => {
   const write = (file_path: string) => needsHuman("Write", { file_path }, "/w/repo");
-  for (const f of ["/w/repo/.claude/settings.json", "/w/repo/.claude/hooks/x.sh", "/w/repo/.git/hooks/pre-commit", "/w/repo/.git/config"]) expect([f, write(f)]).toEqual([f, true]);
+  for (const f of ["/w/repo/.claude/settings.json", "/w/repo/.claude/hooks/x.sh", "/w/repo/.git/hooks/pre-commit", "/w/repo/.git/config", "/w/repo/.Claude/settings.json", "/w/repo/.GIT/hooks/pre-commit", "/w/repo/app/.claude/settings.json", "/w/repo/vendor/lib/.git/config"]) expect([f, write(f)]).toEqual([f, true]);
   for (const f of ["/w/repo/.gitignore", "/w/repo/.github/workflows/ci.yml", "/w/repo/src/.claude-notes.md", "/w/repo/CLAUDE.md"]) expect([f, write(f)]).toEqual([f, false]);
 });
 

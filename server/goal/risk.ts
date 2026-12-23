@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
@@ -19,17 +19,20 @@ const COMMANDS: RegExp[] = [
 ];
 const QUESTION = /삭제|지우|지워|덮어|초기화|배포|결제|푸시|병합|delete|drop|remove|deploy|push|reset|overwrite|publish|force|merge/i;
 const WRITERS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
-/** 작업 폴더 안이어도 git 내부나 Claude 설정·훅을 바꾸는 곳. */
+/** 작업 폴더 안이어도 git 내부나 Claude 설정·훅을 바꾸는 곳. 하위 폴더(서브모듈·중첩 프로젝트)에 있어도 같다. */
 const GUARDED = new Set([".git", ".claude"]);
 
-/** 링크를 풀어 실제 경로로 바꾼다. 아직 없는 파일이면 있는 가장 가까운 상위 폴더까지 푼다. */
-function real(p: string): string {
+/** 링크를 풀어 실제 경로로 바꾼다. 아직 없는 파일이면 있는 가장 가까운 상위 폴더까지 풀고, 가리키는 곳이 없는 링크도 따라간다. */
+function real(p: string, depth = 0): string {
+  if (depth > 40) throw new Error("링크가 너무 많이 이어집니다");
   try {
-    return realpathSync(p);
-  } catch {
-    const up = dirname(p);
-    return up === p ? p : join(real(up), basename(p));
-  }
+    return realpathSync.native(p);
+  } catch {}
+  const up = dirname(p);
+  if (up === p) return p;
+  const parent = real(up, depth);
+  if (lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) return real(resolve(parent, readlinkSync(p)), depth + 1);
+  return join(parent, basename(p));
 }
 
 export function needsHuman(tool: string, input: unknown, cwd: string): boolean {
@@ -37,6 +40,11 @@ export function needsHuman(tool: string, input: unknown, cwd: string): boolean {
   const i = (input ?? {}) as { command?: unknown; file_path?: unknown; notebook_path?: unknown };
   if (tool === "Bash") return COMMANDS.some((p) => p.test(String(i.command ?? "")));
   if (!WRITERS.has(tool)) return false;
-  const rel = relative(real(resolve(cwd)), real(resolve(cwd, String(i.file_path ?? i.notebook_path ?? ""))));
-  return rel.startsWith("..") || isAbsolute(rel) || GUARDED.has(rel.split(sep)[0]!);
+  try {
+    const rel = relative(real(resolve(cwd)), real(resolve(cwd, String(i.file_path ?? i.notebook_path ?? ""))));
+    // macOS 기본 파일 시스템은 대소문자를 가리지 않아 .Claude도 .claude다.
+    return rel.startsWith("..") || isAbsolute(rel) || rel.split(sep).some((part) => GUARDED.has(part.toLowerCase()));
+  } catch {
+    return true;
+  }
 }

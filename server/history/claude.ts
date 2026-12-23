@@ -42,7 +42,8 @@ export function parseTranscript(text: string, strip = ""): { title: string; item
     if (l.isMeta || l.isSidechain || (l.type !== "user" && l.type !== "assistant")) continue;
     if (l.type === "user") {
       let t = userText(l.message?.content);
-      if (strip && t.startsWith(strip)) t = t.slice(strip.length);
+      // 팩 워크스페이스는 안내문 뒤에 팩 안내(빈 줄로 끝나는 한 덩어리)가 더 붙는다.
+      if (strip && t.startsWith(strip)) t = t.slice(strip.length).replace(/^\[팩 안내\][\s\S]*?\n\n/, "");
       if (t.trim()) items.push({ type: "user", text: t });
     }
     items.push(...claudeEvents({ ...l, type: l.type }));

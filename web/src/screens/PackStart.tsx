@@ -3,17 +3,25 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { packNameFrom } from "../packStart";
-import { useStore } from "../store";
+import { saveDraft } from "../promptHistory";
+import { goalQuery, resumeQuery } from "../slash";
+import { chatKey, useStore } from "../store";
 
 const EXAMPLES = ["운동 기록", "가계부", "공부 계획", "원룸 월세·공실 관리"];
 
 /** 팩이 없는 워크스페이스의 첫 화면. 한 문장으로 만들 팩을 말하면 빈 팩을 만들고 그 문장을 에이전트에게 보낸다. */
 export function PackStart({ onCreated, onSkip }: { onCreated: () => void; onSkip: () => void }) {
-  const { packs, createPack, attachPack } = useStore();
+  const { packs, createPack, attachPack, workspaces, activeWorkspace } = useStore();
   const [text, setText] = useState("");
   const submit = () => {
     const name = packNameFrom(text);
     if (!name) return;
+    // /goal, /resume은 채팅 입력창이 처리한다. 팩을 만들지 말고 적은 글을 들고 채팅으로 간다.
+    const w = workspaces.find((x) => x.id === activeWorkspace);
+    if (w && (goalQuery(text.trim()) !== null || resumeQuery(text.trim()) !== null)) {
+      saveDraft(chatKey(w.id, w.activeChat), text);
+      return onSkip();
+    }
     createPack(name, text.trim());
     onCreated();
   };

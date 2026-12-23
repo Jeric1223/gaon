@@ -73,3 +73,11 @@ test("searchClaudeSessions: 사용자 글·응답 본문에서 대소문자 없�
   expect(await searchClaudeSessions("/w", "서브에이전트", o)).toEqual([]);
   expect(await searchClaudeSessions("/w", "  ", o)).toEqual([]);
 });
+
+test("팩 워크스페이스의 첫 메시지에서는 팩 안내도 떼고 사용자 글만 남긴다", async () => {
+  const { MAKER_INSTRUCTION, packInstruction } = await import("../maker/instruction");
+  const line = JSON.stringify({ type: "user", message: { content: MAKER_INSTRUCTION + packInstruction(["a", "b"]) + "월세 표 만들어\n\n빈 줄 뒤도 남긴다" } });
+  const r = parseTranscript(line, MAKER_INSTRUCTION);
+  expect(r.items).toEqual([{ type: "user", text: "월세 표 만들어\n\n빈 줄 뒤도 남긴다" }]);
+  expect(r.title).toStartWith("월세 표 만들어");
+});

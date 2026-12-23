@@ -578,6 +578,7 @@ const waitFor = async (ok: () => boolean, ms = 3000) => {
 type PackMsg = Extract<ServerMsg, { type: "pack" }>;
 const packFile = (dir: string, id = "fin") => path.join(dir, ".gaon", "packs", id, "pack.json");
 async function editPack(dir: string, fn: (m: Record<string, any>) => void, id = "fin") {
+  await new Promise((r) => setTimeout(r, 100)); // macOS fs.watch는 감시 시작 직후의 쓰기를 놓칠 수 있다.
   const m = JSON.parse(await readFile(packFile(dir, id), "utf8"));
   fn(m);
   await writeFile(packFile(dir, id), JSON.stringify(m));

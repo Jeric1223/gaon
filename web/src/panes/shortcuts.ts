@@ -1,0 +1,13 @@
+import type { CloseKey } from "./closeShortcut";
+
+export type Shortcut = { type: "new-chat" } | { type: "split"; direction: "vertical" | "horizontal" } | { type: "workspace"; index: number };
+
+/** 채팅 칸의 단축키. 한글 입력 상태에서도 되도록 자리(code)로 본다. ⌘0·⌘+·⌘-는 확대·축소 메뉴 몫이다. */
+export function shortcutFor(e: CloseKey): Shortcut | null {
+  if (!e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.defaultPrevented) return null;
+  if (e.code === "KeyD") return { type: "split", direction: e.shiftKey ? "horizontal" : "vertical" };
+  if (e.shiftKey) return null;
+  if (e.code === "KeyT") return { type: "new-chat" };
+  const digit = /^Digit([1-9])$/.exec(e.code);
+  return digit ? { type: "workspace", index: Number(digit[1]) - 1 } : null;
+}

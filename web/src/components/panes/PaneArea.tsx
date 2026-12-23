@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Chat } from "../../screens/Chat";
 import { type Edge, type PaneLayout, type PaneTab, cycleTab, sameTab, tabKey } from "../../panes/model";
 import { usePanes } from "../../panes/store";
+import { shortcutFor } from "../../panes/shortcuts";
 import { closeTarget, closeWarning, isCloseTabKey } from "../../panes/closeShortcut";
 import { activePacks, activeWorkspaceView, chatKey, chatStatus, useStore } from "../../store";
 import type { PaneNode } from "../../terminal/layout";
@@ -92,6 +93,27 @@ export function PaneArea(actions: Actions) {
       const warning = closeWarning(hit.tab, status);
       if (warning && !window.confirm(warning)) return;
       closePaneTab(w.id, hit.paneId, hit.tab);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [w?.id]);
+
+  // ⌘T 새 채팅, ⌘D·⇧⌘D 칸 나누기, ⌘1~9 워크스페이스.
+  useEffect(() => {
+    if (!w) return;
+    const onKey = (e: KeyboardEvent) => {
+      const hit = shortcutFor(e);
+      // 대화상자가 떠 있거나 하단 터미널 패널(⌘D는 그쪽 몫)이면 지나친다.
+      if (!hit || document.querySelector('[role="dialog"]') || (e.target as Element | null)?.closest?.(".term-panel")) return;
+      e.preventDefault();
+      const s = useStore.getState();
+      if (hit.type === "new-chat") return s.newChat();
+      if (hit.type === "workspace") {
+        const target = s.workspaces.filter((x) => !x.chat)[hit.index];
+        return target ? s.selectWorkspace(target.id) : undefined;
+      }
+      const l = usePanes.getState().layouts[w.id];
+      if (l) usePanes.getState().split(w.id, l.focused, hit.direction);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

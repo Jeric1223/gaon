@@ -1,0 +1,18 @@
+import { expect, test } from "bun:test";
+import { shortcutFor } from "./shortcuts";
+
+const key = (code: string, over = {}) => ({ code, metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, defaultPrevented: false, ...over });
+
+test("⌘T 새 채팅, ⌘D·⇧⌘D 칸 나누기, ⌘1~9 워크스페이스", () => {
+  expect(shortcutFor(key("KeyT"))).toEqual({ type: "new-chat" });
+  expect(shortcutFor(key("KeyD"))).toEqual({ type: "split", direction: "vertical" });
+  expect(shortcutFor(key("KeyD", { shiftKey: true }))).toEqual({ type: "split", direction: "horizontal" });
+  expect(shortcutFor(key("Digit1"))).toEqual({ type: "workspace", index: 0 });
+  expect(shortcutFor(key("Digit9"))).toEqual({ type: "workspace", index: 8 });
+});
+
+test("다른 조합·누르고 있기·이미 처리된 키는 지나친다", () => {
+  for (const e of [key("KeyT", { metaKey: false }), key("KeyT", { shiftKey: true }), key("KeyD", { altKey: true }), key("Digit1", { ctrlKey: true }), key("KeyT", { repeat: true }), key("KeyD", { defaultPrevented: true }), key("Digit0"), key("KeyK")]) {
+    expect(shortcutFor(e)).toBeNull();
+  }
+});

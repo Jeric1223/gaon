@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { leaves } from "../terminal/layout";
-import { type PaneTab, closeTab, cycleTab, dropTerm, initialLayout, moveTab, openTab, reconcile, revealTab, splitPane, splitToEdge } from "./model";
+import { type PaneTab, closeTab, cycleTab, dropTerm, initialLayout, moveTab, openTab, reconcile, revealTab, sameTab, splitPane, splitToEdge, tabKey } from "./model";
 
 const chat = (chatId: string): PaneTab => ({ kind: "chat", chatId });
 const pack = (packId: string, tabId: string): PaneTab => ({ kind: "pack", packId, tabId });
@@ -153,4 +153,17 @@ test("Claude 터미널 탭은 reconcile이 지우지 않고, 셸이 끝나면 dr
   l = dropTerm(l, "k1");
   expect(l.panes.p1).toEqual({ tabs: [chat("c1")], active: 0 });
   expect(dropTerm(l, "none")).toBe(l);
+});
+
+test("파일 탭은 경로로 구분되고, reconcile이 지우지 않으며, 이미 열린 파일은 그 칸에서 다시 보여 준다", () => {
+  const file = (path: string): PaneTab => ({ kind: "file", path });
+  const l0 = splitPane(initialLayout(["c1"], "c1"), "p1", "vertical", "p2", "s1");
+  const l1 = revealTab(l0, "p2", file("src/a.ts"));
+  expect(l1.panes.p2!.tabs).toEqual([file("src/a.ts")]);
+  expect(revealTab(l1, "p1", file("src/a.ts")).focused).toBe("p2");
+  expect(revealTab(l1, "p1", file("src/b.ts")).panes.p1!.tabs).toEqual([chat("c1"), file("src/b.ts")]);
+  expect(reconcile(l1, ["c1"], [])).toBe(l1);
+  expect(tabKey(file("src/a.ts"))).not.toBe(tabKey(file("src/b.ts")));
+  // worktree 안의 같은 경로는 다른 파일이다.
+  expect(sameTab(file("src/a.ts"), { kind: "file", path: "src/a.ts", worktree: "wt1" })).toBe(false);
 });

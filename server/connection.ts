@@ -16,7 +16,7 @@ import { type Planner, SquadRunner, type Synth } from "./goal/squad";
 import { GoalStore, SquadStore } from "./goal/store";
 import { runCheck } from "./goal/verify";
 import { exec } from "./git/status";
-import { ensureWorktree, listWorktrees, removeWorktree } from "./git/worktree";
+import { ensureWorktree, listWorktrees, removeWorktree, worktreeCwd } from "./git/worktree";
 import { loadPack } from "./packs/loader";
 import { createPackReader, type Connect, type PackReader } from "./packs/reader";
 import { startRecords, type RecordClock } from "./packs/records";
@@ -866,35 +866,39 @@ export class Connection {
       }
       case "tree.list": {
         const w = this.requireWorkspace(msg.workspaceId);
+        const at = msg.worktree ? { worktree: msg.worktree } : {};
         try {
-          this.send({ type: "tree", workspaceId: w.id, dir: msg.dir, names: await listTree(w.ws, msg.dir) });
+          this.send({ type: "tree", workspaceId: w.id, dir: msg.dir, names: await listTree(await this.filesIn(w, msg.worktree), msg.dir), ...at });
         } catch (e) {
-          this.send({ type: "tree", workspaceId: w.id, dir: msg.dir, names: [], error: e instanceof Error ? e.message : String(e) });
+          this.send({ type: "tree", workspaceId: w.id, dir: msg.dir, names: [], error: e instanceof Error ? e.message : String(e), ...at });
         }
         return;
       }
       case "file.view": {
         const w = this.requireWorkspace(msg.workspaceId);
+        const at = msg.worktree ? { worktree: msg.worktree } : {};
         try {
-          this.send({ type: "file.view", workspaceId: w.id, path: msg.path, view: await viewFile(w.ws, msg.path) });
+          this.send({ type: "file.view", workspaceId: w.id, path: msg.path, view: await viewFile(await this.filesIn(w, msg.worktree), msg.path), ...at });
         } catch (e) {
-          this.send({ type: "file.view", workspaceId: w.id, path: msg.path, error: e instanceof Error ? e.message : String(e) });
+          this.send({ type: "file.view", workspaceId: w.id, path: msg.path, error: e instanceof Error ? e.message : String(e), ...at });
         }
         return;
       }
       case "file.save": {
         const w = this.requireWorkspace(msg.workspaceId);
+        const at = msg.worktree ? { worktree: msg.worktree } : {};
         try {
-          await saveFile(w.ws, msg.path, msg.text, msg.base);
-          this.send({ type: "file.save", workspaceId: w.id, path: msg.path, view: await viewFile(w.ws, msg.path) });
+          const fws = await this.filesIn(w, msg.worktree);
+          await saveFile(fws, msg.path, msg.text, msg.base, msg.force);
+          this.send({ type: "file.save", workspaceId: w.id, path: msg.path, view: await viewFile(fws, msg.path), ...at });
         } catch (e) {
-          this.send({ type: "file.save", workspaceId: w.id, path: msg.path, error: e instanceof Error ? e.message : String(e) });
+          this.send({ type: "file.save", workspaceId: w.id, path: msg.path, error: e instanceof Error ? e.message : String(e), ...at });
         }
         return;
       }
       case "files.all": {
         const w = this.requireWorkspace(msg.workspaceId);
-        this.send({ type: "files.all", workspaceId: w.id, ...(await listAllFiles(w.ws)) });
+        this.send({ type: "files.all", workspaceId: w.id, ...(await listAllFiles(await this.filesIn(w, msg.worktree))), ...(msg.worktree ? { worktree: msg.worktree } : {}) });
         return;
       }
       case "history.list": {
@@ -1172,6 +1176,13 @@ export class Connection {
       slot.unwatch = undefined;
       await this.dropReader(slot);
     }
+  }
+
+  /** 파일 탐색기가 볼 폴더: 워크스페이스, 또는 worktree를 주면 그 가온 worktree 안의 같은 자리. 없는 worktree면 throw. */
+  private async filesIn(w: OpenWorkspace, worktree?: string): Promise<Workspace> {
+    if (!worktree) return w.ws;
+    if (!this.deps.worktreeRoot) throw new Error("worktree 폴더가 정해지지 않았습니다");
+    return openWorkspace(await worktreeCwd(w.ws.dir, this.deps.worktreeRoot, worktree));
   }
 
   private async sendWorktrees(w: OpenWorkspace & { id: string }, error?: string): Promise<void> {

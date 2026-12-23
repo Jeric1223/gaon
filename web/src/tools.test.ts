@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { diffExtras, joinAnswer, latestTodos, lineDiff, parseQuestions, toolDiff, toolLabel, toolSummary } from "./tools";
+import { diffExtras, joinAnswer, latestTodos, lineDiff, parseQuestions, toolDiff, toolLabel, toolSummary, workspacePath } from "./tools";
 
 test("toolSummary: 도구별로 한 줄 요약을 뽑는다", () => {
   expect(toolSummary("Bash", { command: "ls -la" })).toBe("ls -la");
@@ -84,4 +84,14 @@ test("latestTodos: 마지막 TodoWrite의 목록, 다 끝났거나 없으면 nul
   expect(latestTodos([todo([{ content: "a", status: "completed" }])])).toBeNull();
   expect(latestTodos([{ role: "user", text: "q" }])).toBeNull();
   expect(latestTodos([todo("깨진 입력")])).toBeNull();
+});
+
+test("workspacePath: 도구가 준 경로를 워크스페이스 기준 경로로 바꾼다. 밖이면 null", () => {
+  expect(workspacePath("/Users/me/app/src/a.ts", "/Users/me/app")).toBe("src/a.ts");
+  expect(workspacePath("/Users/me/app/src/a.ts", "/Users/me/app/")).toBe("src/a.ts");
+  expect(workspacePath("src/a.ts", "/Users/me/app")).toBe("src/a.ts");
+  expect(workspacePath("./src/a.ts", "/Users/me/app")).toBe("src/a.ts");
+  expect(workspacePath("/Users/me/app2/a.ts", "/Users/me/app")).toBeNull();
+  expect(workspacePath("/etc/hosts", "/Users/me/app")).toBeNull();
+  expect(workspacePath("../x.ts", "/Users/me/app")).toBeNull();
 });

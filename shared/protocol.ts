@@ -115,6 +115,8 @@ export interface GitStatus {
   files: { path: string; xy: string }[];
   /** 파일이 너무 많아 목록을 잘랐다. */
   truncated?: boolean;
+  /** 워크스페이스가 저장소의 하위 폴더일 때 그 위치("sub/"). files의 경로에서 이것을 떼면 워크스페이스 기준 경로. */
+  prefix?: string;
 }
 
 /** 파일 뷰어 내용. size는 파일 전체 바이트. 텍스트가 길면 앞부분만(truncated), 이미지는 base64. readOnly는 저장할 수 없는 이유. */
@@ -258,13 +260,16 @@ export type ClientMsg =
   | { type: "worktree.list"; workspaceId: string }
   /** worktree 폴더를 지운다(가지는 남긴다). 커밋 안 한 변경이 있거나 채팅이 열려 있으면 거부한다. */
   | { type: "worktree.remove"; workspaceId: string; name: string }
-  /** 파일 탐색기. dir·path는 워크스페이스 기준("" = 루트, 폴더는 끝에 "/"). */
-  | { type: "tree.list"; workspaceId: string; dir: string }
-  | { type: "file.view"; workspaceId: string; path: string }
-  /** base: 편집을 시작할 때의 내용. 디스크가 그사이 바뀌었으면 저장하지 않는다. */
-  | { type: "file.save"; workspaceId: string; path: string; text: string; base: string }
+  /**
+   * 파일 탐색기. dir·path는 워크스페이스 기준("" = 루트, 폴더는 끝에 "/").
+   * worktree를 주면 그 가온 worktree 안의 같은 자리를 본다(응답에도 같은 worktree가 실린다).
+   */
+  | { type: "tree.list"; workspaceId: string; dir: string; worktree?: string }
+  | { type: "file.view"; workspaceId: string; path: string; worktree?: string }
+  /** base: 편집을 시작할 때의 내용. 디스크가 그사이 바뀌었으면 저장하지 않는다. force면 그래도 덮어쓴다(사용자가 충돌을 보고 고름). */
+  | { type: "file.save"; workspaceId: string; path: string; text: string; base: string; force?: true; worktree?: string }
   /** ⌘P 빠른 열기용 전체 파일 목록. */
-  | { type: "files.all"; workspaceId: string };
+  | { type: "files.all"; workspaceId: string; worktree?: string };
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }
@@ -345,13 +350,13 @@ export type ServerMsg =
   /** git.suggest 결과: message나 error 중 하나. */
   | { type: "git.suggest"; workspaceId: string; message?: string; error?: string }
   /** names: 폴더(끝에 "/") 먼저. error가 있으면 names는 []. */
-  | { type: "tree"; workspaceId: string; dir: string; names: string[]; error?: string }
+  | { type: "tree"; workspaceId: string; dir: string; names: string[]; error?: string; worktree?: string }
   /** error가 있으면 view 없음. */
-  | { type: "file.view"; workspaceId: string; path: string; view?: FileView; error?: string }
+  | { type: "file.view"; workspaceId: string; path: string; view?: FileView; error?: string; worktree?: string }
   /** 성공하면 저장한 뒤의 내용(view), 실패하면 error. */
-  | { type: "file.save"; workspaceId: string; path: string; view?: FileView; error?: string }
+  | { type: "file.save"; workspaceId: string; path: string; view?: FileView; error?: string; worktree?: string }
   /** truncated: 파일이 많아 앞부분만(얕은 폴더 먼저). */
-  | { type: "files.all"; workspaceId: string; paths: string[]; truncated?: true }
+  | { type: "files.all"; workspaceId: string; paths: string[]; truncated?: true; worktree?: string }
   | { type: "error"; message: string };
 
 export type GoalStatus = "scheduled" | "running" | "deciding" | "waiting-user" | "paused" | "done" | "stopped" | "failed";

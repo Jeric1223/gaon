@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ensureWorktree, listWorktrees, removeWorktree } from "./worktree";
+import { ensureWorktree, listWorktrees, removeWorktree, worktreeCwd } from "./worktree";
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd: dir, encoding: "utf8" });
@@ -108,4 +108,14 @@ test("목록에 없는 이름은 지우지 않는다", async () => {
   const dir = await repo();
   const r = await root();
   for (const bad of ["../up", "nope"]) await expect(removeWorktree(dir, r, bad)).rejects.toThrow("worktree");
+});
+
+test("worktreeCwd: 이미 있는 worktree의 작업 폴더(워크스페이스 하위 폴더 포함)를 만들지 않고 찾는다. 없으면 거부", async () => {
+  const dir = await repo();
+  const r = await root();
+  const made = await ensureWorktree(path.join(dir, "app"), r, "look1");
+  expect(await worktreeCwd(path.join(dir, "app"), r, "look1")).toBe(made.cwd);
+  expect(await worktreeCwd(dir, r, "look1")).toBe(path.join(r, path.basename(dir), "look1"));
+  await expect(worktreeCwd(dir, r, "nope")).rejects.toThrow("worktree를 찾을 수 없습니다");
+  await expect(stat(path.join(r, path.basename(dir), "nope"))).rejects.toThrow();
 });

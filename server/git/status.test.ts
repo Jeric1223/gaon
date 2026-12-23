@@ -138,3 +138,10 @@ test("부분 클론에서 빠진 내용을 원격에서 가져오지 않는다(�
   await gitDiff(dst, "a.txt").catch(() => null);
   expect(await Bun.file(flag).exists()).toBe(false);
 });
+
+test("하위 폴더를 워크스페이스로 열면 prefix로 그 위치를 알려 준다(루트면 없음)", async () => {
+  const dir = await repo();
+  await mkdir(path.join(dir, "sub"));
+  expect((await gitStatus(path.join(dir, "sub")))?.prefix).toBe("sub/");
+  expect((await gitStatus(dir))?.prefix).toBeUndefined();
+});

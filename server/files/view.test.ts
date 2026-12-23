@@ -72,3 +72,12 @@ test("saveFile: 연 뒤로 바뀌지 않았으면 쓰고, 바뀌었으면 덮어
   await expect(saveFile(w, "../x", "a", "")).rejects.toThrow("워크스페이스 밖");
   await expect(saveFile(w, "없음.md", "a", "")).rejects.toThrow();
 });
+
+test("saveFile force: 디스크가 바뀌었어도 사용자가 고르면 덮어쓴다. 읽기 전용은 여전히 막는다", async () => {
+  const { dir, ws: w } = await ws();
+  await writeFile(path.join(dir, "a.md"), "에이전트가 고침");
+  await saveFile(w, "a.md", "내 것", "원래", true);
+  expect(await readFile(path.join(dir, "a.md"), "utf8")).toBe("내 것");
+  await writeFile(path.join(dir, "b.txt"), Buffer.from([0x61, 0xb0, 0xa1]));
+  await expect(saveFile(w, "b.txt", "x", "y", true)).rejects.toThrow("읽기 전용");
+});

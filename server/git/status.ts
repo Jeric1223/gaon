@@ -71,6 +71,7 @@ export async function gitStatus(dir: string): Promise<GitStatus | null> {
     // 이름 바꾸기·복사는 다음 칸에 원래 이름이 온다.
     if (xy[0] === "R" || xy[0] === "C") i++;
   }
+  const prefix = (await run(dir, ["rev-parse", "--show-prefix"])).trim();
   return {
     branch: branch.startsWith("HEAD") ? "" : branch,
     ...(upstream ? { upstream } : {}),
@@ -78,6 +79,7 @@ export async function gitStatus(dir: string): Promise<GitStatus | null> {
     behind: Number(/behind (\d+)/.exec(counts)?.[1] ?? 0),
     files: files.slice(0, MAX_FILES),
     ...(files.length > MAX_FILES ? { truncated: true } : {}),
+    ...(prefix ? { prefix } : {}),
   };
 }
 

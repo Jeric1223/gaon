@@ -63,3 +63,11 @@ export async function removeWorktree(dir: string, root: string, name: string): P
   if (wt.dirty) throw new Error(`커밋하지 않은 변경이 있어 지우지 않았습니다: ${wt.branch}`);
   await exec(dir, ["worktree", "remove", wt.path], {}, ADD_TIMEOUT);
 }
+
+/** 이미 있는 가온 worktree에서 워크스페이스(dir)에 해당하는 작업 폴더. 만들지 않는다. 없으면 throw. */
+export async function worktreeCwd(dir: string, root: string, name: string): Promise<string> {
+  const wt = (await listWorktrees(dir, root)).find((x) => x.name === name);
+  if (!wt) throw new Error(`worktree를 찾을 수 없습니다: ${name}`);
+  const top = (await exec(dir, ["rev-parse", "--show-toplevel"])).trim();
+  return path.join(wt.path, path.relative(top, await realpath(dir)));
+}

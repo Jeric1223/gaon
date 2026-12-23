@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { GitBranch, LoaderCircle, MessageSquarePlus, Minus, Plus, RefreshCw, Sparkles, X } from "lucide-react";
+import { FilePen, GitBranch, LoaderCircle, MessageSquarePlus, Minus, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStore } from "../store";
 import { DiffView } from "./DiffView";
@@ -47,6 +47,9 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
   // 보고 있던 파일의 diff도 상태가 새로 올 때마다 다시 받는다(에이전트가 그 파일을 고치는 중일 수 있다).
   const openPath = open?.path;
   const stillChanged = !!openPath && !!status?.files.some((f) => f.path === openPath);
+  const openFile = useStore((s) => s.openFile);
+  // git 경로는 저장소 루트 기준이다. 워크스페이스가 하위 폴더면 prefix를 떼야 파일 탭으로 열 수 있다(밖의 파일은 열 수 없음).
+  const editPath = openPath && (!status?.prefix ? openPath : openPath.startsWith(status.prefix) ? openPath.slice(status.prefix.length) : null);
   useEffect(() => {
     if (openPath && stillChanged) loadGitDiff(openPath);
   }, [status, openPath, stillChanged, loadGitDiff]);
@@ -127,6 +130,11 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
                 <span className="ok">+{open.diff.added}</span>
                 <span className="bad">−{open.diff.removed}</span>
               </>
+            )}
+            {editPath && (
+              <Button variant="ghost" size="icon-sm" tooltip="파일 열어 고치기" aria-label={`${editPath} 열기`} onClick={() => openFile(editPath)}>
+                <FilePen className="size-3" />
+              </Button>
             )}
           </div>
           {open.diff ? (

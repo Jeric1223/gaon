@@ -11,7 +11,7 @@ import { QuickOpen } from "./components/QuickOpen";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
-import { useStore } from "./store";
+import { fileRootOf, useStore } from "./store";
 import { Tip } from "./components/Tip";
 import { useTerminals } from "./terminal/store";
 
@@ -89,12 +89,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       {showGit && <GitPanel onClose={() => setPanel(null)} />}
       {showFiles && <FilePanel onClose={() => setPanel(null)} />}
       <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />
-      <QuickOpen
-        onOpen={(path) => {
-          setPanel("files");
-          openFile(path);
-        }}
-      />
+      <QuickOpen onOpen={(path) => openFile(path, activeWorkspace ? fileRootOf(useStore.getState(), activeWorkspace) : undefined)} />
       <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} />
     </div>
   );

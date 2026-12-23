@@ -1,0 +1,80 @@
+import { useEffect, useRef } from "react";
+import { basicSetup } from "codemirror";
+import { Annotation, Compartment, EditorState } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
+import { indentWithTab } from "@codemirror/commands";
+import { syntaxHighlighting } from "@codemirror/language";
+import { classHighlighter } from "@lezer/highlight";
+import { languageFor } from "../codeLanguage";
+
+/** 밖에서 value를 넣은 변경. onChange로 되돌려 보내지 않는다(초안이 생기지 않게). */
+const external = Annotation.define<boolean>();
+
+// 색은 styles.css의 .cm-* / .tok-* 가 앱의 라이트·다크 변수로 칠한다.
+const theme = EditorView.theme({
+  "&": { height: "100%", fontSize: "12.5px", backgroundColor: "var(--background)", color: "var(--foreground)" },
+  ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.6" },
+  ".cm-gutters": { backgroundColor: "var(--background)", color: "var(--muted-foreground)", border: "none" },
+  ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "color-mix(in srgb, var(--foreground) 5%, transparent)" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-cursor": { borderLeftColor: "var(--foreground)" },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "color-mix(in srgb, var(--gaon) 28%, transparent) !important" },
+  ".cm-panels": { backgroundColor: "var(--card)", color: "var(--foreground)", borderColor: "var(--border)" },
+});
+
+/**
+ * 파일 탭의 편집기(CodeMirror 6). value가 밖에서 바뀌면(다시 읽기·초안 버림) 문서를 그것으로 바꾼다.
+ * 한 경로에 하나씩 만들어 쓴다(부모가 key={path}). 되돌리기 기록은 그 안에서만 이어진다.
+ */
+export function CodeEditor({ path, value, readOnly, onChange, onSave }: { path: string; value: string; readOnly: boolean; onChange: (text: string) => void; onSave: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const editable = useRef(new Compartment());
+  const lang = useRef(new Compartment());
+  // 편집기는 한 번만 만들므로 최신 콜백은 ref로 읽는다.
+  const latest = useRef({ onChange, onSave });
+  latest.current = { onChange, onSave };
+
+  useEffect(() => {
+    const v = new EditorView({
+      parent: box.current!,
+      state: EditorState.create({
+        doc: value,
+        extensions: [
+          keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (latest.current.onSave(), true) }, indentWithTab]),
+          basicSetup,
+          syntaxHighlighting(classHighlighter),
+          theme,
+          lang.current.of([]),
+          editable.current.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged && u.transactions.some((t) => !t.annotation(external))) latest.current.onChange(u.state.doc.toString());
+          }),
+        ],
+      }),
+    });
+    view.current = v;
+    let alive = true;
+    void languageFor(path)?.load().then((support) => {
+      if (alive) v.dispatch({ effects: lang.current.reconfigure(support) });
+    });
+    if (!readOnly) v.focus();
+    return () => {
+      alive = false;
+      v.destroy();
+      view.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const v = view.current;
+    if (!v || v.state.doc.toString() === value) return;
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, annotations: external.of(true) });
+  }, [value]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: editable.current.reconfigure([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]) });
+  }, [readOnly]);
+
+  return <div ref={box} className="code-editor" aria-label={`${path} 편집기`} />;
+}

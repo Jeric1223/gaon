@@ -128,3 +128,13 @@ export function latestTodos(messages: ChatMessage[]): Todo[] | null {
   }));
   return todos.some((t) => t.status !== "completed") ? todos : null;
 }
+
+/** 도구가 준 파일 경로(절대 또는 상대)를 워크스페이스 기준 경로로 바꾼다. 워크스페이스 밖이면 null(파일 탭으로 열 수 없음). */
+export function workspacePath(path: string, root: string): string | null {
+  if (!path.startsWith("/")) {
+    const rel = path.replace(/^(\.\/)+/, "");
+    return rel.split("/").includes("..") ? null : rel;
+  }
+  const base = root.endsWith("/") ? root : `${root}/`;
+  return path.startsWith(base) ? path.slice(base.length) : null;
+}

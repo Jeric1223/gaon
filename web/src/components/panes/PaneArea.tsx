@@ -1,4 +1,4 @@
-import { ChevronDown, Columns2, GitBranch, History, Plus, Rows2, SquareDashed, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, Columns2, FileText, GitBranch, History, Plus, Rows2, SquareDashed, SquareTerminal, X } from "lucide-react";
 import { useEffect, useMemo, useState, type DragEvent, type PointerEvent } from "react";
 import { create } from "zustand";
 import { cn } from "@/lib/class-names";
@@ -10,12 +10,13 @@ import { type Edge, type PaneLayout, type PaneTab, cycleTab, sameTab, tabKey } f
 import { usePanes } from "../../panes/store";
 import { shortcutFor } from "../../panes/shortcuts";
 import { closeTarget, closeWarning, isCloseTabKey } from "../../panes/closeShortcut";
-import { activePacks, activeWorkspaceView, chatKey, chatStatus, useStore } from "../../store";
+import { activePacks, activeWorkspaceView, chatKey, chatStatus, fileRootKey, useStore } from "../../store";
 import type { PaneNode } from "../../terminal/layout";
 import { useTerminals } from "../../terminal/store";
 import { TerminalView } from "../terminal/TerminalView";
 import { StatusDot } from "../StatusDot";
 import { PackTabView } from "./PackTabView";
+import { FileTab } from "../FileTab";
 import { packAccent } from "../../packAccent";
 import { ago } from "../../ago";
 
@@ -133,6 +134,8 @@ function closePaneTab(workspaceId: string, paneId: string, t: PaneTab) {
   if (t.kind === "chat") return useStore.getState().closeChat(t.chatId);
   usePanes.getState().close(workspaceId, paneId, t);
   if (t.kind === "term") useTerminals.getState().send({ type: "term.close", termId: t.termId });
+  // 다른 칸에 같은 파일이 없으니 내용은 버린다. 초안은 남아 다시 열면 이어 쓴다.
+  if (t.kind === "file") useStore.getState().forgetFile(t.path, t.worktree);
 }
 
 function PaneNodeView({ node, ctx }: { node: PaneNode; ctx: Ctx }) {
@@ -174,6 +177,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
   const { focus, activate, split, move, moveToEdge, reveal } = usePanes();
   const { selectChat, newChat } = useStore();
   const chats = useStore((s) => s.chats);
+  const drafts = useStore((s) => s.drafts);
   const dragging = useDrag((s) => s.d);
   const [zone, setZone] = useState<Edge | "center" | null>(null);
   /** 끄는 탭을 놓을 자리(이 index의 탭 왼쪽, tabs.length면 맨 끝). 그 자리에 세로 선을 그린다. */
@@ -190,6 +194,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
   const labelOf = (t: PaneTab) => {
     if (t.kind === "chat") return chats[chatKey(workspaceId, t.chatId)]?.title ?? `채팅 ${Math.max(0, chatIds.indexOf(t.chatId)) + 1}`;
     if (t.kind === "term") return t.resumed ? "Claude 터미널 · 이어서" : "Claude 터미널";
+    if (t.kind === "file") return t.path.slice(t.path.lastIndexOf("/") + 1);
     const hit = ctx.tabs.find((x) => x.pack.id === t.packId && x.tab.id === t.tabId);
     return hit ? `${hit.pack.manifest.name} · ${hit.tab.title}` : t.tabId;
   };
@@ -291,8 +296,10 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                     <SquareTerminal className="size-3.5 shrink-0" />
                     <StatusDot status={termActivity[t.termId] ?? "idle"} />
                   </>
-                ) : accent && <Dot color={accent} />}
-                <span className="truncate">{labelOf(t)}</span>
+                ) : t.kind === "file" ? <FileText className="size-3.5 shrink-0" /> : accent && <Dot color={accent} />}
+                <span className="truncate" title={t.kind === "file" ? (t.worktree ? `${t.worktree}: ${t.path}` : t.path) : undefined}>{labelOf(t)}</span>
+                {t.kind === "file" && t.worktree && <GitBranch className="size-3 shrink-0 text-muted-foreground" aria-label={`worktree ${t.worktree}`} />}
+                {t.kind === "file" && drafts[fileRootKey(workspaceId, t.worktree)]?.[t.path] && <span className="shrink-0 text-[8px]" role="img" aria-label="저장하지 않은 편집">●</span>}
                 {c?.worktree && (
                   <span className="shrink-0 text-muted-foreground" title={c.worktree.branch ?? "worktree 준비 중"} aria-label={`worktree ${c.worktree.branch ?? ""}`}>
                     <GitBranch className="size-3" />
@@ -336,6 +343,8 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
           </div>
         ) : current.kind === "chat" ? (
           <Chat key={current.chatId} chatId={current.chatId} />
+        ) : current.kind === "file" ? (
+          <FileTab key={tabKey(current)} workspaceId={workspaceId} path={current.path} worktree={current.worktree} />
         ) : current.kind === "term" ? (
           <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} agent={current.session ? { session: current.session } : {}} />
         ) : (

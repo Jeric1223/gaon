@@ -2,15 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { FileText } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { rankFiles } from "../quickOpen";
-import { useStore } from "../store";
+import { fileRootKey, fileRootOf, useStore } from "../store";
 
 // 수만 개를 다 그리면 느려서 상위 몇 개만 보여 준다.
 const LIMIT = 50;
 
-/** ⌘P 빠른 열기. 활성 워크스페이스의 파일을 이름으로 찾아 파일 패널에 연다. */
+/** ⌘P 빠른 열기. 활성 워크스페이스(파일 탐색기가 보는 worktree가 있으면 그 안)의 파일을 이름으로 찾아 편집 탭으로 연다. */
 export function QuickOpen({ onOpen }: { onOpen: (path: string) => void }) {
   const wsId = useStore((s) => s.activeWorkspace);
-  const files = useStore((s) => (wsId ? s.allFiles[wsId] : undefined));
+  const files = useStore((s) => (wsId ? s.allFiles[fileRootKey(wsId, fileRootOf(s, wsId))] : undefined));
   const loadAllFiles = useStore((s) => s.loadAllFiles);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");

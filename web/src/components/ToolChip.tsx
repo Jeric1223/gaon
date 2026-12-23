@@ -1,12 +1,28 @@
 import { ChevronRight } from "lucide-react";
-import type { ChatMessage } from "../store";
-import { diffExtras, lineDiff, toolDiff, toolLabel, toolSummary, type ToolDiff } from "../tools";
+import { type ChatMessage, activeWorkspaceView, chatKey, useStore } from "../store";
+import { diffExtras, lineDiff, toolDiff, toolLabel, toolSummary, workspacePath, type ToolDiff } from "../tools";
+
+/** 워크스페이스(worktree 채팅이면 그 worktree) 안의 파일이면 눌러서 편집 탭으로 연다. */
+function DiffPath({ path }: { path: string }) {
+  const w = useStore(activeWorkspaceView);
+  const wt = useStore((s) => (w ? s.chats[chatKey(w.id, w.activeChat)]?.worktree : undefined));
+  const openFile = useStore((s) => s.openFile);
+  // 상대 경로는 채팅이 일하는 곳 기준이다.
+  const rel = !w || w.chat ? null : wt?.cwd ? workspacePath(path, wt.cwd) : workspacePath(path, w.dir);
+  const worktree = wt?.cwd && rel !== null ? wt.name : undefined;
+  if (!rel) return <div className="diff-path">{path}</div>;
+  return (
+    <button type="button" className="diff-path diff-path-link" title={`${rel} 열기`} onClick={() => openFile(rel, worktree)}>
+      {path}
+    </button>
+  );
+}
 
 /** 파일 변경 미리보기. 권한 카드와 도구 칩이 같이 쓴다. */
 export function Diff({ diff }: { diff: ToolDiff }) {
   return (
     <div className="diff">
-      <div className="diff-path">{diff.path}</div>
+      <DiffPath path={diff.path} />
       {diff.hunks.map((h, i) => (
         <pre key={i} className="diff-hunk">
           {lineDiff(h.before, h.after).map((l, j) => (

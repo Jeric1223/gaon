@@ -3,16 +3,16 @@ import type { FileView } from "../../shared/protocol";
 import { initialState, reduce, type State } from "./store";
 
 const view = (text: string): FileView => ({ kind: "text", text, size: text.length });
-const open = (s: State, path: string, workspaceId = "/w") => reduce(s, { type: "local.file.open", workspaceId, path });
+const open = (s: State, path: string, workspaceId = "/w") => reduce(s, { type: "file.view", workspaceId, path, view: view("") });
 const edit = (s: State, path: string, base: string, text: string, workspaceId = "/w") =>
   reduce(s, { type: "local.file.draft", workspaceId, path, draft: { base, text } });
 const saved = (s: State, text: string, error?: string) =>
   reduce(s, { type: "file.save", workspaceId: "/w", path: "a.md", ...(error ? { error } : { view: view(text) }) });
 
-test("초안은 다른 파일을 열거나 뷰어를 닫거나 워크스페이스를 닫아도 남는다", () => {
+test("초안은 다른 파일을 열거나 파일 탭을 닫거나 워크스페이스를 닫아도 남는다", () => {
   let s = edit(open(initialState(), "a.md"), "a.md", "원래", "초안");
   s = open(s, "b.md");
-  s = reduce(s, { type: "local.file.open", workspaceId: "/w", path: null });
+  s = reduce(s, { type: "local.file.close", workspaceId: "/w", path: "a.md" });
   s = reduce(s, { type: "workspace.closed", workspaceId: "/w" });
   expect(s.drafts["/w"]).toEqual({ "a.md": { base: "원래", text: "초안" } });
 });

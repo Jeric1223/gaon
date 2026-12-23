@@ -84,18 +84,21 @@ export async function viewFile(ws: Workspace, rel: string): Promise<FileView> {
   return { kind: "text", text: doc.text, size: s.size, ...(truncated && { truncated }), ...(doc.readOnly && { readOnly: doc.readOnly }) };
 }
 
-/** 뷰어에서 고친 내용을 저장한다. 연 뒤로 디스크 내용이 base와 달라졌으면(에이전트·다른 편집기가 고침) 덮어쓰지 않고 throw. 인코딩·BOM·줄바꿈은 원본을 따른다. */
-export async function saveFile(ws: Workspace, rel: string, text: string, base: string): Promise<void> {
+/**
+ * 편집기에서 고친 내용을 저장한다. 연 뒤로 디스크 내용이 base와 달라졌으면(에이전트·다른 편집기가 고침) 덮어쓰지 않고 throw.
+ * force면 그래도 덮어쓴다(사용자가 충돌을 보고 고른 경우). 인코딩·BOM·줄바꿈은 원본을 따른다.
+ */
+export async function saveFile(ws: Workspace, rel: string, text: string, base: string, force = false): Promise<void> {
   const abs = await ws.resolve(rel);
   const doc = decode(await readFile(abs));
   if (!doc || doc.readOnly) throw new Error(`읽기 전용 파일입니다: ${doc?.readOnly ?? "바이너리 파일입니다"}`);
-  if (doc.text !== base) throw new Error("파일이 다른 곳에서 바뀌었습니다. 다시 열어 고치세요");
+  if (!force && doc.text !== base) throw new Error("파일이 다른 곳에서 바뀌었습니다. 다시 열어 고치세요");
   await writeFile(abs, doc.encode(text));
 }
 
-/** 탐색기용 폴더 목록. 폴더(이름 끝 "/") 먼저, 대소문자 무시 정렬. .git은 뺀다. */
+/** 탐색기용 폴더 목록. 폴더(이름 끝 "/") 먼저, 대소문자 무시 정렬. .git은 뺀다(worktree에서는 폴더가 아니라 파일). */
 export async function listTree(ws: Workspace, dir: string): Promise<string[]> {
-  const names = (await ws.readdir(dir)).filter((n) => n !== ".git/");
+  const names = (await ws.readdir(dir)).filter((n) => n !== ".git/" && n !== ".git");
   const isDir = (n: string) => n.endsWith("/");
   return names.sort((a, b) => Number(isDir(b)) - Number(isDir(a)) || a.localeCompare(b, undefined, { sensitivity: "base" }));
 }
@@ -118,7 +121,7 @@ export async function listAllFiles(ws: Workspace, max = MAX_FILES): Promise<{ pa
       const p = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
         if (!SKIP.has(e.name)) queue.push(p);
-      } else if (e.isFile()) {
+      } else if (e.isFile() && e.name !== ".git") {
         if (paths.length >= max) return { paths, truncated: true };
         paths.push(p);
       }

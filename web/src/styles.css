@@ -135,6 +135,9 @@ input, textarea { caret-color: var(--gaon); }
 .tool-input { max-height: 240px; overflow: auto; margin: 6px 0 0; padding: 8px; border-radius: 6px; background: var(--muted); white-space: pre-wrap; word-break: break-all; }
 .diff { margin-top: 6px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; font-family: var(--font-mono); font-size: 11px; }
 .diff-path { padding: 4px 8px; background: var(--muted); color: var(--muted-foreground); border-bottom: 1px solid var(--border); word-break: break-all; }
+.diff-path-link { display: block; width: 100%; text-align: left; font: inherit; border-top: 0; border-left: 0; border-right: 0; cursor: pointer; }
+.diff-path-link:hover { color: var(--foreground); text-decoration: underline; }
+.diff-path-link:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .diff-hunk { margin: 0; max-height: 320px; overflow: auto; padding: 4px 0; white-space: pre-wrap; word-break: break-all; color: var(--foreground); }
 .diff-hunk + .diff-hunk { border-top: 1px dashed var(--border); }
 .diff-hunk div { padding: 0 8px; }
@@ -315,9 +318,6 @@ aside.side form.new-pack input { flex: 1; min-width: 0; }
 .tree-chev { width: 12px; flex-shrink: 0; align-self: center; display: inline-flex; color: var(--muted-foreground); }
 .file-image { flex: 1; overflow: auto; padding: 12px; }
 .file-md { flex: 1; overflow-y: auto; padding: 12px 14px; font-size: 13px; line-height: 1.6; }
-.file-edit { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; padding: 8px; }
-.file-edit textarea { flex: 1; min-height: 0; resize: none; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); color: var(--foreground); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55; tab-size: 2; }
-.file-edit textarea:focus-visible { outline: none; border-color: var(--ring); }
 .file-image img { max-width: 100%; height: auto; background: repeating-conic-gradient(var(--accent) 0 25%, transparent 0 50%) 0 0 / 12px 12px; }
 .git-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 6px 6px 6px 0; border-radius: 12px; overflow: hidden; background: var(--background); box-shadow: var(--shadow-panel); font-size: 12px; }
 .git-head { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 4px 0 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
@@ -373,6 +373,41 @@ aside.side form.new-pack input { flex: 1; min-width: 0; }
 .pane-leaf { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .pane-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pane-body > .chat, .pane-body > .pack-view { flex: 1; min-height: 0; }
+/* 파일 탭: 머리줄(경로·상태·저장) 아래 편집기가 칸을 채운다. */
+.pane-body > .file-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.file-tab-head { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.file-tab-wt { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 999px; font-size: 11.5px; color: var(--muted-foreground); background: var(--muted); white-space: nowrap; }
+.file-root { max-width: 9.5rem; height: 24px; padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); color: var(--foreground); font-size: 12px; }
+.file-tab-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: var(--font-mono); font-size: 12px; color: var(--muted-foreground); }
+.file-tab-state { font-size: 12px; color: var(--muted-foreground); white-space: nowrap; }
+.file-tab-state.dirty { color: var(--status-warning-text); }
+.file-tab-note { margin: 0; padding: 6px 12px; font-size: 12px; color: var(--muted-foreground); border-bottom: 1px solid var(--border); }
+.file-tab-note.bad { color: var(--bad); }
+.file-tab-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; font-size: 12.5px; color: var(--status-warning-foreground); background: var(--status-warning-background); border-bottom: 1px solid var(--status-warning-border); }
+.file-tab-conflict > span { flex: 1; min-width: 12rem; }
+.file-tab-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.code-editor { flex: 1; min-height: 0; }
+/* 구문 강조(classHighlighter의 tok-*). 라이트·다크 모두 앱 변수 위에서 읽히게 고른 색. */
+.code-editor .tok-keyword, .code-editor .tok-operatorKeyword, .code-editor .tok-modifier { color: #8250df; }
+.code-editor .tok-string, .code-editor .tok-string2 { color: #0a7f45; }
+.code-editor .tok-number, .code-editor .tok-bool, .code-editor .tok-atom { color: #b35900; }
+.code-editor .tok-comment { color: var(--muted-foreground); font-style: italic; }
+.code-editor .tok-variableName.tok-definition, .code-editor .tok-function { color: #0b62c4; }
+.code-editor .tok-typeName, .code-editor .tok-className, .code-editor .tok-namespace { color: #a1366b; }
+.code-editor .tok-propertyName { color: #1f5f8b; }
+.code-editor .tok-tagName { color: #116329; }
+.code-editor .tok-attributeName { color: #8250df; }
+.code-editor .tok-heading { font-weight: 700; color: #0b62c4; }
+.code-editor .tok-link, .code-editor .tok-url { color: #0b62c4; text-decoration: underline; }
+.code-editor .tok-meta, .code-editor .tok-punctuation { color: var(--muted-foreground); }
+.code-editor .tok-invalid { color: var(--bad); }
+:root[data-theme="dark"] .code-editor .tok-keyword, :root[data-theme="dark"] .code-editor .tok-operatorKeyword, :root[data-theme="dark"] .code-editor .tok-modifier, :root[data-theme="dark"] .code-editor .tok-attributeName { color: #c4a5ff; }
+:root[data-theme="dark"] .code-editor .tok-string, :root[data-theme="dark"] .code-editor .tok-string2 { color: #8fd6a3; }
+:root[data-theme="dark"] .code-editor .tok-number, :root[data-theme="dark"] .code-editor .tok-bool, :root[data-theme="dark"] .code-editor .tok-atom { color: #f5b971; }
+:root[data-theme="dark"] .code-editor .tok-variableName.tok-definition, :root[data-theme="dark"] .code-editor .tok-function, :root[data-theme="dark"] .code-editor .tok-heading, :root[data-theme="dark"] .code-editor .tok-link, :root[data-theme="dark"] .code-editor .tok-url { color: #82b8ff; }
+:root[data-theme="dark"] .code-editor .tok-typeName, :root[data-theme="dark"] .code-editor .tok-className, :root[data-theme="dark"] .code-editor .tok-namespace { color: #f29fc4; }
+:root[data-theme="dark"] .code-editor .tok-propertyName { color: #9ccfef; }
+:root[data-theme="dark"] .code-editor .tok-tagName { color: #7ee2a8; }
 .pane-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted-foreground); font-size: 13px; text-align: center; padding: 24px; }
 .pane-empty p { margin: 0; }
 .pane-empty small { font-size: 11px; opacity: .8; }

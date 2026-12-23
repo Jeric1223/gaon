@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ChatEvent, Goal, ServerMsg, Squad } from "../../shared/protocol";
-import { activeConfirm, activePacks, activeTab, secretsOf, chatKey, packChecked, chatStatus, entryKey, initialState, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
+import { activeConfirm, activePacks, activeTab, secretsOf, chatKey, packChecked, chatStatus, entryKey, fileRootKey, fileRootOf, initialState, openFilePaths, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
+import { initialLayout, splitPane } from "./panes/model";
 
 const apply = (msgs: (ServerMsg | LocalMsg)[]) => msgs.reduce(reduce, initialState());
 const open = (dir: string): ServerMsg => ({ type: "workspace.ready", dir, workspaceId: dir });
@@ -516,33 +517,33 @@ test("파일 탐색기 폴더 목록을 워크스페이스·폴더별로 저장�
   expect(s.tree["/w"]).toEqual({ "": { names: ["src/", "a.md"] }, "src/": { names: [], error: "x" } });
 });
 
-test("파일 뷰어는 마지막으로 연 파일의 응답만 받는다", () => {
-  let s = reduce(inW([]), { type: "local.file.open", workspaceId: "/w", path: "a.md" });
-  expect(s.fileView["/w"]).toEqual({ path: "a.md" });
-  s = reduce(s, { type: "local.file.open", workspaceId: "/w", path: "b.md" });
-  s = reduce(s, { type: "file.view", workspaceId: "/w", path: "a.md", view: { kind: "text", text: "A", size: 1 } });
-  expect(s.fileView["/w"]).toEqual({ path: "b.md" });
-  s = reduce(s, { type: "file.view", workspaceId: "/w", path: "b.md", view: { kind: "text", text: "B", size: 1 } });
-  expect(s.fileView["/w"]).toEqual({ path: "b.md", view: { kind: "text", text: "B", size: 1 } });
-  s = reduce(s, { type: "local.file.open", workspaceId: "/w", path: null });
-  expect(s.fileView["/w"]).toBeUndefined();
+test("열린 파일은 경로마다 따로 내용을 받는다(파일 탭 여러 개)", () => {
+  let s = reduce(inW([]), { type: "file.view", workspaceId: "/w", path: "a.md", view: { kind: "text", text: "A", size: 1 } });
+  s = reduce(s, { type: "file.view", workspaceId: "/w", path: "b.md", error: "없음" });
+  expect(s.openFiles["/w"]).toEqual({ "a.md": { view: { kind: "text", text: "A", size: 1 } }, "b.md": { error: "없음" } });
+  s = reduce(s, { type: "local.file.close", workspaceId: "/w", path: "a.md" });
+  expect(s.openFiles["/w"]).toEqual({ "b.md": { error: "없음" } });
 });
 
-test("파일 저장: 저장 중 표시, 성공하면 새 내용, 실패하면 내용은 두고 오류만", () => {
+test("파일 저장: 저장 중 표시, 성공하면 새 내용, 실패하면 내용은 두고 오류만. 다른 파일에는 영향이 없다", () => {
   const A = { kind: "text" as const, text: "A", size: 1 };
-  let s = reduce(inW([]), { type: "local.file.open", workspaceId: "/w", path: "a.md" });
-  s = reduce(s, { type: "file.view", workspaceId: "/w", path: "a.md", view: A });
+  const B = { kind: "text" as const, text: "B", size: 1 };
+  let s = reduce(inW([]), { type: "file.view", workspaceId: "/w", path: "a.md", view: A });
+  s = reduce(s, { type: "file.view", workspaceId: "/w", path: "b.md", view: B });
   s = reduce(s, { type: "local.file.saving", workspaceId: "/w", path: "a.md" });
-  expect(s.fileView["/w"]).toEqual({ path: "a.md", view: A, saving: true });
+  expect(s.openFiles["/w"]!["a.md"]).toEqual({ view: A, saving: true });
   s = reduce(s, { type: "file.save", workspaceId: "/w", path: "a.md", error: "바뀜" });
-  expect(s.fileView["/w"]).toEqual({ path: "a.md", view: A, saveError: "바뀜" });
+  expect(s.openFiles["/w"]!["a.md"]).toEqual({ view: A, saveError: "바뀜" });
   s = reduce(s, { type: "local.file.saving", workspaceId: "/w", path: "a.md" });
-  s = reduce(s, { type: "file.save", workspaceId: "/w", path: "a.md", view: { kind: "text", text: "B", size: 1 } });
-  expect(s.fileView["/w"]).toEqual({ path: "a.md", view: { kind: "text", text: "B", size: 1 } });
-  // 다른 파일을 연 뒤 늦게 온 저장 응답은 버린다.
-  s = reduce(s, { type: "local.file.open", workspaceId: "/w", path: "b.md" });
-  s = reduce(s, { type: "file.save", workspaceId: "/w", path: "a.md", view: A });
-  expect(s.fileView["/w"]).toEqual({ path: "b.md" });
+  s = reduce(s, { type: "file.save", workspaceId: "/w", path: "a.md", view: B });
+  expect(s.openFiles["/w"]).toEqual({ "a.md": { view: B }, "b.md": { view: B } });
+});
+
+test("응답이 끝나면 다시 읽을 파일: 어느 칸에든 열린 파일 탭 전부(겹치지 않게)", () => {
+  const layout = splitPane(initialLayout(["c1"], "c1"), "p1", "vertical", "p2", "s1", { kind: "file", path: "a.ts" });
+  const l2 = { ...layout, panes: { ...layout.panes, p1: { tabs: [...layout.panes.p1!.tabs, { kind: "file" as const, path: "b.ts" }, { kind: "file" as const, path: "a.ts" }], active: 0 } } };
+  expect(openFilePaths(l2).map((f) => f.path).sort()).toEqual(["a.ts", "b.ts"]);
+  expect(openFilePaths(undefined)).toEqual([]);
 });
 
 test("내용 검색: 찾는 중 표시, 지금 질문의 답만 받고, 빈 질문은 지운다", () => {
@@ -725,4 +726,35 @@ test("squad.update는 같은 id를 바꾸고 새 id는 더한다, squad.list는 
   expect(s.squads["/w"]?.map((x) => [x.id, x.status])).toEqual([["s1", "awaiting-approval"], ["s2", "planning"]]);
   s = reduce(s, { type: "squad.list", workspaceId: "/w", squads: [{ ...sq, id: "s3" }] });
   expect(s.squads["/w"]?.map((x) => x.id)).toEqual(["s3"]);
+});
+
+test("worktree 파일은 원래 폴더 파일과 따로 둔다(트리·내용·초안·빠른 열기)", () => {
+  const A = { kind: "text" as const, text: "A", size: 1 };
+  let s = reduce(inW([]), { type: "tree", workspaceId: "/w", dir: "", names: ["x.ts"], worktree: "wt1" });
+  s = reduce(s, { type: "file.view", workspaceId: "/w", path: "a.ts", view: A, worktree: "wt1" });
+  s = reduce(s, { type: "local.file.draft", workspaceId: "/w", path: "a.ts", draft: { base: "A", text: "B" }, worktree: "wt1" });
+  s = reduce(s, { type: "files.all", workspaceId: "/w", paths: ["x.ts"], worktree: "wt1" });
+  const k = fileRootKey("/w", "wt1");
+  expect(s.tree[k]).toEqual({ "": { names: ["x.ts"] } });
+  expect(s.openFiles[k]).toEqual({ "a.ts": { view: A } });
+  expect(s.drafts[k]).toEqual({ "a.ts": { base: "A", text: "B" } });
+  expect(s.allFiles[k]).toEqual({ paths: ["x.ts"] });
+  expect(s.tree["/w"]).toBeUndefined();
+  expect(s.drafts["/w"]).toBeUndefined();
+  expect(fileRootKey("/w")).toBe("/w");
+});
+
+test("파일 탐색기는 보고 있는 채팅의 worktree(없으면 원래 폴더)를 본다. 직접 고른 곳은 채팅을 바꿀 때까지", () => {
+  let s = reduce(inW([{ type: "chat.ready", workspaceId: "/w", chatId: "main" }]), { type: "local.chat.new", workspaceId: "/w", chatId: "c2", worktree: "ab12" });
+  expect(fileRootOf(s, "/w")).toBe("ab12");
+  s = reduce(s, { type: "local.fileRoot", workspaceId: "/w" });
+  expect(fileRootOf(s, "/w")).toBeUndefined();
+  s = reduce(s, { type: "local.chat.select", workspaceId: "/w", chatId: "main" });
+  expect(fileRootOf(s, "/w")).toBeUndefined();
+  s = reduce(s, { type: "local.fileRoot", workspaceId: "/w", worktree: "ab12" });
+  expect(fileRootOf(s, "/w")).toBe("ab12");
+  s = reduce(s, { type: "local.chat.select", workspaceId: "/w", chatId: "c2" });
+  expect(fileRootOf(s, "/w")).toBe("ab12");
+  s = reduce(s, { type: "local.chat.select", workspaceId: "/w", chatId: "main" });
+  expect(fileRootOf(s, "/w")).toBeUndefined();
 });

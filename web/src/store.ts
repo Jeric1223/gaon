@@ -5,6 +5,7 @@ import type { PackManifest } from "../../shared/pack";
 import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
+import { type PaneLayout, tabKey } from "./panes/model";
 import { usePanes } from "./panes/store";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { connectSocket } from "./ws";
@@ -125,14 +126,23 @@ export interface State {
   commitBox: Record<string, { draft: string; busy?: "commit" | "suggest"; error?: string }>;
   /** 워크스페이스별, 아직 채팅에 넣지 않은 diff 줄 코멘트. */
   diffComments: Record<string, DiffComment[]>;
-  /** 워크스페이스별 파일 탐색기 폴더 목록(키: 폴더 경로, "" = 루트). */
+  /*
+   * 파일 상태 네 가지(tree·openFiles·drafts·allFiles)는 fileRootKey(워크스페이스, worktree)로 나눠 둔다.
+   * worktree 안의 같은 경로는 원래 폴더의 파일과 다른 파일이다.
+   */
+  /** 파일 탐색기 폴더 목록(키: 폴더 경로, "" = 루트). */
   tree: Record<string, Record<string, { names: string[]; error?: string }>>;
-  /** 워크스페이스별 뷰어에 연 파일. view·error 둘 다 없으면 불러오는 중. */
-  fileView: Record<string, { path: string; view?: FileView; error?: string; saving?: true; saveError?: string }>;
-  /** 워크스페이스·파일별 저장하지 않은 편집. base = 편집을 시작할 때의 내용. 화면을 옮겨도 남고 앱을 끄면 사라진다. */
+  /** 경로 → 파일 탭 내용. 탭마다 따로 받는다. */
+  openFiles: Record<string, Record<string, FileState>>;
+  /** 파일별 저장하지 않은 편집. base = 편집을 시작할 때의 내용. 화면을 옮겨도 남고 앱을 끄면 사라진다. */
   drafts: Record<string, Record<string, { base: string; text: string }>>;
-  /** 워크스페이스별 ⌘P 빠른 열기 파일 목록. */
+  /** ⌘P 빠른 열기 파일 목록. */
   allFiles: Record<string, { paths: string[]; truncated?: true }>;
+  /**
+   * 워크스페이스별로 사용자가 파일 탐색기에서 직접 고른 곳(worktree 이름, "" = 원래 폴더). 채팅을 바꾸면 지운다.
+   * 실제로 보는 곳은 fileRootOf: 고른 곳이 없으면 보고 있는 채팅의 worktree.
+   */
+  fileRoot: Record<string, string>;
   /** 컴포저에 넣을 글. n이 바뀔 때마다 Chat이 한 번 받아 간다. */
   composerFill: { text: string; n: number } | null;
   files: Record<string, { names: string[]; error?: string }>;
@@ -266,9 +276,10 @@ export type LocalMsg =
   | { type: "local.composerFill.taken" }
   | { type: "local.composerFill"; text: string }
   /** path null = 뷰어 닫기. */
-  | { type: "local.file.open"; workspaceId: string; path: string | null }
-  | { type: "local.file.draft"; workspaceId: string; path: string; draft: { base: string; text: string } | null }
-  | { type: "local.file.saving"; workspaceId: string; path: string }
+  | { type: "local.file.close"; workspaceId: string; path: string; worktree?: string }
+  | { type: "local.file.draft"; workspaceId: string; path: string; draft: { base: string; text: string } | null; worktree?: string }
+  | { type: "local.file.saving"; workspaceId: string; path: string; worktree?: string }
+  | { type: "local.fileRoot"; workspaceId: string; worktree?: string }
   | { type: "local.history.search"; workspaceId: string; query: string };
 
 /** 채팅마다 가장 나중에 만든 목표만 둔다. 늦게 온 옛 목표의 알림이 새 목표를 덮지 않는다. */
@@ -318,9 +329,10 @@ export const initialState = (): State => ({
   commitBox: {},
   diffComments: {},
   tree: {},
-  fileView: {},
+  openFiles: {},
   drafts: {},
   allFiles: {},
+  fileRoot: {},
   composerFill: null,
   data: {},
   files: {},
@@ -404,6 +416,36 @@ const resetWorkspaceViews: Pick<State, "data" | "files" | "approvals" | "dialog"
 const sameText = (disk: string, text: string) => disk.replace(/\r\n/g, "\n") === text;
 
 /** 초안을 두거나(draft) 지운다(null, 또는 base와 내용이 같을 때). */
+/** 파일 탐색기·⌘P가 지금 보는 worktree(없으면 원래 폴더): 직접 고른 곳, 없으면 보고 있는 채팅의 worktree. */
+export function fileRootOf(s: State, workspaceId: string): string | undefined {
+  const picked = s.fileRoot[workspaceId];
+  if (picked !== undefined) return picked || undefined;
+  const w = s.workspaces.find((x) => x.id === workspaceId);
+  return w ? s.chats[chatKey(workspaceId, w.activeChat)]?.worktree?.name : undefined;
+}
+
+/** 파일 상태 맵의 키. worktree 안의 파일은 원래 폴더의 같은 경로와 따로 둔다. */
+export const fileRootKey = (workspaceId: string, worktree?: string) => (worktree ? `${workspaceId}\u0000${worktree}` : workspaceId);
+
+export type FileState = { view?: FileView; error?: string; saving?: true; saveError?: string };
+
+/** 한 파일 탭의 상태를 고친다. fn이 null을 돌려주면 지운다. */
+function withFile(s: State, workspaceId: string, path: string, fn: (f: FileState | undefined) => FileState | null): State {
+  const { [path]: cur, ...rest } = s.openFiles[workspaceId] ?? {};
+  const next = fn(cur);
+  return { ...s, openFiles: { ...s.openFiles, [workspaceId]: next ? { ...rest, [path]: next } : rest } };
+}
+
+/**
+ * 응답이 끝난 뒤 다시 읽을 파일: 어느 칸에든 열려 있는 파일 탭 전부.
+ * 초안이 있는 파일도 읽는다. 초안은 따로 남고, 디스크가 바뀌었는지(충돌) 알 수 있다.
+ */
+export function openFilePaths(layout: PaneLayout | undefined): { path: string; worktree?: string }[] {
+  const seen = new Map<string, { path: string; worktree?: string }>();
+  for (const p of Object.values(layout?.panes ?? {})) for (const t of p.tabs) if (t.kind === "file") seen.set(tabKey(t), t.worktree ? { path: t.path, worktree: t.worktree } : { path: t.path });
+  return [...seen.values()];
+}
+
 function withDraft(s: State, workspaceId: string, path: string, draft: { base: string; text: string } | null): State {
   const { [path]: _, ...rest } = s.drafts[workspaceId] ?? {};
   return { ...s, drafts: { ...s.drafts, [workspaceId]: draft && !sameText(draft.base, draft.text) ? { ...rest, [path]: draft } : rest } };
@@ -411,27 +453,27 @@ function withDraft(s: State, workspaceId: string, path: string, draft: { base: s
 
 export function reduce(s: State, m: ServerMsg | LocalMsg): State {
   switch (m.type) {
-    case "local.file.saving": {
-      const f = s.fileView[m.workspaceId];
-      if (f?.path !== m.path) return s;
-      const { saveError: _, ...rest } = f;
-      return { ...s, fileView: { ...s.fileView, [m.workspaceId]: { ...rest, saving: true } } };
-    }
+    case "local.file.saving":
+      return withFile(s, fileRootKey(m.workspaceId, m.worktree), m.path, (f) => {
+        const { saveError: _, ...rest } = f ?? {};
+        return { ...rest, saving: true };
+      });
     case "file.save": {
-      // 다른 파일로 옮긴 뒤에 온 응답이어도 저장된 초안은 지운다. 기다리며 더 쓴 내용은 저장된 내용을 base로 남긴다.
-      const draft = s.drafts[m.workspaceId]?.[m.path];
-      if (!m.error && draft) s = withDraft(s, m.workspaceId, m.path, m.view?.kind === "text" && !m.view.truncated ? { base: m.view.text, text: draft.text } : null);
-      const f = s.fileView[m.workspaceId];
-      if (f?.path !== m.path) return s;
-      const { saving: _, ...rest } = f;
-      return { ...s, fileView: { ...s.fileView, [m.workspaceId]: m.error ? { ...rest, saveError: m.error } : { path: m.path, view: m.view } } };
+      // 저장된 초안은 지운다. 기다리며 더 쓴 내용은 저장된 내용을 base로 남긴다.
+      const key = fileRootKey(m.workspaceId, m.worktree);
+      const draft = s.drafts[key]?.[m.path];
+      if (!m.error && draft) s = withDraft(s, key, m.path, m.view?.kind === "text" && !m.view.truncated ? { base: m.view.text, text: draft.text } : null);
+      return withFile(s, key, m.path, (f) => {
+        const { saving: _, ...rest } = f ?? {};
+        return m.error ? { ...rest, saveError: m.error } : { view: m.view };
+      });
     }
-    case "local.file.open": {
-      const { [m.workspaceId]: _, ...rest } = s.fileView;
-      return { ...s, fileView: m.path === null ? rest : { ...s.fileView, [m.workspaceId]: { path: m.path } } };
-    }
+    case "local.file.close":
+      return withFile(s, fileRootKey(m.workspaceId, m.worktree), m.path, () => null);
     case "local.file.draft":
-      return withDraft(s, m.workspaceId, m.path, m.draft);
+      return withDraft(s, fileRootKey(m.workspaceId, m.worktree), m.path, m.draft);
+    case "local.fileRoot":
+      return { ...s, fileRoot: { ...s.fileRoot, [m.workspaceId]: m.worktree ?? "" } };
     case "local.comment.add":
       return { ...s, diffComments: { ...s.diffComments, [m.workspaceId]: [...(s.diffComments[m.workspaceId] ?? []), m.comment] } };
     case "local.comment.remove":
@@ -483,7 +525,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, packTab: m.tab === null ? omit(s.packTab, m.workspaceId) : { ...s.packTab, [m.workspaceId]: m.tab } };
     case "local.chat.new": {
       const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true, ...(m.worktree ? { worktree: { name: m.worktree } } : {}), ...(m.sessionId ? { sessionId: m.sessionId } : {}) }));
-      return { ...s2, packTab: omit(s.packTab, m.workspaceId), workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId ? { ...w, activeChat: m.chatId } : w)) };
+      return { ...s2, fileRoot: omit(s.fileRoot, m.workspaceId), packTab: omit(s.packTab, m.workspaceId), workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId ? { ...w, activeChat: m.chatId } : w)) };
     }
     case "local.chats.restore": {
       // 끊겼다 붙은 채팅과 같은 모양(requested·stale)으로 두면 reopenChats가 sessionId로 이어 열고 서버가 지난 대화를 보낸다.
@@ -494,7 +536,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s2, workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.active) ? { ...w, activeChat: m.active } : w)) };
     }
     case "local.chat.select":
-      return markSeen({ ...s, packTab: omit(s.packTab, m.workspaceId), workspaces: s.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.chatId) ? { ...w, activeChat: m.chatId } : w)) });
+      // 채팅을 바꾸면 파일 탐색기도 그 채팅이 일하는 곳을 따라간다(직접 고른 곳은 지운다).
+      return markSeen({ ...s, fileRoot: omit(s.fileRoot, m.workspaceId), packTab: omit(s.packTab, m.workspaceId), workspaces: s.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.chatId) ? { ...w, activeChat: m.chatId } : w)) });
     case "local.chat.rename":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, title: m.title.trim() || undefined }));
     case "local.chat.configure":
@@ -648,14 +691,14 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const next = m.error ? { draft, error: m.error } : { draft: m.type === "git.suggest" ? (m.message ?? draft) : "" };
       return { ...s, commitBox: { ...s.commitBox, [m.workspaceId]: next } };
     }
-    case "tree":
-      return { ...s, tree: { ...s.tree, [m.workspaceId]: { ...s.tree[m.workspaceId], [m.dir]: m.error ? { names: m.names, error: m.error } : { names: m.names } } } };
+    case "tree": {
+      const key = fileRootKey(m.workspaceId, m.worktree);
+      return { ...s, tree: { ...s.tree, [key]: { ...s.tree[key], [m.dir]: m.error ? { names: m.names, error: m.error } : { names: m.names } } } };
+    }
     case "file.view":
-      // 응답이 오기 전에 다른 파일을 눌렀으면 늦게 온 이전 응답은 버린다.
-      if (s.fileView[m.workspaceId]?.path !== m.path) return s;
-      return { ...s, fileView: { ...s.fileView, [m.workspaceId]: m.error ? { path: m.path, error: m.error } : { path: m.path, view: m.view } } };
+      return withFile(s, fileRootKey(m.workspaceId, m.worktree), m.path, () => (m.error ? { error: m.error } : { view: m.view }));
     case "files.all":
-      return { ...s, allFiles: { ...s.allFiles, [m.workspaceId]: m.truncated ? { paths: m.paths, truncated: true } : { paths: m.paths } } };
+      return { ...s, allFiles: { ...s.allFiles, [fileRootKey(m.workspaceId, m.worktree)]: m.truncated ? { paths: m.paths, truncated: true } : { paths: m.paths } } };
     case "goal.update":
       return withGoals(s, [m.goal]);
     case "goal.list":
@@ -754,15 +797,24 @@ interface Actions {
   commit(): void;
   /** 올린 변경으로 AI 커밋 메시지를 받아 커밋 칸에 넣는다. */
   suggestCommit(): void;
-  /** 활성 워크스페이스의 폴더 목록을 받는다("" = 루트). */
+  /** 활성 워크스페이스의 폴더 목록을 받는다("" = 루트). fileRoot가 있으면 그 worktree 안. */
   loadTree(dir: string): void;
-  /** 활성 워크스페이스의 파일을 뷰어에 연다. null = 닫기. */
-  openFile(path: string | null): void;
-  /** 활성 워크스페이스 파일의 저장하지 않은 편집을 둔다. null = 버린다. */
-  editDraft(path: string, draft: { base: string; text: string } | null): void;
-  /** 뷰어에서 고친 내용을 저장한다. base = 편집을 시작할 때의 내용. */
-  saveFile(path: string, text: string, base: string): void;
-  /** 활성 워크스페이스의 ⌘P용 전체 파일 목록을 받는다. */
+  /*
+   * 파일 동작의 worktree: 그 가온 worktree 안의 파일(없으면 원래 폴더). 모두 활성 워크스페이스 기준.
+   */
+  /** 파일을 포커스된 칸의 탭으로 연다(이미 열려 있으면 그 탭을 보여 준다). */
+  openFile(path: string, worktree?: string): void;
+  /** 파일 탭의 내용을 (다시) 읽는다. */
+  loadFile(path: string, worktree?: string): void;
+  /** 닫힌 파일 탭의 내용을 버린다. 초안은 남는다. */
+  forgetFile(path: string, worktree?: string): void;
+  /** 저장하지 않은 편집을 둔다. null = 버린다. */
+  editDraft(path: string, draft: { base: string; text: string } | null, worktree?: string): void;
+  /** 고친 내용을 저장한다. base = 편집을 시작할 때의 내용. force면 디스크가 그사이 바뀌었어도 덮어쓴다. */
+  saveFile(path: string, text: string, base: string, opts?: { force?: boolean; worktree?: string }): void;
+  /** 파일 탐색기·⌘P가 볼 곳(worktree 이름, 없으면 원래 폴더). */
+  setFileRoot(worktree?: string): void;
+  /** 활성 워크스페이스의 ⌘P용 전체 파일 목록을 받는다. fileRoot가 있으면 그 worktree 안. */
   loadAllFiles(): void;
   /** 지난 세션을 새 탭으로 이어 연다. */
   resumeSession(sessionId: string): void;
@@ -875,6 +927,8 @@ export const useStore = create<State & Actions>((set, get) => {
     // 응답이 끝난 채팅에 대기열이 있으면 다음 것을 보낸다. 오류로 끝나면 사용자가 보고 결정하도록 멈춘다.
     if (m.type === "chat.event" && m.event.type === "done") {
       socket?.send({ type: "usage.get" });
+      // 에이전트가 고쳤을 수 있으니 열린 파일 탭을 다시 읽는다.
+      for (const f of openFilePaths(usePanes.getState().layouts[m.workspaceId])) socket?.send({ type: "file.view", workspaceId: m.workspaceId, ...f });
       const next = get().chats[chatKey(m.workspaceId, m.chatId)]?.queue[0];
       if (next === undefined) return;
       dispatch({ type: "local.queue.send", workspaceId: m.workspaceId, chatId: m.chatId });
@@ -983,27 +1037,43 @@ export const useStore = create<State & Actions>((set, get) => {
     },
     loadTree(dir) {
       const w = activeWorkspaceView(get());
-      if (w) socket?.send({ type: "tree.list", workspaceId: w.id, dir });
+      const worktree = w && fileRootOf(get(), w.id);
+      if (w) socket?.send({ type: "tree.list", workspaceId: w.id, dir, ...(worktree ? { worktree } : {}) });
     },
-    openFile(path) {
+    openFile(path, worktree) {
+      const w = activeWorkspaceView(get());
+      const layout = w && usePanes.getState().layouts[w.id];
+      if (!w || !layout) return;
+      usePanes.getState().reveal(w.id, layout.focused, { kind: "file", path, ...(worktree ? { worktree } : {}) });
+      socket?.send({ type: "file.view", workspaceId: w.id, path, ...(worktree ? { worktree } : {}) });
+    },
+    loadFile(path, worktree) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "file.view", workspaceId: w.id, path, ...(worktree ? { worktree } : {}) });
+    },
+    forgetFile(path, worktree) {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.file.close", workspaceId: w.id, path, ...(worktree ? { worktree } : {}) });
+    },
+    editDraft(path, draft, worktree) {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.file.draft", workspaceId: w.id, path, draft, ...(worktree ? { worktree } : {}) });
+    },
+    saveFile(path, text, base, opts) {
       const w = activeWorkspaceView(get());
       if (!w) return;
-      dispatch({ type: "local.file.open", workspaceId: w.id, path });
-      if (path !== null) socket?.send({ type: "file.view", workspaceId: w.id, path });
+      const at = opts?.worktree ? { worktree: opts.worktree } : {};
+      dispatch({ type: "local.file.saving", workspaceId: w.id, path, ...at });
+      socket?.send({ type: "file.save", workspaceId: w.id, path, text, base, ...(opts?.force ? { force: true as const } : {}), ...at });
     },
-    editDraft(path, draft) {
+    setFileRoot(worktree) {
       const w = activeWorkspaceView(get());
-      if (w) dispatch({ type: "local.file.draft", workspaceId: w.id, path, draft });
-    },
-    saveFile(path, text, base) {
-      const w = activeWorkspaceView(get());
-      if (!w) return;
-      dispatch({ type: "local.file.saving", workspaceId: w.id, path });
-      socket?.send({ type: "file.save", workspaceId: w.id, path, text, base });
+      if (w) dispatch({ type: "local.fileRoot", workspaceId: w.id, ...(worktree ? { worktree } : {}) });
     },
     loadAllFiles() {
       const w = activeWorkspaceView(get());
-      if (w) socket?.send({ type: "files.all", workspaceId: w.id });
+      const worktree = w && fileRootOf(get(), w.id);
+      if (w) socket?.send({ type: "files.all", workspaceId: w.id, ...(worktree ? { worktree } : {}) });
     },
     loadHistory() {
       const w = activeWorkspaceView(get());

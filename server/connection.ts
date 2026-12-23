@@ -38,7 +38,11 @@ import type { Hub } from "./phone/hub";
 import { agentCommand, type SpawnPty, Terminals } from "./terminal/terminals";
 import { attachPack, createBlankPack, createWorkspace, exportPack, listPackIds, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
 
+import type { AccountStore } from "./accounts";
+
 export interface ConnectionDeps {
+  /** Claude 계정 전환. 없으면 account.*를 무시한다. */
+  accounts?: AccountStore;
   packs: LoadedPack[];
   secrets: SecretStore;
   harness: { list(): HarnessInfo[]; open(o: OpenSessionOptions): ChatSession };
@@ -732,6 +736,18 @@ export class Connection {
       case "term.profile.get":
         this.send({ type: "term.profile", profile: (await this.deps.termProfile?.()) ?? null });
         return;
+      case "account.list":
+      case "account.add":
+      case "account.use":
+      case "account.remove": {
+        const accounts = this.deps.accounts;
+        if (!accounts) return;
+        if (msg.type === "account.add") accounts.add(msg.name);
+        if (msg.type === "account.use") accounts.use(msg.name);
+        if (msg.type === "account.remove") accounts.remove(msg.name);
+        this.send({ type: "accounts", ...accounts.state() });
+        return;
+      }
       case "usage.get": {
         const claude = await this.deps.usage?.();
         if (claude) this.send({ type: "usage", claude });

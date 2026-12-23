@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { ArrowLeft, Bot, ExternalLink, KeyRound, Monitor, Moon, Package, Palette, Smartphone, Sun } from "lucide-react";
+import { useState, type ReactNode, useEffect } from "react";
+import { ArrowLeft, Bot, ExternalLink, KeyRound, Monitor, Moon, Package, Palette, Smartphone, UserRound, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,7 @@ const SECTIONS = [
   { id: "appearance", title: "화면", icon: Palette },
   { id: "packs", title: "팩", icon: Package },
   { id: "secrets", title: "비밀값", icon: KeyRound },
+  { id: "account", title: "계정", icon: UserRound },
   { id: "phone", title: "폰", icon: Smartphone },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
@@ -56,6 +57,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
           {active === "appearance" && <AppearanceSection />}
           {active === "packs" && <PacksSection />}
           {active === "secrets" && <SecretsSection />}
+          {active === "account" && <AccountSection />}
           {active === "phone" && <PhoneSection />}
         </div>
       </div>
@@ -244,6 +246,52 @@ function PackSecrets({ packId, pack }: { packId: string; pack: PackManifest }) {
         );
       })}
     </Group>
+  );
+}
+
+function AccountSection() {
+  const accounts = useStore((s) => s.accounts);
+  const account = useStore((s) => s.account);
+  const [name, setName] = useState("");
+  useEffect(() => account({ type: "account.list" }), [account]);
+  const active = accounts?.active ?? null;
+  const use = (next: string | null) =>
+    active === next ? <Badge>사용 중</Badge> : <Button size="sm" variant="outline" onClick={() => account({ type: "account.use", name: next })}>사용</Button>;
+  return (
+    <Section title="계정" description="Claude 계정을 바꿉니다. 새 채팅과 새 터미널부터 적용됩니다. 대화 기록과 설정은 같이 쓰고 로그인만 따로입니다. 가온은 로그인 정보를 읽거나 옮기지 않습니다.">
+      <Group title="Claude 계정">
+        <Row label="기본 계정" description="지금까지 쓰던 Claude Code 로그인" control={use(null)} />
+        {accounts?.list.map((a) => (
+          <Row
+            key={a.name}
+            label={a.name}
+            description={<>처음 한 번은 터미널에서 <span className="font-mono break-all">CLAUDE_CONFIG_DIR="{a.dir}" claude</span> 실행 후 /login 하세요.</>}
+            control={
+              <span className="flex gap-2">
+                {use(a.name)}
+                <Button size="sm" variant="ghost" onClick={() => account({ type: "account.remove", name: a.name })}>목록에서 빼기</Button>
+              </span>
+            }
+          />
+        ))}
+        <Row
+          label="계정 추가"
+          control={
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                account({ type: "account.add", name: name.trim() });
+                setName("");
+              }}
+            >
+              <Input className="h-8 w-40" aria-label="계정 이름" placeholder="예: 회사" value={name} onChange={(e) => setName(e.target.value)} />
+              <Button size="sm" type="submit" disabled={!name.trim()}>추가</Button>
+            </form>
+          }
+        />
+      </Group>
+    </Section>
   );
 }
 

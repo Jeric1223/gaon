@@ -83,10 +83,17 @@ let askedAt = 0;
 let quietUntil = 0;
 /** 연결(창)이 여럿이어도 한 번 물은 값을 나눠 쓴다. */
 let last: UsageLimits | null = null;
+let askedFor: string | undefined;
 
 /** 묻지 않는 동안(간격 제한·429)에는 마지막 값을, 조회할 수 없으면(로그인 전·API 키) null. */
 export async function fetchClaudeUsage(): Promise<UsageLimits | null> {
   const now = Date.now();
+  // 계정을 바꾸면 앞 계정의 값과 대기 시간을 버린다.
+  if (askedFor !== process.env.CLAUDE_CONFIG_DIR) {
+    askedFor = process.env.CLAUDE_CONFIG_DIR;
+    last = null;
+    askedAt = quietUntil = 0;
+  }
   if (now < quietUntil || now - askedAt < EVERY_MS) return last;
   const token = await accessToken();
   if (!token) return null;

@@ -17,6 +17,7 @@ import { readItermProfile } from "../server/terminal/itermProfile";
 import { fetchClaudeUsage } from "../server/usage/claude";
 import { claudeHistory } from "../server/history/claude";
 import { createJudge } from "../server/goal/judge";
+import { AccountStore } from "../server/accounts";
 import { GoalStore } from "../server/goal/store";
 import { TrustStore } from "../server/packs/trust";
 
@@ -30,6 +31,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   // 팩·스킬 승인을 파일에 남긴다(개발 서버와 같은 파일). 없으면 연결마다 메모리에만 있어 앱을 켤 때마다 다시 물었다.
   const trust = new TrustStore(path.join(settingsDir, "trusted-packs.json"));
   const goals = new GoalStore(path.join(settingsDir, "goals.json"));
+  const accounts = new AccountStore(settingsDir);
   const phone = createPhoneService({
     hub,
     devices: new DeviceStore(settingsDir),
@@ -55,6 +57,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
         commitMessage: suggestCommitMessage,
         history: claudeHistory,
         goals,
+        accounts,
         judge: createJudge(openSession),
         trust,
         hub,

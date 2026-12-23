@@ -214,6 +214,13 @@ export type ClientMsg =
   | { type: "term.profile.get" }
   /** Claude 요금제 사용량 조회. 서버가 조회 간격을 제한하므로 자주 보내도 된다. */
   | { type: "usage.get" }
+  | { type: "account.list" }
+  /** 계정 폴더를 만들고 목록에 올린다. 로그인은 사용자가 터미널에서 한다. */
+  | { type: "account.add"; name: string }
+  /** name null = 기본 계정. 새 채팅부터 적용된다. */
+  | { type: "account.use"; name: string | null }
+  /** 목록에서만 뺀다. */
+  | { type: "account.remove"; name: string }
   /** 워크스페이스 폴더의 지난 Claude 세션 목록. */
   | { type: "history.list"; workspaceId: string }
   | ({ type: "goal.start"; workspaceId: string; chatId: string } & GoalStart)
@@ -292,6 +299,7 @@ export type ServerMsg =
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "goal.update"; goal: Goal }
   | { type: "goal.list"; workspaceId: string; goals: Goal[] }
+  | ({ type: "accounts" } & Accounts)
   | { type: "permission.request"; workspaceId: string; chatId: string; id: string; tool: string; server?: string; input?: unknown }
   /** replay = 다시 붙은 화면에 보내는 지난 출력 전체(화면을 비우고 그린다). */
   | { type: "term.data"; termId: string; data: string; replay?: true }
@@ -371,4 +379,10 @@ export interface GoalStart {
   startAt?: number;
   /** 매일 같은 시각에 다시 예약한다. 완료했을 때만 이어진다. */
   repeat?: "daily";
+}
+
+export interface Accounts {
+  /** null = 기본 Claude 계정. */
+  active: string | null;
+  list: { name: string; dir: string }[];
 }

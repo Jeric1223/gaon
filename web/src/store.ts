@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { usePanes } from "./panes/store";
@@ -98,6 +98,7 @@ export interface State {
   goals: Record<string, Goal>;
   /** 워크스페이스별 목표 전체(지난 것 포함). */
   goalHistory: Record<string, Goal[]>;
+  accounts?: Accounts;
   /** 워크스페이스별 지난 세션 목록(history.list 응답). */
   history: Record<string, SessionSummary[]>;
   /** 워크스페이스별 가온 worktree 목록(worktrees 응답). error는 마지막 삭제가 거부된 이유. */
@@ -639,6 +640,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return withGoals(s, [m.goal]);
     case "goal.list":
       return withGoals(s, m.goals);
+    case "accounts":
+      return { ...s, accounts: { active: m.active, list: m.list } };
     case "worktrees":
       return { ...s, worktrees: { ...s.worktrees, [m.workspaceId]: { list: m.list, ...(m.error ? { error: m.error } : {}) } } };
     case "history":
@@ -731,6 +734,7 @@ interface Actions {
   resumeSession(sessionId: string): void;
   /** 보고 있는 채팅에 목표를 건다. */
   startGoal(start: GoalStart, chatId?: string): void;
+  account(msg: Extract<ClientMsg, { type: `account.${string}` }>): void;
   goalAction(goalId: string, action: "pause" | "resume" | "stop"): void;
   replyGoal(goalId: string, text: string): void;
   selectChat(chatId: string): void;
@@ -1027,6 +1031,7 @@ export const useStore = create<State & Actions>((set, get) => {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "chat.interrupt", workspaceId: w.id, chatId: chatId ?? w.activeChat });
     },
+    account: (msg) => socket?.send(msg),
     startGoal(start, chatId) {
       const w = activeWorkspaceView(get());
       if (!w) return;

@@ -232,6 +232,8 @@ export type ClientMsg =
   | { type: "history.search"; workspaceId: string; query: string }
   | { type: "commands.list"; workspaceId: string }
   | { type: "git.status"; workspaceId: string }
+  /** 워크스페이스 폴더에서 열린 포트를 읽는다. 응답은 ports. */
+  | { type: "ports.list"; workspaceId: string }
   /** path: 저장소 루트 기준(GitStatus.files의 path). */
   | { type: "git.diff"; workspaceId: string; path: string }
   /** paths(저장소 루트 기준)를 올리거나(stage) 내린다. 끝나면 git 상태를 다시 보낸다. */
@@ -321,6 +323,7 @@ export type ServerMsg =
   | { type: "commands"; workspaceId: string; list: CommandInfo[] }
   /** status null = git 저장소가 아니다. */
   | { type: "git"; workspaceId: string; status: GitStatus | null }
+  | { type: "ports"; workspaceId: string; ports: number[] }
   /** diff null = 바뀐 게 없거나 바이너리. */
   | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null }
   /** pr null = PR이 없거나 gh를 쓸 수 없음. */

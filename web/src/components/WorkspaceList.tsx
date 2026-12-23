@@ -143,6 +143,13 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
   useEffect(() => {
     if (!busy) state.loadGit();
   }, [w.id, busy]);
+  // dev 서버는 터미널에서도 뜨므로, 창으로 돌아올 때도 다시 읽는다.
+  useEffect(() => {
+    const load = () => state.loadPorts();
+    if (!busy) load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, [w.id, busy]);
   return (
     // 활성 카드는 물든 틀 위에 작업 패널과 같은 바탕으로 떠 있고, 폴더 아이콘만 가온 색을 쓴다.
     <div className="group/row relative rounded-lg bg-background px-2 py-2 shadow-panel">
@@ -172,6 +179,11 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
           </Chip>
         )}
         {cost && <Chip>목표 {cost}</Chip>}
+        {state.ports[w.id]?.map((port) => (
+          <a key={port} href={`http://localhost:${port}`} target="_blank" rel="noreferrer" title="브라우저로 열기">
+            <Chip>:{port}</Chip>
+          </a>
+        ))}
         {packs?.map((p) => <Chip key={p.id}>{p.manifest.name}</Chip>)}
         <WorktreeDialog />
       </div>

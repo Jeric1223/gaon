@@ -104,6 +104,8 @@ export interface State {
   /** 워크스페이스별 현재 가지의 PR(git.pr 응답). */
   gitPr: Record<string, Extract<ServerMsg, { type: "git.pr" }>["pr"]>;
   /** 워크스페이스별 마지막으로 읽은 이슈(git.issue 응답). issue가 null이면 못 읽었다. */
+  /** 워크스페이스 폴더에서 열린 포트(ports 응답). */
+  ports: Record<string, number[]>;
   gitIssue: Record<string, { number: number; issue: Extract<ServerMsg, { type: "git.issue" }>["issue"] }>;
   /** 워크스페이스별 가온 worktree 목록(worktrees 응답). error는 마지막 삭제가 거부된 이유. */
   worktrees: Record<string, { list: Extract<ServerMsg, { type: "worktrees" }>["list"]; error?: string }>;
@@ -302,6 +304,7 @@ export const initialState = (): State => ({
   worktrees: {},
   gitPr: {},
   gitIssue: {},
+  ports: {},
   historySearch: {},
   commands: {},
   git: {},
@@ -622,6 +625,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, commands: { ...s.commands, [m.workspaceId]: m.list } };
     case "git":
       return { ...s, git: { ...s.git, [m.workspaceId]: m.status } };
+    case "ports":
+      return { ...s, ports: { ...s.ports, [m.workspaceId]: m.ports } };
     case "git.diff":
       return { ...s, gitDiff: { ...s.gitDiff, [m.workspaceId]: { path: m.path, diff: m.diff } } };
     case "local.git.draft":
@@ -723,6 +728,7 @@ interface Actions {
   loadCommands(): void;
   /** 활성 워크스페이스의 git 상태를 받는다. */
   loadGit(): void;
+  loadPorts(): void;
   /** 활성 워크스페이스에서 파일 하나의 diff를 받는다. */
   loadGitDiff(path: string): void;
   /** 활성 워크스페이스에서 파일을 올리거나(stage) 내린다. */
@@ -919,6 +925,10 @@ export const useStore = create<State & Actions>((set, get) => {
     loadCommands() {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "commands.list", workspaceId: w.id });
+    },
+    loadPorts() {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "ports.list", workspaceId: w.id });
     },
     loadGit() {
       const w = activeWorkspaceView(get());

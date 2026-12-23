@@ -213,12 +213,23 @@ export class SquadRunner {
     try {
       const at = await this.host.openTask(s, t);
       t.chatId = at.chatId;
-      const maxUsd = s.maxUsd ? s.maxUsd / s.tasks.length : undefined;
-      const goal = await this.host.startGoal(s, { ...t, text: `${t.text}\n\n(전체 목표: ${s.text}\n이 작업은 그 일부이고, 다른 작업은 다른 worktree에서 동시에 진행됩니다. 이 작업 범위만 하세요.)` }, at, maxUsd);
-      t.goalId = goal.id;
-      // 시작하는 사이에 이미 끝났을 수 있다.
-      const now = await this.host.goal(goal.id);
-      if (now && !finished(t)) t.status = status(now.status);
+      // 채팅을 여는 사이 중단·일시정지됐으면 시작하지 않는다. 목표 없이 일시정지된 작업은 재개 때 처음부터 시작한다.
+      if (s.status === "paused" && t.status === "running") t.status = "paused";
+      if (t.status === "running") {
+        const maxUsd = s.maxUsd ? s.maxUsd / s.tasks.length : undefined;
+        const goal = await this.host.startGoal(s, { ...t, text: `${t.text}\n\n(전체 목표: ${s.text}\n이 작업은 그 일부이고, 다른 작업은 다른 worktree에서 동시에 진행됩니다. 이 작업 범위만 하세요.)` }, at, maxUsd);
+        t.goalId = goal.id;
+        // 시작하는 사이 중단·일시정지됐으면 막 시작한 목표도 멈춘다. pause·stop은 goalId가 없던 이 작업을 건너뛰었다.
+        if (finished(t)) await this.host.stopGoal(goal.id);
+        else if (s.status === "paused") {
+          await this.host.pauseGoal(goal.id);
+          t.status = "paused";
+        } else {
+          // 시작하는 사이에 이미 끝났을 수 있다.
+          const now = await this.host.goal(goal.id);
+          if (now && !finished(t)) t.status = status(now.status);
+        }
+      }
     } catch (e) {
       t.status = "failed";
       t.error = message(e);

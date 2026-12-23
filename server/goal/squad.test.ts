@@ -11,7 +11,7 @@ const until = async (cond: () => boolean) => {
 const mkGoal = (id: string, chatId: string, over: Partial<Goal> = {}): Goal => ({ id, workspaceId: "/w", chatId, cwd: `/wt/${chatId}`, text: "t", autonomy: "ask-user", model: "sonnet", step: 0, maxSteps: 30, costUsd: 0, status: "deciding", log: [], createdAt: 1, updatedAt: 1, ...over });
 
 /** 하위 목표는 finish(name, status)를 부를 때까지 돈다. */
-function setup(opts: { plan?: { name: string; text: string }[]; verdict?: { achieved: boolean; summary: string } | null; taken?: string[] } = {}) {
+function setup(opts: { plan?: { name: string; text: string }[]; verdict?: { achieved: boolean; summary: string } | null; taken?: string[]; hold?: { open?: Promise<void>; start?: Promise<void> } } = {}) {
   const store = new SquadStore();
   const goals = new Map<string, Goal>();
   const started: { name: string; maxUsd?: number; text: string }[] = [];
@@ -28,9 +28,14 @@ function setup(opts: { plan?: { name: string; text: string }[]; verdict?: { achi
   };
   let runner!: SquadRunner;
   const host: SquadHost = {
-    openTask: async (_s, t) => (opened.push(t.name), { chatId: `sq-${t.name}`, cwd: `/wt/${t.name}` }),
+    openTask: async (_s, t) => {
+      opened.push(t.name);
+      await opts.hold?.open;
+      return { chatId: `sq-${t.name}`, cwd: `/wt/${t.name}` };
+    },
     startGoal: async (_s, t, at, maxUsd) => {
       started.push({ name: t.name, maxUsd, text: t.text });
+      await opts.hold?.start;
       const g = mkGoal(`g-${t.name}`, at.chatId);
       goals.set(g.id, g);
       return structuredClone(g);
@@ -203,6 +208,58 @@ test("중단은 도는 하위 목표를 멈추고 대기 작업은 시작하지 
   expect(t.last().status).toBe("stopped");
   expect(t.last().tasks.map((x) => x.status)).toEqual(["stopped", "stopped", "stopped", "stopped", "stopped"]);
   expect(t.synthCalls()).toBe(0);
+});
+
+/** 하위 작업 하나를 승인하고, 채팅 열기나 목표 시작 단계에서 멈춰 둔다. release()로 풀어 준다. */
+async function held(step: "open" | "start") {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const t = setup({ plan: [{ name: "a", text: "A" }], hold: { [step]: gate } });
+  const id = await t.plan();
+  await t.runner.approve(id, [{ name: "a", text: "A" }]);
+  await until(() => (step === "open" ? t.opened.length : t.started.length) === 1);
+  return { ...t, id, release };
+}
+
+test("채팅을 여는 사이 중단하면 하위 목표를 시작하지 않는다", async () => {
+  const t = await held("open");
+  await t.runner.stop(t.id);
+  t.release();
+  await Bun.sleep(5);
+  expect(t.started).toEqual([]);
+  expect(t.last().tasks[0]!.status).toBe("stopped");
+});
+
+test("목표를 시작하는 사이 중단하면 막 시작한 하위 목표도 멈춘다", async () => {
+  const t = await held("start");
+  await t.runner.stop(t.id);
+  t.release();
+  await until(() => t.stopped.length === 1);
+  expect(t.running()).toBe(0);
+  expect(t.last().tasks[0]!.status).toBe("stopped");
+});
+
+test("채팅을 여는 사이 일시정지하면 시작하지 않고, 재개하면 처음부터 시작한다", async () => {
+  const t = await held("open");
+  await t.runner.pause(t.id);
+  t.release();
+  await Bun.sleep(5);
+  expect(t.started).toEqual([]);
+  expect(t.last().tasks[0]!.status).toBe("paused");
+  await t.runner.resume(t.id);
+  await until(() => t.started.length === 1);
+});
+
+test("목표를 시작하는 사이 일시정지하면 막 시작한 하위 목표도 멈추고, 재개하면 이어 간다", async () => {
+  const t = await held("start");
+  await t.runner.pause(t.id);
+  t.release();
+  await until(() => t.paused.length === 1);
+  expect(t.running()).toBe(0);
+  expect(t.last().tasks[0]!.status).toBe("paused");
+  await t.runner.resume(t.id);
+  expect(t.resumed).toEqual(["g-a"]);
+  expect(t.started.length).toBe(1);
 });
 
 test("앱 재시작 뒤 재개하면 끝나지 않은 하위 작업만 다시 돈다", async () => {

@@ -7,6 +7,7 @@ import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
 import { gitCommit, gitStage, stagedSummary } from "./git/commit";
 import { gitDiff, gitStatus } from "./git/status";
+import { changeSummary } from "./goal/changes";
 import type { Judge } from "./goal/judge";
 import { GoalRunner, type TurnResult } from "./goal/runner";
 import { GoalStore } from "./goal/store";
@@ -19,12 +20,10 @@ import { mcpFingerprint, packDiff, trustFingerprint, TrustStore } from "./packs/
 import { watchPack } from "./packs/watch";
 import { cronMatches } from "./skills/cron";
 import { listSkills, saveSkill, skillFingerprint, skillPrompt } from "./skills/store";
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack, PackManifest } from "../shared/pack";
 import type { ChatImage, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits } from "../shared/protocol";
@@ -186,7 +185,7 @@ export class Connection {
           const w = this.requireWorkspace(goal.workspaceId);
           return this.sendChat(w, goal.chatId, text, undefined, "goal");
         },
-        diffStat: async (cwd) => (await promisify(execFile)("git", ["-C", cwd, "diff", "--stat"]).catch(() => ({ stdout: "" }))).stdout.trim(),
+        diffStat: changeSummary,
         verify: (cwd, command, signal) => runCheck(cwd, command, undefined, undefined, signal),
         changed: (goal) => this.send({ type: "goal.update", goal }),
       });

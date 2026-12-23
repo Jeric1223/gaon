@@ -189,6 +189,41 @@ test("A라도 비서가 다 못 보는 긴 입력은 사람에게 묻는다", as
   release();
 });
 
+async function running(autonomy: "auto" | "ask-user", over: { maxUsd?: number; costUsd?: number } = {}) {
+  let release = () => {};
+  const turn = new Promise<TurnResult>((r) => (release = () => r({ reply: "ok" })));
+  const t = setup([go(), { action: "permit", allow: true, note }, { action: "answer", answers: { q: "a" }, note }]);
+  t.host.instruct = async () => turn;
+  await t.start({ autonomy, ...(over.maxUsd ? { maxUsd: over.maxUsd } : {}) });
+  await t.settle("running");
+  const close = async () => {
+    await t.runner.stop((await t.get()).id);
+    release();
+  };
+  return { ...t, close };
+}
+
+test("A라도 위험한 명령은 비서를 부르지 않고 사람에게 묻는다", async () => {
+  const t = await running("auto");
+  const r = await t.runner.permission("/w", "main", { tool: "Bash", input: { command: "rm -rf /w/x" } });
+  expect([r, (await t.get()).status, t.inputs.length]).toEqual([null, "waiting-user", 1]);
+  await t.close();
+});
+
+test("B라도 지워도 되는지 묻는 질문은 사람에게 간다", async () => {
+  const t = await running("ask-user");
+  const r = await t.runner.permission("/w", "main", { tool: "AskUserQuestion", input: { questions: [{ question: "DB를 지워도 될까요?" }] } });
+  expect([r, (await t.get()).status, t.inputs.length]).toEqual([null, "waiting-user", 1]);
+  await t.close();
+});
+
+test("비용 상한에 닿으면 권한 판단에도 비서를 부르지 않는다", async () => {
+  const t = await running("auto", { maxUsd: 0.1 });
+  const r = await t.runner.permission("/w", "main", { tool: "Bash", input: { command: "ls" } });
+  expect([r, (await t.get()).status, t.inputs.length]).toEqual([null, "waiting-user", 1]);
+  await t.close();
+});
+
 test("완료 검사 명령이 실패하면 끝내지 않고, 비서 없이 실패 출력을 작업 채팅에 넘긴다", async () => {
   const t = setup([done, done]);
   const runs: string[] = [];

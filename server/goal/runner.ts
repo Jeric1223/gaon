@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Goal, GoalStart } from "../../shared/protocol";
 import type { PermissionReply } from "../harness/manager";
 import { fitsJudge, type Judge } from "./judge";
+import { needsHuman } from "./risk";
 import type { GoalStore } from "./store";
 import type { CheckResult } from "./verify";
 
@@ -233,7 +234,11 @@ export class GoalRunner {
     const goal = await this.active(workspaceId, chatId);
     if (!goal || goal.status !== "running") return null;
     const question = req.tool === "AskUserQuestion";
-    if (!question && (goal.autonomy === "ask-user" || !fitsJudge(req.input))) {
+    const toPerson =
+      needsHuman(req.tool, req.input, goal.cwd) ||
+      (goal.maxUsd !== undefined && goal.costUsd >= goal.maxUsd) ||
+      (!question && (goal.autonomy === "ask-user" || !fitsJudge(req.input)));
+    if (toPerson) {
       goal.status = "waiting-user";
       await this.save(goal);
       return null;

@@ -36,13 +36,13 @@ export interface OpenSessionOptions {
   /** 일반 채팅: 대화 전용. 파일·셸 도구와 사용자 설정 없이 연다(Claude만). */
   chatOnly?: boolean;
   /** 목표 비서: 읽기 도구와 결정 도구(in-process MCP)만 가진 판단용 세션. */
-  judge?: { tools: McpSdkServerConfigWithInstance };
+  judge?: { tools: McpSdkServerConfigWithInstance; fallbackModel?: string };
 }
 
 /** 목표 비서의 Claude 세션 설정. */
 export const JUDGE = {
   parity: "isolated" as const,
-  options: { tools: ["Read", "Grep", "Glob"], allowedTools: ["mcp__goal__goal_decide"] },
+  options: { tools: ["Read", "Grep", "Glob"], allowedTools: ["mcp__goal__goal_decide"], maxTurns: 10 },
 };
 
 /** total_cost_usd는 세션 누적값이다. 기준값을 모르면(이어 연 세션의 첫 턴) 세지 않는다. */
@@ -206,7 +206,7 @@ function openClaude(o: OpenSessionOptions): ChatSession {
         ...(s.effort ? { effort: s.effort as "low" | "medium" | "high" | "xhigh" | "max" } : {}),
         ...(resume ? { resume } : {}),
         ...(o.chatOnly ? CHAT_ONLY.options : {}),
-        ...(o.judge ? { ...JUDGE.options, mcpServers: { goal: o.judge.tools } } : {}),
+        ...(o.judge ? { ...JUDGE.options, mcpServers: { goal: o.judge.tools }, fallbackModel: o.judge.fallbackModel } : {}),
       },
     });
   // 비용 기준값. 새 세션은 0에서, 이어 연 세션은 첫 결과에서 정해진다.

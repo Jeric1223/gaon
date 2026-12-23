@@ -6,6 +6,7 @@ import { MAKER_INSTRUCTION, packInstruction } from "./maker/instruction";
 import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
 import { gitCommit, gitStage, stagedSummary } from "./git/commit";
+import { gitIssue, gitPr } from "./git/pr";
 import { gitDiff, gitStatus } from "./git/status";
 import { changeSummary } from "./goal/changes";
 import type { Judge } from "./goal/judge";
@@ -767,6 +768,16 @@ export class Connection {
           (e: Error) => e.message,
         );
         return this.sendWorktrees(w, error);
+      }
+      case "git.pr": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        this.send({ type: "git.pr", workspaceId: w.id, pr: await gitPr(w.ws.dir) });
+        return;
+      }
+      case "git.issue": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        this.send({ type: "git.issue", workspaceId: w.id, number: msg.number, issue: await gitIssue(w.ws.dir, msg.number) });
+        return;
       }
       case "git.status": {
         const w = this.requireWorkspace(msg.workspaceId);

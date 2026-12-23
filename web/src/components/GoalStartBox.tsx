@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { GoalStart } from "../../../shared/protocol";
+import { activeWorkspaceView, useStore } from "../store";
+import { issueGoal } from "../slash";
 
 interface Props {
   text: string;
@@ -29,9 +31,30 @@ export function GoalStartBox({ text, busy, onStart, onCancel }: Props) {
   const [verify, setVerify] = useState("");
   const [at, setAt] = useState("");
   const [daily, setDaily] = useState(false);
+  // "/goal #12"면 이슈를 읽어 채운다. 남이 쓴 글일 수 있어 고쳐 본 뒤에만 시작한다.
+  const number = Number(/^#(\d+)$/.exec(text)?.[1] ?? 0);
+  const loadGitIssue = useStore((s) => s.loadGitIssue);
+  const loaded = useStore((s) => s.gitIssue[activeWorkspaceView(s)?.id ?? ""]);
+  const answer = number && loaded?.number === number ? loaded : undefined;
+  const [edited, setEdited] = useState<string | null>(null);
+  useEffect(() => {
+    setEdited(null);
+    if (number) loadGitIssue(number);
+  }, [number, loadGitIssue]);
+  const issue = answer?.issue;
+  const goalText = !number ? text : (edited ?? (issue ? issueGoal(issue) : ""));
   return (
     <div className="goal-start" role="group" aria-label="목표 시작">
-      <p>{text}</p>
+      {!number ? (
+        <p>{text}</p>
+      ) : issue ? (
+        <>
+          <textarea aria-label="목표 내용" rows={5} value={goalText} onChange={(e) => setEdited(e.target.value)} />
+          <span className="warn">이슈는 다른 사람이 쓴 글일 수 있습니다. 읽고 고친 뒤 시작하세요.</span>
+        </>
+      ) : (
+        <p>{answer ? `이슈 #${number}를 읽지 못했습니다. gh 설치·로그인과 번호를 확인하세요.` : `이슈 #${number} 읽는 중…`}</p>
+      )}
       <fieldset>
         <label>
           <input type="radio" name="autonomy" checked={autonomy === "ask-user"} onChange={() => setAutonomy("ask-user")} /> 질문은 비서가 답하고, 권한은 내가 승인
@@ -74,7 +97,7 @@ export function GoalStartBox({ text, busy, onStart, onCancel }: Props) {
         {at && <span className="warn">앱이 켜져 있어야 시작합니다. 지난 시각이면 내일 시작합니다.</span>}
       </div>
       <div className="row">
-        <Button size="xs" disabled={busy} onClick={() => onStart({ text, autonomy, model, maxSteps: Number(maxSteps) || 30, maxUsd: Number(maxUsd) || undefined, verify: verify.trim() || undefined, startAt: nextTime(at), repeat: at && daily ? "daily" : undefined })}>{at ? "예약" : "시작"}</Button>
+        <Button size="xs" disabled={busy || !goalText.trim()} onClick={() => onStart({ text: goalText, autonomy, model, maxSteps: Number(maxSteps) || 30, maxUsd: Number(maxUsd) || undefined, verify: verify.trim() || undefined, startAt: nextTime(at), repeat: at && daily ? "daily" : undefined })}>{at ? "예약" : "시작"}</Button>
         <Button size="xs" variant="ghost" onClick={onCancel}>취소</Button>
         {busy && <span className="warn">응답이 끝난 뒤 시작할 수 있습니다</span>}
       </div>

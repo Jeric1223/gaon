@@ -240,6 +240,10 @@ export type ClientMsg =
   | { type: "git.commit"; workspaceId: string; message: string }
   /** 올린 변경으로 AI 커밋 메시지를 만든다. */
   | { type: "git.suggest"; workspaceId: string }
+  /** 현재 가지의 PR. 응답은 git.pr. */
+  | { type: "git.pr"; workspaceId: string }
+  /** 목표로 옮길 이슈를 읽는다. 응답은 git.issue. */
+  | { type: "git.issue"; workspaceId: string; number: number }
   /** 가온이 만든 worktree 목록. 응답은 worktrees. */
   | { type: "worktree.list"; workspaceId: string }
   /** worktree 폴더를 지운다(가지는 남긴다). 커밋 안 한 변경이 있거나 채팅이 열려 있으면 거부한다. */
@@ -319,6 +323,9 @@ export type ServerMsg =
   | { type: "git"; workspaceId: string; status: GitStatus | null }
   /** diff null = 바뀐 게 없거나 바이너리. */
   | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null }
+  /** pr null = PR이 없거나 gh를 쓸 수 없음. */
+  | { type: "git.pr"; workspaceId: string; pr: { number: number; title: string; url: string; state: string } | null }
+  | { type: "git.issue"; workspaceId: string; number: number; issue: { number: number; title: string; body: string; url: string } | null }
   | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean }[]; error?: string }
   /** git.commit 결과. error가 없으면 커밋됐다. */
   | { type: "git.commit"; workspaceId: string; error?: string }

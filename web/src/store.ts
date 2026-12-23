@@ -101,6 +101,10 @@ export interface State {
   accounts?: Accounts;
   /** 워크스페이스별 지난 세션 목록(history.list 응답). */
   history: Record<string, SessionSummary[]>;
+  /** 워크스페이스별 현재 가지의 PR(git.pr 응답). */
+  gitPr: Record<string, Extract<ServerMsg, { type: "git.pr" }>["pr"]>;
+  /** 워크스페이스별 마지막으로 읽은 이슈(git.issue 응답). issue가 null이면 못 읽었다. */
+  gitIssue: Record<string, { number: number; issue: Extract<ServerMsg, { type: "git.issue" }>["issue"] }>;
   /** 워크스페이스별 가온 worktree 목록(worktrees 응답). error는 마지막 삭제가 거부된 이유. */
   worktrees: Record<string, { list: Extract<ServerMsg, { type: "worktrees" }>["list"]; error?: string }>;
   /** 워크스페이스별 지난 세션 내용 검색. hits가 없으면 찾는 중. */
@@ -296,6 +300,8 @@ export const initialState = (): State => ({
   usage: null,
   history: {},
   worktrees: {},
+  gitPr: {},
+  gitIssue: {},
   historySearch: {},
   commands: {},
   git: {},
@@ -642,6 +648,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return withGoals(s, m.goals);
     case "accounts":
       return { ...s, accounts: { active: m.active, list: m.list } };
+    case "git.pr":
+      return { ...s, gitPr: { ...s.gitPr, [m.workspaceId]: m.pr } };
+    case "git.issue":
+      return { ...s, gitIssue: { ...s.gitIssue, [m.workspaceId]: { number: m.number, issue: m.issue } } };
     case "worktrees":
       return { ...s, worktrees: { ...s.worktrees, [m.workspaceId]: { list: m.list, ...(m.error ? { error: m.error } : {}) } } };
     case "history":
@@ -702,6 +712,8 @@ interface Actions {
   newChat(opts?: { worktree?: boolean }): void;
   /** 활성 워크스페이스의 지난 세션 목록을 받는다. */
   loadHistory(): void;
+  loadGitPr(): void;
+  loadGitIssue(number: number): void;
   loadWorktrees(): void;
   /** 활성 워크스페이스의 worktree 폴더를 지운다(가지는 남는다). */
   removeWorktree(name: string): void;
@@ -964,6 +976,14 @@ export const useStore = create<State & Actions>((set, get) => {
     loadHistory() {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "history.list", workspaceId: w.id });
+    },
+    loadGitPr() {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "git.pr", workspaceId: w.id });
+    },
+    loadGitIssue(number) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "git.issue", workspaceId: w.id, number });
     },
     loadWorktrees() {
       const w = activeWorkspaceView(get());

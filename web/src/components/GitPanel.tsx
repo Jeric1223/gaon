@@ -18,6 +18,8 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
   const status = useStore((s) => (wsId ? s.git[wsId] : undefined));
   const open = useStore((s) => (wsId ? s.gitDiff[wsId] : undefined));
   const loadGit = useStore((s) => s.loadGit);
+  const pr = useStore((s) => (wsId ? s.gitPr[wsId] : undefined));
+  const loadGitPr = useStore((s) => s.loadGitPr);
   const loadGitDiff = useStore((s) => s.loadGitDiff);
   const comments = useStore((s) => (wsId ? s.diffComments[wsId] : undefined)) ?? [];
   const addComment = useStore((s) => s.addComment);
@@ -37,6 +39,11 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
     return () => clearInterval(t);
   }, [wsId, loadGit]);
 
+  // PR 조회는 GitHub에 요청하므로 주기적으로 하지 않고, 패널을 열거나 가지가 바뀔 때만 한다.
+  useEffect(() => {
+    if (status?.branch) loadGitPr();
+  }, [wsId, status?.branch, loadGitPr]);
+
   // 보고 있던 파일의 diff도 상태가 새로 올 때마다 다시 받는다(에이전트가 그 파일을 고치는 중일 수 있다).
   const openPath = open?.path;
   const stillChanged = !!openPath && !!status?.files.some((f) => f.path === openPath);
@@ -53,13 +60,18 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
         </span>
         {!!status?.ahead && <span className="git-count" title="올리지 않은 커밋">↑{status.ahead}</span>}
         {!!status?.behind && <span className="git-count" title="받지 않은 커밋">↓{status.behind}</span>}
-        <Button variant="ghost" size="icon-sm" tooltip="새로고침" aria-label="새로고침" onClick={loadGit}>
+        <Button variant="ghost" size="icon-sm" tooltip="새로고침" aria-label="새로고침" onClick={() => { loadGit(); loadGitPr(); }}>
           <RefreshCw className="size-3.5" />
         </Button>
         <Button variant="ghost" size="icon-sm" tooltip="닫기" aria-label="Git 패널 닫기" onClick={onClose}>
           <X className="size-3.5" />
         </Button>
       </header>
+      {pr && (
+        <a className="block truncate px-3 py-1 text-xs underline-offset-2 hover:underline" href={pr.url} target="_blank" rel="noreferrer noopener" title={pr.title}>
+          PR #{pr.number} · {pr.state === "OPEN" ? "열림" : pr.state === "MERGED" ? "병합됨" : "닫힘"} — {pr.title}
+        </a>
+      )}
       {status === undefined && <p className="git-empty">불러오는 중…</p>}
       {status === null && <p className="git-empty">이 폴더는 git 저장소가 아닙니다.</p>}
       {status && status.files.length === 0 && <p className="git-empty">바뀐 파일이 없습니다.</p>}

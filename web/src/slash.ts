@@ -31,3 +31,7 @@ export function goalQuery(text: string): string | null {
   const m = /^\/goal(?:\s+([\s\S]*))?$/i.exec(text);
   return m ? (m[1] ?? "").trim() : null;
 }
+
+/** 읽어 온 이슈를 목표 글로 옮긴다. gh issue view는 PR 번호도 읽으므로 주소로 가른다. */
+export const issueGoal = (i: { number: number; title: string; body: string; url: string }) =>
+  `${i.url.includes("/pull/") ? "PR" : "이슈"} #${i.number}: ${i.title}\n${i.url}\n\n${i.body}`;

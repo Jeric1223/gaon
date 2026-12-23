@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { filterCommands, resumable, resumeQuery, slashQuery, goalQuery } from "./slash";
+import { filterCommands, resumable, resumeQuery, slashQuery, goalQuery, issueGoal } from "./slash";
 
 test("slashQuery는 / 로 시작하고 아직 공백이 없을 때만 검색어를 돌려준다", () => {
   expect(slashQuery("/")).toBe("");
@@ -46,4 +46,10 @@ test("/goal 뒤의 글이 목표다", () => {
   expect(goalQuery("/goal ")).toBe("");
   expect(goalQuery("/goals x")).toBeNull();
   expect(goalQuery("goal x")).toBeNull();
+});
+
+test("목표로 옮긴 글은 번호가 PR이면 PR이라고 쓴다", () => {
+  const base = { number: 3, title: "제목", body: "본문" };
+  expect(issueGoal({ ...base, url: "https://github.com/a/b/issues/3" })).toBe("이슈 #3: 제목\nhttps://github.com/a/b/issues/3\n\n본문");
+  expect(issueGoal({ ...base, url: "https://github.com/a/b/pull/3" })).toStartWith("PR #3: 제목");
 });

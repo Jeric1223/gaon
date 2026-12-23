@@ -411,12 +411,13 @@ aside.side form.new-pack input { flex: 1; min-width: 0; }
 .goal-ask { display: flex; flex-direction: column; gap: 4px; }
 .goal-ask p { margin: 0; white-space: pre-wrap; }
 .goal-ask form { display: flex; gap: 8px; }
-.goal-ask input, .goal-start input, .goal-start select { border: 1px solid var(--input); border-radius: 6px; background: var(--card); color: inherit; padding: 4px 8px; font: inherit; }
+.goal-ask input, .goal-start input, .goal-start select, .goal-start textarea { border: 1px solid var(--input); border-radius: 6px; background: var(--card); color: inherit; padding: 4px 8px; font: inherit; }
 .goal-ask input { flex: 1; min-width: 0; }
 .goal-start { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
 .goal-start p { margin: 0; white-space: pre-wrap; max-height: 80px; overflow-y: auto; }
 .goal-start fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .goal-start .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.goal-start textarea { resize: vertical; height: 120px; }
 .goal-start .row input[type="number"] { width: 64px; }
 .goal-start .row input[type="text"] { width: 260px; }
 .goal-start .warn { color: var(--status-warning-text); }

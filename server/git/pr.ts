@@ -1,0 +1,45 @@
+import { execFile } from "node:child_process";
+
+export interface PullRequest {
+  number: number;
+  title: string;
+  url: string;
+  state: string;
+}
+
+type Gh = (args: string[], cwd: string) => Promise<string>;
+
+const gh: Gh = (args, cwd) =>
+  new Promise((resolve, reject) =>
+    execFile("gh", args, { cwd, timeout: 8000, encoding: "utf8", env: { ...process.env, GH_PROMPT_DISABLED: "1" } }, (err, out) => (err ? reject(err) : resolve(out))),
+  );
+
+/** 현재 가지의 PR(읽기만 한다). PR이 없거나 gh가 없거나 로그인 전이면 null. */
+export async function gitPr(cwd: string, run: Gh = gh): Promise<PullRequest | null> {
+  try {
+    const { number, title, url, state } = JSON.parse(await run(["pr", "view", "--json", "number,title,url,state"], cwd)) as PullRequest;
+    return url.startsWith("https://") ? { number, title, url, state } : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface Issue {
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+}
+
+const MAX_BODY = 2000;
+
+/** 이슈 하나를 읽는다(읽기만 한다). 못 읽으면 null. */
+export async function gitIssue(cwd: string, number: number, run: Gh = gh): Promise<Issue | null> {
+  if (!Number.isInteger(number) || number <= 0) return null;
+  try {
+    const { title, body, url } = JSON.parse(await run(["issue", "view", String(number), "--json", "number,title,body,url"], cwd)) as Issue;
+    return { number, title, body: (body ?? "").slice(0, MAX_BODY), url };
+  } catch {
+    return null;
+  }
+}

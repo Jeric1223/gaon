@@ -705,3 +705,9 @@ test("목표 기록은 워크스페이스별로 전부 남고 같은 목표는 �
   ]);
   expect(s.goalHistory["/w"]!.map((x) => [x.id, x.costUsd])).toEqual([["a", 1], ["b", 3]]);
 });
+
+test("읽어 온 이슈는 워크스페이스별로 마지막 것을 담는다", () => {
+  const issue = { number: 12, title: "로그인 실패", body: "재현", url: "https://github.com/a/b/issues/12" };
+  const s = inW([{ type: "git.issue", workspaceId: "/w", number: 12, issue }]);
+  expect(s.gitIssue["/w"]).toEqual({ number: 12, issue });
+});

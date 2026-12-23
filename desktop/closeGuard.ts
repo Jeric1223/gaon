@@ -57,3 +57,18 @@ export function closeHandler(
     });
   };
 }
+
+/** will-quit 처리. 채팅·MCP·터미널이 끝난 뒤에 끝낸다. 정리가 실패하거나 멈춰도 timeoutMs 뒤에는 끝낸다. */
+export function quitAfter(close: () => Promise<unknown>, exit: () => void, timeoutMs = 5000) {
+  return (e: { preventDefault(): void }) => {
+    e.preventDefault();
+    let timer: ReturnType<typeof setTimeout>;
+    const late = new Promise<void>((r) => (timer = setTimeout(r, timeoutMs)));
+    void Promise.race([close(), late])
+      .catch((err) => console.error("종료 정리 실패:", err))
+      .then(() => {
+        clearTimeout(timer);
+        exit();
+      });
+  };
+}

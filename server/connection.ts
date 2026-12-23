@@ -1050,7 +1050,7 @@ export class Connection {
   }
 
   private async closeAllChats(): Promise<void> {
-    for (const [workspaceId, w] of this.workspaces) for (const chatId of [...w.chats.keys()]) await this.closeChat(workspaceId, chatId);
+    await Promise.all([...this.workspaces].flatMap(([workspaceId, w]) => [...w.chats.keys()].map((chatId) => this.closeChat(workspaceId, chatId))));
   }
 
   /** 셸 말고 다른 명령이 도는 터미널 수. 앱을 닫기 전에 묻는 데 쓴다. */
@@ -1058,12 +1058,20 @@ export class Connection {
     return this.terminals.busyCount();
   }
 
-  async close(): Promise<void> {
+  private closing?: Promise<void>;
+
+  /** ws가 끊길 때와 앱이 끝날 때 둘 다 부른다. 나중에 부른 쪽도 같은 정리를 기다린다. */
+  close(): Promise<void> {
+    return (this.closing ??= this.shutdown());
+  }
+
+  private async shutdown(): Promise<void> {
     clearInterval(this.scheduleTimer);
     this.unregister?.();
-    this.terminals.closeAll();
+    const terminals = this.terminals.closeAll();
     await this.goals?.closeAll("연결 끊김");
     for (const w of this.workspaces.values()) await this.closePacks(w);
     await this.closeAllChats();
+    await terminals;
   }
 }

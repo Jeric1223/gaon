@@ -17,6 +17,7 @@ export const pipePty: SpawnPty = (file, args, { cwd, env }) => {
     },
     write: (data) => void child.stdin.write(data),
     resize: () => {},
-    kill: () => void child.kill(),
+    // node-pty처럼 SIGHUP을 보낸다. 대화형 셸은 SIGTERM을 무시한다.
+    kill: () => void child.kill("SIGHUP"),
   };
 };

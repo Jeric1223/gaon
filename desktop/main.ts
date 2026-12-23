@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, shell } from "electron";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
-import { closeHandler, closeWarning, type Unfinished } from "./closeGuard";
+import { closeHandler, closeWarning, quitAfter, type Unfinished } from "./closeGuard";
 import { menuTemplate } from "./menu";
 import { blocksFrameNavigation, canAttachWebview } from "./navigation";
 import { createKeychainSecretStore } from "./secrets";
@@ -47,7 +47,8 @@ async function createWindow() {
     }),
   });
   // 종료를 확인 창에서 취소할 수 있으므로, 창이 모두 닫혀 종료가 확정된 뒤에 닫는다.
-  app.on("will-quit", () => void server.close());
+  // app.exit는 will-quit을 다시 부르지 않는다.
+  app.on("will-quit", quitAfter(() => server.close(), () => app.exit()));
 
   const win = new BrowserWindow({
     width: 1200,

@@ -66,5 +66,5 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     },
   });
   const busyTerminals = () => connections.reduce((n, c) => n + c.busyTerminals(), 0);
-  return { port: s.port, token, busyTerminals, close: () => Promise.all([s.close(), phone.close()]).then(() => {}) };
+  return { port: s.port, token, busyTerminals, close: () => Promise.all([...connections.map((c) => c.close()), s.close(), phone.close()]).then(() => {}) };
 }

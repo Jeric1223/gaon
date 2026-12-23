@@ -57,6 +57,7 @@ interface Shell {
   workspaceId: string;
   pty: Pty;
   buffer: Scrollback;
+  exited: Promise<void>;
 }
 
 export class Terminals {
@@ -106,13 +107,16 @@ export class Terminals {
     } catch {
       throw new Error(`${file}을(를) 실행하지 못했습니다`);
     }
-    const entry: Shell = { workspaceId, pty, buffer: new Scrollback(SCROLLBACK) };
+    let done = () => {};
+    const exited = new Promise<void>((r) => (done = r));
+    const entry: Shell = { workspaceId, pty, buffer: new Scrollback(SCROLLBACK), exited };
     this.shells.set(termId, entry);
     pty.onData((text) => {
       entry.buffer.push(text);
       this.events.onData(termId, text);
     });
     pty.onExit(() => {
+      done();
       // close로 지운 셸이거나, 같은 id로 새로 띄운 셸이면 알리지 않는다.
       if (this.shells.get(termId) !== entry) return;
       this.shells.delete(termId);
@@ -142,7 +146,13 @@ export class Terminals {
     for (const [termId, shell] of this.shells) if (shell.workspaceId === workspaceId) this.close(termId);
   }
 
-  closeAll(): void {
+  /** 모두 끝내고, 프로세스가 실제로 끝나면(최대 2초) 풀린다. */
+  async closeAll(): Promise<void> {
+    const exited = [...this.shells.values()].map((s) => s.exited);
     for (const termId of [...this.shells.keys()]) this.close(termId);
+    // 종료 신호를 무시하는 프로세스 때문에 정리가 멈추지 않게 2초까지만 기다린다.
+    let timer: ReturnType<typeof setTimeout>;
+    await Promise.race([Promise.all(exited), new Promise<void>((r) => (timer = setTimeout(r, 2000)))]);
+    clearTimeout(timer!);
   }
 }

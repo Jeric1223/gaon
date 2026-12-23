@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { needsHuman } from "./risk";
 
 const bash = (command: string) => needsHuman("Bash", { command }, "/w/repo");
@@ -24,6 +27,27 @@ test("작업 폴더 밖의 파일을 고치면 사람에게 묻는다", () => {
   expect(needsHuman("Edit", { file_path: "/w/repo/../other/a.ts" }, "/w/repo")).toBe(true);
   expect(needsHuman("Write", { file_path: "/Users/me/.zshrc" }, "/w/repo")).toBe(true);
   expect(needsHuman("Read", { file_path: "/etc/hosts" }, "/w/repo")).toBe(false);
+});
+
+test("작업 폴더 안의 링크가 밖을 가리키면 사람에게 묻는다", () => {
+  const root = mkdtempSync(join(tmpdir(), "risk-"));
+  const repo = join(root, "repo");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  mkdirSync(join(root, "outside"));
+  symlinkSync(join(root, "outside"), join(repo, "link"));
+  symlinkSync(repo, join(root, "repo-link"));
+  expect(needsHuman("Write", { file_path: join(repo, "link", "a.ts") }, repo)).toBe(true);
+  expect(needsHuman("Write", { file_path: join(repo, "link", "new", "a.ts") }, repo)).toBe(true);
+  expect(needsHuman("Write", { file_path: join(repo, "src", "new.ts") }, repo)).toBe(false);
+  // 작업 폴더를 링크 경로로 받아도 안의 파일은 그대로 맡긴다.
+  expect(needsHuman("Write", { file_path: join(root, "repo-link", "src", "a.ts") }, repo)).toBe(false);
+  expect(needsHuman("Write", { file_path: join(repo, "src", "a.ts") }, join(root, "repo-link"))).toBe(false);
+});
+
+test(".git·.claude 안을 고치면 사람에게 묻는다", () => {
+  const write = (file_path: string) => needsHuman("Write", { file_path }, "/w/repo");
+  for (const f of ["/w/repo/.claude/settings.json", "/w/repo/.claude/hooks/x.sh", "/w/repo/.git/hooks/pre-commit", "/w/repo/.git/config"]) expect([f, write(f)]).toEqual([f, true]);
+  for (const f of ["/w/repo/.gitignore", "/w/repo/.github/workflows/ci.yml", "/w/repo/src/.claude-notes.md", "/w/repo/CLAUDE.md"]) expect([f, write(f)]).toEqual([f, false]);
 });
 
 test("삭제·배포 같은 일을 묻는 질문은 비서가 대신 답하지 않는다", () => {

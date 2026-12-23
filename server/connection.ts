@@ -12,7 +12,7 @@ import type { Judge } from "./goal/judge";
 import { GoalRunner, type TurnResult } from "./goal/runner";
 import { GoalStore } from "./goal/store";
 import { runCheck } from "./goal/verify";
-import { ensureWorktree } from "./git/worktree";
+import { ensureWorktree, listWorktrees, removeWorktree } from "./git/worktree";
 import { loadPack } from "./packs/loader";
 import { createPackReader, type Connect, type PackReader } from "./packs/reader";
 import { startRecords, type RecordClock } from "./packs/records";
@@ -742,6 +742,16 @@ export class Connection {
         this.send({ type: "commands", workspaceId: w.id, list: await listCommands(w.ws) });
         return;
       }
+      case "worktree.list":
+        return this.sendWorktrees(this.requireWorkspace(msg.workspaceId));
+      case "worktree.remove": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        const error = await this.removeWorktreeIn(w, msg.name).then(
+          () => undefined,
+          (e: Error) => e.message,
+        );
+        return this.sendWorktrees(w, error);
+      }
       case "git.status": {
         const w = this.requireWorkspace(msg.workspaceId);
         this.send({ type: "git", workspaceId: w.id, status: await gitStatus(w.ws.dir) });
@@ -1048,6 +1058,21 @@ export class Connection {
       slot.unwatch = undefined;
       await this.dropReader(slot);
     }
+  }
+
+  private async sendWorktrees(w: OpenWorkspace & { id: string }, error?: string): Promise<void> {
+    const root = this.deps.worktreeRoot;
+    const list = root ? await listWorktrees(w.ws.dir, root) : [];
+    this.send({ type: "worktrees", workspaceId: w.id, list, ...(error ? { error } : {}) });
+  }
+
+  private async removeWorktreeIn(w: OpenWorkspace, name: string): Promise<void> {
+    const root = this.deps.worktreeRoot;
+    const wt = root ? (await listWorktrees(w.ws.dir, root)).find((x) => x.name === name) : undefined;
+    if (!wt) throw new Error(`worktree를 찾을 수 없습니다: ${name}`);
+    const inUse = [...this.workspaces.values()].some((o) => [...o.chats.values()].some((chat) => chat.cwd === wt.path || chat.cwd.startsWith(wt.path + path.sep)));
+    if (inUse) throw new Error(`채팅이 열려 있어 지우지 않았습니다. 그 채팅을 먼저 닫아 주세요: ${wt.branch}`);
+    await removeWorktree(w.ws.dir, root!, name);
   }
 
   private async closeAllChats(): Promise<void> {

@@ -6,6 +6,7 @@ import { cn } from "@/lib/class-names";
 import { chatKey, useStore, workspaceStatus, type WorkspaceView } from "../store";
 import { chatGroups } from "../chatGroups";
 import { StatusDot } from "./StatusDot";
+import { WorktreeDialog } from "./WorktreeDialog";
 import { Tip } from "./Tip";
 
 // 접이식 섹션 머리말 + 활성 워크스페이스만 카드로 펼치는 구성은 Orca 사이드바(SidebarSectionHeader, WorktreeCard)를 따랐다.
@@ -157,6 +158,7 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
           </Chip>
         )}
         {packs?.map((p) => <Chip key={p.id}>{p.manifest.name}</Chip>)}
+        <WorktreeDialog />
       </div>
       <ChatTree w={w} />
     </div>

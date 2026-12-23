@@ -11,7 +11,7 @@ const exists = (p: string) => stat(p).then(() => true, () => false);
 
 /**
  * 채팅 하나가 쓸 worktree를 <root>/<저장소 이름>/<name>에 만들고(가지 gaon/<name>), 그 안에서 워크스페이스에 해당하는 폴더를 돌려준다.
- * 이미 있으면 그대로 쓴다. 지우는 일은 하지 않는다(채팅을 닫아도 작업한 가지는 남는다).
+ * 이미 있으면 그대로 쓴다. 채팅을 닫아도 지우지 않는다(지우는 것은 removeWorktree).
  */
 export async function ensureWorktree(dir: string, root: string, name: string): Promise<{ cwd: string; branch: string }> {
   if (!NAME.test(name)) throw new Error(`worktree 이름으로 쓸 수 없습니다: ${name}`);
@@ -27,4 +27,38 @@ export async function ensureWorktree(dir: string, root: string, name: string): P
   const hasBranch = await exec(top, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(() => true, () => false);
   await exec(top, hasBranch ? ["worktree", "add", wt, branch] : ["worktree", "add", "-b", branch, wt, "HEAD"], {}, ADD_TIMEOUT);
   return { cwd, branch };
+}
+
+export interface Worktree {
+  name: string;
+  branch: string;
+  path: string;
+  /** 커밋하지 않은 변경(새 파일 포함)이 있다. */
+  dirty: boolean;
+}
+
+/** 이 저장소의 worktree 중 가온이 <root>/<저장소 이름>/ 아래에 만든 것. */
+export async function listWorktrees(dir: string, root: string): Promise<Worktree[]> {
+  const top = (await exec(dir, ["rev-parse", "--show-toplevel"]).catch(() => "")).trim();
+  if (!top) return [];
+  const base = path.join(await realpath(root).catch(() => root), path.basename(top));
+  const blocks = (await exec(top, ["worktree", "list", "--porcelain"])).split("\n\n");
+  const found: Worktree[] = [];
+  for (const block of blocks) {
+    const wt = /^worktree (.+)$/m.exec(block)?.[1];
+    if (!wt || path.dirname(wt) !== base || !NAME.test(path.basename(wt)) || !(await exists(wt))) continue;
+    const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1] ?? "";
+    // 상태를 읽지 못하면 지우지 않는 쪽으로 본다.
+    const dirty = await exec(wt, ["status", "--porcelain"]).then((out) => out.trim() !== "", () => true);
+    found.push({ name: path.basename(wt), branch, path: wt, dirty });
+  }
+  return found.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** worktree 폴더를 지운다. 가지는 남긴다. 커밋하지 않은 변경이 있으면 지우지 않는다(--force를 쓰지 않는다). */
+export async function removeWorktree(dir: string, root: string, name: string): Promise<void> {
+  const wt = (await listWorktrees(dir, root)).find((w) => w.name === name);
+  if (!wt) throw new Error(`worktree를 찾을 수 없습니다: ${name}`);
+  if (wt.dirty) throw new Error(`커밋하지 않은 변경이 있어 지우지 않았습니다: ${wt.branch}`);
+  await exec(dir, ["worktree", "remove", wt.path], {}, ADD_TIMEOUT);
 }

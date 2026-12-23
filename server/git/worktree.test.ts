@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ensureWorktree } from "./worktree";
+import { ensureWorktree, listWorktrees, removeWorktree } from "./worktree";
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd: dir, encoding: "utf8" });
@@ -65,4 +65,47 @@ test("경로·가지 이름으로 쓸 수 없는 이름은 거부한다", async 
   for (const bad of ["../up", "a/b", "", "-rf", "A B"]) {
     await expect(ensureWorktree(dir, r, bad)).rejects.toThrow("worktree 이름");
   }
+});
+
+test("가온이 만든 worktree만 목록에 올리고, 커밋 안 한 변경이 있는지 알려 준다", async () => {
+  const dir = await repo();
+  const r = await root();
+  git(dir, "worktree", "add", "-b", "other", path.join(await root(), "outside"));
+  const clean = await ensureWorktree(dir, r, "clean1");
+  const dirty = await ensureWorktree(dir, r, "dirty1");
+  await writeFile(path.join(dirty.cwd, "new.txt"), "x\n");
+  expect(await listWorktrees(dir, r)).toEqual([
+    { name: "clean1", branch: "gaon/clean1", path: clean.cwd, dirty: false },
+    { name: "dirty1", branch: "gaon/dirty1", path: dirty.cwd, dirty: true },
+  ]);
+});
+
+test("git 저장소가 아니면 목록은 비어 있다", async () => {
+  const plain = await realpath(await mkdtemp(path.join(tmpdir(), "wt-plain-")));
+  expect(await listWorktrees(plain, await root())).toEqual([]);
+});
+
+test("깨끗한 worktree는 폴더만 지우고 가지는 남긴다", async () => {
+  const dir = await repo();
+  const r = await root();
+  const wt = await ensureWorktree(dir, r, "gone1");
+  await removeWorktree(dir, r, "gone1");
+  await expect(stat(wt.cwd)).rejects.toThrow();
+  expect(git(dir, "branch", "--list", "gaon/gone1")).toContain("gaon/gone1");
+  expect(await listWorktrees(dir, r)).toEqual([]);
+});
+
+test("커밋 안 한 파일이 있으면 지우지 않는다", async () => {
+  const dir = await repo();
+  const r = await root();
+  const wt = await ensureWorktree(dir, r, "keep1");
+  await writeFile(path.join(wt.cwd, "work.txt"), "keep\n");
+  await expect(removeWorktree(dir, r, "keep1")).rejects.toThrow("커밋하지 않은 변경");
+  expect((await stat(path.join(wt.cwd, "work.txt"))).isFile()).toBe(true);
+});
+
+test("목록에 없는 이름은 지우지 않는다", async () => {
+  const dir = await repo();
+  const r = await root();
+  for (const bad of ["../up", "nope"]) await expect(removeWorktree(dir, r, bad)).rejects.toThrow("worktree");
 });

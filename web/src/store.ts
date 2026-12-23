@@ -100,6 +100,8 @@ export interface State {
   goalHistory: Record<string, Goal[]>;
   /** 워크스페이스별 지난 세션 목록(history.list 응답). */
   history: Record<string, SessionSummary[]>;
+  /** 워크스페이스별 가온 worktree 목록(worktrees 응답). error는 마지막 삭제가 거부된 이유. */
+  worktrees: Record<string, { list: Extract<ServerMsg, { type: "worktrees" }>["list"]; error?: string }>;
   /** 워크스페이스별 지난 세션 내용 검색. hits가 없으면 찾는 중. */
   historySearch: Record<string, { query: string; hits?: SessionHit[] }>;
   /** 워크스페이스별 컴포저 / 메뉴 항목. */
@@ -292,6 +294,7 @@ export const initialState = (): State => ({
   notice: null,
   usage: null,
   history: {},
+  worktrees: {},
   historySearch: {},
   commands: {},
   git: {},
@@ -636,6 +639,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return withGoals(s, [m.goal]);
     case "goal.list":
       return withGoals(s, m.goals);
+    case "worktrees":
+      return { ...s, worktrees: { ...s.worktrees, [m.workspaceId]: { list: m.list, ...(m.error ? { error: m.error } : {}) } } };
     case "history":
       return { ...s, history: { ...s.history, [m.workspaceId]: m.sessions } };
     case "local.history.search":
@@ -694,6 +699,9 @@ interface Actions {
   newChat(opts?: { worktree?: boolean }): void;
   /** 활성 워크스페이스의 지난 세션 목록을 받는다. */
   loadHistory(): void;
+  loadWorktrees(): void;
+  /** 활성 워크스페이스의 worktree 폴더를 지운다(가지는 남는다). */
+  removeWorktree(name: string): void;
   /** 활성 워크스페이스의 지난 세션 내용을 찾는다. 빈 글이면 결과를 지운다. */
   searchHistory(query: string): void;
   /** 활성 워크스페이스의 / 메뉴 항목을 받는다. */
@@ -952,6 +960,14 @@ export const useStore = create<State & Actions>((set, get) => {
     loadHistory() {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "history.list", workspaceId: w.id });
+    },
+    loadWorktrees() {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "worktree.list", workspaceId: w.id });
+    },
+    removeWorktree(name) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "worktree.remove", workspaceId: w.id, name });
     },
     searchHistory(query) {
       const w = activeWorkspaceView(get());

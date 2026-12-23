@@ -96,6 +96,8 @@ export interface State {
   entries: Record<string, { html?: string; error?: string }>;
   /** chatKey → 그 채팅의 가장 최근 목표. */
   goals: Record<string, Goal>;
+  /** 워크스페이스별 목표 전체(지난 것 포함). */
+  goalHistory: Record<string, Goal[]>;
   /** 워크스페이스별 지난 세션 목록(history.list 응답). */
   history: Record<string, SessionSummary[]>;
   /** 워크스페이스별 지난 세션 내용 검색. hits가 없으면 찾는 중. */
@@ -263,11 +265,17 @@ function withGoals(s: State, list: Goal[]): State {
     const now = goals[key];
     if (!now || now.id === g.id || now.createdAt <= g.createdAt) goals[key] = g;
   }
-  return { ...s, goals };
+  const goalHistory = { ...s.goalHistory };
+  for (const g of list) {
+    const before = goalHistory[g.workspaceId] ?? [];
+    goalHistory[g.workspaceId] = before.some((x) => x.id === g.id) ? before.map((x) => (x.id === g.id ? g : x)) : [...before, g];
+  }
+  return { ...s, goals, goalHistory };
 }
 
 export const initialState = (): State => ({
   goals: {},
+  goalHistory: {},
   connected: false,
   packs: [],
   harnesses: [],

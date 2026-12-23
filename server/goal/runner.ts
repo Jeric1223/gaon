@@ -3,6 +3,7 @@ import type { Goal, GoalStart } from "../../shared/protocol";
 import type { PermissionReply } from "../harness/manager";
 import { fitsJudge, type Judge } from "./judge";
 import type { GoalStore } from "./store";
+import type { CheckResult } from "./verify";
 
 export interface TurnResult {
   reply: string;
@@ -16,6 +17,7 @@ export interface GoalHost {
   instruct(goal: Goal, text: string): Promise<TurnResult>;
   diffStat(cwd: string): Promise<string>;
   changed(goal: Goal): void;
+  verify(cwd: string, command: string, signal: AbortSignal): Promise<CheckResult>;
 }
 
 /** 목표 하나의 실행 상태(저장하지 않는다). */
@@ -25,10 +27,18 @@ interface Run {
   lastReply: string;
   userNotes: string[];
   errors: number;
+  /** 완료 검사가 실패해 비서 없이 바로 보낼 지시. */
+  fix?: string;
+  /** 돌고 있는 완료 검사를 끝낸다. */
+  check?: AbortController;
+  /** 예약 시작 타이머. */
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 const FINISHED = new Set<Goal["status"]>(["done", "stopped", "failed"]);
 const MOVING = new Set<Goal["status"]>(["running", "deciding", "waiting-user"]);
+const DAY = 86400_000;
+const MAX_DELAY = 7 * DAY;
 
 export class GoalRunner {
   private runs = new Map<string, Run>();
@@ -65,9 +75,11 @@ export class GoalRunner {
     const text = a.text.trim();
     if (!text) throw new Error("목표를 적어 주세요");
     const before = await this.active(a.workspaceId, a.chatId);
-    if (before && MOVING.has(before.status)) throw new Error("이 채팅에는 이미 진행 중인 목표가 있습니다");
-    if (before) await this.stop(before.id);
+    if (before && (MOVING.has(before.status) || before.status === "scheduled")) throw new Error("이 채팅에는 이미 진행 중인 목표가 있습니다");
     const at = this.now();
+    const delay = (a.startAt ?? 0) - at;
+    if (delay > MAX_DELAY) throw new Error("예약은 7일 안으로만 할 수 있습니다");
+    if (before) await this.stop(before.id);
     const goal: Goal = {
       id: randomUUID(),
       workspaceId: a.workspaceId,
@@ -80,7 +92,11 @@ export class GoalRunner {
       maxSteps: a.maxSteps && a.maxSteps > 0 ? Math.floor(a.maxSteps) : 30,
       costUsd: 0,
       ...(a.maxUsd && a.maxUsd > 0 ? { maxUsd: a.maxUsd } : {}),
-      status: "deciding",
+      ...(a.verify?.trim() ? { verify: a.verify.trim() } : {}),
+      ...(delay > 0 || a.repeat ? { startAt: a.startAt ?? at } : {}),
+      ...(a.repeat ? { repeat: a.repeat } : {}),
+      ...(delay > 0 ? { waiting: true } : {}),
+      status: delay > 0 ? "scheduled" : "deciding",
       log: [],
       createdAt: at,
       updatedAt: at,
@@ -88,14 +104,50 @@ export class GoalRunner {
     const run = this.run(goal.id);
     run.lastReply = a.lastReply ?? "";
     await this.save(goal);
-    void this.drive(goal, run.gen);
+    if (delay > 0) this.arm(goal, delay);
+    else void this.drive(goal, run.gen);
     return goal;
+  }
+
+  private arm(goal: Goal, delay: number): void {
+    const run = this.run(goal.id);
+    const { gen } = run;
+    // 그 사이 일시정지·중단·재개가 있었으면 gen이 달라져 아무것도 하지 않는다.
+    run.timer = setTimeout(() => {
+      if (run.gen !== gen) return;
+      delete goal.waiting;
+      void this.drive(goal, gen);
+    }, delay);
+  }
+
+  /** startAt에서 하루 간격으로 이어지는 시각 중 지금 뒤의 첫 시각. */
+  private nextAt(startAt: number): number {
+    const passed = Math.max(0, Math.floor((this.now() - startAt) / DAY) + 1);
+    return startAt + passed * DAY;
+  }
+
+  private async finish(goal: Goal): Promise<void> {
+    goal.status = "done";
+    await this.save(goal);
+    if (!goal.repeat || goal.startAt === undefined) return;
+    const { workspaceId, chatId, cwd, text, autonomy, model, maxSteps, maxUsd, verify, repeat } = goal;
+    // 예약 시각보다 일찍 끝나는 일은 없으므로 다음 칸은 항상 지금 뒤다.
+    const startAt = this.nextAt(goal.startAt);
+    await this.start({ workspaceId, chatId, cwd, text, autonomy, model, maxSteps, maxUsd, verify, repeat, startAt }).catch((e) => console.error("다음 반복을 예약하지 못했습니다:", e));
+  }
+
+  /** 진행 중인 루프의 결과를 버리고 예약 타이머를 지운다. */
+  private cancel(id: string): void {
+    const run = this.run(id);
+    run.gen++;
+    clearTimeout(run.timer);
+    run.check?.abort();
   }
 
   async pause(id: string, reason: string): Promise<void> {
     const goal = await this.get(id);
     if (FINISHED.has(goal.status)) return;
-    this.run(id).gen++;
+    this.cancel(id);
     goal.status = "paused";
     goal.pauseReason = reason;
     await this.save(goal);
@@ -104,7 +156,7 @@ export class GoalRunner {
   async stop(id: string): Promise<void> {
     const goal = await this.get(id);
     if (FINISHED.has(goal.status)) return;
-    this.run(id).gen++;
+    this.cancel(id);
     goal.status = "stopped";
     goal.question = undefined;
     await this.save(goal);
@@ -115,9 +167,17 @@ export class GoalRunner {
     if (goal.status !== "paused") return;
     const run = this.run(id);
     run.errors = 0;
-    goal.status = "deciding";
     goal.pauseReason = undefined;
     goal.question = undefined;
+    // 아직 시작하지 않은 반복 목표는 바로 돌리지 않고 다음 시각에 다시 건다.
+    if (goal.repeat && goal.startAt !== undefined && goal.waiting) {
+      this.cancel(id);
+      goal.startAt = this.nextAt(goal.startAt);
+      goal.status = "scheduled";
+      await this.save(goal);
+      return this.arm(goal, goal.startAt - this.now());
+    }
+    goal.status = "deciding";
     await this.save(goal);
     void this.drive(goal, ++run.gen);
   }
@@ -137,7 +197,8 @@ export class GoalRunner {
     const goal = await this.active(workspaceId, chatId);
     if (!goal) return;
     this.run(goal.id).userNotes.push(text);
-    if (goal.status !== "paused") await this.pause(goal.id, "사용자 개입");
+    // 예약은 사용자가 그 전에 채팅을 써도 남긴다.
+    if (goal.status !== "paused" && goal.status !== "scheduled") await this.pause(goal.id, "사용자 개입");
   }
 
   /** 사용자가 직접 돌린 턴의 답도 다음 판단에 보이게 한다. */
@@ -164,7 +225,7 @@ export class GoalRunner {
 
   /** 이 실행기가 돌리던 목표를 모두 멈춘다. */
   async closeAll(reason: string): Promise<void> {
-    for (const goal of await this.store.all()) if (this.runs.has(goal.id) && MOVING.has(goal.status)) await this.pause(goal.id, reason);
+    for (const goal of await this.store.all()) if (this.runs.has(goal.id) && (MOVING.has(goal.status) || goal.status === "scheduled")) await this.pause(goal.id, reason);
   }
 
   /** 작업 채팅의 권한·질문 요청. null이면 사람에게 묻는다. */
@@ -207,31 +268,40 @@ export class GoalRunner {
       while (run.gen === gen) {
         if (goal.step >= goal.maxSteps) return await this.pause(goal.id, "지시 상한");
         if (goal.maxUsd !== undefined && goal.costUsd >= goal.maxUsd) return await this.pause(goal.id, "비용 상한");
-        goal.status = "deciding";
-        await this.save(goal);
-        const diffStat = await this.host.diffStat(goal.cwd);
-        const userNotes = [...run.userNotes];
-        const { decision, costUsd } = await this.judge({ goal, lastReply: run.lastReply, diffStat, userNotes });
-        goal.costUsd += costUsd;
-        if (run.gen !== gen) return;
-        // 판단에 반영된 글만 비운다.
-        run.userNotes.splice(0, userNotes.length);
-        if (!decision || decision.action === "answer" || decision.action === "permit") return await this.pause(goal.id, "비서가 결정을 내지 못함");
-        goal.log.push({ at: this.now(), step: goal.step, action: decision.action, note: decision.note });
-        if (decision.action === "done") {
-          goal.status = "done";
-          return await this.save(goal);
-        }
-        if (decision.action === "ask_user") {
-          goal.status = "waiting-user";
-          goal.question = decision.question;
-          return await this.save(goal);
+        let text = run.fix;
+        run.fix = undefined;
+        if (text === undefined) {
+          goal.status = "deciding";
+          await this.save(goal);
+          const diffStat = await this.host.diffStat(goal.cwd);
+          const userNotes = [...run.userNotes];
+          const { decision, costUsd } = await this.judge({ goal, lastReply: run.lastReply, diffStat, userNotes });
+          goal.costUsd += costUsd;
+          if (run.gen !== gen) return;
+          // 판단에 반영된 글만 비운다.
+          run.userNotes.splice(0, userNotes.length);
+          if (!decision || decision.action === "answer" || decision.action === "permit") return await this.pause(goal.id, "비서가 결정을 내지 못함");
+          goal.log.push({ at: this.now(), step: goal.step, action: decision.action, note: decision.note });
+          if (decision.action === "ask_user") {
+            goal.status = "waiting-user";
+            goal.question = decision.question;
+            return await this.save(goal);
+          }
+          if (decision.action === "done") {
+            const check = goal.verify ? await this.host.verify(goal.cwd, goal.verify, (run.check = new AbortController()).signal) : undefined;
+            if (run.gen !== gen) return;
+            if (check) goal.log.push({ at: this.now(), step: goal.step, action: "verify", note: `${goal.verify}: ${check.ok ? "통과" : "실패"}` });
+            if (!check || check.ok) return await this.finish(goal);
+            run.fix = `완료 검사 \`${goal.verify}\`가 실패했습니다. 원인을 고쳐 주세요.\n\n${check.output}`;
+            continue;
+          }
+          text = decision.text;
         }
         goal.status = "running";
         goal.step++;
         await this.save(goal);
         if (run.gen !== gen) return;
-        const turn = await this.host.instruct(goal, decision.text);
+        const turn = await this.host.instruct(goal, text);
         goal.costUsd += turn.costUsd ?? 0;
         if (run.gen !== gen) return await this.save(goal);
         run.lastReply = turn.reply;

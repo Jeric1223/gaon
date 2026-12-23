@@ -10,6 +10,7 @@ import { gitDiff, gitStatus } from "./git/status";
 import type { Judge } from "./goal/judge";
 import { GoalRunner, type TurnResult } from "./goal/runner";
 import { GoalStore } from "./goal/store";
+import { runCheck } from "./goal/verify";
 import { ensureWorktree } from "./git/worktree";
 import { loadPack } from "./packs/loader";
 import { createPackReader, type Connect, type PackReader } from "./packs/reader";
@@ -186,6 +187,7 @@ export class Connection {
           return this.sendChat(w, goal.chatId, text, undefined, "goal");
         },
         diffStat: async (cwd) => (await promisify(execFile)("git", ["-C", cwd, "diff", "--stat"]).catch(() => ({ stdout: "" }))).stdout.trim(),
+        verify: (cwd, command, signal) => runCheck(cwd, command, undefined, undefined, signal),
         changed: (goal) => this.send({ type: "goal.update", goal }),
       });
     }

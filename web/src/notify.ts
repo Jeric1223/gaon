@@ -42,7 +42,7 @@ export function askNotificationPermission() {
 export function desktopStatus(s: State): { badge: number; responding: number; goals: number; drafts: number } {
   const chats = s.workspaces.flatMap((w) => w.chats.map((id) => s.chats[chatKey(w.id, id)]));
   const badge = chats.filter((c) => ["waiting", "unread"].includes(chatStatus(c))).length;
-  const goals = Object.values(s.goals).filter((g) => g.status === "running" || g.status === "deciding" || g.status === "waiting-user").length;
+  const goals = Object.values(s.goals).filter((g) => g.status === "scheduled" || g.status === "running" || g.status === "deciding" || g.status === "waiting-user").length;
   const drafts = Object.values(s.drafts).reduce((n, files) => n + Object.keys(files).length, 0);
   return { badge, responding: chats.filter((c) => c?.streaming).length, goals, drafts };
 }

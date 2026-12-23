@@ -22,6 +22,7 @@ function setup(decisions: Array<Decision | undefined | Promise<Decision>>, turns
     instruct: async (_g, text) => (sent.push(text), turns.shift() ?? { reply: "ok" }),
     diffStat: async () => "",
     changed: () => {},
+    verify: async () => ({ ok: true, output: "" }),
   };
   const runner = new GoalRunner(new GoalStore(), judge, host);
   const start = (over = {}) => runner.start({ text: "목표", workspaceId: "/w", chatId: "main", cwd: "/w", ...over });
@@ -113,7 +114,7 @@ test("권한: 질문은 비서가 답하고, B의 도구 권한은 사람에게,
   for (const autonomy of ["ask-user", "auto"] as const) {
     let finish!: (r: TurnResult) => void;
     const decisions: Decision[] = [go(), { action: "answer", answers: { q: "a" }, note }, { action: "permit", allow: false, note }];
-    const host: GoalHost = { instruct: () => new Promise((r) => (finish = r)), diffStat: async () => "", changed: () => {} };
+    const host: GoalHost = { instruct: () => new Promise((r) => (finish = r)), diffStat: async () => "", changed: () => {}, verify: async () => ({ ok: true, output: "" }) };
     const runner = new GoalRunner(new GoalStore(), async () => ({ decision: decisions.shift(), costUsd: 0 }), host);
     expect(await runner.permission("/w", "main", bash)).toBeNull();
     await runner.start({ text: "t", autonomy, workspaceId: "/w", chatId: "main", cwd: "/w" });
@@ -165,6 +166,7 @@ test("지시를 보내기 직전(저장 중)에 중단하면 지시가 나가지
     instruct: async (_g, text) => (sent.push(text), { reply: "ok" }),
     diffStat: async () => "",
     changed: () => {},
+    verify: async () => ({ ok: true, output: "" }),
   });
   const { id } = await runner.start({ text: "목표", workspaceId: "/w", chatId: "main", cwd: "/w" });
   await until(() => held);
@@ -185,4 +187,122 @@ test("A라도 비서가 다 못 보는 긴 입력은 사람에게 묻는다", as
   expect([answer, (await t.get()).status, t.inputs.length]).toEqual([null, "waiting-user", 1]);
   await t.runner.stop((await t.get()).id);
   release();
+});
+
+test("완료 검사 명령이 실패하면 끝내지 않고, 비서 없이 실패 출력을 작업 채팅에 넘긴다", async () => {
+  const t = setup([done, done]);
+  const runs: string[] = [];
+  t.host.verify = async (cwd, command) => (runs.push(`${cwd} ${command}`), runs.length === 1 ? { ok: false, output: "1 fail" } : { ok: true, output: "" });
+  await t.start({ verify: "bun test" });
+  await t.settle("done");
+  expect(runs).toEqual(["/w bun test", "/w bun test"]);
+  expect(t.sent.length).toBe(1);
+  expect(t.sent[0]).toContain("bun test");
+  expect(t.sent[0]).toContain("1 fail");
+  // 첫 done, 고친 뒤 done. 실패 직후에는 비서를 부르지 않는다.
+  expect(t.inputs.length).toBe(2);
+  expect((await t.get()).step).toBe(1);
+});
+
+test("완료 검사가 계속 실패하면 지시 상한에서 멈춘다", async () => {
+  const t = setup([done, done, done]);
+  t.host.verify = async () => ({ ok: false, output: "boom" });
+  await t.start({ verify: "false", maxSteps: 2 });
+  await t.settle("paused");
+  expect([(await t.get()).pauseReason, t.sent.length]).toEqual(["지시 상한", 2]);
+});
+
+test("예약한 목표는 시각이 되기 전에는 비서를 부르지 않는다", async () => {
+  const t = setup([done]);
+  await t.start({ startAt: Date.now() + 40 });
+  expect((await t.get()).status).toBe("scheduled");
+  expect(t.inputs).toHaveLength(0);
+  await t.settle("done");
+  expect(t.inputs).toHaveLength(1);
+});
+
+test("예약 중에 채팅을 써도 예약은 남고, 쓴 글은 첫 판단에 들어간다", async () => {
+  const t = setup([done]);
+  await t.start({ startAt: Date.now() + 40 });
+  await t.runner.intervene("/w", "main", "참고: src만");
+  expect((await t.get()).status).toBe("scheduled");
+  await t.settle("done");
+  expect(t.inputs[0]!.userNotes).toEqual(["참고: src만"]);
+});
+
+test("예약한 목표를 일시정지하면 시각이 지나도 돌지 않고, 재개하면 바로 시작한다", async () => {
+  const t = setup([done]);
+  const g = await t.start({ startAt: Date.now() + 20 });
+  await t.runner.pause(g.id, "일시정지");
+  await Bun.sleep(50);
+  expect(t.inputs).toHaveLength(0);
+  await t.runner.resume(g.id);
+  await t.settle("done");
+});
+
+test("앱을 닫으면 예약도 일시정지한다", async () => {
+  const t = setup([done]);
+  await t.start({ startAt: Date.now() + 20 });
+  await t.runner.closeAll("연결 끊김");
+  await Bun.sleep(50);
+  expect([(await t.get()).status, t.inputs.length]).toEqual(["paused", 0]);
+});
+
+test("7일보다 먼 예약은 거부한다", async () => {
+  const t = setup([]);
+  await expect(t.start({ startAt: Date.now() + 8 * 86400_000 })).rejects.toThrow("7일");
+});
+
+const DAY = 86400_000;
+
+test("매일 반복: 완료하면 다음 날 같은 시각으로 새 예약이 생긴다", async () => {
+  const t = setup([done]);
+  const startAt = Date.now() + 20;
+  await t.start({ startAt, repeat: "daily", verify: "v" });
+  await until(async () => (await t.runner.list("/w")).length === 2);
+  const [first, next] = await t.runner.list("/w");
+  expect([first!.status, next!.status, next!.repeat, next!.verify, next!.costUsd]).toEqual(["done", "scheduled", "daily", "v", 0]);
+  expect(next!.startAt).toBe(startAt + DAY);
+  await t.runner.stop(next!.id);
+});
+
+test("매일 반복: 중단하거나 일시정지하면 다음 예약을 만들지 않는다", async () => {
+  const t = setup([{ action: "ask_user", question: "?", note }]);
+  const { id } = await t.start({ repeat: "daily" });
+  await t.settle("waiting-user");
+  await t.runner.stop(id);
+  expect((await t.runner.list("/w")).length).toBe(1);
+});
+
+test("매일 반복: 시작 전에 멈춘 것을 재개하면 바로 돌지 않고 다시 예약한다", async () => {
+  const t = setup([done]);
+  const startAt = Date.now() + 60_000;
+  const { id } = await t.start({ startAt, repeat: "daily" });
+  await t.runner.pause(id, "앱 재시작");
+  await t.runner.resume(id);
+  expect([(await t.get()).status, (await t.get()).startAt, t.inputs.length]).toEqual(["scheduled", startAt, 0]);
+  await t.runner.stop(id);
+});
+
+test("매일 반복: 시작한 뒤 첫 판단 중에 멈춘 것을 재개하면 바로 이어 돈다", async () => {
+  const t = setup([new Promise<Decision>(() => {}), done]);
+  const { id } = await t.start({ startAt: Date.now() + 5, repeat: "daily" });
+  await until(() => t.inputs.length === 1);
+  await t.runner.pause(id, "사용자");
+  await t.runner.resume(id);
+  await until(() => t.inputs.length === 2);
+  expect(t.inputs.length).toBe(2);
+  await until(async () => (await t.runner.list("/w")).length === 2);
+  await t.runner.stop((await t.runner.list("/w"))[1]!.id);
+});
+
+test("검사 중에 멈추면 검사 명령에 중단 신호를 보낸다", async () => {
+  const t = setup([done]);
+  let signal: AbortSignal | undefined;
+  t.host.verify = (_cwd, _command, s) => ((signal = s), new Promise(() => {}));
+  const { id } = await t.start({ verify: "bun test" });
+  await until(() => signal !== undefined);
+  expect(signal!.aborted).toBe(false);
+  await t.runner.stop(id);
+  expect(signal!.aborted).toBe(true);
 });

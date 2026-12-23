@@ -404,7 +404,7 @@ aside.side form.new-pack input { flex: 1; min-width: 0; }
 .goal-head .goal-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
 .goal-head .goal-num { color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .goal-badge { padding: 1px 6px; border-radius: 4px; background: var(--muted); white-space: nowrap; }
-.goal-badge.waiting-user, .goal-badge.paused { background: var(--status-warning-background); color: var(--status-warning-text); }
+.goal-badge.waiting-user, .goal-badge.paused, .goal-badge.scheduled { background: var(--status-warning-background); color: var(--status-warning-text); }
 .goal-badge.done { color: var(--ok); }
 .goal-badge.failed { color: var(--bad); }
 .goal-log { margin: 0; padding: 0; list-style: none; max-height: 160px; overflow-y: auto; color: var(--muted-foreground); display: flex; flex-direction: column; gap: 2px; }
@@ -417,5 +417,6 @@ aside.side form.new-pack input { flex: 1; min-width: 0; }
 .goal-start p { margin: 0; white-space: pre-wrap; max-height: 80px; overflow-y: auto; }
 .goal-start fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .goal-start .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.goal-start .row input { width: 64px; }
+.goal-start .row input[type="number"] { width: 64px; }
+.goal-start .row input[type="text"] { width: 260px; }
 .goal-start .warn { color: var(--status-warning-text); }

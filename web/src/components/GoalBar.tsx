@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Pause, Play, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { GoalHistory } from "./GoalHistory";
 import type { Goal } from "../../../shared/protocol";
 
 const STATUS: Record<Goal["status"], string> = {
+  scheduled: "예약됨",
   running: "작업 중",
   deciding: "판단 중",
   "waiting-user": "답 대기",
@@ -15,12 +17,13 @@ const STATUS: Record<Goal["status"], string> = {
 
 interface Props {
   goal: Goal;
+  history?: Goal[];
   onAction(goalId: string, action: "pause" | "resume" | "stop"): void;
   onReply(goalId: string, text: string): void;
 }
 
 /** 채팅 위의 목표 띠: 한 줄 요약, 펼치면 비서의 판단 일지. */
-export function GoalBar({ goal, onAction, onReply }: Props) {
+export function GoalBar({ goal, history = [], onAction, onReply }: Props) {
   const [open, setOpen] = useState(false);
   const [closed, setClosed] = useState(false);
   const [answer, setAnswer] = useState("");
@@ -33,8 +36,11 @@ export function GoalBar({ goal, onAction, onReply }: Props) {
         <button type="button" className="goal-text" aria-expanded={open} title={goal.text} onClick={() => setOpen(!open)}>
           {goal.text}
         </button>
+        {goal.status === "scheduled" && goal.startAt !== undefined && (
+          <span className="goal-num">{new Date(goal.startAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} 시작{goal.repeat && " · 매일"}</span>
+        )}
         <span className="goal-num">지시 {goal.step}/{goal.maxSteps}</span>
-        <span className="goal-num">${goal.costUsd.toFixed(2)}</span>
+        <span className="goal-num">${goal.costUsd.toFixed(2)}{goal.maxUsd !== undefined && ` / $${goal.maxUsd}`}</span>
         {goal.status === "paused" ? (
           <Button variant="ghost" size="icon-xs" aria-label="재개" tooltip="재개" onClick={() => onAction(goal.id, "resume")}><Play /></Button>
         ) : !finished ? (
@@ -69,6 +75,7 @@ export function GoalBar({ goal, onAction, onReply }: Props) {
           )}
         </div>
       )}
+      {open && goal.verify && <span className="goal-num">완료 검사: {goal.verify}</span>}
       {open && (
         <ol className="goal-log">
           {goal.log.length === 0 && <li>아직 판단 기록이 없습니다</li>}
@@ -77,6 +84,7 @@ export function GoalBar({ goal, onAction, onReply }: Props) {
           ))}
         </ol>
       )}
+      {open && <GoalHistory goals={history} />}
     </div>
   );
 }

@@ -696,3 +696,12 @@ test("목표는 채팅마다 하나: 새 목표가 보이고, 늦게 온 옛 목
   const listed = inW([{ type: "goal.list", workspaceId: "/w", goals: [goal("옛", 1, "stopped"), goal("새", 2, "running")] }]);
   expect(listed.goals[chatKey("/w", "main")]?.id).toBe("새");
 });
+
+test("목표 기록은 워크스페이스별로 전부 남고 같은 목표는 덮어쓴다", () => {
+  const g = (id: string, costUsd: number) => ({ id, workspaceId: "/w", chatId: "main", text: id, status: "done", costUsd, createdAt: 1 }) as Goal;
+  const s = inW([
+    { type: "goal.list", workspaceId: "/w", goals: [g("a", 1), g("b", 2)] },
+    { type: "goal.update", goal: g("b", 3) },
+  ]);
+  expect(s.goalHistory["/w"]!.map((x) => [x.id, x.costUsd])).toEqual([["a", 1], ["b", 3]]);
+});

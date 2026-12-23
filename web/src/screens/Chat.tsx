@@ -7,6 +7,7 @@ import { ContextRing, SessionControls } from "../components/SessionControls";
 import { QuestionCard } from "../components/QuestionCard";
 import { GoalBar } from "../components/GoalBar";
 import { GoalStartBox } from "../components/GoalStartBox";
+import { GoalHistory } from "../components/GoalHistory";
 import { FileMenu, SessionMenu, SlashMenu } from "../components/SlashMenu";
 import { ToolChip } from "../components/ToolChip";
 import { latestTodos, parseQuestions } from "../tools";
@@ -200,7 +201,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         if (chatReady) void attach([...e.dataTransfer.files]);
       }}
     >
-      {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} />}
+      {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} history={s.goalHistory[goal.workspaceId]} />}
       <div className="messages">
         {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}
         {messages.length === 0 && !streaming && (
@@ -279,6 +280,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             ))}
           </ul>
         )}
+        {goalDraft !== null && <GoalHistory goals={s.goalHistory[activeWorkspaceView(s)?.id ?? ""] ?? []} />}
         {goalDraft !== null && (
           <GoalStartBox
             text={goalDraft}

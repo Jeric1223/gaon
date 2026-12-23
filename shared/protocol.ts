@@ -321,7 +321,7 @@ export type ServerMsg =
   | { type: "files.all"; workspaceId: string; paths: string[]; truncated?: true }
   | { type: "error"; message: string };
 
-export type GoalStatus = "running" | "deciding" | "waiting-user" | "paused" | "done" | "stopped" | "failed";
+export type GoalStatus = "scheduled" | "running" | "deciding" | "waiting-user" | "paused" | "done" | "stopped" | "failed";
 
 export interface Goal {
   id: string;
@@ -338,6 +338,14 @@ export interface Goal {
   maxSteps: number;
   costUsd: number;
   maxUsd?: number;
+  /** 비서가 done을 골라도 이 명령이 통과해야 끝난다. */
+  verify?: string;
+  /** 예약 시작 시각(epoch ms). 그때까지 status는 scheduled. 앱이 꺼져 있으면 시작하지 않는다. */
+  startAt?: number;
+  /** 매일 같은 시각에 다시 예약한다. 완료했을 때만 이어진다. */
+  repeat?: "daily";
+  /** 예약 시각이 아직 오지 않아 한 번도 돌지 않았다. */
+  waiting?: boolean;
   status: GoalStatus;
   pauseReason?: string;
   /** 비서가 ask_user로 물은 질문. */
@@ -353,4 +361,9 @@ export interface GoalStart {
   maxSteps?: number;
   maxUsd?: number;
   model?: string;
+  verify?: string;
+  /** 이 시각(epoch ms)에 시작한다. 7일 이내. */
+  startAt?: number;
+  /** 매일 같은 시각에 다시 예약한다. 완료했을 때만 이어진다. */
+  repeat?: "daily";
 }

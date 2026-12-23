@@ -42,7 +42,7 @@ export interface OpenSessionOptions {
 /** 목표 비서의 Claude 세션 설정. */
 export const JUDGE = {
   parity: "isolated" as const,
-  options: { tools: ["Read", "Grep", "Glob"], allowedTools: ["mcp__goal__goal_decide"], maxTurns: 10 },
+  options: { tools: ["Read", "Grep", "Glob"], allowedTools: ["mcp__goal__goal_decide", "mcp__goal__squad_plan", "mcp__goal__squad_verdict"], maxTurns: 10 },
 };
 
 /** total_cost_usd는 세션 누적값이다. 기준값을 모르면(이어 연 세션의 첫 턴) 세지 않는다. */

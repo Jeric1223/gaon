@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Goal } from "../../shared/protocol";
-import { GoalStore } from "./store";
+import type { Goal, Squad } from "../../shared/protocol";
+import { GoalStore, SquadStore } from "./store";
 
 let dir: string;
 beforeEach(async () => void (dir = await mkdtemp(path.join(tmpdir(), "goal-"))));
@@ -35,4 +35,19 @@ test("깨진 파일이면 비어 있고 원본은 .bad로 남는다", async () =
   await writeFile(file, "{깨짐");
   expect(await new GoalStore(file).all()).toEqual([]);
   expect(await readFile(`${file}.bad`, "utf8")).toBe("{깨짐");
+});
+
+const squad = (over: Partial<Squad> = {}): Squad => ({ id: "s1", workspaceId: "/w", text: "t", tasks: [], maxParallel: 3, costUsd: 0, status: "done", createdAt: 1, updatedAt: 1, ...over });
+
+test("돌던 분업은 paused(앱 재시작)로, 나누던 분업은 failed로 읽힌다", async () => {
+  const file = path.join(dir, "squads.json");
+  const s = new SquadStore(file);
+  await s.put(squad({ id: "a", status: "running", tasks: [{ id: "t1", name: "a", text: "x", status: "running" }, { id: "t2", name: "b", text: "y", status: "done" }] }));
+  await s.put(squad({ id: "b", status: "judging" }));
+  await s.put(squad({ id: "c", status: "planning" }));
+  await s.put(squad({ id: "d", status: "awaiting-approval" }));
+  const all = await new SquadStore(file).all();
+  expect(all.map((x) => x.status)).toEqual(["paused", "paused", "failed", "awaiting-approval"]);
+  expect(all[0]!.pauseReason).toBe("앱 재시작");
+  expect(all[0]!.tasks.map((t) => t.status)).toEqual(["paused", "done"]);
 });

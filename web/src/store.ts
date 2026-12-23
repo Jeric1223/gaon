@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { usePanes } from "./panes/store";
@@ -61,7 +61,7 @@ export interface ChatState {
   /** 안 보고 있을 때 응답이 끝났다. 그 채팅을 열면 지운다. */
   unread: boolean;
   /** git worktree에서 도는 채팅. name은 재연결 때 같은 worktree로 다시 열려고 기억하고, branch는 chat.ready가 알려 준다. */
-  worktree?: { name: string; branch?: string };
+  worktree?: { name: string; branch?: string; cwd?: string };
 }
 /** 열린 워크스페이스. id는 서버가 정한 workspaceId(폴더 실경로). */
 export interface WorkspaceView {
@@ -100,6 +100,8 @@ export interface State {
   goals: Record<string, Goal>;
   /** 워크스페이스별 목표 전체(지난 것 포함). */
   goalHistory: Record<string, Goal[]>;
+  /** 워크스페이스별 분업(지난 것 포함). */
+  squads: Record<string, Squad[]>;
   accounts?: Accounts;
   /** 워크스페이스별 지난 세션 목록(history.list 응답). */
   history: Record<string, SessionSummary[]>;
@@ -288,6 +290,7 @@ function withGoals(s: State, list: Goal[]): State {
 export const initialState = (): State => ({
   goals: {},
   goalHistory: {},
+  squads: {},
   connected: false,
   packs: [],
   harnesses: [],
@@ -616,7 +619,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         ...c,
         ready: true,
         notice: null,
-        ...(m.worktree && c.worktree ? { worktree: { ...c.worktree, branch: m.worktree.branch } } : {}),
+        // 서버가 직접 연 worktree 채팅(분업)은 화면이 이름을 모르므로 가지 이름(gaon/<이름>)에서 꺼내 기억한다.
+        ...(m.worktree ? { worktree: { name: c.worktree?.name ?? m.worktree.branch.replace(/^gaon\//, ""), branch: m.worktree.branch, cwd: m.worktree.cwd } } : {}),
       }));
     case "permission.request": {
       const { id, tool, server, input } = m;
@@ -656,6 +660,13 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return withGoals(s, [m.goal]);
     case "goal.list":
       return withGoals(s, m.goals);
+    case "squad.update": {
+      const list = s.squads[m.squad.workspaceId] ?? [];
+      const next = list.some((x) => x.id === m.squad.id) ? list.map((x) => (x.id === m.squad.id ? m.squad : x)) : [...list, m.squad];
+      return { ...s, squads: { ...s.squads, [m.squad.workspaceId]: next } };
+    }
+    case "squad.list":
+      return { ...s, squads: { ...s.squads, [m.workspaceId]: m.squads } };
     case "accounts":
       return { ...s, accounts: { active: m.active, list: m.list } };
     case "git.pr":
@@ -760,6 +771,10 @@ interface Actions {
   account(msg: Extract<ClientMsg, { type: `account.${string}` }>): void;
   goalAction(goalId: string, action: "pause" | "resume" | "stop"): void;
   replyGoal(goalId: string, text: string): void;
+  /** 활성 워크스페이스의 목표를 하위 작업으로 나눈다(플래너 모델 1회). */
+  planSquad(text: string, maxUsd?: number): void;
+  approveSquad(squadId: string, tasks: { name: string; text: string }[]): void;
+  squadAction(squadId: string, action: "pause" | "resume" | "stop"): void;
   selectChat(chatId: string): void;
   renameChat(chatId: string, title: string): void;
   closeChat(chatId: string): void;
@@ -827,6 +842,7 @@ export const useStore = create<State & Actions>((set, get) => {
     // 팩을 만들며 말해 둔 첫 문장은 새 채팅이 열리는 때 한 번만 보낸다.
     if (m.type === "chat.ready") {
       socket?.send({ type: "goal.list", workspaceId: m.workspaceId });
+      socket?.send({ type: "squad.list", workspaceId: m.workspaceId });
       // 다시 연 세션은 설정을 모른다. 화면이 갖고 있는 설정을 알려 준다.
       const settings = get().chats[chatKey(m.workspaceId, m.chatId)]?.settings;
       if (settings && Object.values(settings).some(Boolean)) socket?.send({ type: "chat.configure", settings, workspaceId: m.workspaceId, chatId: m.chatId });
@@ -1080,6 +1096,14 @@ export const useStore = create<State & Actions>((set, get) => {
     },
     goalAction: (goalId, action) => socket?.send({ type: `goal.${action}`, goalId }),
     replyGoal: (goalId, text) => socket?.send({ type: "goal.reply", goalId, text }),
+    planSquad(text, maxUsd) {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      askNotificationPermission();
+      socket?.send({ type: "squad.plan", workspaceId: w.id, text, ...(maxUsd ? { maxUsd } : {}) });
+    },
+    approveSquad: (squadId, tasks) => socket?.send({ type: "squad.approve", squadId, tasks }),
+    squadAction: (squadId, action) => socket?.send({ type: `squad.${action}`, squadId }),
     listApprovals: () => socket?.send({ type: "approval.list" }),
     openApproval: (id) => socket?.send({ type: "approval.open", id }),
     approve: (id, nonce) => socket?.send({ type: "approval.approve", id, nonce }),

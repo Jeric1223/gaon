@@ -12,8 +12,10 @@ import { gitDiff, gitStatus } from "./git/status";
 import { changeSummary } from "./goal/changes";
 import type { Judge } from "./goal/judge";
 import { GoalRunner, type TurnResult } from "./goal/runner";
-import { GoalStore } from "./goal/store";
+import { type Planner, SquadRunner, type Synth } from "./goal/squad";
+import { GoalStore, SquadStore } from "./goal/store";
 import { runCheck } from "./goal/verify";
+import { exec } from "./git/status";
 import { ensureWorktree, listWorktrees, removeWorktree } from "./git/worktree";
 import { loadPack } from "./packs/loader";
 import { createPackReader, type Connect, type PackReader } from "./packs/reader";
@@ -92,6 +94,10 @@ export interface ConnectionDeps {
   goals?: GoalStore;
   /** 목표 비서. 없으면 goal.start를 거부한다. */
   judge?: Judge;
+  /** 분업(목표를 하위 작업으로 나눠 동시에 돌리기). judge와 셋 다 있을 때만 쓴다. */
+  squads?: SquadStore;
+  planner?: Planner;
+  synth?: Synth;
 }
 
 /** 폰이 붙을 때 보내는 지난 대화의 채팅당 상한(오래된 것부터 버린다). */
@@ -193,8 +199,12 @@ export class Connection {
         },
         diffStat: changeSummary,
         verify: (cwd, command, signal) => runCheck(cwd, command, undefined, undefined, signal),
-        changed: (goal) => this.send({ type: "goal.update", goal }),
+        changed: (goal) => {
+          this.send({ type: "goal.update", goal });
+          void this.squads?.goalChanged(goal).catch((e) => console.error("분업 갱신 실패:", e));
+        },
       });
+      if (deps.planner && deps.synth) this.squads = new SquadRunner(deps.squads ?? new SquadStore(), deps.planner, deps.synth, this.squadHost());
     }
     // 30초마다 보고 분 단위로 중복을 거른다(타이머가 밀려도 분을 건너뛰지 않게).
     this.scheduleTimer = setInterval(() => void this.scheduleTick(new Date()), 30_000);
@@ -212,6 +222,8 @@ export class Connection {
   private unregister?: () => void;
   /** 목표 모드 루프. judge가 있을 때만 있다. */
   private goals?: GoalRunner;
+  /** 분업. goals와 planner·synth가 있을 때만 있다. */
+  private squads?: SquadRunner;
   private tkey = (workspaceId: string, chatId: string) => `${workspaceId}\0${chatId}`;
 
   /** 보낸 메시지를 채팅 기록에 쌓고 hub(폰)에도 알린다. */
@@ -687,6 +699,32 @@ export class Connection {
         this.send({ type: "goal.list", workspaceId: w.id, goals: (await this.goals?.list(w.id)) ?? [] });
         return;
       }
+      case "squad.plan": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        if (!this.squads) throw new Error("분업을 쓸 수 없는 서버입니다");
+        if (w.ws.dir === this.chatDir()) throw new Error("일반 채팅에서는 분업을 쓸 수 없습니다");
+        if (!this.deps.worktreeRoot) throw new Error("worktree 폴더가 정해지지 않아 분업을 쓸 수 없습니다");
+        if (!(await exec(w.ws.dir, ["rev-parse", "--show-toplevel"]).catch(() => ""))) throw new Error("git 저장소에서만 분업을 쓸 수 있습니다");
+        await this.squads.plan({ workspaceId: w.id, cwd: w.ws.dir, text: msg.text, maxUsd: msg.maxUsd });
+        return;
+      }
+      case "squad.approve":
+        await this.squads?.approve(msg.squadId, msg.tasks);
+        return;
+      case "squad.pause":
+        await this.squads?.pause(msg.squadId);
+        return;
+      case "squad.resume":
+        await this.squads?.resume(msg.squadId);
+        return;
+      case "squad.stop":
+        await this.squads?.stop(msg.squadId);
+        return;
+      case "squad.list": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        this.send({ type: "squad.list", workspaceId: w.id, squads: (await this.squads?.list(w.id)) ?? [] });
+        return;
+      }
       case "chat.interrupt": {
         const w = this.requireWorkspace(msg.workspaceId);
         await this.goals?.halt(w.id, msg.chatId ?? DEFAULT_CHAT, "사용자 중단");
@@ -1047,6 +1085,49 @@ export class Connection {
   }
 
   /** 마지막 사용자 글 뒤에 온 답. 목표를 시작할 때 비서에게 맥락으로 준다. */
+  /** 분업이 하위 작업마다 worktree 채팅을 열고 목표를 돌리는 방법. */
+  private squadHost(): import("./goal/squad").SquadHost {
+    const goals = () => {
+      if (!this.goals) throw new Error("목표 모드를 쓸 수 없는 서버입니다");
+      return this.goals;
+    };
+    return {
+      openTask: async (squad, task) => {
+        const chatId = `sq-${squad.id.slice(0, 6)}-${task.name}`;
+        await this.openChat("claude", squad.workspaceId, chatId, undefined, task.name);
+        const chat = this.workspaces.get(squad.workspaceId)?.chats.get(chatId);
+        if (!chat) throw new Error("하위 작업 채팅을 열지 못했습니다");
+        return { chatId, cwd: chat.cwd };
+      },
+      startGoal: (squad, task, at, maxUsd) => goals().start({ text: task.text, workspaceId: squad.workspaceId, chatId: at.chatId, cwd: at.cwd, maxUsd, lastReply: "" }),
+      resumeGoal: async (goal, task) => {
+        let chat = this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
+        // 화면이 아직 다시 열지 않았으면 같은 worktree로 연다(세션은 새로 시작한다).
+        if (!chat) {
+          await this.openChat("claude", goal.workspaceId, goal.chatId, undefined, task.name);
+          chat = this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
+        }
+        if (!chat) throw new Error("하위 작업 채팅을 열지 못했습니다");
+        if (chat.busy) throw new Error("응답이 끝난 뒤에 재개해 주세요");
+        await goals().resume(goal.id, this.lastReply(goal.workspaceId, goal.chatId));
+      },
+      pauseGoal: (id) => goals().pause(id, "분업 일시정지"),
+      stopGoal: async (id) => {
+        const goal = await goals().find(id);
+        const running = goal.status === "running" || goal.status === "waiting-user";
+        await goals().stop(id);
+        if (running) await this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId)?.session.interrupt();
+      },
+      goal: (id) => goals().find(id).catch(() => undefined),
+      takenNames: async (workspaceId) => {
+        const w = this.requireWorkspace(workspaceId);
+        return this.deps.worktreeRoot ? (await listWorktrees(w.ws.dir, this.deps.worktreeRoot)).map((x) => x.name) : [];
+      },
+      diffStat: changeSummary,
+      changed: (squad) => this.send({ type: "squad.update", squad }),
+    };
+  }
+
   private lastReply(workspaceId: string, chatId: string): string {
     const items = this.transcripts.get(this.tkey(workspaceId, chatId)) ?? [];
     const from = items.map((i) => i.type).lastIndexOf("user") + 1;

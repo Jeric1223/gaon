@@ -9,6 +9,8 @@ interface Props {
   /** 채팅이 응답 중이면 시작할 수 없다. */
   busy: boolean;
   onStart(start: GoalStart): void;
+  /** 분업: 하위 작업으로 나눈다(실행은 목록을 승인한 뒤). */
+  onSquad(text: string, maxUsd?: number): void;
   onCancel(): void;
 }
 
@@ -23,7 +25,7 @@ function nextTime(at: string): number | undefined {
 }
 
 /** /goal 뒤에 뜨는 설정 상자. 시작을 눌러야 비서가 돈다. */
-export function GoalStartBox({ text, busy, onStart, onCancel }: Props) {
+export function GoalStartBox({ text, busy, onStart, onSquad, onCancel }: Props) {
   const [autonomy, setAutonomy] = useState<"ask-user" | "auto">("ask-user");
   const [maxSteps, setMaxSteps] = useState("30");
   const [model, setModel] = useState("sonnet");
@@ -31,6 +33,7 @@ export function GoalStartBox({ text, busy, onStart, onCancel }: Props) {
   const [verify, setVerify] = useState("");
   const [at, setAt] = useState("");
   const [daily, setDaily] = useState(false);
+  const [split, setSplit] = useState(false);
   // "/goal #12"면 이슈를 읽어 채운다. 남이 쓴 글일 수 있어 고쳐 본 뒤에만 시작한다.
   const number = Number(/^#(\d+)$/.exec(text)?.[1] ?? 0);
   const loadGitIssue = useStore((s) => s.loadGitIssue);
@@ -55,6 +58,24 @@ export function GoalStartBox({ text, busy, onStart, onCancel }: Props) {
       ) : (
         <p>{answer ? `이슈 #${number}를 읽지 못했습니다. gh 설치·로그인과 번호를 확인하세요.` : `이슈 #${number} 읽는 중…`}</p>
       )}
+      <label>
+        <input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} /> 분업: 하위 작업으로 나눠 worktree별로 동시에(최대 3개) 돌리기
+      </label>
+      {split ? (
+        <>
+          <div className="row">
+            <label>
+              전체 비용 상한($) <input type="number" min={0} step="0.5" placeholder="없음" value={maxUsd} onChange={(e) => setMaxUsd(e.target.value)} />
+            </label>
+            <span className="warn">나누기는 모델을 1회 호출합니다. 하위 작업은 목록을 승인한 뒤에 시작합니다.</span>
+          </div>
+          <div className="row">
+            <Button size="xs" disabled={!goalText.trim()} onClick={() => onSquad(goalText, Number(maxUsd) || undefined)}>나누기</Button>
+            <Button size="xs" variant="ghost" onClick={onCancel}>취소</Button>
+          </div>
+        </>
+      ) : (
+        <>
       <fieldset>
         <label>
           <input type="radio" name="autonomy" checked={autonomy === "ask-user"} onChange={() => setAutonomy("ask-user")} /> 질문은 비서가 답하고, 권한은 내가 승인
@@ -101,6 +122,8 @@ export function GoalStartBox({ text, busy, onStart, onCancel }: Props) {
         <Button size="xs" variant="ghost" onClick={onCancel}>취소</Button>
         {busy && <span className="warn">응답이 끝난 뒤 시작할 수 있습니다</span>}
       </div>
+        </>
+      )}
     </div>
   );
 }

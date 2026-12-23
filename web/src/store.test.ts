@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ChatEvent, Goal, ServerMsg } from "../../shared/protocol";
+import type { ChatEvent, Goal, ServerMsg, Squad } from "../../shared/protocol";
 import { activeConfirm, activePacks, activeTab, secretsOf, chatKey, packChecked, chatStatus, entryKey, initialState, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
 
 const apply = (msgs: (ServerMsg | LocalMsg)[]) => msgs.reduce(reduce, initialState());
@@ -665,7 +665,7 @@ test("커밋 칸: 제안 메시지가 초안이 되고, 커밋에 성공하면 �
 test("worktree 채팅은 이름을 기억해 재연결 때 같은 worktree로 다시 열고, chat.ready의 가지 이름을 보여 준다", () => {
   let s = inW([{ type: "local.chat.new", workspaceId: "/w", chatId: "c2", worktree: "ab12cd34" }]);
   s = reduce(s, { type: "chat.ready", workspaceId: "/w", chatId: "c2", worktree: { cwd: "/wt/w/ab12cd34", branch: "gaon/ab12cd34" } });
-  expect(s.chats[chatKey("/w", "c2")]!.worktree).toEqual({ name: "ab12cd34", branch: "gaon/ab12cd34" });
+  expect(s.chats[chatKey("/w", "c2")]!.worktree).toEqual({ name: "ab12cd34", branch: "gaon/ab12cd34", cwd: "/wt/w/ab12cd34" });
   s = reduce(s, { type: "local.connected", connected: false });
   expect(reopenChats(s, "/w", "claude")).toContainEqual({ type: "chat.open", harness: "claude", workspaceId: "/w", chatId: "c2", worktree: "ab12cd34" });
 });
@@ -710,4 +710,19 @@ test("읽어 온 이슈는 워크스페이스별로 마지막 것을 담는다",
   const issue = { number: 12, title: "로그인 실패", body: "재현", url: "https://github.com/a/b/issues/12" };
   const s = inW([{ type: "git.issue", workspaceId: "/w", number: 12, issue }]);
   expect(s.gitIssue["/w"]).toEqual({ number: 12, issue });
+});
+
+test("서버가 연 worktree 채팅도 worktree를 기억해 다시 연결할 때 같은 worktree로 연다", () => {
+  let s = apply([open("/w"), { type: "chat.ready", workspaceId: "/w", chatId: "sq-1-one", worktree: { cwd: "/wt/w/one", branch: "gaon/one" } }]);
+  expect(s.chats[chatKey("/w", "sq-1-one")]?.worktree).toEqual({ name: "one", branch: "gaon/one", cwd: "/wt/w/one" });
+  s = reduce(s, { type: "local.connected", connected: false });
+  expect(reopenChats(s, "/w", "claude").find((m) => m.chatId === "sq-1-one")).toMatchObject({ worktree: "one" });
+});
+
+test("squad.update는 같은 id를 바꾸고 새 id는 더한다, squad.list는 목록을 바꾼다", () => {
+  const sq: Squad = { id: "s1", workspaceId: "/w", text: "t", tasks: [], maxParallel: 3, costUsd: 0, status: "planning", createdAt: 1, updatedAt: 1 };
+  let s = apply([{ type: "squad.update", squad: sq }, { type: "squad.update", squad: { ...sq, status: "awaiting-approval" } }, { type: "squad.update", squad: { ...sq, id: "s2" } }]);
+  expect(s.squads["/w"]?.map((x) => [x.id, x.status])).toEqual([["s1", "awaiting-approval"], ["s2", "planning"]]);
+  s = reduce(s, { type: "squad.list", workspaceId: "/w", squads: [{ ...sq, id: "s3" }] });
+  expect(s.squads["/w"]?.map((x) => x.id)).toEqual(["s3"]);
 });

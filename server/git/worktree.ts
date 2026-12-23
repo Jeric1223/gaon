@@ -4,6 +4,7 @@ import { exec } from "./status";
 
 // 웹소켓으로 받은 이름을 경로와 가지 이름에 그대로 쓰므로 영소문자·숫자·하이픈만 받는다.
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const isWorktreeName = (name: string) => NAME.test(name);
 // 큰 저장소는 체크아웃이 몇 초 넘게 걸린다.
 const ADD_TIMEOUT = 120_000;
 

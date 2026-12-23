@@ -1,0 +1,97 @@
+import { useState } from "react";
+import { Pause, Play, Square, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import type { Goal, Squad, SquadTask } from "../../../shared/protocol";
+import { squadCosts } from "../squad";
+
+export const SQUAD_STATUS: Record<Squad["status"], string> = {
+  planning: "나누는 중",
+  "awaiting-approval": "승인 대기",
+  running: "분업 중",
+  judging: "종합 판단 중",
+  paused: "일시정지",
+  done: "완료",
+  partial: "일부 완료",
+  stopped: "중단됨",
+  failed: "실패",
+};
+
+const TASK_STATUS: Record<SquadTask["status"], string> = {
+  queued: "대기",
+  running: "작업 중",
+  paused: "일시정지",
+  done: "완료",
+  failed: "실패",
+  stopped: "중단됨",
+};
+
+interface Props {
+  squad: Squad;
+  /** 이 워크스페이스의 목표들(하위 작업 비용을 읽는다). */
+  goals: Goal[];
+  onApprove(squadId: string, tasks: { name: string; text: string }[]): void;
+  onAction(squadId: string, action: "pause" | "resume" | "stop"): void;
+}
+
+/** 분업 띠: 하위 작업 목록 승인, 진행 상황, 하위 작업별 비용과 합계, 종합 판단. */
+export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
+  const [closed, setClosed] = useState(false);
+  const [draft, setDraft] = useState(() => squad.tasks.map(({ name, text }) => ({ name, text })));
+  const finished = squad.status === "done" || squad.status === "partial" || squad.status === "stopped" || squad.status === "failed";
+  if (closed && finished) return null;
+  const costs = squadCosts(squad, goals);
+  const approving = squad.status === "awaiting-approval";
+  return (
+    <div className="goal-bar squad-bar" aria-label="분업">
+      <div className="goal-head">
+        <span className={`goal-badge ${squad.status}`}>{SQUAD_STATUS[squad.status]}</span>
+        <span className="goal-text" title={squad.text}>{squad.text}</span>
+        <span className="goal-num">합계 ${costs.total.toFixed(2)}{squad.maxUsd !== undefined && ` / $${squad.maxUsd}`}</span>
+        {squad.status === "paused" || (squad.status === "running" && squad.tasks.some((t) => t.status === "paused")) ? (
+          <Button variant="ghost" size="icon-xs" aria-label="분업 재개" tooltip="재개" onClick={() => onAction(squad.id, "resume")}><Play /></Button>
+        ) : squad.status === "running" ? (
+          <Button variant="ghost" size="icon-xs" aria-label="분업 일시정지" tooltip="일시정지(도는 턴은 마저 끝냅니다)" onClick={() => onAction(squad.id, "pause")}><Pause /></Button>
+        ) : null}
+        {finished ? (
+          <Button variant="ghost" size="icon-xs" aria-label="분업 닫기" onClick={() => setClosed(true)}><X /></Button>
+        ) : (
+          <Button variant="ghost" size="icon-xs" aria-label="분업 중단" tooltip="중단(도는 하위 작업도 멈춥니다)" onClick={() => onAction(squad.id, "stop")}><Square /></Button>
+        )}
+      </div>
+      {squad.status === "planning" && <span className="goal-num">하위 작업으로 나누는 중…</span>}
+      {squad.pauseReason && (squad.status === "paused" || squad.status === "failed") && <span className="goal-num">{squad.pauseReason}</span>}
+      {approving ? (
+        <div className="squad-approve">
+          <p>하위 작업을 확인하고 고친 뒤 시작하세요. 각자 다른 worktree(가지 gaon/이름)에서 동시에 최대 3개씩 돕니다.</p>
+          <ol>
+            {draft.map((t, i) => (
+              <li key={i}>
+                <input aria-label={`${i + 1}번 이름`} value={t.name} onChange={(e) => setDraft((d) => d.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                <textarea aria-label={`${i + 1}번 내용`} rows={2} value={t.text} onChange={(e) => setDraft((d) => d.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))} />
+                <Button variant="ghost" size="icon-xs" aria-label={`${t.name} 빼기`} onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}><X /></Button>
+              </li>
+            ))}
+          </ol>
+          <div className="row">
+            <Button size="xs" disabled={!draft.length} onClick={() => onApprove(squad.id, draft)}>{draft.length}개 시작</Button>
+            <span className="warn">시작하면 하위 작업마다 작업 채팅과 비서가 돌아 비용이 듭니다.</span>
+          </div>
+        </div>
+      ) : (
+        squad.tasks.length > 0 && (
+          <ul className="squad-tasks">
+            {squad.tasks.map((t) => (
+              <li key={t.id}>
+                <span className={`goal-badge ${t.status}`}>{TASK_STATUS[t.status]}</span>
+                <span className="goal-text" title={t.text}>{t.name}</span>
+                <span className="goal-num">${(costs.tasks[t.id] ?? 0).toFixed(2)}</span>
+                {t.error && <span className="warn">{t.error}</span>}
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+      {squad.verdict && <p className="squad-verdict">{squad.verdict}</p>}
+    </div>
+  );
+}

@@ -229,6 +229,14 @@ export type ClientMsg =
   | { type: "goal.stop"; goalId: string }
   | { type: "goal.reply"; goalId: string; text: string }
   | { type: "goal.list"; workspaceId: string }
+  /** 목표를 하위 작업으로 나눈다(플래너 모델 1회). 승인 전에는 아무것도 실행하지 않는다. */
+  | { type: "squad.plan"; workspaceId: string; text: string; maxUsd?: number }
+  /** 사용자가 고친 하위 작업 목록으로 실행을 시작한다. */
+  | { type: "squad.approve"; squadId: string; tasks: { name: string; text: string }[] }
+  | { type: "squad.pause"; squadId: string }
+  | { type: "squad.resume"; squadId: string }
+  | { type: "squad.stop"; squadId: string }
+  | { type: "squad.list"; workspaceId: string }
   | { type: "history.search"; workspaceId: string; query: string }
   | { type: "commands.list"; workspaceId: string }
   | { type: "git.status"; workspaceId: string }
@@ -305,6 +313,8 @@ export type ServerMsg =
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "goal.update"; goal: Goal }
   | { type: "goal.list"; workspaceId: string; goals: Goal[] }
+  | { type: "squad.update"; squad: Squad }
+  | { type: "squad.list"; workspaceId: string; squads: Squad[] }
   | ({ type: "accounts" } & Accounts)
   | { type: "permission.request"; workspaceId: string; chatId: string; id: string; tool: string; server?: string; input?: unknown }
   /** replay = 다시 붙은 화면에 보내는 지난 출력 전체(화면을 비우고 그린다). */
@@ -374,6 +384,42 @@ export interface Goal {
   /** 비서가 ask_user로 물은 질문. */
   question?: string;
   log: { at: number; step: number; action: string; note: string }[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type SquadStatus = "planning" | "awaiting-approval" | "running" | "judging" | "paused" | "done" | "partial" | "stopped" | "failed";
+
+/** 분업 목표의 하위 작업. 시작하면 worktree 채팅 하나와 Goal 하나가 생긴다. */
+export interface SquadTask {
+  id: string;
+  /** worktree 이름(가지 gaon/<name>)이자 채팅 이름. */
+  name: string;
+  text: string;
+  chatId?: string;
+  goalId?: string;
+  /** paused도 슬롯을 차지한다. done·failed·stopped만 슬롯을 비운다. */
+  status: "queued" | "running" | "paused" | "done" | "failed" | "stopped";
+  /** 시작·재개하지 못한 이유. */
+  error?: string;
+}
+
+/** 목표 하나를 하위 작업 여러 개로 나눠 동시에(최대 3개) 돌린다. */
+export interface Squad {
+  id: string;
+  workspaceId: string;
+  text: string;
+  tasks: SquadTask[];
+  /** 서버가 정한 동시 실행 상한(3 이하). */
+  maxParallel: number;
+  /** 하위 작업 전체 상한. 하위 작업 수로 나눠 각 Goal.maxUsd에 넣는다. */
+  maxUsd?: number;
+  /** 플래너·종합 판단 비용만. 하위 작업 비용은 각 Goal.costUsd에 있다. */
+  costUsd: number;
+  status: SquadStatus;
+  pauseReason?: string;
+  /** 종합 판단의 요약. */
+  verdict?: string;
   createdAt: number;
   updatedAt: number;
 }

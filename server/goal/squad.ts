@@ -1,0 +1,255 @@
+import { randomUUID } from "node:crypto";
+import type { Goal, Squad, SquadTask } from "../../shared/protocol";
+import { isWorktreeName } from "../git/worktree";
+import type { SquadStore } from "./store";
+
+/** 동시에 도는 하위 작업 상한. 저장된 값이나 요청이 더 커도 이 값으로 자른다. */
+export const MAX_PARALLEL = 3;
+export const MAX_TASKS = 8;
+
+export type Planner = (i: { text: string; cwd: string }) => Promise<{ tasks?: { name: string; text: string }[]; costUsd: number }>;
+
+export interface SquadResult {
+  task: SquadTask;
+  goal?: Goal;
+  diffStat: string;
+}
+export type Synth = (i: { squad: Squad; results: SquadResult[]; cwd: string }) => Promise<{ verdict?: { achieved: boolean; summary: string }; costUsd: number }>;
+
+/** 분업이 바깥에 시키는 일. Connection이 구현한다. */
+export interface SquadHost {
+  /** 하위 작업의 worktree 채팅을 연다. 이미 있으면 그 worktree를 이어 쓴다. */
+  openTask(squad: Squad, task: SquadTask): Promise<{ chatId: string; cwd: string }>;
+  startGoal(squad: Squad, task: SquadTask, at: { chatId: string; cwd: string }, maxUsd?: number): Promise<Goal>;
+  /** 채팅이 닫혀 있으면 그 작업의 worktree로 다시 열고 재개한다. */
+  resumeGoal(goal: Goal, task: SquadTask): Promise<void>;
+  pauseGoal(goalId: string): Promise<void>;
+  stopGoal(goalId: string): Promise<void>;
+  goal(goalId: string): Promise<Goal | undefined>;
+  /** 이미 있는 가온 worktree 이름. */
+  takenNames(workspaceId: string): Promise<string[]>;
+  diffStat(cwd: string): Promise<string>;
+  changed(squad: Squad): void;
+}
+
+const FINISHED = new Set<SquadTask["status"]>(["done", "failed", "stopped"]);
+const finished = (t: SquadTask) => FINISHED.has(t.status);
+/** done·failed·stopped만 슬롯을 비운다. 일시정지도 차지해야 재개했을 때 상한을 넘지 않는다. */
+const occupied = (s: Squad) => s.tasks.filter((t) => t.status === "running" || t.status === "paused").length;
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** 플래너가 준 이름을 worktree 이름 규칙(영소문자·숫자·하이픈)에 맞추고 겹치지 않게 한다. */
+function slugs(names: string[]): string[] {
+  const used = new Set<string>();
+  return names.map((raw, i) => {
+    const base =
+      raw
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 36) || `task-${i + 1}`;
+    let name = base;
+    for (let n = 2; used.has(name); n++) name = `${base}-${n}`;
+    used.add(name);
+    return name;
+  });
+}
+
+const status = (g: Goal["status"]): SquadTask["status"] => (g === "done" || g === "failed" || g === "stopped" ? g : g === "paused" ? "paused" : "running");
+
+export class SquadRunner {
+  constructor(
+    private store: SquadStore,
+    private planner: Planner,
+    private synth: Synth,
+    private host: SquadHost,
+    private now: () => number = Date.now,
+  ) {}
+
+  private async save(s: Squad): Promise<void> {
+    s.updatedAt = this.now();
+    this.host.changed(structuredClone(s));
+    await this.store.put(s);
+  }
+
+  private async get(id: string): Promise<Squad> {
+    const s = (await this.store.all()).find((x) => x.id === id);
+    if (!s) throw new Error("없는 분업입니다");
+    return s;
+  }
+
+  async list(workspaceId: string): Promise<Squad[]> {
+    return (await this.store.all()).filter((s) => s.workspaceId === workspaceId);
+  }
+
+  /** 플래너로 하위 작업 목록을 만든다. 실행은 approve 뒤에만 한다. */
+  async plan(a: { workspaceId: string; cwd: string; text: string; maxUsd?: number }): Promise<Squad> {
+    const text = a.text.trim();
+    if (!text) throw new Error("목표를 적어 주세요");
+    const at = this.now();
+    const s: Squad = { id: randomUUID(), workspaceId: a.workspaceId, text, tasks: [], maxParallel: MAX_PARALLEL, ...(a.maxUsd && a.maxUsd > 0 ? { maxUsd: a.maxUsd } : {}), costUsd: 0, status: "planning", createdAt: at, updatedAt: at };
+    await this.save(s);
+    void (async () => {
+      try {
+        const { tasks, costUsd } = await this.planner({ text, cwd: a.cwd });
+        s.costUsd += costUsd;
+        const list = (tasks ?? []).filter((t) => t.text.trim()).slice(0, MAX_TASKS);
+        if (!list.length) {
+          s.status = "failed";
+          s.pauseReason = "하위 작업을 만들지 못했습니다";
+        } else {
+          const names = slugs(list.map((t) => t.name));
+          s.tasks = list.map((t, i) => ({ id: randomUUID(), name: names[i]!, text: t.text.trim(), status: "queued" }));
+          s.status = "awaiting-approval";
+        }
+      } catch (e) {
+        s.status = "failed";
+        s.pauseReason = message(e);
+      }
+      await this.save(s);
+    })();
+    return structuredClone(s);
+  }
+
+  /** 사용자가 고친 목록으로 시작한다. */
+  async approve(id: string, tasks: { name: string; text: string }[]): Promise<void> {
+    const s = await this.get(id);
+    if (s.status !== "awaiting-approval") throw new Error("승인할 수 있는 상태가 아닙니다");
+    if (!tasks.length || tasks.length > MAX_TASKS) throw new Error(`하위 작업은 1~${MAX_TASKS}개여야 합니다`);
+    const taken = new Set(await this.host.takenNames(s.workspaceId));
+    const seen = new Set<string>();
+    for (const t of tasks) {
+      if (!isWorktreeName(t.name)) throw new Error(`이름은 영소문자·숫자·하이픈만 쓸 수 있습니다: ${t.name}`);
+      if (seen.has(t.name)) throw new Error(`이름이 겹칩니다: ${t.name}`);
+      if (taken.has(t.name)) throw new Error(`이미 있는 worktree 이름입니다: ${t.name}`);
+      if (!t.text.trim()) throw new Error(`내용이 비었습니다: ${t.name}`);
+      seen.add(t.name);
+    }
+    s.tasks = tasks.map((t) => ({ id: randomUUID(), name: t.name, text: t.text.trim(), status: "queued" }));
+    s.status = "running";
+    await this.save(s);
+    await this.pump(s);
+  }
+
+  async pause(id: string): Promise<void> {
+    const s = await this.get(id);
+    if (s.status !== "running") return;
+    s.status = "paused";
+    s.pauseReason = "일시정지";
+    await this.save(s);
+    for (const t of s.tasks) if (t.status === "running" && t.goalId) await this.host.pauseGoal(t.goalId);
+  }
+
+  async resume(id: string): Promise<void> {
+    const s = await this.get(id);
+    const stuck = s.status === "running" && s.tasks.some((t) => t.status === "paused");
+    if (s.status !== "paused" && !stuck) return;
+    s.status = "running";
+    s.pauseReason = undefined;
+    await this.save(s);
+    for (const t of s.tasks) {
+      if (t.status !== "paused") continue;
+      // 시작하던 중에 끊겨 목표가 없으면 처음부터 다시 시작한다.
+      const goal = t.goalId ? await this.host.goal(t.goalId) : undefined;
+      if (!goal) {
+        t.status = "queued";
+        continue;
+      }
+      if (goal.status !== "paused") {
+        t.status = status(goal.status);
+        continue;
+      }
+      try {
+        await this.host.resumeGoal(goal, t);
+        t.error = undefined;
+      } catch (e) {
+        t.error = message(e);
+      }
+    }
+    await this.save(s);
+    await this.pump(s);
+  }
+
+  async stop(id: string): Promise<void> {
+    const s = await this.get(id);
+    if (s.status === "done" || s.status === "partial" || s.status === "stopped" || s.status === "failed") return;
+    s.status = "stopped";
+    for (const t of s.tasks) {
+      if (finished(t)) continue;
+      if (t.goalId) await this.host.stopGoal(t.goalId).catch(() => {});
+      t.status = "stopped";
+    }
+    await this.save(s);
+  }
+
+  /** 하위 목표의 상태가 바뀌었다(GoalHost.changed에서 부른다). */
+  async goalChanged(goal: Goal): Promise<void> {
+    const s = (await this.store.all()).find((x) => x.workspaceId === goal.workspaceId && x.tasks.some((t) => t.goalId === goal.id));
+    const t = s?.tasks.find((x) => x.goalId === goal.id);
+    if (!s || !t || finished(t)) return;
+    const next = status(goal.status);
+    if (next === t.status) return;
+    t.status = next;
+    await this.save(s);
+    if (finished(t)) await this.pump(s);
+  }
+
+  /** 빈 슬롯만큼 대기 작업을 시작하고, 모두 끝났으면 종합 판단을 한다. */
+  private async pump(s: Squad): Promise<void> {
+    if (s.status !== "running") return;
+    const limit = Math.min(s.maxParallel, MAX_PARALLEL);
+    for (const t of s.tasks) {
+      if (occupied(s) >= limit) break;
+      if (t.status !== "queued") continue;
+      // await 전에 표시해야 동시에 불린 pump가 같은 슬롯을 다시 쓰지 않는다.
+      t.status = "running";
+      void this.launch(s, t);
+    }
+    await this.save(s);
+    if (s.tasks.every(finished)) await this.conclude(s);
+  }
+
+  private async launch(s: Squad, t: SquadTask): Promise<void> {
+    try {
+      const at = await this.host.openTask(s, t);
+      t.chatId = at.chatId;
+      const maxUsd = s.maxUsd ? s.maxUsd / s.tasks.length : undefined;
+      const goal = await this.host.startGoal(s, { ...t, text: `${t.text}\n\n(전체 목표: ${s.text}\n이 작업은 그 일부이고, 다른 작업은 다른 worktree에서 동시에 진행됩니다. 이 작업 범위만 하세요.)` }, at, maxUsd);
+      t.goalId = goal.id;
+      // 시작하는 사이에 이미 끝났을 수 있다.
+      const now = await this.host.goal(goal.id);
+      if (now && !finished(t)) t.status = status(now.status);
+    } catch (e) {
+      t.status = "failed";
+      t.error = message(e);
+    }
+    await this.save(s);
+    if (finished(t)) await this.pump(s);
+  }
+
+  private async conclude(s: Squad): Promise<void> {
+    if (s.status !== "running") return;
+    s.status = "judging";
+    await this.save(s);
+    try {
+      const results: SquadResult[] = [];
+      for (const task of s.tasks) {
+        const goal = task.goalId ? await this.host.goal(task.goalId) : undefined;
+        results.push({ task, goal, diffStat: goal ? await this.host.diffStat(goal.cwd).catch(() => "") : "" });
+      }
+      const { verdict, costUsd } = await this.synth({ squad: s, results, cwd: s.workspaceId });
+      s.costUsd += costUsd;
+      if (!verdict) {
+        s.status = "paused";
+        s.pauseReason = "종합 판단이 결정을 내지 못함";
+      } else {
+        s.verdict = verdict.summary;
+        s.status = verdict.achieved && s.tasks.every((t) => t.status === "done") ? "done" : "partial";
+      }
+    } catch (e) {
+      s.status = "paused";
+      s.pauseReason = message(e);
+    }
+    await this.save(s);
+  }
+}

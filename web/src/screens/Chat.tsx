@@ -7,6 +7,8 @@ import { ContextRing, SessionControls } from "../components/SessionControls";
 import { QuestionCard } from "../components/QuestionCard";
 import { GoalBar } from "../components/GoalBar";
 import { GoalStartBox } from "../components/GoalStartBox";
+import { SquadBar } from "../components/SquadBar";
+import { latestSquad, squadOfGoal } from "../squad";
 import { GoalHistory } from "../components/GoalHistory";
 import { FileMenu, SessionMenu, SlashMenu } from "../components/SlashMenu";
 import { ToolChip } from "../components/ToolChip";
@@ -165,6 +167,8 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const [goalDraft, setGoalDraft] = useState<string | null>(null);
   useEffect(() => setGoalDraft(null), [draftKey]);
   const goal = s.goals[draftKey];
+  // 분업은 워크스페이스 단위라 그 워크스페이스의 어느 채팅에서도 보인다.
+  const squad = latestSquad(s.squads[w?.id ?? ""]);
   const submit = () => {
     const g = s.harness === "claude" ? goalQuery(text.trim()) : null;
     if (g !== null) {
@@ -201,7 +205,8 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         if (chatReady) void attach([...e.dataTransfer.files]);
       }}
     >
-      {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} history={s.goalHistory[goal.workspaceId]} />}
+      {squad && <SquadBar key={`${squad.id}-${squad.status === "awaiting-approval"}`} squad={squad} goals={s.goalHistory[squad.workspaceId] ?? []} onApprove={s.approveSquad} onAction={s.squadAction} />}
+      {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} history={s.goalHistory[goal.workspaceId]} squad={squadOfGoal(s.squads[goal.workspaceId], goal.id)} />}
       <div className="messages">
         {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}
         {messages.length === 0 && !streaming && (
@@ -288,6 +293,10 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             onCancel={() => setGoalDraft(null)}
             onStart={(start) => {
               s.startGoal(start, chatId);
+              setGoalDraft(null);
+            }}
+            onSquad={(text, maxUsd) => {
+              s.planSquad(text, maxUsd);
               setGoalDraft(null);
             }}
           />

@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Pause, Play, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GoalHistory } from "./GoalHistory";
-import type { Goal } from "../../../shared/protocol";
+import type { Goal, Squad } from "../../../shared/protocol";
+import { squadCosts } from "../squad";
 
 const STATUS: Record<Goal["status"], string> = {
   scheduled: "예약됨",
@@ -20,10 +21,12 @@ interface Props {
   history?: Goal[];
   onAction(goalId: string, action: "pause" | "resume" | "stop"): void;
   onReply(goalId: string, text: string): void;
+  /** 이 목표가 하위 작업인 분업. 하위 작업별 비용과 합계를 보여 준다. */
+  squad?: Squad;
 }
 
 /** 채팅 위의 목표 띠: 한 줄 요약, 펼치면 비서의 판단 일지. */
-export function GoalBar({ goal, history = [], onAction, onReply }: Props) {
+export function GoalBar({ goal, history = [], onAction, onReply, squad }: Props) {
   const [open, setOpen] = useState(false);
   const [closed, setClosed] = useState(false);
   const [answer, setAnswer] = useState("");
@@ -53,6 +56,7 @@ export function GoalBar({ goal, history = [], onAction, onReply }: Props) {
         )}
       </div>
       {goal.pauseReason && (goal.status === "paused" || goal.status === "failed") && <span className="goal-num">{goal.pauseReason}</span>}
+      {squad && <SquadCost squad={squad} goals={history} />}
       {goal.status === "waiting-user" && (
         <div className="goal-ask">
           {goal.question ? (
@@ -86,5 +90,15 @@ export function GoalBar({ goal, history = [], onAction, onReply }: Props) {
       )}
       {open && <GoalHistory goals={history} />}
     </div>
+  );
+}
+
+/** 분업의 하위 작업별 비용과 합계 한 줄. */
+function SquadCost({ squad, goals }: { squad: Squad; goals: Goal[] }) {
+  const costs = squadCosts(squad, goals);
+  return (
+    <span className="squad-cost" aria-label="분업 비용">
+      분업 {squad.tasks.map((t) => `${t.name} $${(costs.tasks[t.id] ?? 0).toFixed(2)}`).join(" · ")} · 합계 ${costs.total.toFixed(2)}
+    </span>
   );
 }

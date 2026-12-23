@@ -409,6 +409,20 @@ aside.side form.new-pack input { flex: 1; min-width: 0; }
 .goal-badge.failed { color: var(--bad); }
 .goal-log { margin: 0; padding: 0; list-style: none; max-height: 160px; overflow-y: auto; color: var(--muted-foreground); display: flex; flex-direction: column; gap: 2px; }
 .goal-ask { display: flex; flex-direction: column; gap: 4px; }
+.goal-badge.partial, .goal-badge.awaiting-approval { background: var(--status-warning-background); color: var(--status-warning-text); }
+.goal-badge.stopped, .goal-badge.queued { color: var(--muted-foreground); }
+.squad-tasks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.squad-tasks li { display: flex; align-items: center; gap: 8px; }
+.squad-tasks .goal-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.squad-tasks .goal-num, .squad-cost { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.squad-tasks .warn, .squad-approve .warn { color: var(--status-warning-text); }
+.squad-approve { display: flex; flex-direction: column; gap: 6px; }
+.squad-approve p, .squad-verdict { margin: 0; white-space: pre-wrap; }
+.squad-approve ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.squad-approve li { display: grid; grid-template-columns: 140px 1fr auto; gap: 6px; align-items: start; }
+.squad-approve input, .squad-approve textarea { border: 1px solid var(--input); border-radius: 6px; background: var(--card); color: inherit; padding: 4px 8px; font: inherit; }
+.squad-approve textarea { resize: vertical; }
+.squad-approve .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .goal-ask p { margin: 0; white-space: pre-wrap; }
 .goal-ask form { display: flex; gap: 8px; }
 .goal-ask input, .goal-start input, .goal-start select, .goal-start textarea { border: 1px solid var(--input); border-radius: 6px; background: var(--card); color: inherit; padding: 4px 8px; font: inherit; }

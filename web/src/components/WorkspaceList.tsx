@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { ago } from "../ago";
 import { resumable } from "../slash";
-import { Activity, ChevronDown, Folder, FolderPlus, GitBranch, MessageSquare, Plus, ShieldAlert, X } from "lucide-react";
+import { Activity, ChevronDown, FileDiff, Folder,FolderPlus, GitBranch, MessageSquare, Plus, ShieldAlert, X } from "lucide-react";
 import { cn } from "@/lib/class-names";
 import { chatKey, useStore, workspaceStatus, type WorkspaceView } from "../store";
-import { chatGroups } from "../chatGroups";
+import { chatGroups, workspaceSummary } from "../chatGroups";
 import { StatusDot } from "./StatusDot";
 import { WorktreeDialog } from "./WorktreeDialog";
 import { Tip } from "./Tip";
@@ -100,6 +100,7 @@ function ChatSection() {
         >
           <StatusDot status={c.status} />
           <span className="min-w-0 flex-1 truncate">{c.title}</span>
+          {c.goal && <span className="shrink-0 text-[10px] text-gaon">{c.goal}</span>}
         </button>
       ))}
       {active && past.slice(0, 15).map((x) => (
@@ -117,12 +118,14 @@ const nameOf = (dir: string) => dir.split("/").filter(Boolean).pop() ?? dir;
 function Row({ w }: { w: WorkspaceView }) {
   const { selectWorkspace, closeWorkspace } = useStore();
   const status = useStore((s) => workspaceStatus(s, w));
+  const goal = useStore((s) => chatGroups(s, w).flatMap((g) => g.chats).find((c) => c.goal)?.goal);
   return (
     <div className="group/row relative flex h-8 items-center rounded-lg hover:bg-foreground/6">
       <button data-slot="ws-row" className="flex min-w-0 flex-1 items-center gap-2 px-2 text-left text-[13px] font-semibold" title={w.dir} onClick={() => selectWorkspace(w.id)}>
         <Folder className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{nameOf(w.dir)}</span>
         <StatusDot status={status} />
+        {goal && <span className="shrink-0 text-[10px] font-normal text-gaon">{goal}</span>}
       </button>
       <CloseButton w={w} onClose={() => closeWorkspace(w.id)} className="invisible group-hover/row:visible" />
     </div>
@@ -134,6 +137,12 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
   const packs = useStore((s) => s.wsPacks[w.id]);
   const busy = useBusy(w);
   const pending = usePending(w);
+  const state = useStore();
+  const { changed, cost } = workspaceSummary(state, w.id);
+  // 응답이 끝날 때마다 변경 파일 수를 새로 읽는다.
+  useEffect(() => {
+    if (!busy) state.loadGit();
+  }, [w.id, busy]);
   return (
     // 활성 카드는 물든 틀 위에 작업 패널과 같은 바탕으로 떠 있고, 폴더 아이콘만 가온 색을 쓴다.
     <div className="group/row relative rounded-lg bg-background px-2 py-2 shadow-panel">
@@ -157,6 +166,12 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
             <ShieldAlert className="size-3" />승인 {pending}
           </Chip>
         )}
+        {changed && (
+          <Chip>
+            <FileDiff className="size-3" />변경 {changed}
+          </Chip>
+        )}
+        {cost && <Chip>목표 {cost}</Chip>}
         {packs?.map((p) => <Chip key={p.id}>{p.manifest.name}</Chip>)}
         <WorktreeDialog />
       </div>
@@ -187,6 +202,7 @@ function ChatTree({ w }: { w: WorkspaceView }) {
             >
               <StatusDot status={c.status} />
               <span className="min-w-0 flex-1 truncate">{c.title}</span>
+              {c.goal && <span className="shrink-0 text-[10px] text-gaon">{c.goal}</span>}
               {c.model && <span className="shrink-0 text-[10px] text-muted-foreground">{c.model.replace(/^claude-/, "")}</span>}
             </button>
           ))}

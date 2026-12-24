@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { setRatio } from "../terminal/layout";
-import { type Edge, type PaneLayout, type PaneTab, closeTab, dropTerm, initialLayout, moveTab, openTab, reconcile, revealTab, splitPane, splitToEdge } from "./model";
+import { type Edge, type PaneLayout, type PaneTab, closeTab, initialLayout, moveTab, openTab, reconcile, revealTab, splitPane, splitToEdge } from "./model";
 
 type PanesState = {
   /** 워크스페이스별 패널 배치. 다음 실행 때 그대로 연다(채팅 탭 id도 저장·복원된다, layoutSave.ts). */
@@ -20,7 +20,6 @@ type PanesState = {
   /** paneId에 Claude Code 터미널 탭을 새로 연다. resume을 주면 그 세션을 이어 연다. */
   openTerm(workspaceId: string, paneId: string, resume?: string): void;
   /** 셸이 끝난 터미널 탭을 모든 워크스페이스에서 뺀다. */
-  dropTerm(termId: string): void;
 };
 
 let seq = 1;
@@ -56,9 +55,6 @@ export const usePanes = create<PanesState>()(persist((set) => {
     resize: (w, splitId, ratio) => update(w, (l) => ({ ...l, root: setRatio(l.root, splitId, ratio) })),
     openTerm: (w, paneId, resume) =>
       update(w, (l) => openTab(l, paneId, { kind: "term", termId: newTermId(), session: resume ?? crypto.randomUUID(), ...(resume ? { resumed: true as const } : {}) })),
-    dropTerm: (termId) => {
-      for (const w of Object.keys(usePanes.getState().layouts)) update(w, (l) => dropTerm(l, termId));
-    },
   };
 }, {
   name: "gaon.panes",

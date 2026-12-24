@@ -7,7 +7,7 @@ let sent: ClientMsg[];
 beforeEach(() => {
   sent = [];
   bindTerminalSocket((m) => sent.push(m));
-  useTerminals.setState({ open: false, layouts: {}, generation: {} });
+  useTerminals.setState({ open: false, layouts: {}, generation: {}, exited: {}, restarts: {} });
 });
 
 const layout = (ws: string) => useTerminals.getState().layouts[ws]!;
@@ -57,14 +57,23 @@ test("칸을 닫으면 셸을 끄고 남은 칸이 활성, 마지막 칸이면 �
   expect(useTerminals.getState().open).toBe(false);
 });
 
-test("셸이 스스로 끝나면(term.exit) 그 칸을 지운다(term.close는 보내지 않는다)", () => {
+test("셸이 스스로 끝나면(term.exit) 칸은 남기고 끝난 표시(종료 코드)를 단다. term.close는 보내지 않는다", () => {
   const t = useTerminals.getState();
   t.toggle("w1");
   t.splitPane("w1", "vertical");
   const second = layout("w1").active;
-  routeTerminal({ type: "term.exit", termId: second });
-  expect(leaves(layout("w1").root)).not.toContain(second);
+  routeTerminal({ type: "term.exit", termId: second, code: 2 });
+  expect(leaves(layout("w1").root)).toContain(second);
+  expect(useTerminals.getState().exited[second]).toEqual({ code: 2 });
   expect(sent).toEqual([]);
+});
+
+test("다시 시작하면 끝난 표시를 지우고 그 칸의 재시작 횟수를 올린다(칸이 term.open을 다시 보낸다)", () => {
+  routeTerminal({ type: "term.exit", termId: "tr" });
+  expect(useTerminals.getState().exited.tr).toEqual({});
+  useTerminals.getState().restart("tr");
+  expect(useTerminals.getState().exited.tr).toBeUndefined();
+  expect(useTerminals.getState().restarts.tr).toBe(1);
 });
 
 test("워크스페이스가 닫히면 그 배치를 버린다", () => {

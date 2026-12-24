@@ -13,8 +13,8 @@ const SCROLLBACK = 200_000;
 
 export interface TerminalEvents {
   onData(termId: string, data: string): void;
-  /** 셸이 스스로 끝났을 때만(exit, ^D). close로 끝낸 셸은 알리지 않는다. */
-  onExit(termId: string): void;
+  /** 셸이 스스로 끝났을 때만(exit, ^D). close로 끝낸 셸은 알리지 않는다. code: 종료 코드(신호로 끝났으면 없음). */
+  onExit(termId: string, code?: number): void;
 }
 
 /** node-pty의 IPty 중 쓰는 부분. bun에서는 node-pty가 동작하지 않아 테스트는 파이프로 도는 가짜를 넣는다. */
@@ -22,7 +22,7 @@ export interface Pty {
   /** 앞에서 도는 명령 이름(node-pty). 테스트용 파이프에는 없다. */
   readonly process?: string;
   onData(cb: (data: string) => void): unknown;
-  onExit(cb: () => void): unknown;
+  onExit(cb: (e: { exitCode?: number }) => void): unknown;
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(): void;
@@ -115,12 +115,12 @@ export class Terminals {
       entry.buffer.push(text);
       this.events.onData(termId, text);
     });
-    pty.onExit(() => {
+    pty.onExit(({ exitCode }) => {
       done();
       // close로 지운 셸이거나, 같은 id로 새로 띄운 셸이면 알리지 않는다.
       if (this.shells.get(termId) !== entry) return;
       this.shells.delete(termId);
-      this.events.onExit(termId);
+      this.events.onExit(termId, exitCode);
     });
     // 로그인 셸의 시작 배너가 작은 패널을 채우지 않도록 ^L로 화면을 지운다(키 입력이라 스크롤백에 남지 않는다).
     if (!run) setTimeout(() => this.write(termId, "\x0c"), 700);

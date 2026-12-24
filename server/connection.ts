@@ -213,7 +213,7 @@ export class Connection {
     this.terminals = new Terminals(
       {
         onData: (termId, data) => this.send({ type: "term.data", termId, data }),
-        onExit: (termId) => this.send({ type: "term.exit", termId }),
+        onExit: (termId, code) => this.send({ type: "term.exit", termId, ...(code === undefined ? {} : { code }) }),
       },
       deps.shell,
       deps.spawnPty,

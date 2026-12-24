@@ -29,10 +29,11 @@ afterEach(() => terms?.closeAll());
 function harness() {
   const out = new Map<string, string>();
   const exits: string[] = [];
+  const codes = new Map<string, number | undefined>();
   terms = new Terminals(
     {
       onData: (termId, data) => out.set(termId, (out.get(termId) ?? "") + data),
-      onExit: (termId) => exits.push(termId),
+      onExit: (termId, code) => (exits.push(termId), codes.set(termId, code)),
     },
     "/bin/sh",
     pipePty,
@@ -44,7 +45,7 @@ function harness() {
     }
     throw new Error(`${termId}에서 "${text}"를 못 받음. 받은 것: ${JSON.stringify(out.get(termId))}`);
   };
-  return { terms, out, exits, waitFor };
+  return { terms, out, exits, codes, waitFor };
 }
 
 test("워크스페이스 폴더에서 셸이 열리고 입력이 실행된다", async () => {
@@ -101,4 +102,12 @@ test("Claude Code 명령: 셸 없이 claude를 띄우고, 세션 기록이 있�
   expect(() => agentCommand("x; rm -rf ~")).toThrow();
   expect(() => agentCommand("../../etc/passwd")).toThrow();
   expect(() => agentCommand("")).toThrow();
+});
+
+test("셸이 끝나면 종료 코드를 함께 알린다", async () => {
+  const { terms, exits, codes } = harness();
+  terms.open("q3", "w1", tmpdir(), 80, 24);
+  terms.write("q3", "exit 3\n");
+  for (let i = 0; i < 60 && exits.length === 0; i++) await Bun.sleep(50);
+  expect(codes.get("q3")).toBe(3);
 });

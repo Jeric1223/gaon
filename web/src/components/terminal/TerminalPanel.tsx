@@ -24,7 +24,7 @@ function Pane({ node, workspaceId, active }: { node: PaneNode; workspaceId: stri
   if (node.type === "leaf") {
     return (
       <div className={node.id === active ? "term-pane on" : "term-pane"} onPointerDown={() => focusPane(workspaceId, node.id)}>
-        <TerminalView workspaceId={workspaceId} termId={node.id} focused={node.id === active} />
+        <TerminalView workspaceId={workspaceId} termId={node.id} focused={node.id === active} onClose={() => useTerminals.getState().closePane(workspaceId, node.id)} />
       </div>
     );
   }

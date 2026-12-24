@@ -13,7 +13,7 @@ export const pipePty: SpawnPty = (file, args, { cwd, env }) => {
       child.stderr.setEncoding("utf8").on("data", cb);
     },
     onExit(cb) {
-      child.on("exit", () => cb());
+      child.on("exit", (code) => cb(code === null ? {} : { exitCode: code }));
     },
     write: (data) => void child.stdin.write(data),
     resize: () => {},

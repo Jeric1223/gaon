@@ -921,7 +921,6 @@ const toolWaits = new Map<string, { resolve(v: unknown): void; reject(e: Error):
 
 export const useStore = create<State & Actions>((set, get) => {
   const dispatch = (m: ServerMsg | LocalMsg) => {
-    if (m.type === "term.exit") usePanes.getState().dropTerm(m.termId);
     if (m.type === "term.data" || m.type === "term.exit") return routeTerminal(m);
     if (m.type === "term.profile") return useTerminals.setState({ profile: m.profile });
     if (m.type === "tool.result") {

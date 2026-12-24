@@ -417,7 +417,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
         ) : current.kind === "diff" ? (
           <AllDiffs workspaceId={workspaceId} />
         ) : current.kind === "term" ? (
-          <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} agent={current.session ? { session: current.session } : {}} />
+          <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} agent={current.session ? { session: current.session } : {}} onClose={() => closePaneTab(workspaceId, paneId, current)} />
         ) : (
           (() => {
             const hit = ctx.tabs.find((x) => x.pack.id === current.packId && x.tab.id === current.tabId);

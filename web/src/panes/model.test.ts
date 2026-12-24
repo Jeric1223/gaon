@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { leaves } from "../terminal/layout";
-import { type PaneTab, closeTab, dropTerm, initialLayout, moveTab, openTab, reconcile, revealTab, sameTab, splitPane, splitToEdge, tabKey } from "./model";
+import { type PaneTab, closeTab, initialLayout, moveTab, openTab, reconcile, revealTab, sameTab, splitPane, splitToEdge, tabKey } from "./model";
 
 const chat = (chatId: string): PaneTab => ({ kind: "chat", chatId });
 const pack = (packId: string, tabId: string): PaneTab => ({ kind: "pack", packId, tabId });
@@ -143,16 +143,10 @@ test("splitToEdge: 다른 패널의 탭을 이쪽 가장자리로 끌어오면, 
   expect(l1.panes.p3!.tabs).toEqual([pack("fin", "dash")]);
 });
 
-test("Claude 터미널 탭은 reconcile이 지우지 않고, 셸이 끝나면 dropTerm으로 어느 패널에서든 빠진다", () => {
+test("Claude 터미널 탭은 reconcile이 지우지 않는다(셸이 끝나도 탭은 남아 다시 시작할 수 있다)", () => {
   const term: PaneTab = { kind: "term", termId: "k1" };
-  let l = openTab(initialLayout(["c1"]), "p1", term);
+  const l = openTab(initialLayout(["c1"]), "p1", term);
   expect(reconcile(l, ["c1"], [])).toBe(l);
-  l = splitPane(l, "p1", "vertical", "p2", "s1", { kind: "term", termId: "k2", session: "85e633b4-7f4e-4c23-8a5b-f380332dcac2", resumed: true });
-  l = dropTerm(l, "k2");
-  expect(leaves(l.root)).toEqual(["p1"]);
-  l = dropTerm(l, "k1");
-  expect(l.panes.p1).toEqual({ tabs: [chat("c1")], active: 0 });
-  expect(dropTerm(l, "none")).toBe(l);
 });
 
 test("파일 탭은 경로로 구분되고, reconcile이 지우지 않으며, 이미 열린 파일은 그 칸에서 다시 보여 준다", () => {

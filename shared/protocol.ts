@@ -341,8 +341,8 @@ export type ServerMsg =
   | { type: "permission.request"; workspaceId: string; chatId: string; id: string; tool: string; server?: string; input?: unknown }
   /** replay = 다시 붙은 화면에 보내는 지난 출력 전체(화면을 비우고 그린다). */
   | { type: "term.data"; termId: string; data: string; replay?: true }
-  /** 셸이 스스로 끝났다(exit, ^D). */
-  | { type: "term.exit"; termId: string }
+  /** 셸이 스스로 끝났다(exit, ^D). code: 종료 코드(신호로 끝났으면 없음). */
+  | { type: "term.exit"; termId: string; code?: number }
   /** term.profile.get 응답. iTerm 설정을 읽지 못하면 null(앱 기본 모양을 쓴다). */
   | { type: "term.profile"; profile: TermProfile | null }
   /** usage.get 응답. 로그인 전·API 키 사용이라 조회할 수 없으면 보내지 않는다. */

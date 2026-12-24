@@ -46,13 +46,13 @@ test("close를 두 번 불러도, 나중에 부른 쪽도 정리가 끝날 때�
 test("closeAll은 터미널 프로세스가 끝난 뒤에 풀린다", async () => {
   let exited = false;
   const t = new Terminals({ onData: () => {}, onExit: () => {} }, "/bin/zsh", () => {
-    let done = () => {};
+    let done = (_e: { exitCode?: number }) => {};
     return {
       onData: () => {},
       onExit: (cb) => void (done = cb),
       write: () => {},
       resize: () => {},
-      kill: () => void setTimeout(() => ((exited = true), done()), 30),
+      kill: () => void setTimeout(() => ((exited = true), done({})), 30),
     };
   });
   t.open("a", "/w", "/w", 80, 24, { file: "x", args: [] });

@@ -129,13 +129,6 @@ export function revealTab(l: PaneLayout, paneId: string, tab: PaneTab): PaneLayo
   return openTab(l, at ?? paneId, tab);
 }
 
-/** 셸이 끝난 터미널 탭을 어느 패널에 있든 닫는다. */
-export function dropTerm(l: PaneLayout, termId: string): PaneLayout {
-  const tab: PaneTab = { kind: "term", termId };
-  const at = Object.entries(l.panes).find(([, p]) => p.tabs.some((t) => sameTab(t, tab)))?.[0];
-  return at ? closeTab(l, at, tab) : l;
-}
-
 /** 포커스된 패널에서 step(±1)만큼 옆 탭. 탭이 하나뿐이면 null. */
 export type Edge = "left" | "right" | "top" | "bottom";
 

@@ -26,6 +26,11 @@ interface TerminalState {
   activity: Record<string, TermStatus>;
   /** iTerm 프로필의 글꼴·색. 서버가 보내 주기 전이거나 없으면 null(앱 기본 모양). 저장하지 않는다. */
   profile: TermProfile | null;
+  /** 셸이 스스로 끝난 칸(종료 코드). 칸은 남겨 두고 "다시 시작"을 보여 준다. 저장하지 않는다. */
+  exited: Record<string, { code?: number }>;
+  /** 칸마다 다시 시작한 횟수. 바뀌면 칸이 term.open을 다시 보낸다. 저장하지 않는다. */
+  restarts: Record<string, number>;
+  restart(termId: string): void;
   workspaceReady(workspaceId: string): void;
   toggle(workspaceId: string): void;
   splitPane(workspaceId: string, direction: "vertical" | "horizontal"): void;
@@ -82,8 +87,7 @@ export function routeTerminal(m: Extract<ServerMsg, { type: "term.data" | "term.
     return listeners.get(m.termId)?.(m.data, m.replay === true);
   }
   forgetActivity(m.termId);
-  const ws = Object.entries(useTerminals.getState().layouts).find(([, l]) => leaves(l.root).includes(m.termId))?.[0];
-  if (ws) useTerminals.setState((s) => withoutPane(s, ws, m.termId));
+  useTerminals.setState((s) => ({ exited: { ...s.exited, [m.termId]: m.code === undefined ? {} : { code: m.code } } }));
 }
 
 function withoutPane(s: TerminalState, workspaceId: string, termId: string): Partial<TerminalState> {
@@ -112,6 +116,14 @@ export const useTerminals = create<TerminalState>()(persist((set, get) => {
     generation: {},
     activity: {},
     profile: null,
+    exited: {},
+    restarts: {},
+    restart(termId) {
+      set((s) => {
+        const { [termId]: _, ...exited } = s.exited;
+        return { exited, restarts: { ...s.restarts, [termId]: (s.restarts[termId] ?? 0) + 1 } };
+      });
+    },
     toggle(workspaceId) {
       set((s) => {
         // 다른 워크스페이스에서 열어 둔 패널이면 닫지 않고 이 워크스페이스의 칸을 연다.

@@ -8,6 +8,8 @@ import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
 import type { TermProfile } from "../../../../shared/protocol";
 import { useTerminals } from "../../terminal/store";
+import { RotateCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 /** xterm은 실제 색 값을 원하므로 CSS 변수를 읽어 넘긴다. iTerm 프로필이 있으면 그 색(ANSI 16색 포함)이 앞선다. */
 function theme(profile: TermProfile | null) {
@@ -43,7 +45,7 @@ function contextText(term: Xterm) {
  * 칸 하나의 셸 화면. 마운트되면 서버에 term.open을 보내고(이미 떠 있으면 replay를 받는다) 언마운트돼도 셸은 남는다.
  * agent를 주면 셸 대신 Claude Code를 띄운다(패널 탭의 Claude 터미널). termId마다 고정이라 바뀌어도 다시 열지 않는다.
  */
-export function TerminalView({ workspaceId, termId, focused, agent }: { workspaceId: string; termId: string; focused: boolean; agent?: { session?: string } }) {
+export function TerminalView({ workspaceId, termId, focused, agent, onClose }: { workspaceId: string; termId: string; focused: boolean; agent?: { session?: string }; onClose?: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Xterm | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
@@ -155,6 +157,19 @@ export function TerminalView({ workspaceId, termId, focused, agent }: { workspac
     useTerminals.getState().send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows, agent });
   }, [generation, termId, workspaceId]);
 
+  // "다시 시작": 지난 출력 아래에 구분선을 찍고 같은 칸 id로 새 셸(Claude 탭이면 같은 세션)을 띄운다.
+  const exited = useTerminals((s) => s.exited[termId]);
+  const restarts = useTerminals((s) => s.restarts[termId] ?? 0);
+  const seenRestarts = useRef(restarts);
+  useEffect(() => {
+    const term = termRef.current;
+    if (restarts === seenRestarts.current || !term) return;
+    seenRestarts.current = restarts;
+    term.write("\r\n\x1b[2m── 다시 시작 ──\x1b[0m\r\n");
+    useTerminals.getState().send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows, agent });
+    term.focus();
+  }, [restarts, termId, workspaceId]);
+
   useEffect(() => {
     if (focused) termRef.current?.focus();
   }, [focused]);
@@ -185,6 +200,13 @@ export function TerminalView({ workspaceId, termId, focused, agent }: { workspac
         />
       )}
       {copied && <span className="term-toast">복사됨</span>}
+      {exited && (
+        <div className="term-exited" role="status">
+          <span>{agent ? "Claude가" : "셸이"} 끝났습니다{exited.code !== undefined ? ` (종료 코드 ${exited.code})` : ""}</span>
+          <Button size="xs" onClick={() => useTerminals.getState().restart(termId)}><RotateCw />다시 시작</Button>
+          {onClose && <Button size="xs" variant="ghost" onClick={onClose}>닫기</Button>}
+        </div>
+      )}
     </div>
   );
 }

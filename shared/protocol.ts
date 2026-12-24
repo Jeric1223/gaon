@@ -123,6 +123,8 @@ export interface GitStatus {
 export type FileView =
   | { kind: "text"; text: string; size: number; truncated?: boolean; readOnly?: string }
   | { kind: "image"; mediaType: string; data: string; size: number }
+  /** PDF 원본(base64). 화면이 내장 PDF 뷰어로 그린다. */
+  | { kind: "pdf"; data: string; size: number }
   | { kind: "binary"; size: number };
 
 export interface PackSummary {

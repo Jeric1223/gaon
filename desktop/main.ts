@@ -59,6 +59,8 @@ async function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       webviewTag: true,
+      // 파일 탭의 PDF 보기(blob 주소 iframe)는 Chromium 내장 PDF 뷰어를 쓴다. 이 뷰어는 plugins가 켜져야 뜬다.
+      plugins: true,
       preload: path.join(import.meta.dirname, "preload.cjs"),
     },
   });

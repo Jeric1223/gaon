@@ -6,6 +6,7 @@ import type { Workspace } from "../workspace/workspace";
 // 뷰어로 보내는 한도. 텍스트는 앞부분만 보여 주고, 이미지는 통째로 보내야 해서 크면 보내지 않는다.
 const MAX_TEXT = 512 * 1024;
 const MAX_IMAGE = 5 * 1024 * 1024;
+const MAX_PDF = 20 * 1024 * 1024;
 // NUL이 있으면 바이너리로 본다(git과 같은 기준). 앞부분만 본다.
 const SNIFF = 8000;
 
@@ -76,6 +77,10 @@ export async function viewFile(ws: Workspace, rel: string): Promise<FileView> {
   if (mediaType) {
     if (s.size > MAX_IMAGE) return { kind: "binary", size: s.size };
     return { kind: "image", mediaType, data: (await head(abs, s.size)).toString("base64"), size: s.size };
+  }
+  if (path.extname(rel).toLowerCase() === ".pdf") {
+    if (s.size > MAX_PDF) return { kind: "binary", size: s.size };
+    return { kind: "pdf", data: (await head(abs, s.size)).toString("base64"), size: s.size };
   }
   const buf = await head(abs, Math.min(s.size, MAX_TEXT));
   const truncated = s.size > MAX_TEXT;

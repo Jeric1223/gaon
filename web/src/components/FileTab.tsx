@@ -4,7 +4,10 @@ import { Button } from "@/components/ui/button";
 import { fileRootKey, useStore } from "../store";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CodeEditor } from "./CodeEditor";
+import { CsvTable, ImageView, MermaidDiagram, PdfView } from "./viewers";
 import { useShellUi } from "../shellUi";
+
+const PREVIEW_LABEL = { md: "미리보기", csv: "표로 보기", mermaid: "다이어그램 보기" } as const;
 
 function bytes(n: number) {
   return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -23,8 +26,9 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
   const loadFile = () => store.loadFile(path, worktree);
   const editDraft = (d: { base: string; text: string } | null) => store.editDraft(path, d, worktree);
   const saveFile = (text: string, base: string, force?: boolean) => store.saveFile(path, text, base, { force, worktree });
-  // 마크다운은 편집기로 먼저 열고, 미리보기로 바꿔 볼 수 있다.
-  const [preview, setPreview] = useState(false);
+  // 마크다운은 편집기로 먼저 열고 미리보기로 바꿔 본다. CSV(표)·Mermaid(다이어그램)는 보기부터 연다.
+  const previewKind = /\.(md|markdown)$/i.test(path) ? "md" : /\.(csv|tsv)$/i.test(path) ? "csv" : /\.(mmd|mermaid)$/i.test(path) ? "mermaid" : null;
+  const [preview, setPreview] = useState(previewKind === "csv" || previewKind === "mermaid");
   useEffect(() => {
     if (!file) loadFile();
   }, [key, path, !file]);
@@ -35,7 +39,6 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
   const readOnly = view?.kind === "text" ? (view.readOnly ?? (truncated ? `파일이 커서 앞부분(${bytes(view.text.length)})만 열었습니다(전체 ${bytes(view.size)})` : undefined)) : undefined;
   // 초안을 시작한 뒤 디스크가 바뀌었다(에이전트나 다른 편집기가 고침).
   const conflict = !!draft && text !== undefined && !truncated && text !== draft.base;
-  const isMd = /\.(md|markdown)$/i.test(path);
   const save = () => {
     if (draft && !conflict && !file?.saving) saveFile(draft.text, draft.base);
   };
@@ -45,9 +48,12 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
     if (draft && text === undefined) return <CodeEditor key={path} path={path} value={draft.text} readOnly={false} vimMode={vimMode} onChange={(t) => editDraft({ base: draft.base, text: t })} onSave={save} />;
     if (file?.error) return <p className="git-empty bad">{file.error}</p>;
     if (!view) return <p className="git-empty">불러오는 중…</p>;
-    if (view.kind === "image") return <div className="file-image"><img src={`data:${view.mediaType};base64,${view.data}`} alt={path} /></div>;
+    if (view.kind === "image") return <ImageView mediaType={view.mediaType} data={view.data} path={path} size={bytes(view.size)} />;
+    if (view.kind === "pdf") return <PdfView data={view.data} path={path} />;
     if (view.kind === "binary") return <p className="git-empty">편집할 수 없는 파일입니다({bytes(view.size)}).</p>;
-    if (isMd && preview) return <div className="file-md"><ChatMarkdown text={draft?.text ?? view.text} /></div>;
+    if (preview && previewKind === "md") return <div className="file-md"><ChatMarkdown text={draft?.text ?? view.text} /></div>;
+    if (preview && previewKind === "csv") return <CsvTable text={draft?.text ?? view.text} sep={/\.tsv$/i.test(path) ? "\t" : ","} />;
+    if (preview && previewKind === "mermaid") return <div className="file-md"><MermaidDiagram source={draft?.text ?? view.text} /></div>;
     const base = draft?.base ?? view.text;
     return <CodeEditor key={path} path={path} value={draft?.text ?? view.text} readOnly={!!readOnly} vimMode={vimMode} onChange={(t) => editDraft({ base, text: t })} onSave={save} />;
   })();
@@ -60,8 +66,8 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
         )}
         <span className="file-tab-path" title={path}><bdi>{path}</bdi></span>
         {file?.saving ? <span className="file-tab-state">저장 중…</span> : draft ? <span className="file-tab-state dirty">저장 안 됨</span> : null}
-        {isMd && text !== undefined && (
-          <Button variant="ghost" size="icon-sm" tooltip={preview ? "편집" : "미리보기"} aria-label={preview ? "편집" : "미리보기"} onClick={() => setPreview(!preview)}>
+        {previewKind && text !== undefined && (
+          <Button variant="ghost" size="icon-sm" tooltip={preview ? "편집" : PREVIEW_LABEL[previewKind]} aria-label={preview ? "편집" : PREVIEW_LABEL[previewKind]} onClick={() => setPreview(!preview)}>
             {preview ? <Code className="size-3.5" /> : <Eye className="size-3.5" />}
           </Button>
         )}

@@ -81,3 +81,11 @@ test("saveFile force: 디스크가 바뀌었어도 사용자가 고르면 덮어
   await writeFile(path.join(dir, "b.txt"), Buffer.from([0x61, 0xb0, 0xa1]));
   await expect(saveFile(w, "b.txt", "x", "y", true)).rejects.toThrow("읽기 전용");
 });
+
+test("PDF는 base64로 주고, 너무 크면 크기만 준다", async () => {
+  const { dir, ws: w } = await ws();
+  await writeFile(path.join(dir, "doc.pdf"), "%PDF-1.4\n");
+  expect(await viewFile(w, "doc.pdf")).toEqual({ kind: "pdf", data: Buffer.from("%PDF-1.4\n").toString("base64"), size: 9 });
+  await writeFile(path.join(dir, "huge.PDF"), Buffer.alloc(21 * 1024 * 1024));
+  expect(await viewFile(w, "huge.PDF")).toEqual({ kind: "binary", size: 21 * 1024 * 1024 });
+});

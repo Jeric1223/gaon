@@ -623,11 +623,11 @@ test("채팅마다 하네스를 기억해 그 하네스로 다시 연다(저장�
   const s = apply([
     open("/w"),
     { type: "local.chat.new", workspaceId: "/w", chatId: "c2", harness: "codex" },
-    { type: "local.chats.restore", workspaceId: "/w", list: [{ id: "c3", sessionId: "s3", harness: "gemini" }], active: "c3" },
+    { type: "local.chats.restore", workspaceId: "/w", list: [{ id: "c3", sessionId: "s3", harness: "codex" }], active: "c3" },
   ]);
   expect(selectChat(s, "c2").harness).toBe("codex");
   // 되살린 탭(c3)은 stale이라 다시 열고, 새로 연 c2는 아직 열리는 중이라 빠진다. 하네스를 안 적은 탭은 기본값.
-  expect(reopenChats(s, "/w", "claude").map((m) => [m.chatId, m.harness])).toEqual([["c3", "gemini"]]);
+  expect(reopenChats(s, "/w", "claude").map((m) => [m.chatId, m.harness])).toEqual([["c3", "codex"]]);
   const lost = reduce(s, { type: "local.chats.restore", workspaceId: "/w", list: [{ id: "c4" }], active: "c4" });
   expect(reopenChats(lost, "/w", "claude").find((m) => m.chatId === "c4")?.harness).toBe("claude");
 });

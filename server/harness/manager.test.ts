@@ -95,13 +95,7 @@ test("대화 전용은 Claude가 아니면 거부", async () => {
   expect(ev).toMatchObject({ type: "error", kind: "refused" });
 });
 
-test("Gemini 하네스: 지원하지 않는다고 거부하지 않고, 설치되지 않았으면 설치 안내를 준다", async () => {
-  const path = process.env.PATH;
-  process.env.PATH = "/nonexistent-gaon-test";
-  try {
-    const ev = await first(openSession({ ...base, harness: "gemini", mcp: undefined }));
-    expect(ev).toMatchObject({ type: "error", kind: "not-installed" });
-  } finally {
-    process.env.PATH = path;
-  }
+test("Gemini 하네스는 거부한다: ACP 세션이 사용자 MCP 서버를 끌 수 없어(isolated 미지원) 게이트웨이 밖 도구를 막지 못한다", async () => {
+  const ev = await first(openSession({ ...base, harness: "gemini", mcp: undefined }));
+  expect(ev).toMatchObject({ type: "error", kind: "refused", message: expect.stringContaining("MCP") });
 });

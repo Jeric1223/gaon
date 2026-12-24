@@ -143,6 +143,7 @@ export function openSession(opts: OpenSessionOptions): ChatSession {
   if (opts.chatOnly && opts.harness !== "claude") return refused("일반 채팅은 Claude에서만 쓸 수 있습니다");
   if (opts.harness === "claude") return openClaude(opts);
   if (ENGINES[opts.harness]) return openEngine(opts, opts.harness);
+  if (NOT_ISOLATED.has(opts.harness)) return refused(`${opts.harness}는 사용자 MCP 서버를 끌 수 없어(격리 미지원) 가온 채팅으로 열지 않습니다. 터미널에서 직접 실행하세요`);
   return refused(`지원하지 않는 하네스: ${opts.harness}`);
 }
 
@@ -306,8 +307,12 @@ function openClaude(o: OpenSessionOptions): ChatSession {
   };
 }
 
-/** Claude 말고 가온이 여는 하네스. codex는 자체 엔진, gemini는 ACP(yagami AcpProvider)지만 세션 모양이 같다. */
-const ENGINES: Record<string, string> = { codex: "Codex", gemini: "Gemini" };
+/**
+ * Claude 말고 가온이 여는 하네스. 사용자 MCP 서버를 끄는 parity "isolated"를 지키는 엔진만 넣는다.
+ * Gemini 등 ACP 하네스는 yagami의 ACP 세션이 isolated를 무시해(사용자·폴더 설정의 MCP가 그대로 뜬다) 가온 게이트웨이 밖 도구를 막지 못하므로 거부한다.
+ */
+const ENGINES: Record<string, string> = { codex: "Codex" };
+const NOT_ISOLATED = new Set(["gemini"]);
 
 function openEngine(o: OpenSessionOptions, id: string): ChatSession {
   try {

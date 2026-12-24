@@ -1,8 +1,9 @@
 import type { HarnessInfo } from "../../shared/protocol";
 
 // 서버 openSession이 채팅으로 여는 하네스(server/harness/manager.ts의 openClaude·ENGINES와 같은 목록).
-const CHAT = ["claude", "codex", "gemini"];
-const BADGE: Record<string, string> = { codex: "Codex", gemini: "Gemini" };
+// Gemini는 사용자 MCP를 끌 수 없어 서버가 거부한다(manager.ts NOT_ISOLATED).
+const CHAT = ["claude", "codex"];
+const BADGE: Record<string, string> = { codex: "Codex" };
 
 /** 새 채팅 메뉴에 보일 하네스. 설치 안 된 것도 보이되 고를 수 없게 하고 설치 안내를 붙인다. */
 export function chatHarnesses(list: HarnessInfo[]): { id: string; label: string; installed: boolean; hint: string }[] {

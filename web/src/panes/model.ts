@@ -8,17 +8,19 @@ import { type PaneNode, leaves, removeLeaf, split } from "../terminal/layout";
  * term: Claude Code를 터미널로 띄운 탭. 배치가 직접 들고 있어 reconcile이 지우지 않는다.
  * session은 이 탭의 Claude 세션 id라 앱을 다시 켜면 그 대화를 이어 연다. resumed는 지난 세션을 골라 연 탭(이름 표시용).
  * file: 워크스페이스 기준 경로의 파일 편집 탭(worktree면 그 worktree 안). term처럼 배치가 직접 들고 있다.
+ * diff: 바뀐 파일 전부를 한 화면에 보는 탭. 워크스페이스에 하나.
  */
 export type PaneTab =
   | { kind: "chat"; chatId: string }
   | { kind: "pack"; packId: string; tabId: string }
   | { kind: "term"; termId: string; session?: string; resumed?: true }
-  | { kind: "file"; path: string; worktree?: string };
+  | { kind: "file"; path: string; worktree?: string }
+  | { kind: "diff" };
 export type Pane = { tabs: PaneTab[]; active: number };
 export type PaneLayout = { root: PaneNode; focused: string; panes: Record<string, Pane> };
 
 export const tabKey = (t: PaneTab) =>
-  t.kind === "chat" ? `c:${t.chatId}` : t.kind === "term" ? `t:${t.termId}` : t.kind === "file" ? `f:${t.worktree ?? ""}:${t.path}` : `p:${t.packId}/${t.tabId}`;
+  t.kind === "chat" ? `c:${t.chatId}` : t.kind === "term" ? `t:${t.termId}` : t.kind === "file" ? `f:${t.worktree ?? ""}:${t.path}` : t.kind === "diff" ? "d" : `p:${t.packId}/${t.tabId}`;
 
 export const sameTab = (a: PaneTab, b: PaneTab) => tabKey(a) === tabKey(b);
 
@@ -92,7 +94,7 @@ export function moveTab(l: PaneLayout, from: string, to: string, tab: PaneTab, i
  * 비게 된 패널은 접는다. 바뀐 게 없으면 같은 객체를 돌려준다(상태 갱신이 렌더를 되먹이지 않도록).
  */
 export function reconcile(l: PaneLayout, chatIds: string[], packTabs: PaneTab[]): PaneLayout {
-  const valid = (t: PaneTab) => (t.kind === "chat" ? chatIds.includes(t.chatId) : t.kind === "term" || t.kind === "file" || packTabs.some((p) => sameTab(p, t)));
+  const valid = (t: PaneTab) => (t.kind === "chat" ? chatIds.includes(t.chatId) : t.kind === "term" || t.kind === "file" || t.kind === "diff" || packTabs.some((p) => sameTab(p, t)));
   let changed = false;
   const panes: Record<string, Pane> = {};
   for (const [id, pane] of Object.entries(l.panes)) {

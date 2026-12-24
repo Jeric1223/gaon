@@ -509,6 +509,9 @@ test("git.status는 저장소가 아니면 status null, git.diff는 파일 diff�
   await Bun.write(path.join(ready.workspaceId, "p.png"), "px");
   await c.handle({ type: "git.diff", workspaceId: ready.workspaceId, path: "p.png" });
   expect(last(sent, "git.diff")).toMatchObject({ path: "p.png", image: { mediaType: "image/png", after: Buffer.from("px").toString("base64") } });
+  await c.handle({ type: "git.diffAll", workspaceId: ready.workspaceId });
+  const all = last(sent, "git.diffAll") as Extract<ServerMsg, { type: "git.diffAll" }>;
+  expect(all.diffs.map((d) => d.path)).toEqual(["a.txt", "p.png"]);
 });
 
 test("git.stage·git.suggest·git.commit: 올리고, 메시지를 받아, 커밋한 뒤 상태를 다시 보낸다", async () => {

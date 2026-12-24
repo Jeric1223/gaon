@@ -122,6 +122,8 @@ export interface State {
   git: Record<string, GitStatus | null>;
   /** 워크스페이스별 Git 패널에서 열어 본 파일 diff. diff null = 바뀐 게 없거나 바이너리. */
   gitDiff: Record<string, { path: string; diff: FileDiff | null; image?: ImageDiff }>;
+  /** 한 화면 diff 탭에 보일 바뀐 파일 전부의 diff. */
+  allDiffs: Record<string, { diffs: FileDiff[]; truncated?: true }>;
   /** 워크스페이스별 Git 패널 커밋 칸: 쓰는 중인 메시지, 기다리는 요청, 마지막 실패 이유. */
   commitBox: Record<string, { draft: string; busy?: "commit" | "suggest"; error?: string }>;
   /** 워크스페이스별, 아직 채팅에 넣지 않은 diff 줄 코멘트. */
@@ -327,6 +329,7 @@ export const initialState = (): State => ({
   commands: {},
   git: {},
   gitDiff: {},
+  allDiffs: {},
   commitBox: {},
   diffComments: {},
   tree: {},
@@ -684,6 +687,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, ports: { ...s.ports, [m.workspaceId]: m.ports } };
     case "git.diff":
       return { ...s, gitDiff: { ...s.gitDiff, [m.workspaceId]: { path: m.path, diff: m.diff, ...(m.image && { image: m.image }) } } };
+    case "git.diffAll":
+      return { ...s, allDiffs: { ...s.allDiffs, [m.workspaceId]: { diffs: m.diffs, ...(m.truncated && { truncated: m.truncated }) } } };
     case "local.git.draft":
       return { ...s, commitBox: { ...s.commitBox, [m.workspaceId]: { draft: m.draft } } };
     case "local.git.busy":
@@ -795,6 +800,9 @@ interface Actions {
   loadPorts(): void;
   /** 활성 워크스페이스에서 파일 하나의 diff를 받는다. */
   loadGitDiff(path: string): void;
+  loadAllDiffs(): void;
+  /** 바뀐 파일 전부를 한 화면에 보는 탭을 연다. */
+  openAllDiffs(): void;
   /** 활성 워크스페이스에서 파일을 올리거나(stage) 내린다. */
   stageFiles(paths: string[], stage: boolean): void;
   setCommitDraft(draft: string): void;
@@ -1019,6 +1027,15 @@ export const useStore = create<State & Actions>((set, get) => {
     loadGitDiff(path) {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "git.diff", workspaceId: w.id, path });
+    },
+    loadAllDiffs() {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "git.diffAll", workspaceId: w.id });
+    },
+    openAllDiffs() {
+      const w = activeWorkspaceView(get());
+      const layout = w && usePanes.getState().layouts[w.id];
+      if (w && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "diff" });
     },
     stageFiles(paths, stage) {
       const w = activeWorkspaceView(get());

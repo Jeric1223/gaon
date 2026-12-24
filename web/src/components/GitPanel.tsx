@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { FilePen, GitBranch, LoaderCircle, MessageSquarePlus, Minus, Plus, RefreshCw, Sparkles, X } from "lucide-react";
+import { FileDiff, FilePen, GitBranch, LoaderCircle, MessageSquarePlus, Minus, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStore } from "../store";
 import { DiffView } from "./DiffView";
@@ -31,6 +31,7 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
   const setCommitDraft = useStore((s) => s.setCommitDraft);
   const commit = useStore((s) => s.commit);
   const suggestCommit = useStore((s) => s.suggestCommit);
+  const openAllDiffs = useStore((s) => s.openAllDiffs);
 
   useEffect(() => {
     loadGit();
@@ -64,6 +65,11 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
         </span>
         {!!status?.ahead && <span className="git-count" title="올리지 않은 커밋">↑{status.ahead}</span>}
         {!!status?.behind && <span className="git-count" title="받지 않은 커밋">↓{status.behind}</span>}
+        {!!status?.files.length && (
+          <Button variant="ghost" size="icon-sm" tooltip="모든 변경 한 화면에" aria-label="모든 변경 한 화면에" onClick={openAllDiffs}>
+            <FileDiff className="size-3.5" />
+          </Button>
+        )}
         <Button variant="ghost" size="icon-sm" tooltip="새로고침" aria-label="새로고침" onClick={() => { loadGit(); loadGitPr(); }}>
           <RefreshCw className="size-3.5" />
         </Button>

@@ -257,6 +257,8 @@ export type ClientMsg =
   | { type: "ports.list"; workspaceId: string }
   /** path: 저장소 루트 기준(GitStatus.files의 path). */
   | { type: "git.diff"; workspaceId: string; path: string }
+  /** 바뀐 파일 전부의 diff(한 화면 diff 탭). */
+  | { type: "git.diffAll"; workspaceId: string }
   /** paths(저장소 루트 기준)를 올리거나(stage) 내린다. 끝나면 git 상태를 다시 보낸다. */
   | { type: "git.stage"; workspaceId: string; paths: string[]; stage: boolean }
   /** 올린 변경을 커밋한다. 응답은 git.commit, 이어서 git 상태. */
@@ -354,6 +356,7 @@ export type ServerMsg =
   | { type: "ports"; workspaceId: string; ports: number[] }
   /** diff null = 바뀐 게 없거나 바이너리. */
   | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null; image?: ImageDiff }
+  | { type: "git.diffAll"; workspaceId: string; diffs: FileDiff[]; truncated?: true }
   /** pr null = PR이 없거나 gh를 쓸 수 없음. */
   | { type: "git.pr"; workspaceId: string; pr: { number: number; title: string; url: string; state: string } | null }
   | { type: "git.issue"; workspaceId: string; number: number; issue: { number: number; title: string; body: string; url: string } | null }

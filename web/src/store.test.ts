@@ -488,6 +488,8 @@ test("git 상태와 열어 본 diff를 워크스페이스별로 저장한다", (
   expect(s.gitDiff["/w"]).toEqual({ path: "a", diff: { path: "a", added: 1, removed: 0, hunks: [] } });
   s = reduce(s, { type: "git.diff", workspaceId: "/w", path: "p.png", diff: null, image: { mediaType: "image/png", after: "eA==" } });
   expect(s.gitDiff["/w"]).toEqual({ path: "p.png", diff: null, image: { mediaType: "image/png", after: "eA==" } });
+  s = reduce(s, { type: "git.diffAll", workspaceId: "/w", diffs: [{ path: "a", added: 1, removed: 0, hunks: [] }], truncated: true });
+  expect(s.allDiffs["/w"]).toEqual({ diffs: [{ path: "a", added: 1, removed: 0, hunks: [] }], truncated: true });
 });
 
 test("diff 코멘트를 워크스페이스별로 더하고 지우고, 채팅에 넣으면 비우고 컴포저를 채운다", () => {

@@ -9,7 +9,7 @@ import { gitCommit, gitStage, stagedSummary } from "./git/commit";
 import { gitIssue, gitPr } from "./git/pr";
 import { listPorts } from "./ports";
 import { appStats } from "./stats";
-import { gitDiff, gitImageDiff, gitStatus } from "./git/status";
+import { gitDiff, gitDiffAll, gitImageDiff, gitStatus } from "./git/status";
 import { changeSummary } from "./goal/changes";
 import type { Judge } from "./goal/judge";
 import { GoalRunner, type TurnResult } from "./goal/runner";
@@ -837,6 +837,11 @@ export class Connection {
         const w = this.requireWorkspace(msg.workspaceId);
         const image = await gitImageDiff(w.ws.dir, msg.path);
         this.send({ type: "git.diff", workspaceId: w.id, path: msg.path, diff: await gitDiff(w.ws.dir, msg.path), ...(image && { image }) });
+        return;
+      }
+      case "git.diffAll": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        this.send({ type: "git.diffAll", workspaceId: w.id, ...(await gitDiffAll(w.ws.dir)) });
         return;
       }
       case "git.stage": {

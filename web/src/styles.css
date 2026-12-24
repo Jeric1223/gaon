@@ -368,6 +368,14 @@ aside.side[hidden] { display: none; }
 .file-csv thead th { position: sticky; top: 0; z-index: 1; background: var(--muted); font-weight: 600; }
 .file-csv-n, .file-csv thead th:first-child { color: var(--muted-foreground); text-align: right; background: var(--background); position: sticky; left: 0; }
 .file-csv thead th:first-child { background: var(--muted); z-index: 2; }
+.all-diffs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.all-diffs-sum { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.all-diffs-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px 24px; display: flex; flex-direction: column; gap: 10px; }
+.all-diffs-file { border: 1px solid var(--border); border-radius: 8px; overflow: clip; }
+.all-diffs-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px; border: 0; background: var(--muted); color: inherit; font-size: 12px; text-align: left; cursor: pointer; position: sticky; top: 0; z-index: 1; }
+.all-diffs-head .git-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.all-diffs-head .git-dir { flex: none; }
+.all-diffs-head:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .image-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; padding: 8px; overflow: auto; }
 .image-compare-side { margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .image-compare-side figcaption { font-size: 11px; color: var(--muted-foreground); }

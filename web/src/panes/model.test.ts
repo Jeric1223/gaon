@@ -87,6 +87,13 @@ test("reconcile: 사라진 채팅·팩 탭은 빼고, 새 채팅은 포커스된
   expect(l2.panes.p2).toEqual({ tabs: [chat("c3")], active: 0 });
 });
 
+test("diff 탭은 워크스페이스에 하나고 reconcile이 지우지 않는다", () => {
+  const l = revealTab(initialLayout(["c1"], "c1"), "p1", { kind: "diff" });
+  expect(revealTab(l, "p1", { kind: "diff" }).panes.p1!.tabs).toEqual([chat("c1"), { kind: "diff" }]);
+  expect(reconcile(l, ["c1"], [])).toBe(l);
+  expect(tabKey({ kind: "diff" })).toBe("d");
+});
+
 test("reconcile: 바뀐 게 없으면 같은 객체를 돌려준다", () => {
   const l = splitPane(initialLayout(["c1"], "c1"), "p1", "vertical", "p2", "s1", pack("fin", "dash"));
   expect(reconcile(l, ["c1"], [pack("fin", "dash")])).toBe(l);

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { gitDiff, gitImageDiff, gitStatus } from "./status";
+import { gitDiff, gitDiffAll, gitImageDiff, gitStatus } from "./status";
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd: dir, stdio: "ignore" });
@@ -160,4 +160,24 @@ test("gitImageDiff: 이미지면 HEAD 쪽과 지금 쪽을 base64로, 없는 쪽
   expect(await gitImageDiff(dir, "p.png")).toEqual({ mediaType: "image/png", before: b64("old") });
   expect(await gitImageDiff(dir, "a.txt")).toBeNull();
   await expect(gitImageDiff(dir, "../x.png")).rejects.toThrow();
+});
+
+test("gitDiffAll: 바뀐 파일 전부의 diff를 상태 순서대로, 바이너리는 빼고, 한도를 넘으면 자른다", async () => {
+  const dir = await repo();
+  await writeFile(path.join(dir, "a.txt"), "1\ntwo\n3\n");
+  await writeFile(path.join(dir, "b.txt"), "new\n");
+  await writeFile(path.join(dir, "c.bin"), "\0\0");
+  const all = await gitDiffAll(dir);
+  expect(all.diffs.map((d) => [d.path, d.added, d.removed])).toEqual([["a.txt", 1, 1], ["b.txt", 1, 0]]);
+  expect(all.truncated).toBeUndefined();
+  expect((await gitDiffAll(dir, 1)).truncated).toBe(true);
+  expect(await gitDiffAll(await mkdtemp(path.join(tmpdir(), "nogit-")))).toEqual({ diffs: [] });
+});
+
+test("gitImageDiff: 저장소 밖을 가리키는 링크의 내용은 읽지 않는다", async () => {
+  const dir = await repo();
+  const outside = path.join(await mkdtemp(path.join(tmpdir(), "out-")), "secret.png");
+  await writeFile(outside, "secret");
+  await symlink(outside, path.join(dir, "link.png"));
+  expect(await gitImageDiff(dir, "link.png")).toEqual({ mediaType: "image/png" });
 });

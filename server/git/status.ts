@@ -1,6 +1,6 @@
 // 참고: ruri(MIT, justin06lee) server/gitState.ts — 잠금 없이 git을 묻는 방식(GIT_OPTIONAL_LOCKS=0)과 status 머리줄 해석.
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { FileDiff, GitStatus, ImageDiff } from "../../shared/protocol";
 import { IMAGES, MAX_IMAGE } from "../files/view";
@@ -84,6 +84,20 @@ export async function gitStatus(dir: string): Promise<GitStatus | null> {
   };
 }
 
+/** 한 화면 diff(모든 변경)에 담는 파일 수 한도. */
+const MAX_ALL = 60;
+
+/** 바뀐 파일 전부의 diff(상태 순서). 바이너리·너무 큰 새 파일은 뺀다. 저장소가 아니면 빈 목록. */
+export async function gitDiffAll(dir: string, max = MAX_ALL): Promise<{ diffs: FileDiff[]; truncated?: true }> {
+  const files = (await gitStatus(dir))?.files ?? [];
+  const diffs: FileDiff[] = [];
+  for (const f of files.slice(0, max)) {
+    const d = await gitDiff(dir, f.path).catch(() => null);
+    if (d) diffs.push(d);
+  }
+  return { diffs, ...(files.length > max && { truncated: true as const }) };
+}
+
 /**
  * 바뀐 이미지의 HEAD 쪽(before)과 지금 쪽(after). 새 파일은 before가, 지운 파일은 after가 없다. 이미지가 아니면 null.
  * HEAD 쪽은 cat-file blob으로 읽는다(필터·textconv를 거치지 않는다). 너무 큰 쪽은 뺀다.
@@ -97,8 +111,11 @@ export async function gitImageDiff(dir: string, file: string): Promise<ImageDiff
   const spec = `HEAD:${path.relative(top, abs).split(path.sep).join("/")}`;
   const headSize = Number(await run(top, ["cat-file", "-s", spec]).catch(() => "-1"));
   const before = headSize >= 0 && headSize <= MAX_IMAGE ? (await blob(top, spec)).toString("base64") : undefined;
-  const s = await stat(abs).catch(() => null);
-  const after = s?.isFile() && s.size <= MAX_IMAGE ? (await readFile(abs)).toString("base64") : undefined;
+  // 링크가 저장소 밖을 가리키면 읽지 않는다(받아 온 저장소의 그림 이름 링크로 밖의 파일이 화면에 실려 나가지 않게).
+  const real = await realpath(abs).catch(() => null);
+  const inside = !!real && real.startsWith((await realpath(top)) + path.sep);
+  const s = inside ? await stat(real).catch(() => null) : null;
+  const after = s?.isFile() && s.size <= MAX_IMAGE ? (await readFile(real!)).toString("base64") : undefined;
   return { mediaType, ...(before !== undefined && { before }), ...(after !== undefined && { after }) };
 }
 

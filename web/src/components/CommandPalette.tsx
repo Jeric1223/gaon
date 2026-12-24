@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
-import { Columns2, FolderOpen, FolderTree, GitBranch, History, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
+import { Columns2, FolderOpen, FolderTree, GitBranch, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { usePanes } from "../panes/store";
 import { activePacks, chatKey, useStore } from "../store";
+import { jumpToAttention, nextAttention } from "../attention";
 import { useThemePref } from "../theme";
 
 /** ⌘K 명령 팔레트. 워크스페이스·탭·지난 세션 전환과 자주 쓰는 동작을 검색해서 실행한다. */
-export function CommandPalette({ onOpenFolder, onOpenSettings }: { onOpenFolder: () => void; onOpenSettings: () => void }) {
+export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggleSidebar }: { onOpenFolder: () => void; onOpenSettings: () => void; onPanel?: (panel: "git" | "files") => void; onToggleSidebar: () => void }) {
   const { workspaces, activeWorkspace, selectWorkspace, newChat, packs, attachPack, chats, selectChat, loadHistory, resumeSession, searchHistory } = useStore();
   const found = useStore((s) => (activeWorkspace ? s.historySearch[activeWorkspace] : undefined));
   const attached = useStore(activePacks);
   const history = useStore((s) => (activeWorkspace ? s.history[activeWorkspace] : undefined));
+  const attention = useStore((s) => !!nextAttention(s));
   const attachable = packs.filter((p) => !attached.some((a) => a.id === p.id));
   const w = workspaces.find((x) => x.id === activeWorkspace);
   const chatIds = w ? (w.chats.length > 0 ? w.chats : [w.activeChat]) : [];
@@ -81,6 +83,11 @@ export function CommandPalette({ onOpenFolder, onOpenSettings }: { onOpenFolder:
       <CommandList>
         <CommandEmpty>결과 없음</CommandEmpty>
         <CommandGroup heading="동작">
+          {attention && (
+            <CommandItem value="다음으로 볼 채팅 승인 대기 안 읽은 완료" onSelect={run(() => jumpToAttention())}>
+              <Inbox />다음으로 볼 채팅 (⌘J)
+            </CommandItem>
+          )}
           {activeWorkspace && (
             <CommandItem onSelect={run(() => newChat())}>
               <MessageSquarePlus />새 채팅
@@ -106,6 +113,19 @@ export function CommandPalette({ onOpenFolder, onOpenSettings }: { onOpenFolder:
               <Rows2 />아래로 나누기
             </CommandItem>
           )}
+          {onPanel && (
+            <CommandItem value="Git 변경 패널 diff commit" onSelect={run(() => onPanel("git"))}>
+              <GitBranch />Git 변경 패널
+            </CommandItem>
+          )}
+          {onPanel && (
+            <CommandItem value="파일 패널 트리" onSelect={run(() => onPanel("files"))}>
+              <FolderTree />파일 패널
+            </CommandItem>
+          )}
+          <CommandItem value="사이드바 접기 펴기" onSelect={run(onToggleSidebar)}>
+            <PanelLeft />사이드바 접기·펴기 (⌘B)
+          </CommandItem>
           <CommandItem onSelect={run(onOpenFolder)}>
             <FolderOpen />폴더 열기
           </CommandItem>

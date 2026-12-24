@@ -19,7 +19,7 @@ import { Settings } from "./screens/Settings";
 import { SkillWizard } from "./screens/SkillWizard";
 import { sameTab, type PaneTab } from "./panes/model";
 import { usePanes } from "./panes/store";
-import { activePacks, packChecked, secretsOf, selectChat, useStore } from "./store";
+import { activePacks, secretsOf, selectChat, useStore } from "./store";
 // 한글 글꼴 Pretendard(OFL-1.1). 화면에 나온 글자가 속한 woff2 조각만 받는다. styles.css의 --font-sans에서 Geist 다음 순위.
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./styles.css";
@@ -42,12 +42,10 @@ function App() {
   const [wizard, setWizard] = useState<{ kind: "skill"; draft?: SkillDraft } | { kind: "pack"; draft: PackManifest } | null>(null);
   // 팩을 막 만들었을 때는 채팅 옆에 새 칸을 열어 첫 탭을 보여 준다.
   const [justCreated, setJustCreated] = useState(false);
-  // 첫 화면에서 "그냥 채팅하기"를 누른 워크스페이스는 이번 실행 동안 다시 묻지 않는다.
-  const [skippedStart, setSkippedStart] = useState<string[]>([]);
-  // + 메뉴의 "내 팩 만들기"로 연 첫 화면(팩이 이미 있어도 열린다).
+  // 팩 만들기 화면은 + 메뉴의 "내 팩 만들기"로만 연다. 저장소를 열면 바로 채팅이다(개발 작업대가 기본).
   const [starting, setStarting] = useState(false);
   const chatSpace = s.workspaces.find((w) => w.id === s.activeWorkspace)?.chat;
-  const showPackStart = !chatSpace && (starting || packs.length === 0 && packChecked(s) && !skippedStart.includes(s.activeWorkspace ?? ""));
+  const showPackStart = !chatSpace && starting;
   useEffect(() => {
     const newest = packs[packs.length - 1];
     const ws = s.activeWorkspace;
@@ -123,7 +121,7 @@ function App() {
             setStarting(false);
             setJustCreated(true);
           }}
-          onSkip={() => (starting ? setStarting(false) : setSkippedStart((x) => [...x, s.activeWorkspace!]))}
+          onSkip={() => setStarting(false)}
         />
       ) : (
         <>

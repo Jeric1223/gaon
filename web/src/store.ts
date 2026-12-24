@@ -186,8 +186,6 @@ const NO_NAMES: string[] = [];
 
 export const activeWorkspaceView = (s: State): WorkspaceView | undefined => s.workspaces.find((w) => w.id === s.activeWorkspace);
 /** 활성 워크스페이스에 붙은 팩 매니페스트. */
-/** 활성 워크스페이스의 팩 유무를 서버가 확인해 알려 줬는가. 열자마자는 false라 "없음"과 구분된다. */
-export const packChecked = (s: State): boolean => !!s.activeWorkspace && s.activeWorkspace in s.wsPacks;
 /** 활성 워크스페이스에 붙은 팩들. */
 export const activePacks = (s: State): WsPack[] => (s.activeWorkspace ? s.wsPacks[s.activeWorkspace] ?? NO_PACKS : NO_PACKS);
 /** 활성 워크스페이스에서 저장된 비밀 이름. */

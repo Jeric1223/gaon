@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { FolderTree, GitBranch, Settings as SettingsIcon, SquareTerminal } from "lucide-react";
+import { FolderTree, GitBranch, PanelLeft, Settings as SettingsIcon, SquareTerminal } from "lucide-react";
 import { BRAND } from "../../shared/brand";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/class-names";
 import { CommandPalette } from "./components/CommandPalette";
 import { FilePanel } from "./components/FilePanel";
 import { FolderPicker } from "./components/FolderPicker";
@@ -14,6 +15,7 @@ import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
 import { fileRootOf, useStore } from "./store";
 import { Tip } from "./components/Tip";
 import { useTerminals } from "./terminal/store";
+import { useShellUi } from "./shellUi";
 
 // 레일은 물든 틀 위라 accent 덧칠이 거의 안 보인다. 켜진 버튼은 패널과 같은 바탕으로 띄운다.
 const RAIL_PRESSED = "aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs";
@@ -21,8 +23,7 @@ const RAIL_PRESSED = "aria-pressed:bg-background aria-pressed:text-foreground ar
 export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
   const { connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
-  // 오른쪽 패널은 하나만 연다.
-  const [panel, setPanel] = useState<"git" | "files" | null>(null);
+  const { panel, setPanel, sidebarHidden, toggleSidebar } = useShellUi();
   // 일반 채팅에는 폴더 도구(터미널·팩·Git·파일)를 보이지 않는다.
   const folder = activeWorkspace && !workspaces.find((w) => w.id === activeWorkspace)?.chat ? activeWorkspace : null;
   const showGit = panel === "git" && !!folder;
@@ -36,6 +37,17 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
     setPickerOpen(false);
   }, [activeWorkspace]);
 
+  // ⌘B: 사이드바 접기·펴기. 한글 입력 상태에서도 되도록 자리(code)로 본다.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.code !== "KeyB" || document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      toggleSidebar();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggleSidebar]);
+
   const onAdd = async () => {
     if (hasNativeFolderPicker()) {
       const dir = await pickFolderNative();
@@ -46,7 +58,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   };
 
   return (
-    <div className={showGit || showFiles ? "shell with-side" : "shell"}>
+    <div className={cn("shell", (showGit || showFiles) && "with-side", sidebarHidden && "no-side")}>
       <nav className="rail" aria-label={BRAND.name}>
         <div className="mark">{BRAND.name.slice(0, 1)}</div>
         <span className={connected ? "dot on" : "dot"} title={connected ? "연결됨" : "서버에 연결 중…"} />
@@ -66,8 +78,11 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
             <FolderTree size={16} />
           </Button>
         )}
+        <Button variant="muted-field-icon" size="icon-sm" className={cn("mt-auto mb-2", RAIL_PRESSED)} tooltip={sidebarHidden ? "사이드바 펴기 (⌘B)" : "사이드바 접기 (⌘B)"} aria-label="사이드바" aria-pressed={!sidebarHidden} onClick={toggleSidebar}>
+          <PanelLeft size={16} />
+        </Button>
       </nav>
-      <aside className="side">
+      <aside className="side" hidden={sidebarHidden}>
         <h1>{BRAND.name}</h1>
         <WorkspaceList onAdd={() => void onAdd()} />
         <div className="side-foot">
@@ -90,7 +105,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       {showFiles && <FilePanel onClose={() => setPanel(null)} />}
       <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />
       <QuickOpen onOpen={(path) => openFile(path, activeWorkspace ? fileRootOf(useStore.getState(), activeWorkspace) : undefined)} />
-      <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} />
+      <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} onPanel={folder ? setPanel : undefined} onToggleSidebar={toggleSidebar} />
     </div>
   );
 }

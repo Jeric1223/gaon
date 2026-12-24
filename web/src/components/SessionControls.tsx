@@ -1,4 +1,7 @@
+import { useState } from "react";
 import type { ChatSettings, ModelOption, PermissionMode } from "../../../shared/protocol";
+import { Button } from "./ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
 const PERMISSION_LABEL: Record<PermissionMode, string> = {
   default: "매번 묻기",
@@ -15,6 +18,10 @@ export function SessionControls({ options, settings, onChange }: {
   onChange: (s: ChatSettings) => void;
 }) {
   const { models, permissionModes } = options;
+  // "전체 허용"은 도구를 하나도 묻지 않고 실행하므로 고를 때 한 번 확인한다.
+  const [confirmBypass, setConfirmBypass] = useState(false);
+  const bypass = settings.permissionMode === "bypassPermissions";
+  const setPermission = (p: PermissionMode) => (p === "bypassPermissions" ? setConfirmBypass(true) : onChange({ ...settings, permissionMode: p }));
   // Claude는 "default" 모델을 목록에 싣는다. 없으면(Codex) 빈 값이 하네스 기본 모델.
   const hasDefault = models.some((m) => m.id === "default");
   const modelId = settings.model ?? (hasDefault ? "default" : "");
@@ -41,11 +48,33 @@ export function SessionControls({ options, settings, onChange }: {
         </select>
       )}
       {permissionModes.length > 0 && (
-        <select aria-label="권한 모드" value={settings.permissionMode ?? "default"}
-          onChange={(e) => onChange({ ...settings, permissionMode: e.target.value as PermissionMode })}>
+        <select aria-label="권한 모드" className={bypass ? "danger" : undefined} value={settings.permissionMode ?? "default"}
+          onChange={(e) => setPermission(e.target.value as PermissionMode)}>
           {permissionModes.map((p) => <option key={p} value={p}>{PERMISSION_LABEL[p]}</option>)}
         </select>
       )}
+      <Dialog open={confirmBypass} onOpenChange={setConfirmBypass}>
+        <DialogContent size="compact" initialFocus="cancel">
+          <DialogHeader>
+            <DialogTitle>이 채팅을 "전체 허용"으로 바꿀까요?</DialogTitle>
+            <DialogDescription>
+              파일 수정과 명령 실행을 하나도 묻지 않고 바로 합니다. 지우기·push 같은 되돌리기 어려운 명령도 그대로 실행됩니다. 다음 턴부터 이 채팅에만 적용되고, 켜져 있는 동안 탭과 입력창에 표시됩니다.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" data-dialog-cancel onClick={() => setConfirmBypass(false)}>취소</Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setConfirmBypass(false);
+                onChange({ ...settings, permissionMode: "bypassPermissions" });
+              }}
+            >
+              전체 허용으로 바꾸기
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

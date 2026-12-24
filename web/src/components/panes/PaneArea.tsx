@@ -1,4 +1,4 @@
-import { ChevronDown, Columns2, FileText, GitBranch, History, Plus, Rows2, SquareDashed, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, Columns2, FileText, GitBranch, History, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
 import { useEffect, useMemo, useState, type DragEvent, type PointerEvent } from "react";
 import { create } from "zustand";
 import { cn } from "@/lib/class-names";
@@ -9,6 +9,7 @@ import { Chat } from "../../screens/Chat";
 import { type Edge, type PaneLayout, type PaneTab, cycleTab, sameTab, tabKey } from "../../panes/model";
 import { usePanes } from "../../panes/store";
 import { shortcutFor } from "../../panes/shortcuts";
+import { jumpToAttention } from "../../attention";
 import { closeTarget, closeWarning, isCloseTabKey } from "../../panes/closeShortcut";
 import { activePacks, activeWorkspaceView, chatKey, chatStatus, fileRootKey, useStore } from "../../store";
 import type { PaneNode } from "../../terminal/layout";
@@ -109,6 +110,7 @@ export function PaneArea(actions: Actions) {
       e.preventDefault();
       const s = useStore.getState();
       if (hit.type === "new-chat") return s.newChat();
+      if (hit.type === "next-attention") return void jumpToAttention();
       if (hit.type === "workspace") {
         const target = s.workspaces.filter((x) => !x.chat)[hit.index];
         return target ? s.selectWorkspace(target.id) : undefined;
@@ -298,6 +300,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                   </>
                 ) : t.kind === "file" ? <FileText className="size-3.5 shrink-0" /> : accent && <Dot color={accent} />}
                 <span className="truncate" title={t.kind === "file" ? (t.worktree ? `${t.worktree}: ${t.path}` : t.path) : undefined}>{labelOf(t)}</span>
+                {c?.settings.permissionMode === "bypassPermissions" && <ShieldOff className="size-3 shrink-0 text-destructive" role="img" aria-label="전체 허용: 도구를 묻지 않고 실행" />}
                 {t.kind === "file" && t.worktree && <GitBranch className="size-3 shrink-0 text-muted-foreground" aria-label={`worktree ${t.worktree}`} />}
                 {t.kind === "file" && drafts[fileRootKey(workspaceId, t.worktree)]?.[t.path] && <span className="shrink-0 text-[8px]" role="img" aria-label="저장하지 않은 편집">●</span>}
                 {c?.worktree && (

@@ -67,7 +67,7 @@ export function PackStart({ onCreated, onSkip }: { onCreated: () => void; onSkip
           </div>
         </div>
       )}
-      <Button type="button" variant="outline" size="sm" className="self-start" onClick={onSkip}>팩 없이 그냥 채팅하기</Button>
+      <Button type="button" variant="outline" size="sm" className="self-start" onClick={onSkip}>채팅으로 돌아가기</Button>
     </div>
   );
 }

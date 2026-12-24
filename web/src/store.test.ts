@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ChatEvent, Goal, ServerMsg, Squad } from "../../shared/protocol";
-import { activeConfirm, activePacks, activeTab, secretsOf, chatKey, packChecked, chatStatus, entryKey, fileRootKey, fileRootOf, initialState, openFilePaths, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
+import { activeConfirm, activePacks, activeTab, secretsOf, chatKey, chatStatus, entryKey, fileRootKey, fileRootOf, initialState, openFilePaths, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
 import { initialLayout, splitPane } from "./panes/model";
 
 const apply = (msgs: (ServerMsg | LocalMsg)[]) => msgs.reduce(reduce, initialState());
@@ -615,11 +615,8 @@ test("앱을 다시 켜면 저장해 둔 채팅 탭을 되살려 sessionId·work
   ]);
 });
 
-test("pack(manifest:null)을 받으면 그 워크스페이스는 '팩 없음 확인됨'이 되고, 받기 전에는 아직 모른다", () => {
-  const before = apply([open("/w")]);
-  expect(packChecked(before)).toBe(false);
-  const after = reduce(before, { type: "pack", workspaceId: "/w", manifest: null });
-  expect(packChecked(after)).toBe(true);
+test("pack(manifest:null)을 받으면 그 워크스페이스에는 팩이 없다", () => {
+  const after = reduce(apply([open("/w")]), { type: "pack", workspaceId: "/w", manifest: null });
   expect(activePacks(after)).toEqual([]);
 });
 

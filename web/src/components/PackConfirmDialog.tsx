@@ -1,6 +1,8 @@
 import type { PackDiff } from "../../../shared/protocol";
 import { useShallow } from "zustand/react/shallow";
 import { activeConfirm, useStore } from "../store";
+import { Button } from "./ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
 const LABELS: Record<keyof PackDiff, string> = {
   id: "팩 id — 비밀값을 찾는 이름이 바뀝니다",
@@ -25,11 +27,14 @@ export function PackConfirmDialog() {
     fn();
   };
 
+  // Esc·바깥 누르기는 "지금은 안 함"과 같다(이전 설정을 계속 쓴다).
   return (
-    <div className="dialog-backdrop">
-      <div className="dialog" role="dialog" aria-modal="true" aria-label="팩 변경 확인">
-        <h2>팩 변경 확인</h2>
-        <p>이 워크스페이스의 팩 {packId && <b>{packId}</b>}의 파일에서 다음이 바뀌었습니다. 승인하기 전에는 이전 설정을 계속 씁니다.</p>
+    <Dialog open onOpenChange={(o) => !o && dismissPackConfirm(packId)}>
+      <DialogContent initialFocus="cancel" showCloseButton={false} scrollable className="pack-confirm">
+        <DialogHeader>
+          <DialogTitle>팩 변경 확인</DialogTitle>
+          <DialogDescription>이 워크스페이스의 팩 {packId && <b>{packId}</b>}의 파일에서 다음이 바뀌었습니다. 승인하기 전에는 이전 설정을 계속 씁니다.</DialogDescription>
+        </DialogHeader>
         {(Object.keys(diff) as (keyof PackDiff)[]).map((k) => (
           <section key={k} className="pack-diff">
             <h3>{LABELS[k]}</h3>
@@ -40,11 +45,11 @@ export function PackConfirmDialog() {
           </section>
         ))}
         <p>승인하면 이 워크스페이스의 열린 채팅이 닫히고 새 설정으로 다시 열립니다.</p>
-        <div className="perm-actions">
-          <button onClick={click(trustPack)}>승인하고 적용</button>
-          <button className="secondary" onClick={click(() => dismissPackConfirm(packId))}>지금은 안 함</button>
-        </div>
-      </div>
-    </div>
+        <DialogFooter>
+          <Button variant="outline" data-dialog-cancel onClick={click(() => dismissPackConfirm(packId))}>지금은 안 함</Button>
+          <Button onClick={click(trustPack)}>승인하고 적용</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

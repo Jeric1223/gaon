@@ -11,6 +11,11 @@ test("⌘T 새 채팅, ⌘D·⇧⌘D 칸 나누기, ⌘1~9 워크스페이스", 
   expect(shortcutFor(key("Digit9"))).toEqual({ type: "workspace", index: 8 });
 });
 
+test("⌘J는 다음으로 볼 채팅(승인 대기·안 읽은 완료)으로 간다", () => {
+  expect(shortcutFor(key("KeyJ"))).toEqual({ type: "next-attention" });
+  expect(shortcutFor(key("KeyJ", { shiftKey: true }))).toBeNull();
+});
+
 test("다른 조합·누르고 있기·이미 처리된 키는 지나친다", () => {
   for (const e of [key("KeyT", { metaKey: false }), key("KeyT", { shiftKey: true }), key("KeyD", { altKey: true }), key("Digit1", { ctrlKey: true }), key("KeyT", { repeat: true }), key("KeyD", { defaultPrevented: true }), key("Digit0"), key("KeyK")]) {
     expect(shortcutFor(e)).toBeNull();

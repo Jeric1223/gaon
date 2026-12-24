@@ -3,7 +3,9 @@ import { ago } from "../ago";
 import { resumable } from "../slash";
 import { Activity, ChevronDown, FileDiff, Folder,FolderPlus, GitBranch, MessageSquare, Plus, ShieldAlert, X } from "lucide-react";
 import { cn } from "@/lib/class-names";
-import { chatKey, useStore, workspaceStatus, type WorkspaceView } from "../store";
+import { useShallow } from "zustand/react/shallow";
+import { chatKey, useStore, type WorkspaceView } from "../store";
+import { workspaceAttention } from "../attention";
 import { chatGroups, workspaceSummary } from "../chatGroups";
 import { StatusDot } from "./StatusDot";
 import { WorktreeDialog } from "./WorktreeDialog";
@@ -20,7 +22,7 @@ export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
       <div className="group mt-2 flex h-8 items-center justify-between gap-1.5 pr-1">
         <button
           data-slot="section-fold"
-          className="flex min-w-0 flex-1 items-center gap-1 rounded-md text-xs font-semibold text-muted-foreground/80 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 items-center gap-1 rounded-md text-xs font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           aria-expanded={!folded}
           onClick={() => setFolded((f) => !f)}
         >
@@ -42,6 +44,7 @@ export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
         <div className="flex flex-col gap-0.5">
           {workspaces.length === 0 && (
             <button
+              data-slot="empty-add"
               className="flex flex-col items-start gap-0.5 rounded-lg border border-dashed border-foreground/15 px-3 py-2.5 text-left text-xs text-muted-foreground outline-none hover:border-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               onClick={onAdd}
             >
@@ -78,12 +81,12 @@ function ChatSection() {
   return (
     <div className="flex shrink-0 flex-col gap-0.5">
       <div className="mt-2 flex h-8 items-center justify-between gap-1.5 pr-1">
-        <button className="flex min-w-0 flex-1 items-center gap-1 rounded-md text-xs font-semibold text-muted-foreground/80 hover:text-foreground" onClick={() => (w ? state.selectWorkspace(w.id) : state.openChatSpace())}>
+        <button data-slot="section-head" className="flex min-w-0 flex-1 items-center gap-1 rounded-md text-xs font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => (w ? state.selectWorkspace(w.id) : state.openChatSpace())}>
           <MessageSquare className="size-3.5 shrink-0" />
           채팅
         </button>
         <Tip label="새 채팅">
-          <button className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-foreground/8 hover:text-foreground" aria-label="새 일반 채팅" onClick={newChat}>
+          <button data-slot="section-action" className="grid size-6 place-items-center rounded-md text-muted-foreground outline-none hover:bg-foreground/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label="새 일반 채팅" onClick={newChat}>
             <Plus className="size-4" />
           </button>
         </Tip>
@@ -100,13 +103,13 @@ function ChatSection() {
         >
           <StatusDot status={c.status} />
           <span className="min-w-0 flex-1 truncate">{c.title}</span>
-          {c.goal && <span className="shrink-0 text-[10px] text-gaon">{c.goal}</span>}
+          {c.goal && <span className="shrink-0 text-[11px] text-gaon">{c.goal}</span>}
         </button>
       ))}
       {active && past.slice(0, 15).map((x) => (
-        <button key={x.id} className={cn(row, "text-muted-foreground")} title={x.title} onClick={() => state.resumeSession(x.id)}>
+        <button key={x.id} data-slot="past-row" className={cn(row, "text-muted-foreground")} title={x.title} onClick={() => state.resumeSession(x.id)}>
           <span className="min-w-0 flex-1 truncate">{x.title}</span>
-          <span className="shrink-0 text-[10px]">{ago(x.updatedAt)}</span>
+          <span className="shrink-0 text-[11px]">{ago(x.updatedAt)}</span>
         </button>
       ))}
     </div>
@@ -117,15 +120,18 @@ const nameOf = (dir: string) => dir.split("/").filter(Boolean).pop() ?? dir;
 
 function Row({ w }: { w: WorkspaceView }) {
   const { selectWorkspace, closeWorkspace } = useStore();
-  const status = useStore((s) => workspaceStatus(s, w));
+  const att = useStore(useShallow((s) => workspaceAttention(s, w)));
   const goal = useStore((s) => chatGroups(s, w).flatMap((g) => g.chats).find((c) => c.goal)?.goal);
   return (
     <div className="group/row relative flex h-8 items-center rounded-lg hover:bg-foreground/6">
       <button data-slot="ws-row" className="flex min-w-0 flex-1 items-center gap-2 px-2 text-left text-[13px] font-semibold" title={w.dir} onClick={() => selectWorkspace(w.id)}>
         <Folder className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{nameOf(w.dir)}</span>
-        <StatusDot status={status} />
-        {goal && <span className="shrink-0 text-[10px] font-normal text-gaon">{goal}</span>}
+        {/* 접힌 행에서도 급한 것을 글자로 보여 준다(색 점만으로는 흘끗 볼 때 놓친다). */}
+        {att.waiting > 0 && <RowChip className="text-destructive"><ShieldAlert className="size-3" />승인 {att.waiting}</RowChip>}
+        {att.working > 0 && <RowChip className="text-status-warning"><Activity className="size-3" />응답 중</RowChip>}
+        {att.unread > 0 && <RowChip>새 답 {att.unread}</RowChip>}
+        {goal && <span className="shrink-0 text-[11px] font-normal text-gaon">{goal}</span>}
       </button>
       <CloseButton w={w} onClose={() => closeWorkspace(w.id)} className="invisible group-hover/row:visible" />
     </div>
@@ -203,8 +209,8 @@ function ChatTree({ w }: { w: WorkspaceView }) {
         <div key={g.worktree ?? ""} className="flex flex-col gap-0.5">
           <div className="flex h-5 items-center gap-1.5 px-1 text-[11px] font-semibold text-muted-foreground" title={g.branch}>
             <GitBranch className="size-3 shrink-0" />
-            <span className="truncate">{g.worktree ? g.branch ?? g.worktree : "기본"}</span>
-            {!g.worktree && <span className="rounded bg-muted px-1 text-[10px] font-normal">기본</span>}
+            <span className="truncate">{g.worktree ? g.branch ?? g.worktree : g.branch ?? "기본"}</span>
+            {!g.worktree && g.branch && <span className="rounded bg-muted px-1 text-[11px] font-normal">기본</span>}
           </div>
           {g.chats.map((c) => c.id === renaming ? (
             <input
@@ -231,20 +237,25 @@ function ChatTree({ w }: { w: WorkspaceView }) {
               key={c.id}
               data-slot="chat-row"
               className={cn("flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs hover:bg-foreground/6", c.id === w.activeChat && "bg-foreground/8 font-medium")}
-              title="두 번 눌러 이름 바꾸기"
+              title="두 번 누르거나 F2로 이름 바꾸기"
               onClick={() => state.selectChat(c.id)}
               onDoubleClick={() => setRenaming(c.id)}
+              onKeyDown={(e) => e.key === "F2" && setRenaming(c.id)}
             >
               <StatusDot status={c.status} />
               <span className="min-w-0 flex-1 truncate">{c.title}</span>
-              {c.goal && <span className="shrink-0 text-[10px] text-gaon">{c.goal}</span>}
-              {c.model && <span className="shrink-0 text-[10px] text-muted-foreground">{c.model.replace(/^claude-/, "")}</span>}
+              {c.goal && <span className="shrink-0 text-[11px] text-gaon">{c.goal}</span>}
+              {c.model && <span className="shrink-0 text-[11px] text-muted-foreground">{c.model.replace(/^claude-/, "")}</span>}
             </button>
           ))}
         </div>
       ))}
     </div>
   );
+}
+
+function RowChip({ className, children }: { className?: string; children: React.ReactNode }) {
+  return <span className={cn("inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-foreground/6 px-1.5 text-[11px] font-medium text-muted-foreground", className)}>{children}</span>;
 }
 
 function Chip({ className, children }: { className?: string; children: React.ReactNode }) {

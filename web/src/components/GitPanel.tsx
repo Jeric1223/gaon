@@ -76,7 +76,7 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
         </a>
       )}
       {status === undefined && <p className="git-empty">불러오는 중…</p>}
-      {status === null && <p className="git-empty">이 폴더는 git 저장소가 아닙니다.</p>}
+      {status === null && <p className="git-empty">이 폴더는 git 저장소가 아닙니다. 터미널(⌃`)에서 <code>git init</code>을 실행하면 바뀐 파일을 여기서 봅니다.</p>}
       {status && status.files.length === 0 && <p className="git-empty">바뀐 파일이 없습니다.</p>}
       {status && status.files.length > 0 && (
         <ul className={open && stillChanged ? "git-files" : "git-files full"}>

@@ -256,7 +256,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         {streaming && <Activity label={activityLabel(messages, pendingPermissions.length)} />}
         <div ref={bottom} />
       </div>
-      <div className="composer">
+      <div className={settings.permissionMode === "bypassPermissions" ? "composer bypass" : "composer"}>
         {todos && (
           <ol className="todos" aria-label="할 일">
             {todos.map((t, i) => (

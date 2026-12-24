@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
+import { Button } from "./ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
 const RULES = "automation/rules.json";
 const krw = (n: number) => `${n.toLocaleString("ko-KR")}원`;
@@ -30,10 +32,14 @@ export function ApprovalDialog() {
     fn();
   };
 
+  // Esc·바깥 누르기: 대기 중이면 거절(주문하지 않음), 끝났으면 닫기. 승인은 버튼 클릭으로만 한다.
+  const dismiss = () => (a.status === "pending" && !sent ? rejectApproval(a.id) : a.status !== "submitting" && closeApproval());
   return (
-    <div className="dialog-backdrop">
-      <div className="dialog" role="dialog" aria-modal="true" aria-label="주문 승인">
-        <h2>주문 승인</h2>
+    <Dialog open onOpenChange={(o) => !o && dismiss()}>
+      <DialogContent size="compact" initialFocus="cancel" showCloseButton={false} className="approval">
+        <DialogHeader>
+          <DialogTitle>주문 승인</DialogTitle>
+        </DialogHeader>
         <dl>
           <dt>도구</dt><dd>{a.request.tool}</dd>
           {a.request.symbol && (<><dt>종목</dt><dd>{a.request.symbol}</dd></>)}
@@ -41,7 +47,10 @@ export function ApprovalDialog() {
           <dt>이번 주 사용</dt>
           <dd>{krw(dialog.weekSpentKrw)}{lim.week !== undefined && ` / 주간 한도 ${krw(lim.week)}`}</dd>
         </dl>
-        <pre className="perm-input">{JSON.stringify({ args: a.request.args, preview: a.preview }, null, 2)}</pre>
+        <details className="perm-raw">
+          <summary>요청 원문</summary>
+          <pre className="perm-input">{JSON.stringify({ args: a.request.args, preview: a.preview }, null, 2)}</pre>
+        </details>
         {a.status === "failed" && (
           <div className="notice failed">
             <b>실행하지 않았습니다</b>
@@ -51,10 +60,11 @@ export function ApprovalDialog() {
         {a.status === "done" && <div className="notice">제출했습니다</div>}
         {a.status === "rejected" && <div className="notice">거절했습니다</div>}
         {a.status === "submitting" && <div className="notice">제출 중…</div>}
-        <div className="perm-actions">
+        <DialogFooter>
           {a.status === "pending" || a.status === "submitting" ? (
             <>
-              <button
+              <Button variant="outline" data-dialog-cancel disabled={!pending} onClick={click(() => rejectApproval(a.id))}>거절</Button>
+              <Button
                 disabled={!pending}
                 onClick={click(() => {
                   setSent(true);
@@ -62,14 +72,13 @@ export function ApprovalDialog() {
                 })}
               >
                 승인하고 주문
-              </button>
-              <button className="secondary" disabled={!pending} onClick={click(() => rejectApproval(a.id))}>거절</button>
+              </Button>
             </>
           ) : (
-            <button onClick={closeApproval}>닫기</button>
+            <Button onClick={closeApproval}>닫기</Button>
           )}
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

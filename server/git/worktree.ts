@@ -11,6 +11,16 @@ const ADD_TIMEOUT = 120_000;
 const exists = (p: string) => stat(p).then(() => true, () => false);
 
 const hasRef = (top: string, ref: string) => exec(top, ["rev-parse", "--verify", "--quiet", ref]).then(() => true, () => false);
+const claudeTree = (top: string, ref: string) => exec(top, ["rev-parse", "--verify", "--quiet", `${ref}:.claude`]).then((o) => o.trim(), () => "");
+
+/**
+ * 가지 채팅은 프로젝트 설정(parity "project")으로 열려 그 가지의 .claude/settings.json 훅이 세션을 열 때 돈다.
+ * 받아 온 남의 가지일 수 있으므로 .claude가 지금 폴더(HEAD)와 같을 때만 연다.
+ */
+async function sameClaudeConfig(top: string, ref: string): Promise<void> {
+  if ((await claudeTree(top, "HEAD")) !== (await claudeTree(top, ref)))
+    throw new Error("고른 가지의 .claude 설정(훅·명령 등)이 지금 폴더와 달라 자동으로 열지 않습니다. 가지 내용을 먼저 확인하세요");
+}
 
 /**
  * 채팅 하나가 쓸 worktree를 <root>/<저장소 이름>/<name>에 만들고(가지 gaon/<name>), 그 안에서 워크스페이스에 해당하는 폴더를 돌려준다.
@@ -25,25 +35,29 @@ export async function ensureWorktree(dir: string, root: string, name: string, br
   const wt = path.join(root, path.basename(top), name);
   // git은 실경로를 돌려주므로 워크스페이스 경로도 실경로로 맞춰야 하위 폴더를 바르게 계산한다(macOS /var → /private/var).
   const cwd = path.join(wt, path.relative(top, await realpath(dir)));
-  // 고른 가지로 만든 worktree도 있으니 가지 이름은 짐작하지 않고 그 안에서 읽는다.
-  if (await exists(wt)) return { cwd, branch: (await exec(wt, ["branch", "--show-current"]).catch(() => "")).trim() || own };
-  // 웹소켓으로 받은 가지 이름이 git 옵션으로 읽히지 않게 막고, 있는 가지만 받는다.
+  const current = async () => (await exec(wt, ["branch", "--show-current"]).catch(() => "")).trim();
   if (branch !== undefined) {
+    // 웹소켓으로 받은 가지 이름이 git 옵션으로 읽히지 않게 막고, 있는 가지만 받는다.
     if (branch.startsWith("-")) throw new Error(`가지 이름으로 쓸 수 없습니다: ${branch}`);
-    const local = await hasRef(top, `refs/heads/${branch}`);
-    if (!local && !(await hasRef(top, `refs/remotes/${branch}`))) throw new Error(`가지를 찾을 수 없습니다: ${branch}`);
+    const isLocal = await hasRef(top, `refs/heads/${branch}`);
+    if (!isLocal && !(await hasRef(top, `refs/remotes/${branch}`))) throw new Error(`가지를 찾을 수 없습니다: ${branch}`);
+    const want = isLocal ? branch : branch.slice(branch.indexOf("/") + 1);
+    // 이름이 겹쳐 다른 가지의 worktree를 여는 일이 없게 한다.
+    if (await exists(wt)) {
+      const cur = await current();
+      if (cur !== want) throw new Error(`이 worktree(${name})는 다른 가지(${cur || "분리된 HEAD"})를 쓰고 있습니다`);
+      return { cwd, branch: want };
+    }
+    await sameClaudeConfig(top, isLocal ? `refs/heads/${branch}` : `refs/remotes/${branch}`);
+    await exec(top, ["worktree", "prune"]);
+    // 고른 가지의 내용은 믿을 수 없다. core.hooksPath가 저장소 안(.husky 등)을 가리키면 그 가지의 post-checkout이 돌므로 훅을 끈다.
+    await exec(top, ["-c", "core.hooksPath=/dev/null", "worktree", "add", ...(isLocal ? [wt, branch] : ["--track", "-b", want, wt, branch])], {}, ADD_TIMEOUT);
+    return { cwd, branch: want };
   }
+  // 고른 가지로 만든 worktree도 있으니 가지 이름은 짐작하지 않고 그 안에서 읽는다.
+  if (await exists(wt)) return { cwd, branch: (await current()) || own };
   // 폴더를 손으로 지웠으면 git에 남은 기록부터 정리해야 같은 경로에 다시 만들 수 있다.
   await exec(top, ["worktree", "prune"]);
-  if (branch !== undefined) {
-    if (await hasRef(top, `refs/heads/${branch}`)) {
-      await exec(top, ["worktree", "add", wt, branch], {}, ADD_TIMEOUT);
-      return { cwd, branch };
-    }
-    const local = branch.slice(branch.indexOf("/") + 1);
-    await exec(top, ["worktree", "add", "--track", "-b", local, wt, branch], {}, ADD_TIMEOUT);
-    return { cwd, branch: local };
-  }
   await exec(top, (await hasRef(top, `refs/heads/${own}`)) ? ["worktree", "add", wt, own] : ["worktree", "add", "-b", own, wt, "HEAD"], {}, ADD_TIMEOUT);
   return { cwd, branch: own };
 }

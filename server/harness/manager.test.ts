@@ -94,3 +94,14 @@ test("대화 전용은 Claude가 아니면 거부", async () => {
   const ev = await first(openSession({ ...base, harness: "codex", mcp: undefined, chatOnly: true }));
   expect(ev).toMatchObject({ type: "error", kind: "refused" });
 });
+
+test("Gemini 하네스: 지원하지 않는다고 거부하지 않고, 설치되지 않았으면 설치 안내를 준다", async () => {
+  const path = process.env.PATH;
+  process.env.PATH = "/nonexistent-gaon-test";
+  try {
+    const ev = await first(openSession({ ...base, harness: "gemini", mcp: undefined }));
+    expect(ev).toMatchObject({ type: "error", kind: "not-installed" });
+  } finally {
+    process.env.PATH = path;
+  }
+});

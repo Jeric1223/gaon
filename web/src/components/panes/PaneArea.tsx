@@ -1,4 +1,4 @@
-import { ChevronDown, Columns2, FileDiff, FileText, GitBranch, History, LayoutPanelTop, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
+import { Bot, ChevronDown, Columns2, FileDiff, FileText, GitBranch, History, LayoutPanelTop, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { create } from "zustand";
 import { cn } from "@/lib/class-names";
@@ -22,6 +22,7 @@ import { FileTab } from "../FileTab";
 import { AllDiffs } from "../AllDiffs";
 import { packAccent } from "../../packAccent";
 import { ago } from "../../ago";
+import { chatHarnesses, harnessBadge } from "../../harness";
 
 /** 끌고 있는 탭. 패널 안의 iframe·webview가 drag 이벤트를 삼키므로 끄는 동안에는 패널 위에 덮개를 씌운다. */
 const useDrag = create<{ d: { from: string; tab: PaneTab } | null }>(() => ({ d: null }));
@@ -272,7 +273,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
     if (t.kind === "chat") selectChat(t.chatId);
   };
   const closeAny = (t: PaneTab) => closePaneTab(workspaceId, paneId, t);
-  const newChatHere = (opts?: { worktree?: boolean }) => {
+  const newChatHere = (opts?: { worktree?: boolean; harness?: string }) => {
     focus(workspaceId, paneId);
     newChat(opts);
   };
@@ -363,6 +364,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                   </>
                 ) : t.kind === "file" ? <FileText className="size-3.5 shrink-0" /> : t.kind === "diff" ? <FileDiff className="size-3.5 shrink-0" /> : accent && <Dot color={accent} />}
                 <span className="truncate" title={t.kind === "file" ? (t.worktree ? `${t.worktree}: ${t.path}` : t.path) : undefined}>{labelOf(t)}</span>
+                {t.kind === "chat" && harnessBadge(c?.harness) && <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">{harnessBadge(c?.harness)}</span>}
                 {c?.settings.permissionMode === "bypassPermissions" && <ShieldOff className="size-3 shrink-0 text-destructive" role="img" aria-label="전체 허용: 도구를 묻지 않고 실행" />}
                 {t.kind === "file" && t.worktree && <GitBranch className="size-3 shrink-0 text-muted-foreground" aria-label={`worktree ${t.worktree}`} />}
                 {t.kind === "file" && drafts[fileRootKey(workspaceId, t.worktree)]?.[t.path] && <span className="shrink-0 text-[8px]" role="img" aria-label="저장하지 않은 편집">●</span>}
@@ -500,8 +502,9 @@ function PackChips({ ctx, onPick }: { ctx: Ctx; onPick: (t: PaneTab) => void }) 
 }
 
 /** 이 칸에 채팅을 더하고 스킬·지난 세션을 연다. */
-function AddMenu({ ctx, paneId, onNewChat }: { ctx: Ctx; paneId: string; onNewChat: (opts?: { worktree?: boolean }) => void }) {
+function AddMenu({ ctx, paneId, onNewChat }: { ctx: Ctx; paneId: string; onNewChat: (opts?: { worktree?: boolean; harness?: string }) => void }) {
   const { loadHistory, resumeSession } = useStore();
+  const harnesses = chatHarnesses(useStore((s) => s.harnesses));
   const history = useStore((s) => s.history[ctx.workspaceId]);
   const chatSpace = useStore((s) => !!s.workspaces.find((w) => w.id === ctx.workspaceId)?.chat);
   const { focus, openTerm } = usePanes();
@@ -515,6 +518,19 @@ function AddMenu({ ctx, paneId, onNewChat }: { ctx: Ctx; paneId: string; onNewCh
           {!chatSpace && (
             <>
               <DropdownMenuItem onSelect={() => onNewChat({ worktree: true })}><GitBranch />새 채팅 (worktree)</DropdownMenuItem>
+              {harnesses.length > 1 && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger><Bot />다른 에이전트로 새 채팅</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-72">
+                    {harnesses.map((h) => (
+                      <DropdownMenuItem key={h.id} disabled={!h.installed} onSelect={() => onNewChat({ harness: h.id })}>
+                        <span className="min-w-0 flex-1 truncate">{h.label}</span>
+                        {!h.installed && <span className="shrink-0 truncate text-xs text-muted-foreground" title={h.hint}>설치 필요: {h.hint}</span>}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
               <DropdownMenuItem onSelect={() => openTerm(ctx.workspaceId, paneId)}><SquareTerminal />새 Claude 터미널</DropdownMenuItem>
               {history && history.length > 0 && (
                 <DropdownMenuSub>

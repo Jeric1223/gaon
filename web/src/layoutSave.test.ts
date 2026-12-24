@@ -51,3 +51,12 @@ test("채팅 이름은 바꾸면 제목이 되고 저장했다가 되살리며, 
   expect(chatTitle(selectChat(restored))).toBe("로그 정리");
   expect(chatTitle(selectChat(rename(named, "  ")))).toBe("새 채팅");
 });
+
+test("채팅의 하네스를 같이 저장한다(기본 하네스가 바뀌어도 그 하네스로 되살린다)", () => {
+  const s = {
+    workspaces: [{ id: "/w", dir: "/w", chats: ["a", "b"], activeChat: "a" }],
+    activeWorkspace: "/w",
+    chats: { [chatKey("/w", "a")]: { settings: {}, harness: "codex" }, [chatKey("/w", "b")]: { settings: {}, harness: "claude" } },
+  } as unknown as Parameters<typeof pickLayout>[0];
+  expect(pickLayout(s).chats!["/w"]!.list).toEqual([{ id: "a", harness: "codex" }, { id: "b", harness: "claude" }]);
+});

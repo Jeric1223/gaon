@@ -58,6 +58,8 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
   const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree } = selectChat(s, chatId);
   const notice = selectChat(s, chatId).notice ?? s.notice;
+  // 탭마다 하네스가 다를 수 있다. 예전에 연 채팅은 기본 하네스.
+  const harness = selectChat(s, chatId).harness ?? s.harness;
   const w = activeWorkspaceView(s);
   const draftKey = w ? chatKey(w.id, chatId ?? w.activeChat) : "";
   const [text, setText] = useState(() => draftFor(draftKey));
@@ -78,10 +80,10 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   // / 메뉴: Claude 채팅에서 "/이름"만 쳤을 때 뜬다. Esc로 닫으면 글을 고칠 때까지 다시 뜨지 않는다.
   const [menuClosed, setMenuClosed] = useState(false);
   const [picked, setPicked] = useState(0);
-  const query = s.harness === "claude" ? slashQuery(text) : null;
+  const query = harness === "claude" ? slashQuery(text) : null;
   const allCommands = s.activeWorkspace ? s.commands[s.activeWorkspace] : undefined;
   // /resume은 CLI가 아니라 gaon이 처리한다: 이 폴더의 지난 세션을 골라 새 탭으로 이어 연다.
-  const resume = s.harness === "claude" ? resumeQuery(text) : null;
+  const resume = harness === "claude" ? resumeQuery(text) : null;
   const menu = query !== null && resume === null && !menuClosed ? filterCommands([RESUME, ...(w?.chat ? [] : [GOAL]), ...(allCommands ?? []).filter((c) => c.name !== RESUME.name && c.name !== GOAL.name)], query) : [];
   const history = w ? s.history[w.id] : undefined;
   const openSessions = new Set((w?.chats ?? []).flatMap((id) => s.chats[chatKey(w!.id, id)]?.sessionId ?? []));
@@ -140,7 +142,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     const errors: string[] = [];
     for (const [i, r] of read.entries()) {
       if (typeof r === "string") errors.push(r);
-      else if (r.kind === "image" && s.harness !== "claude") errors.push(`${files[i]!.name}: 이미지는 Claude 채팅에만 붙일 수 있습니다`);
+      else if (r.kind === "image" && harness !== "claude") errors.push(`${files[i]!.name}: 이미지는 Claude 채팅에만 붙일 수 있습니다`);
       else ok.push(r);
     }
     setAttachments((a) => [...a, ...ok]);
@@ -170,7 +172,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   // 분업은 워크스페이스 단위라 그 워크스페이스의 어느 채팅에서도 보인다.
   const squad = latestSquad(s.squads[w?.id ?? ""]);
   const submit = () => {
-    const g = s.harness === "claude" ? goalQuery(text.trim()) : null;
+    const g = harness === "claude" ? goalQuery(text.trim()) : null;
     if (g !== null) {
       if (w?.chat) return setAttachError("일반 채팅에서는 /goal을 쓸 수 없습니다");
       if (!g) return setAttachError("목표를 함께 적어 주세요: /goal 할 일");
@@ -216,7 +218,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             {worktree && <p className="dir">worktree · {worktree.branch ?? "준비 중"} (다른 채팅의 변경과 섞이지 않습니다)</p>}
             <ul>
               <li><kbd>/</kbd> 명령·스킬</li>
-              {s.harness === "claude" && <li><kbd>/resume</kbd> 지난 세션 이어하기</li>}
+              {harness === "claude" && <li><kbd>/resume</kbd> 지난 세션 이어하기</li>}
               {!w?.chat && <li><kbd>@</kbd> 파일 붙이기</li>}
               <li><kbd>↑</kbd> 보낸 프롬프트 다시</li>
               <li>이미지는 끌어다 놓기</li>

@@ -61,6 +61,8 @@ export interface ChatState {
   queue: QueuedMsg[];
   /** 안 보고 있을 때 응답이 끝났다. 그 채팅을 열면 지운다. */
   unread: boolean;
+  /** 이 채팅의 하네스(claude·codex·gemini). 없으면 앱에서 고른 기본 하네스. */
+  harness?: string;
   /** git worktree에서 도는 채팅. name은 재연결 때 같은 worktree로 다시 열려고 기억하고, branch는 chat.ready가 알려 준다. */
   worktree?: { name: string; branch?: string; cwd?: string };
 }
@@ -255,7 +257,7 @@ export type LocalMsg =
   | { type: "local.git.draft"; workspaceId: string; draft: string }
   | { type: "local.git.busy"; workspaceId: string; busy: "commit" | "suggest" }
   | { type: "local.workspace.select"; id: string }
-  | { type: "local.chat.new"; workspaceId: string; chatId: string; worktree?: string; sessionId?: string }
+  | { type: "local.chat.new"; workspaceId: string; chatId: string; worktree?: string; sessionId?: string; harness?: string }
   /** 지난 실행에서 열어 두었던 채팅 탭을 되살린다. */
   | ({ type: "local.chats.restore"; workspaceId: string } & SavedChats)
   | { type: "local.chat.select"; workspaceId: string; chatId: string }
@@ -362,7 +364,7 @@ export function reopenChats(s: State, workspaceId: string, harness: string): Ext
   if (!w) return [];
   return w.chats.flatMap((chatId) => {
     const c = s.chats[chatKey(workspaceId, chatId)];
-    return c?.stale ? [{ type: "chat.open" as const, harness, workspaceId, chatId, ...(c.sessionId ? { resume: c.sessionId } : {}), ...(c.worktree ? { worktree: c.worktree.name } : {}) }] : [];
+    return c?.stale ? [{ type: "chat.open" as const, harness: c.harness ?? harness, workspaceId, chatId, ...(c.sessionId ? { resume: c.sessionId } : {}), ...(c.worktree ? { worktree: c.worktree.name } : {}) }] : [];
   });
 }
 
@@ -528,13 +530,13 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.packTab":
       return { ...s, packTab: m.tab === null ? omit(s.packTab, m.workspaceId) : { ...s.packTab, [m.workspaceId]: m.tab } };
     case "local.chat.new": {
-      const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true, ...(m.worktree ? { worktree: { name: m.worktree } } : {}), ...(m.sessionId ? { sessionId: m.sessionId } : {}) }));
+      const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true, ...(m.worktree ? { worktree: { name: m.worktree } } : {}), ...(m.sessionId ? { sessionId: m.sessionId } : {}), ...(m.harness ? { harness: m.harness } : {}) }));
       return { ...s2, fileRoot: omit(s.fileRoot, m.workspaceId), packTab: omit(s.packTab, m.workspaceId), workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId ? { ...w, activeChat: m.chatId } : w)) };
     }
     case "local.chats.restore": {
       // 끊겼다 붙은 채팅과 같은 모양(requested·stale)으로 두면 reopenChats가 sessionId로 이어 열고 서버가 지난 대화를 보낸다.
       const s2 = m.list.reduce(
-        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}), ...(c.settings ? { settings: c.settings } : {}), ...(c.title ? { title: c.title } : {}) })),
+        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}), ...(c.settings ? { settings: c.settings } : {}), ...(c.title ? { title: c.title } : {}), ...(c.harness ? { harness: c.harness } : {}) })),
         s,
       );
       return { ...s2, workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.active) ? { ...w, activeChat: m.active } : w)) };
@@ -782,7 +784,7 @@ interface Actions {
   selectWorkspace(id: string): void;
   /** worktree: 저장소의 새 git worktree(가지 gaon/<이름>)에서 연다. */
   /** worktree: true면 새 이름으로, 문자열이면 그 이름의 worktree를 다시 써서 연다. */
-  newChat(opts?: { worktree?: boolean | string }): void;
+  newChat(opts?: { worktree?: boolean | string; harness?: string }): void;
   /** 활성 워크스페이스의 지난 세션 목록을 받는다. */
   loadHistory(): void;
   loadGitPr(): void;
@@ -1003,13 +1005,13 @@ export const useStore = create<State & Actions>((set, get) => {
     closeWorkspace: (id) => socket?.send({ type: "workspace.close", workspaceId: id }),
     selectWorkspace: (id) => dispatch({ type: "local.workspace.select", id }),
     newChat(opts) {
-      const { harness } = get();
+      const harness = opts?.harness ?? get().harness;
       const w = activeWorkspaceView(get());
       if (!harness || !w) return;
       const chatId = `c${++chatSeq}`;
       // chatId는 실행마다 c1부터 다시 세므로, 지난 실행의 worktree를 엉뚱하게 이어 쓰지 않게 이름은 따로 무작위로 만든다.
       const worktree = typeof opts?.worktree === "string" ? opts.worktree : opts?.worktree ? crypto.randomUUID().slice(0, 8) : undefined;
-      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, ...(worktree ? { worktree } : {}) });
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, harness, ...(worktree ? { worktree } : {}) });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, ...(worktree ? { worktree } : {}) });
     },
     loadCommands() {
@@ -1129,7 +1131,7 @@ export const useStore = create<State & Actions>((set, get) => {
       const w = activeWorkspaceView(get());
       if (!harness || !w) return;
       const chatId = `c${++chatSeq}`;
-      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, sessionId });
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, sessionId, harness });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, resume: sessionId });
     },
     renameChat(chatId, title) {
@@ -1155,7 +1157,7 @@ export const useStore = create<State & Actions>((set, get) => {
     },
     setSecret: (name, value, packId) => socket?.send({ type: "secret.set", name, value, packId, workspaceId: get().activeWorkspace ?? undefined }),
     openChat() {
-      const { harness } = get();
+      const harness = selectChat(get()).harness ?? get().harness;
       const w = activeWorkspaceView(get());
       if (!harness || !w) return;
       dispatch({ type: "local.chatRequested" });

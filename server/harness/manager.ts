@@ -142,7 +142,7 @@ export function openSession(opts: OpenSessionOptions): ChatSession {
   }
   if (opts.chatOnly && opts.harness !== "claude") return refused("일반 채팅은 Claude에서만 쓸 수 있습니다");
   if (opts.harness === "claude") return openClaude(opts);
-  if (opts.harness === "codex") return openCodex(opts);
+  if (ENGINES[opts.harness]) return openEngine(opts, opts.harness);
   return refused(`지원하지 않는 하네스: ${opts.harness}`);
 }
 
@@ -306,10 +306,13 @@ function openClaude(o: OpenSessionOptions): ChatSession {
   };
 }
 
-function openCodex(o: OpenSessionOptions): ChatSession {
+/** Claude 말고 가온이 여는 하네스. codex는 자체 엔진, gemini는 ACP(yagami AcpProvider)지만 세션 모양이 같다. */
+const ENGINES: Record<string, string> = { codex: "Codex", gemini: "Gemini" };
+
+function openEngine(o: OpenSessionOptions, id: string): ChatSession {
   try {
-    const provider = createProvider("codex");
-    if (!isSessionProvider(provider)) return refused("codex가 세션을 지원하지 않습니다");
+    const provider = createProvider(id);
+    if (!isSessionProvider(provider)) return refused(`${id}가 세션을 지원하지 않습니다`);
     const specs: Record<string, McpServerSpec> = Object.fromEntries(
       gatewayList(o).map((g) => [g.name, { url: g.url, headers: g.headers, allowedTools: g.allowedTools }]),
     );
@@ -330,9 +333,9 @@ function openCodex(o: OpenSessionOptions): ChatSession {
     let s = make(applied, o.resume);
     return {
       async *send(text, images) {
-        if (images?.length) throw new Error("Codex 채팅에는 이미지를 붙일 수 없습니다");
+        if (images?.length) throw new Error(`${ENGINES[id]} 채팅에는 이미지를 붙일 수 없습니다`);
         try {
-          // codex는 세션 중 모델·강도 변경이 없어 다시 열고 resume으로 잇는다.
+          // 세션 중 모델·강도 변경이 없어 다시 열고 resume으로 잇는다.
           if (!sameSettings(wanted, applied)) {
             const resume = s.id;
             await s.close();

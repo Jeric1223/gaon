@@ -10,10 +10,13 @@ type ShellUi = {
   vimMode: boolean;
   /** "가지 골라 새 채팅" 창. 저장하지 않는다. */
   branchPicker: boolean;
+  /** "새 빠른 명령" 창. 저장하지 않는다. */
+  quickAdd: boolean;
   setPanel(panel: "git" | "files" | null): void;
   toggleSidebar(): void;
   setVimMode(on: boolean): void;
   setBranchPicker(open: boolean): void;
+  setQuickAdd(open: boolean): void;
 };
 
 // 테스트(bun)에는 localStorage가 없다. 없으면 저장하지 않는다.
@@ -26,10 +29,12 @@ export const useShellUi = create<ShellUi>()(
       sidebarHidden: false,
       vimMode: false,
       branchPicker: false,
+      quickAdd: false,
       setPanel: (panel) => set({ panel }),
       toggleSidebar: () => set((s) => ({ sidebarHidden: !s.sidebarHidden })),
       setVimMode: (vimMode) => set({ vimMode }),
       setBranchPicker: (branchPicker) => set({ branchPicker }),
+      setQuickAdd: (quickAdd) => set({ quickAdd }),
     }),
     {
       name: "gaon.shell",

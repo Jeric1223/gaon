@@ -5,6 +5,7 @@ import { useStore } from "../../store";
 import type { PaneNode } from "../../terminal/layout";
 import { useTerminals } from "../../terminal/store";
 import { TerminalView } from "./TerminalView";
+import { QuickCommandsMenu } from "./QuickCommands";
 
 /** 포인터를 끄는 동안 move 콜백을 부르고 놓으면 멈춘다. */
 function drag(e: PointerEvent, move: (ev: globalThis.PointerEvent) => void) {
@@ -89,6 +90,7 @@ export function TerminalPanel() {
       <header className="term-head">
         <span>터미널</span>
         <div className="term-actions">
+          <QuickCommandsMenu workspaceId={workspaceId} />
           <Button variant="ghost" size="icon-xs" tooltip="오른쪽으로 나누기 (⌘D)" aria-label="오른쪽으로 나누기" onClick={() => splitPane(workspaceId, "vertical")}>
             <Columns2 />
           </Button>

@@ -1,15 +1,20 @@
 import { useEffect, useState } from "react";
 import { useShellUi } from "../shellUi";
-import { Columns2, FileDiff, FolderOpen, GitFork, Keyboard, FolderTree, GitBranch, GitBranchPlus, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
+import { useQuickCommands } from "../quickCommands";
+import { useTerminals } from "../terminal/store";
+import { Columns2, FileDiff, FolderOpen, GitFork, Zap, Keyboard, FolderTree, GitBranch, GitBranchPlus, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { usePanes } from "../panes/store";
 import { activePacks, activeWorkspaceView, chatKey, forkOpen, useStore } from "../store";
 import { jumpToAttention, nextAttention } from "../attention";
 import { useThemePref } from "../theme";
 
+const NO_QUICK: never[] = [];
+
 /** ⌘K 명령 팔레트. 워크스페이스·탭·지난 세션 전환과 자주 쓰는 동작을 검색해서 실행한다. */
 export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggleSidebar, onShortcuts, onWorktreeJump }: { onOpenFolder: () => void; onOpenSettings: () => void; onPanel?: (panel: "git" | "files") => void; onToggleSidebar: () => void; onShortcuts: () => void; onWorktreeJump: () => void }) {
   const { workspaces, activeWorkspace, selectWorkspace, newChat, packs, attachPack, chats, selectChat, loadHistory, resumeSession, searchHistory, openAllDiffs, forkChat } = useStore();
+  const quick = useQuickCommands((s) => (activeWorkspace ? s.byWorkspace[activeWorkspace] : undefined)) ?? NO_QUICK;
   const canFork = useStore((s) => forkOpen(s, s.activeWorkspace ?? "", activeWorkspaceView(s)?.activeChat ?? "", "") !== null);
   const found = useStore((s) => (activeWorkspace ? s.historySearch[activeWorkspace] : undefined));
   const attached = useStore(activePacks);
@@ -98,6 +103,16 @@ export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggle
           {activeWorkspace && (
             <CommandItem value="새 채팅 worktree 격리 git branch" onSelect={run(() => newChat({ worktree: true }))}>
               <GitBranch />새 채팅 (worktree)
+            </CommandItem>
+          )}
+          {activeWorkspace && quick.map((q) => (
+            <CommandItem key={q.id} value={`빠른 명령 ${q.name} ${q.command}`} onSelect={run(() => useTerminals.getState().runCommand(activeWorkspace, q.command))}>
+              <Zap />빠른 명령: {q.name}
+            </CommandItem>
+          ))}
+          {activeWorkspace && (
+            <CommandItem value="빠른 명령 추가 저장 터미널 quick command" onSelect={run(() => useShellUi.getState().setQuickAdd(true))}>
+              <Zap />빠른 명령 추가…
             </CommandItem>
           )}
           {activeWorkspace && (

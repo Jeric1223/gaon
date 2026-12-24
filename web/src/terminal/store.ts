@@ -31,6 +31,8 @@ interface TerminalState {
   /** 칸마다 다시 시작한 횟수. 바뀌면 칸이 term.open을 다시 보낸다. 저장하지 않는다. */
   restarts: Record<string, number>;
   restart(termId: string): void;
+  /** 빠른 명령: 패널을 열고 활성 칸(응답 중이거나 끝났으면 새로 나눈 칸)에 명령을 친다. */
+  runCommand(workspaceId: string, command: string): void;
   workspaceReady(workspaceId: string): void;
   toggle(workspaceId: string): void;
   splitPane(workspaceId: string, direction: "vertical" | "horizontal"): void;
@@ -46,6 +48,9 @@ interface TerminalState {
 let sender: ((m: ClientMsg) => void) | undefined;
 const noStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const listeners = new Map<string, Listener>();
+// 서버에 term.open을 보낸 칸과, 셸을 열기 전에 들어온 빠른 명령(열자마자 친다).
+const opened = new Set<string>();
+const pendingInput = new Map<string, string>();
 let seq = 0;
 const newId = (prefix: string) => `${prefix}${Date.now().toString(36)}${(seq++).toString(36)}`;
 
@@ -87,6 +92,7 @@ export function routeTerminal(m: Extract<ServerMsg, { type: "term.data" | "term.
     return listeners.get(m.termId)?.(m.data, m.replay === true);
   }
   forgetActivity(m.termId);
+  opened.delete(m.termId);
   useTerminals.setState((s) => ({ exited: { ...s.exited, [m.termId]: m.code === undefined ? {} : { code: m.code } } }));
 }
 
@@ -138,6 +144,8 @@ export const useTerminals = create<TerminalState>()(persist((set, get) => {
     },
     closePane(workspaceId, termId) {
       get().send({ type: "term.close", termId });
+      opened.delete(termId);
+      pendingInput.delete(termId);
       forgetActivity(termId);
       set((s) => withoutPane(s, workspaceId, termId));
     },
@@ -169,6 +177,22 @@ export const useTerminals = create<TerminalState>()(persist((set, get) => {
         refreshActivity(m.termId);
       }
       sender?.(m);
+      if (m.type === "term.open") {
+        opened.add(m.termId);
+        const data = pendingInput.get(m.termId);
+        pendingInput.delete(m.termId);
+        if (data) get().send({ type: "term.input", termId: m.termId, data });
+      }
+    },
+    runCommand(workspaceId, command) {
+      const s = get();
+      if (!s.layouts[workspaceId] || !s.open) s.toggle(workspaceId);
+      const l = get().layouts[workspaceId]!;
+      if (get().activity[l.active] === "working" || get().exited[l.active]) get().splitPane(workspaceId, "vertical");
+      const target = get().layouts[workspaceId]!.active;
+      const data = `${command}\r`;
+      if (opened.has(target)) get().send({ type: "term.input", termId: target, data });
+      else pendingInput.set(target, data);
     },
   };
 }, {

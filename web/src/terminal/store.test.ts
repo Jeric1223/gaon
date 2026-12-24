@@ -107,3 +107,28 @@ test("출력이 들어오면 그 터미널은 응답 중, 닫히면 상태도 �
   routeTerminal({ type: "term.exit", termId: "tx" });
   expect(useTerminals.getState().activity.tx).toBeUndefined();
 });
+
+test("빠른 명령: 패널이 닫혀 있으면 열고, 새 칸이 셸을 열면(term.open) 그 뒤에 명령을 친다", () => {
+  useTerminals.getState().runCommand("w1", "bun test");
+  expect(useTerminals.getState().open).toBe(true);
+  const id = layout("w1").active;
+  expect(sent).toEqual([]);
+  useTerminals.getState().send({ type: "term.open", termId: id, workspaceId: "w1", cols: 80, rows: 24 });
+  expect(sent.at(-1)).toEqual({ type: "term.input", termId: id, data: "bun test\r" });
+});
+
+test("빠른 명령: 활성 칸이 이미 열려 있으면 바로 치고, 응답 중이거나 끝난 칸이면 새 칸을 나눠 거기서 돌린다", () => {
+  const t = useTerminals.getState();
+  t.toggle("w1");
+  const first = layout("w1").active;
+  t.send({ type: "term.open", termId: first, workspaceId: "w1", cols: 80, rows: 24 });
+  t.runCommand("w1", "ls");
+  expect(sent.at(-1)).toEqual({ type: "term.input", termId: first, data: "ls\r" });
+  routeTerminal({ type: "term.data", termId: first, data: "busy…" });
+  t.runCommand("w1", "pwd");
+  const second = layout("w1").active;
+  expect(second).not.toBe(first);
+  expect(sent.at(-1)?.type).toBe("term.input");
+  t.send({ type: "term.open", termId: second, workspaceId: "w1", cols: 80, rows: 24 });
+  expect(sent.at(-1)).toEqual({ type: "term.input", termId: second, data: "pwd\r" });
+});

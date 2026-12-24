@@ -37,6 +37,8 @@ export interface OpenSessionOptions {
   fork?: true;
   /** 일반 채팅: 대화 전용. 파일·셸 도구와 사용자 설정 없이 연다(Claude만). */
   chatOnly?: boolean;
+  /** 믿을 수 없는 폴더(고른 가지의 worktree). 프로젝트 설정·훅(.claude)을 읽지 않는다. */
+  untrusted?: true;
   /** 목표 비서: 읽기 도구와 결정 도구(in-process MCP)만 가진 판단용 세션. */
   judge?: { tools: McpSdkServerConfigWithInstance; fallbackModel?: string };
 }
@@ -192,11 +194,16 @@ export function claudeDecision(
   return r.answers ? { behavior: "allow", updatedInput: { ...req.input, answers: r.answers } } : { behavior: "allow" };
 }
 
+/** Claude 세션이 읽을 설정. 프로젝트 채팅은 폴더의 .claude·CLAUDE.md를 읽고, 판단·일반 채팅·믿을 수 없는 폴더는 아무것도 읽지 않는다. */
+export function claudeParity(o: Pick<OpenSessionOptions, "judge" | "chatOnly" | "untrusted">): "project" | "isolated" {
+  return o.judge ? JUDGE.parity : o.chatOnly ? CHAT_ONLY.parity : o.untrusted ? "isolated" : "project";
+}
+
 function openClaude(o: OpenSessionOptions): ChatSession {
   const make = (s: ChatSettings, resume?: string) =>
     new AgentSession({
       cwd: o.cwd,
-      parity: o.judge ? JUDGE.parity : o.chatOnly ? CHAT_ONLY.parity : "project",
+      parity: claudeParity(o),
       model: s.model,
       onPermission: async (req) => claudeDecision(req, await o.askPermission({ tool: req.toolName, input: req.input })),
       options: {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CHAT_ONLY, claudeDecision, claudeEvents, claudeModelOptions, codexModelOptions, contextTokens, openSession } from "./manager";
+import { CHAT_ONLY, claudeDecision, claudeEvents, claudeModelOptions, codexModelOptions, contextTokens, openSession, claudeParity } from "./manager";
 
 const base = {
   cwd: "/tmp",
@@ -98,4 +98,10 @@ test("대화 전용은 Claude가 아니면 거부", async () => {
 test("Gemini 하네스는 거부한다: ACP 세션이 사용자 MCP 서버를 끌 수 없어(isolated 미지원) 게이트웨이 밖 도구를 막지 못한다", async () => {
   const ev = await first(openSession({ ...base, harness: "gemini", mcp: undefined }));
   expect(ev).toMatchObject({ type: "error", kind: "refused", message: expect.stringContaining("MCP") });
+});
+
+test("claudeParity: 고른 가지 worktree(untrusted)는 프로젝트 설정·훅을 읽지 않는다(isolated)", () => {
+  expect(claudeParity({})).toBe("project");
+  expect(claudeParity({ untrusted: true })).toBe("isolated");
+  expect(claudeParity({ chatOnly: true })).toBe("isolated");
 });

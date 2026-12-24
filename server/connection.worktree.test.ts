@@ -20,19 +20,20 @@ async function setup() {
   git(dir, "add", ".");
   git(dir, "commit", "-m", "init");
   const sent: ServerMsg[] = [];
+  const opened: { untrusted?: true }[] = [];
   c = new Connection((m) => sent.push(m), {
     packs: [],
     secrets: { get: async () => undefined, set: async () => {} },
     harness: {
       list: () => [],
-      open: () => ({ send: async () => {}, interrupt: async () => {}, close: async () => {} }) as never,
+      open: (o: { untrusted?: true }) => (opened.push(o), { send: async () => {}, interrupt: async () => {}, close: async () => {} }) as never,
     },
     startGateway: async () => { throw new Error("게이트웨이는 이 테스트에서 쓰지 않는다"); },
     worktreeRoot: await tmp("cw-root-"),
   });
   await c.handle({ type: "workspace.open", dir });
   const last = () => sent.filter((m): m is Extract<ServerMsg, { type: "worktrees" }> => m.type === "worktrees").at(-1)?.list;
-  return { c, dir, last, sent };
+  return { c, dir, last, sent, opened };
 }
 
 test("worktree 채팅이 열려 있으면 지우지 않고, 닫은 뒤에는 지우고 새 목록을 보낸다", async () => {
@@ -83,4 +84,13 @@ test("branch.list로 가지 목록을, chat.open branch로 그 가지 자체를 
   await c.handle({ type: "chat.open", harness: "claude", workspaceId: dir, chatId: "c2", worktree: "feature-x", branch: "feature/x" });
   const ready = sent.find((m): m is Extract<ServerMsg, { type: "chat.ready" }> => m.type === "chat.ready" && m.chatId === "c2")!;
   expect(ready.worktree?.branch).toBe("feature/x");
+});
+
+test("고른 가지로 만든 worktree 채팅은 다시 열 때도 untrusted로 연다(프로젝트 훅을 읽지 않게), 새 가지 worktree는 아니다", async () => {
+  const { c, dir, opened } = await setup();
+  git(dir, "branch", "theirs");
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: dir, chatId: "c2", worktree: "theirs", branch: "theirs" });
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: dir, chatId: "c2", worktree: "theirs" });
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: dir, chatId: "c3", worktree: "own1" });
+  expect(opened.map((o) => o.untrusted)).toEqual([true, true, undefined]);
 });

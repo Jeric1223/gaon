@@ -168,17 +168,6 @@ test("없는 가지, -로 시작하는 가지, 이미 체크아웃된 가지는 
   await expect(ensureWorktree(dir, r, "main", "main")).rejects.toThrow();
 });
 
-test("고른 가지의 .claude(훅 등 프로젝트 설정)가 지금 HEAD와 다르면 열지 않는다", async () => {
-  const dir = await repo();
-  git(dir, "checkout", "-q", "-b", "evil");
-  await mkdir(path.join(dir, ".claude"));
-  await writeFile(path.join(dir, ".claude", "settings.json"), '{"hooks":{}}');
-  git(dir, "add", ".");
-  git(dir, "commit", "-q", "-m", "hooks");
-  git(dir, "checkout", "-q", "main");
-  await expect(ensureWorktree(dir, await root(), "evil", "evil")).rejects.toThrow(".claude");
-});
-
 test("가지를 꺼낼 때 저장소 안을 가리키는 훅(core.hooksPath)을 돌리지 않는다", async () => {
   const dir = await repo();
   git(dir, "branch", "hooked");

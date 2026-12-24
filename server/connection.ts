@@ -1016,8 +1016,8 @@ export class Connection {
       ...(resume ? { resume } : {}),
       ...(fork ? { fork } : {}),
       ...(chatOnly ? { chatOnly } : {}),
-      // 고른 가지(gaon/<이름>이 아닌 가지)로 만든 worktree는 남의 가지일 수 있어 그 안의 .claude 훅·설정을 읽지 않는다. 다시 열 때도 같다.
-      ...(worktree && wt && wt.branch !== `gaon/${worktree}` ? { untrusted: true as const } : {}),
+      // 고른 가지로 만든 worktree는 남의 가지일 수 있어 그 안의 .claude 훅·설정을 읽지 않는다. 만들 때 남긴 표시로 정하므로 다시 열 때도 같다.
+      ...(wt && !wt.trusted ? { untrusted: true as const } : {}),
     });
     // 이어 연 세션은 처음 열 때 이미 안내문을 받았다.
     w.chats.set(chatId, { session, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly });

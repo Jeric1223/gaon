@@ -1,4 +1,4 @@
-import { realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { exec } from "./status";
 
@@ -16,7 +16,7 @@ const hasRef = (top: string, ref: string) => exec(top, ["rev-parse", "--verify",
  * branch를 주면 새 가지 대신 그 가지(로컬, 또는 원격만 있으면 추적 로컬 가지를 만들어)를 꺼낸다.
  * 이미 있으면 그대로 쓴다. 채팅을 닫아도 지우지 않는다(지우는 것은 removeWorktree).
  */
-export async function ensureWorktree(dir: string, root: string, name: string, branch?: string): Promise<{ cwd: string; branch: string }> {
+export async function ensureWorktree(dir: string, root: string, name: string, branch?: string): Promise<{ cwd: string; branch: string; trusted: boolean }> {
   if (!NAME.test(name)) throw new Error(`worktree 이름으로 쓸 수 없습니다: ${name}`);
   const top = (await exec(dir, ["rev-parse", "--show-toplevel"]).catch(() => "")).trim();
   if (!top) throw new Error(`git 저장소가 아니라 worktree를 만들 수 없습니다: ${dir}`);
@@ -35,19 +35,46 @@ export async function ensureWorktree(dir: string, root: string, name: string, br
     if (await exists(wt)) {
       const cur = await current();
       if (cur !== want) throw new Error(`이 worktree(${name})는 다른 가지(${cur || "분리된 HEAD"})를 쓰고 있습니다`);
-      return { cwd, branch: want };
+      return { cwd, branch: want, trusted: await trustedWorktree(wt, own) };
     }
     await exec(top, ["worktree", "prune"]);
     // 고른 가지의 내용은 믿을 수 없다. core.hooksPath가 저장소 안(.husky 등)을 가리키면 그 가지의 post-checkout이 돌므로 훅을 끈다.
     await exec(top, ["-c", "core.hooksPath=/dev/null", "worktree", "add", ...(isLocal ? [wt, branch] : ["--track", "-b", want, wt, branch])], {}, ADD_TIMEOUT);
-    return { cwd, branch: want };
+    await markOrigin(wt, "branch");
+    return { cwd, branch: want, trusted: false };
   }
   // 고른 가지로 만든 worktree도 있으니 가지 이름은 짐작하지 않고 그 안에서 읽는다.
-  if (await exists(wt)) return { cwd, branch: (await current()) || own };
+  if (await exists(wt)) return { cwd, branch: (await current()) || own, trusted: await trustedWorktree(wt, own) };
   // 폴더를 손으로 지웠으면 git에 남은 기록부터 정리해야 같은 경로에 다시 만들 수 있다.
   await exec(top, ["worktree", "prune"]);
   await exec(top, (await hasRef(top, `refs/heads/${own}`)) ? ["worktree", "add", wt, own] : ["worktree", "add", "-b", own, wt, "HEAD"], {}, ADD_TIMEOUT);
-  return { cwd, branch: own };
+  await markOrigin(wt, "head");
+  return { cwd, branch: own, trusted: true };
+}
+
+/**
+ * worktree를 어떻게 만들었는지(지금 폴더에서 새 가지 = head, 고른 가지 = branch)를 그 worktree의 git 관리 폴더(.git/worktrees/<이름>)에 남긴다.
+ * 작업 폴더 안이 아니라 가지 내용으로 바꿀 수 없고, 나중에 가지를 바꾸거나 HEAD를 떼도 그대로다.
+ */
+const ORIGIN = "gaon-origin";
+const adminDir = async (wt: string) => (await exec(wt, ["rev-parse", "--absolute-git-dir"])).trim();
+
+async function markOrigin(wt: string, origin: "head" | "branch"): Promise<void> {
+  await writeFile(path.join(await adminDir(wt), ORIGIN), origin);
+}
+
+/** 프로젝트 설정(.claude 훅 등)을 읽어도 되는 worktree인가. 표시가 없는 옛 worktree는 가온 가지 그대로일 때만. 못 읽으면 믿지 않는다. */
+async function trustedWorktree(wt: string, own: string): Promise<boolean> {
+  try {
+    const origin = await readFile(path.join(await adminDir(wt), ORIGIN), "utf8").catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") return null;
+      throw e;
+    });
+    if (origin !== null) return origin.trim() === "head";
+    return (await exec(wt, ["branch", "--show-current"])).trim() === own;
+  } catch {
+    return false;
+  }
 }
 
 export interface Branch {

@@ -23,7 +23,7 @@ test("새 가지 gaon/<이름>으로 <root>/<저장소>/<이름>에 worktree를 
   const dir = await repo();
   const r = await root();
   const wt = await ensureWorktree(dir, r, "k3x9");
-  expect(wt).toEqual({ cwd: path.join(r, path.basename(dir), "k3x9"), branch: "gaon/k3x9" });
+  expect(wt).toEqual({ cwd: path.join(r, path.basename(dir), "k3x9"), branch: "gaon/k3x9", trusted: true });
   expect(git(wt.cwd, "branch", "--show-current").trim()).toBe("gaon/k3x9");
   expect((await stat(path.join(wt.cwd, "app", "a.txt"))).isFile()).toBe(true);
 });
@@ -187,4 +187,29 @@ test("이미 있는 worktree가 고른 가지와 다른 가지면 거부한다(�
   await ensureWorktree(dir, r, "same", "a");
   await expect(ensureWorktree(dir, r, "same", "b")).rejects.toThrow("가지");
   expect((await ensureWorktree(dir, r, "same", "a")).branch).toBe("a");
+});
+
+test("믿을지는 만들 때 남긴 표시로 정한다: 가온 가지는 trusted, 고른 가지는 나중에 가지를 바꾸거나 HEAD를 떼어도 untrusted", async () => {
+  const dir = await repo();
+  git(dir, "branch", "theirs");
+  const r = await root();
+  expect((await ensureWorktree(dir, r, "own2")).trusted).toBe(true);
+  expect((await ensureWorktree(dir, r, "own2")).trusted).toBe(true);
+  const picked = await ensureWorktree(dir, r, "theirs", "theirs");
+  expect(picked.trusted).toBe(false);
+  git(picked.cwd, "checkout", "-q", "-b", "gaon/theirs");
+  expect((await ensureWorktree(dir, r, "theirs")).trusted).toBe(false);
+  git(picked.cwd, "checkout", "-q", "--detach");
+  expect((await ensureWorktree(dir, r, "theirs")).trusted).toBe(false);
+});
+
+test("표시가 없는 옛 worktree는 가온 가지 그대로일 때만 믿는다(HEAD를 떼면 믿지 않는다)", async () => {
+  const dir = await repo();
+  const r = await root();
+  const wt = await ensureWorktree(dir, r, "old1");
+  const { rm } = await import("node:fs/promises");
+  await rm(path.join(git(wt.cwd, "rev-parse", "--absolute-git-dir").trim(), "gaon-origin"));
+  expect((await ensureWorktree(dir, r, "old1")).trusted).toBe(true);
+  git(wt.cwd, "checkout", "-q", "--detach");
+  expect((await ensureWorktree(dir, r, "old1")).trusted).toBe(false);
 });

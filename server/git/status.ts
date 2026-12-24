@@ -2,7 +2,8 @@
 import { execFile } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import type { FileDiff, GitStatus } from "../../shared/protocol";
+import type { FileDiff, GitStatus, ImageDiff } from "../../shared/protocol";
+import { IMAGES, MAX_IMAGE } from "../files/view";
 import { buildDiff, parseUnifiedDiff } from "./diff";
 
 // 에이전트가 같은 저장소에서 git을 돌리고 있을 수 있다. index를 갱신하는 status가 잠금을 뺏지 않게 한다.
@@ -82,6 +83,31 @@ export async function gitStatus(dir: string): Promise<GitStatus | null> {
     ...(prefix ? { prefix } : {}),
   };
 }
+
+/**
+ * 바뀐 이미지의 HEAD 쪽(before)과 지금 쪽(after). 새 파일은 before가, 지운 파일은 after가 없다. 이미지가 아니면 null.
+ * HEAD 쪽은 cat-file blob으로 읽는다(필터·textconv를 거치지 않는다). 너무 큰 쪽은 뺀다.
+ */
+export async function gitImageDiff(dir: string, file: string): Promise<ImageDiff | null> {
+  const mediaType = IMAGES[path.extname(file).toLowerCase()];
+  if (!mediaType) return null;
+  const top = await root(dir);
+  const abs = path.resolve(top, file);
+  if (path.isAbsolute(file) || !abs.startsWith(top + path.sep)) throw new Error("저장소 밖 경로입니다");
+  const spec = `HEAD:${path.relative(top, abs).split(path.sep).join("/")}`;
+  const headSize = Number(await run(top, ["cat-file", "-s", spec]).catch(() => "-1"));
+  const before = headSize >= 0 && headSize <= MAX_IMAGE ? (await blob(top, spec)).toString("base64") : undefined;
+  const s = await stat(abs).catch(() => null);
+  const after = s?.isFile() && s.size <= MAX_IMAGE ? (await readFile(abs)).toString("base64") : undefined;
+  return { mediaType, ...(before !== undefined && { before }), ...(after !== undefined && { after }) };
+}
+
+const blob = (cwd: string, spec: string) =>
+  new Promise<Buffer>((resolve, reject) =>
+    execFile("git", [...SAFE, "cat-file", "blob", spec], { cwd, env: ENV, timeout: 5000, encoding: "buffer", maxBuffer: MAX_IMAGE + 1024 }, (err, out) =>
+      err ? reject(err) : resolve(out),
+    ),
+  );
 
 /** 파일 하나의 HEAD 대비 변경(스테이징 여부 무관). file은 저장소 루트 기준 경로. 바뀐 게 없거나 바이너리면 null. */
 export async function gitDiff(dir: string, file: string): Promise<FileDiff | null> {

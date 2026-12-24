@@ -3,6 +3,7 @@ import { FilePen, GitBranch, LoaderCircle, MessageSquarePlus, Minus, Plus, Refre
 import { Button } from "@/components/ui/button";
 import { useStore } from "../store";
 import { DiffView } from "./DiffView";
+import { ImageCompare } from "./viewers";
 import { Tip } from "./Tip";
 
 // 에이전트가 파일을 고치는 동안에도 목록이 따라오게, 패널이 열려 있고 창이 보일 때만 주기적으로 다시 묻는다.
@@ -137,7 +138,9 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
               </Button>
             )}
           </div>
-          {open.diff ? (
+          {open.image && (open.image.before || open.image.after) ? (
+            <ImageCompare image={open.image} path={open.path} />
+          ) : open.diff ? (
             <DiffView
               diff={open.diff}
               comments={comments.filter((c) => c.path === open.path)}

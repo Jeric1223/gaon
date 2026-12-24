@@ -95,6 +95,13 @@ export interface DiffHunk {
   newStart: number;
   lines: DiffLine[];
 }
+/** 바뀐 이미지의 앞뒤(base64). 새 파일은 before가, 지운 파일은 after가 없다. */
+export interface ImageDiff {
+  mediaType: string;
+  before?: string;
+  after?: string;
+}
+
 export interface FileDiff {
   /** 저장소 루트 기준 경로. */
   path: string;
@@ -346,7 +353,7 @@ export type ServerMsg =
   | { type: "git"; workspaceId: string; status: GitStatus | null }
   | { type: "ports"; workspaceId: string; ports: number[] }
   /** diff null = 바뀐 게 없거나 바이너리. */
-  | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null }
+  | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null; image?: ImageDiff }
   /** pr null = PR이 없거나 gh를 쓸 수 없음. */
   | { type: "git.pr"; workspaceId: string; pr: { number: number; title: string; url: string; state: string } | null }
   | { type: "git.issue"; workspaceId: string; number: number; issue: { number: number; title: string; body: string; url: string } | null }

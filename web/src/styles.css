@@ -368,6 +368,10 @@ aside.side[hidden] { display: none; }
 .file-csv thead th { position: sticky; top: 0; z-index: 1; background: var(--muted); font-weight: 600; }
 .file-csv-n, .file-csv thead th:first-child { color: var(--muted-foreground); text-align: right; background: var(--background); position: sticky; left: 0; }
 .file-csv thead th:first-child { background: var(--muted); z-index: 2; }
+.image-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; padding: 8px; overflow: auto; }
+.image-compare-side { margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.image-compare-side figcaption { font-size: 11px; color: var(--muted-foreground); }
+.image-compare-side img { max-width: 100%; height: auto; align-self: flex-start; border: 1px solid var(--border); background: repeating-conic-gradient(var(--accent) 0 25%, transparent 0 50%) 0 0 / 12px 12px; }
 .mermaid-diagram { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .md-mermaid { padding: 10px; background: var(--background); }
 .mermaid-error { color: var(--bad); font-size: 12px; padding: 8px 10px; margin: 0; }

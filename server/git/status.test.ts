@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { gitDiff, gitStatus } from "./status";
+import { gitDiff, gitImageDiff, gitStatus } from "./status";
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd: dir, stdio: "ignore" });
@@ -144,4 +144,20 @@ test("하위 폴더를 워크스페이스로 열면 prefix로 그 위치를 알�
   await mkdir(path.join(dir, "sub"));
   expect((await gitStatus(path.join(dir, "sub")))?.prefix).toBe("sub/");
   expect((await gitStatus(dir))?.prefix).toBeUndefined();
+});
+
+test("gitImageDiff: 이미지면 HEAD 쪽과 지금 쪽을 base64로, 없는 쪽은 빼고, 이미지가 아니면 null", async () => {
+  const dir = await repo();
+  const b64 = (t: string) => Buffer.from(t).toString("base64");
+  await writeFile(path.join(dir, "p.png"), "old");
+  git(dir, "add", ".");
+  git(dir, "commit", "-m", "img");
+  await writeFile(path.join(dir, "p.png"), "new");
+  expect(await gitImageDiff(dir, "p.png")).toEqual({ mediaType: "image/png", before: b64("old"), after: b64("new") });
+  await writeFile(path.join(dir, "n.webp"), "fresh");
+  expect(await gitImageDiff(dir, "n.webp")).toEqual({ mediaType: "image/webp", after: b64("fresh") });
+  await rm(path.join(dir, "p.png"));
+  expect(await gitImageDiff(dir, "p.png")).toEqual({ mediaType: "image/png", before: b64("old") });
+  expect(await gitImageDiff(dir, "a.txt")).toBeNull();
+  await expect(gitImageDiff(dir, "../x.png")).rejects.toThrow();
 });

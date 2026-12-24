@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import type { ImageDiff } from "../../../shared/protocol";
 import { parseDelimited } from "../csv";
 
 // 큰 표를 다 그리면 느려서 앞부분만 보여 준다.
@@ -62,6 +63,22 @@ export function ImageView({ mediaType, data, path, size }: { mediaType: string; 
       <div className="file-image">
         <img className={actual ? "actual" : undefined} src={`data:${mediaType};base64,${data}`} alt={path} onLoad={(e) => setDim({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
       </div>
+    </div>
+  );
+}
+
+/** 바뀐 이미지의 앞뒤를 나란히(칸이 좁으면 위아래로) 보여 준다. */
+export function ImageCompare({ image, path }: { image: ImageDiff; path: string }) {
+  const side = (label: string, data: string | undefined, empty: string) => (
+    <figure className="image-compare-side">
+      <figcaption>{label}</figcaption>
+      {data ? <img src={`data:${image.mediaType};base64,${data}`} alt={`${path} ${label}`} /> : <p className="git-empty">{empty}</p>}
+    </figure>
+  );
+  return (
+    <div className="image-compare">
+      {side("이전 (HEAD)", image.before, "새 파일")}
+      {side("지금", image.after, "지운 파일")}
     </div>
   );
 }

@@ -5,12 +5,12 @@ import type { Workspace } from "../workspace/workspace";
 
 // 뷰어로 보내는 한도. 텍스트는 앞부분만 보여 주고, 이미지는 통째로 보내야 해서 크면 보내지 않는다.
 const MAX_TEXT = 512 * 1024;
-const MAX_IMAGE = 5 * 1024 * 1024;
+export const MAX_IMAGE = 5 * 1024 * 1024;
 const MAX_PDF = 20 * 1024 * 1024;
 // NUL이 있으면 바이너리로 본다(git과 같은 기준). 앞부분만 본다.
 const SNIFF = 8000;
 
-const IMAGES: Record<string, string> = {
+export const IMAGES: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",

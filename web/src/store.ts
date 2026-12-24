@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { type PaneLayout, tabKey } from "./panes/model";
@@ -121,7 +121,7 @@ export interface State {
   /** 워크스페이스별 git 상태. null = 저장소 아님, 키 없음 = 아직 모름. */
   git: Record<string, GitStatus | null>;
   /** 워크스페이스별 Git 패널에서 열어 본 파일 diff. diff null = 바뀐 게 없거나 바이너리. */
-  gitDiff: Record<string, { path: string; diff: FileDiff | null }>;
+  gitDiff: Record<string, { path: string; diff: FileDiff | null; image?: ImageDiff }>;
   /** 워크스페이스별 Git 패널 커밋 칸: 쓰는 중인 메시지, 기다리는 요청, 마지막 실패 이유. */
   commitBox: Record<string, { draft: string; busy?: "commit" | "suggest"; error?: string }>;
   /** 워크스페이스별, 아직 채팅에 넣지 않은 diff 줄 코멘트. */
@@ -683,7 +683,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "ports":
       return { ...s, ports: { ...s.ports, [m.workspaceId]: m.ports } };
     case "git.diff":
-      return { ...s, gitDiff: { ...s.gitDiff, [m.workspaceId]: { path: m.path, diff: m.diff } } };
+      return { ...s, gitDiff: { ...s.gitDiff, [m.workspaceId]: { path: m.path, diff: m.diff, ...(m.image && { image: m.image }) } } };
     case "local.git.draft":
       return { ...s, commitBox: { ...s.commitBox, [m.workspaceId]: { draft: m.draft } } };
     case "local.git.busy":

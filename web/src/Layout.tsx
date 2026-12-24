@@ -9,6 +9,7 @@ import { FolderPicker } from "./components/FolderPicker";
 import { PackMenu } from "./components/PackMenu";
 import { GitPanel } from "./components/GitPanel";
 import { QuickOpen } from "./components/QuickOpen";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
@@ -23,6 +24,7 @@ const RAIL_PRESSED = "aria-pressed:bg-background aria-pressed:text-foreground ar
 export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
   const { connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const { panel, setPanel, sidebarHidden, toggleSidebar } = useShellUi();
   // 일반 채팅에는 폴더 도구(터미널·팩·Git·파일)를 보이지 않는다.
   const folder = activeWorkspace && !workspaces.find((w) => w.id === activeWorkspace)?.chat ? activeWorkspace : null;
@@ -47,6 +49,18 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [toggleSidebar]);
+
+  // ⌘/: 단축키 도움말. 다른 창이 떠 있을 때는 열지 않고, 도움말이 떠 있으면 닫는다.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.code !== "Slash") return;
+      if (!shortcutsOpen && document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      setShortcutsOpen(!shortcutsOpen);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shortcutsOpen]);
 
   const onAdd = async () => {
     if (hasNativeFolderPicker()) {
@@ -105,7 +119,8 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       {showFiles && <FilePanel onClose={() => setPanel(null)} />}
       <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />
       <QuickOpen onOpen={(path) => openFile(path, activeWorkspace ? fileRootOf(useStore.getState(), activeWorkspace) : undefined)} />
-      <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} onPanel={folder ? setPanel : undefined} onToggleSidebar={toggleSidebar} />
+      <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} onPanel={folder ? setPanel : undefined} onToggleSidebar={toggleSidebar} onShortcuts={() => setShortcutsOpen(true)} />
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </div>
   );
 }

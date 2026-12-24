@@ -30,7 +30,7 @@ export function PackConfirmDialog() {
   // Esc·바깥 누르기는 "지금은 안 함"과 같다(이전 설정을 계속 쓴다).
   return (
     <Dialog open onOpenChange={(o) => !o && dismissPackConfirm(packId)}>
-      <DialogContent initialFocus="cancel" showCloseButton={false} scrollable className="pack-confirm">
+      <DialogContent initialFocus="cancel" showCloseButton={false} scrollable className="sm:max-w-[720px]">
         <DialogHeader>
           <DialogTitle>팩 변경 확인</DialogTitle>
           <DialogDescription>이 워크스페이스의 팩 {packId && <b>{packId}</b>}의 파일에서 다음이 바뀌었습니다. 승인하기 전에는 이전 설정을 계속 씁니다.</DialogDescription>

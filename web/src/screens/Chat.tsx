@@ -220,6 +220,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
               {!w?.chat && <li><kbd>@</kbd> 파일 붙이기</li>}
               <li><kbd>↑</kbd> 보낸 프롬프트 다시</li>
               <li>이미지는 끌어다 놓기</li>
+              <li><kbd>⌘/</kbd> 단축키 모두 보기</li>
             </ul>
           </div>
         )}

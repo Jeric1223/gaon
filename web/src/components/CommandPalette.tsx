@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Columns2, FolderOpen, FolderTree, GitBranch, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
+import { Columns2, FolderOpen, Keyboard, FolderTree, GitBranch, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { usePanes } from "../panes/store";
 import { activePacks, chatKey, useStore } from "../store";
@@ -7,7 +7,7 @@ import { jumpToAttention, nextAttention } from "../attention";
 import { useThemePref } from "../theme";
 
 /** ⌘K 명령 팔레트. 워크스페이스·탭·지난 세션 전환과 자주 쓰는 동작을 검색해서 실행한다. */
-export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggleSidebar }: { onOpenFolder: () => void; onOpenSettings: () => void; onPanel?: (panel: "git" | "files") => void; onToggleSidebar: () => void }) {
+export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggleSidebar, onShortcuts }: { onOpenFolder: () => void; onOpenSettings: () => void; onPanel?: (panel: "git" | "files") => void; onToggleSidebar: () => void; onShortcuts: () => void }) {
   const { workspaces, activeWorkspace, selectWorkspace, newChat, packs, attachPack, chats, selectChat, loadHistory, resumeSession, searchHistory } = useStore();
   const found = useStore((s) => (activeWorkspace ? s.historySearch[activeWorkspace] : undefined));
   const attached = useStore(activePacks);
@@ -131,6 +131,9 @@ export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggle
           </CommandItem>
           <CommandItem onSelect={run(onOpenSettings)}>
             <Settings />설정
+          </CommandItem>
+          <CommandItem value="단축키 보기 도움말 명령 keyboard shortcuts help" onSelect={run(onShortcuts)}>
+            <Keyboard />단축키 보기 (⌘/)
           </CommandItem>
           {/* 고르면 라이트↔다크를 오간다. 시스템으로 되돌리기는 설정 > 화면에서. */}
           <CommandItem value="테마 바꾸기 다크 라이트 dark light theme" onSelect={run(() => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"))}>

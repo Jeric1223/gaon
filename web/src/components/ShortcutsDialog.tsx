@@ -1,0 +1,78 @@
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
+
+// 실제 바인딩은 panes/shortcuts.ts·Layout·TerminalPanel·Chat 입력창에 흩어져 있다. 바꾸면 여기도 고친다.
+const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
+  {
+    title: "이동",
+    rows: [
+      ["⌘K", "명령 팔레트 (지난 대화 내용도 찾기)"],
+      ["⌘P", "파일 찾기"],
+      ["⌘J", "다음으로 볼 채팅 (승인 대기 → 새 답)"],
+      ["⌘1–9", "워크스페이스 전환"],
+      ["⌘,", "설정"],
+      ["⌘/", "이 도움말"],
+    ],
+  },
+  {
+    title: "칸·탭",
+    rows: [
+      ["⌘T", "새 채팅"],
+      ["⌘D", "오른쪽으로 나누기"],
+      ["⇧⌘D", "아래로 나누기"],
+      ["⌘W", "탭 닫기"],
+      ["F2", "채팅 이름 바꾸기 (사이드바에서, 두 번 눌러도 됨)"],
+    ],
+  },
+  {
+    title: "패널",
+    rows: [
+      ["⌘B", "사이드바 접기·펴기"],
+      ["⌃`", "터미널 열기·닫기"],
+      ["⌘D · ⇧⌘D · ⌘W", "터미널 안에서 나누기·닫기"],
+      ["⌘F", "터미널 안에서 찾기"],
+      ["⌘S", "파일 탭 저장"],
+      ["⌘Enter", "Git 패널 커밋 메시지에서 커밋"],
+    ],
+  },
+  {
+    title: "입력창",
+    rows: [
+      ["Enter · ⇧Enter", "보내기 · 줄바꿈"],
+      ["↑ · ↓", "보낸 프롬프트 다시 (첫 줄·끝 줄에서)"],
+      ["/", "명령·스킬 목록"],
+      ["/goal", "목표 모드 (/goal #12는 이슈로 시작)"],
+      ["/resume", "지난 세션 이어하기"],
+      ["@", "파일 붙이기"],
+      ["Tab · Esc", "목록에서 고르기 · 닫기"],
+    ],
+  },
+];
+
+/** ⌘/ 단축키·명령 도움말. 여기저기 흩어진 단축키를 한 장에 모아 보여 준다. */
+export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[720px]" scrollable>
+        <DialogHeader>
+          <DialogTitle>단축키·명령</DialogTitle>
+          <DialogDescription>버튼에 마우스를 올려도 단축키가 보입니다. 나머지 동작은 ⌘K에서 찾으세요.</DialogDescription>
+        </DialogHeader>
+        <div className="shortcuts-grid">
+          {GROUPS.map((g) => (
+            <section key={g.title}>
+              <h3>{g.title}</h3>
+              <dl>
+                {g.rows.map(([keys, what]) => (
+                  <div key={keys}>
+                    <dt><kbd>{keys}</kbd></dt>
+                    <dd>{what}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

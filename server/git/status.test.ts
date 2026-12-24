@@ -192,3 +192,12 @@ test("gitDiff·gitDiffAll: 추적 안 하는 링크는 가리키는 곳의 내�
   const all = await gitDiffAll(dir);
   expect(JSON.stringify(all)).not.toContain("secret\\n");
 });
+
+test("gitDiff: 링크된 폴더를 거쳐 저장소 밖 파일을 읽지 않는다", async () => {
+  const dir = await repo();
+  const outDir = await mkdtemp(path.join(tmpdir(), "out-"));
+  await writeFile(path.join(outDir, "secret.txt"), "secret\n");
+  await symlink(outDir, path.join(dir, "ln"));
+  await expect(gitDiff(dir, "ln/secret.txt")).rejects.toThrow("저장소 밖");
+  expect(JSON.stringify(await gitDiffAll(dir))).not.toContain("secret\\n");
+});

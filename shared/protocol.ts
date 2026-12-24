@@ -359,7 +359,8 @@ export type ServerMsg =
   | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null; image?: ImageDiff }
   | { type: "git.diffAll"; workspaceId: string; diffs: FileDiff[]; truncated?: true }
   /** pr null = PR이 없거나 gh를 쓸 수 없음. */
-  | { type: "git.pr"; workspaceId: string; pr: { number: number; title: string; url: string; state: string } | null }
+  /** checks: CI 체크(GitHub Actions 등). url은 https일 때만. */
+  | { type: "git.pr"; workspaceId: string; pr: { number: number; title: string; url: string; state: string; checks: { name: string; state: "pass" | "fail" | "pending" | "skip"; url?: string }[] } | null }
   | { type: "git.issue"; workspaceId: string; number: number; issue: { number: number; title: string; body: string; url: string } | null }
   | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean }[]; error?: string }
   /** git.commit 결과. error가 없으면 커밋됐다. */

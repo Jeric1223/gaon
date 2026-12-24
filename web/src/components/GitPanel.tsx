@@ -1,14 +1,19 @@
 import { useEffect } from "react";
-import { FileDiff, FilePen, GitBranch, LoaderCircle, MessageSquarePlus, Minus, Plus, RefreshCw, Sparkles, X } from "lucide-react";
+import { CircleCheck, CircleMinus, CircleX, FileDiff, FilePen, GitBranch, LoaderCircle, MessageSquarePlus, Minus, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStore } from "../store";
 import { DiffView } from "./DiffView";
 import { quoteDiff } from "../quote";
 import { ImageCompare } from "./viewers";
 import { Tip } from "./Tip";
+import { checkSummary } from "../prChecks";
 
 // 에이전트가 파일을 고치는 동안에도 목록이 따라오게, 패널이 열려 있고 창이 보일 때만 주기적으로 다시 묻는다.
 const REFRESH_MS = 4000;
+// 진행 중인 CI 체크가 있을 때만 PR을 다시 묻는다(GitHub 요청이라 길게).
+const CHECKS_MS = 30_000;
+const CHECK_ICON = { pass: CircleCheck, fail: CircleX, pending: LoaderCircle, skip: CircleMinus } as const;
+const CHECK_LABEL = { pass: "통과", fail: "실패", pending: "진행 중", skip: "건너뜀" } as const;
 
 /** git status 두 글자 중 한쪽(올린 쪽 x 또는 작업 트리 쪽 y)을 한 글자 표시로. 새 파일(??)은 U. */
 const mark = (xy: string, staged: boolean) => (xy === "??" ? "U" : (staged ? xy[0] : xy[1]) ?? "?");
@@ -47,6 +52,12 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (status?.branch) loadGitPr();
   }, [wsId, status?.branch, loadGitPr]);
+  const checks = pr ? checkSummary(pr.checks) : null;
+  useEffect(() => {
+    if (!checks?.pending) return;
+    const t = setInterval(() => !document.hidden && loadGitPr(), CHECKS_MS);
+    return () => clearInterval(t);
+  }, [checks?.pending, loadGitPr]);
 
   // 보고 있던 파일의 diff도 상태가 새로 올 때마다 다시 받는다(에이전트가 그 파일을 고치는 중일 수 있다).
   const openPath = open?.path;
@@ -83,6 +94,22 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
         <a className="block truncate px-3 py-1 text-xs underline-offset-2 hover:underline" href={pr.url} target="_blank" rel="noreferrer noopener" title={pr.title}>
           PR #{pr.number} · {pr.state === "OPEN" ? "열림" : pr.state === "MERGED" ? "병합됨" : "닫힘"} — {pr.title}
         </a>
+      )}
+      {pr && checks && (
+        <details className="pr-checks">
+          <summary className={checks.level}>{checks.label}</summary>
+          <ul>
+            {pr.checks.map((c, i) => {
+              const Icon = CHECK_ICON[c.state];
+              return (
+                <li key={i} className={c.state}>
+                  <Icon className={`size-3.5 shrink-0 ${c.state === "pending" ? "animate-spin" : ""}`} aria-label={CHECK_LABEL[c.state]} />
+                  {c.url ? <a href={c.url} target="_blank" rel="noreferrer noopener" title={`${c.name} · ${CHECK_LABEL[c.state]}`}>{c.name}</a> : <span title={CHECK_LABEL[c.state]}>{c.name}</span>}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
       )}
       {status === undefined && <p className="git-empty">불러오는 중…</p>}
       {status === null && <p className="git-empty">이 폴더는 git 저장소가 아닙니다. 터미널(⌃`)에서 <code>git init</code>을 실행하면 바뀐 파일을 여기서 봅니다.</p>}

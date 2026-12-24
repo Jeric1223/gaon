@@ -1,10 +1,32 @@
 import { execFile } from "node:child_process";
 
+export interface PrCheck {
+  name: string;
+  state: "pass" | "fail" | "pending" | "skip";
+  url?: string;
+}
+
 export interface PullRequest {
   number: number;
   title: string;
   url: string;
   state: string;
+  checks: PrCheck[];
+}
+
+// gh의 statusCheckRollup: GitHub Actions 등은 CheckRun, 옛 상태 API는 StatusContext.
+type Rollup = { __typename?: string; name?: string; status?: string; conclusion?: string; detailsUrl?: string; context?: string; state?: string; targetUrl?: string };
+
+const https = (u?: string) => (u?.startsWith("https://") ? { url: u } : {});
+
+function toCheck(r: Rollup): PrCheck {
+  if (r.__typename === "StatusContext") {
+    const state = r.state === "SUCCESS" ? "pass" : r.state === "PENDING" || r.state === "EXPECTED" ? "pending" : "fail";
+    return { name: r.context ?? "", state, ...https(r.targetUrl) };
+  }
+  const c = r.conclusion;
+  const state = r.status !== "COMPLETED" ? "pending" : c === "SUCCESS" || c === "NEUTRAL" ? "pass" : c === "SKIPPED" ? "skip" : "fail";
+  return { name: r.name ?? "", state, ...https(r.detailsUrl) };
 }
 
 type Gh = (args: string[], cwd: string) => Promise<string>;
@@ -14,11 +36,11 @@ const gh: Gh = (args, cwd) =>
     execFile("gh", args, { cwd, timeout: 8000, encoding: "utf8", env: { ...process.env, GH_PROMPT_DISABLED: "1" } }, (err, out) => (err ? reject(err) : resolve(out))),
   );
 
-/** 현재 가지의 PR(읽기만 한다). PR이 없거나 gh가 없거나 로그인 전이면 null. */
+/** 현재 가지의 PR과 CI 체크(읽기만 한다). PR이 없거나 gh가 없거나 로그인 전이면 null. */
 export async function gitPr(cwd: string, run: Gh = gh): Promise<PullRequest | null> {
   try {
-    const { number, title, url, state } = JSON.parse(await run(["pr", "view", "--json", "number,title,url,state"], cwd)) as PullRequest;
-    return url.startsWith("https://") ? { number, title, url, state } : null;
+    const { number, title, url, state, statusCheckRollup } = JSON.parse(await run(["pr", "view", "--json", "number,title,url,state,statusCheckRollup"], cwd)) as Omit<PullRequest, "checks"> & { statusCheckRollup?: Rollup[] };
+    return url.startsWith("https://") ? { number, title, url, state, checks: (statusCheckRollup ?? []).map(toCheck) } : null;
   } catch {
     return null;
   }

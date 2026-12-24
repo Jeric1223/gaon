@@ -105,6 +105,15 @@ button.status-item:focus-visible, a.status-item:focus-visible { outline: 2px sol
 aside.side { padding: 12px 8px 8px 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 aside.side h1 { font-size: 15px; font-weight: 600; margin: 0; padding: 0 8px; letter-spacing: -0.01em; }
 .ok { color: var(--ok); } .bad { color: var(--bad); } .ws { word-break: break-all; }
+/* Git 패널 PR 아래 CI 체크. 요약 한 줄을 펼치면 체크마다 한 줄. */
+.pr-checks { padding: 0 12px 6px; font-size: 12px; }
+.pr-checks summary { cursor: pointer; color: var(--muted-foreground); }
+.pr-checks summary.ok { color: var(--ok); } .pr-checks summary.bad { color: var(--bad); } .pr-checks summary.pending { color: var(--warn); }
+.pr-checks ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; max-height: 180px; overflow-y: auto; }
+.pr-checks li { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted-foreground); }
+.pr-checks li > a, .pr-checks li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-checks li > a { color: var(--foreground); text-underline-offset: 2px; } .pr-checks li > a:hover { text-decoration: underline; }
+.pr-checks li.pass svg { color: var(--ok); } .pr-checks li.fail svg { color: var(--bad); } .pr-checks li.pending svg { color: var(--warn); }
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 6px 6px 0 0; border-radius: 12px; overflow: hidden; background: var(--background); box-shadow: var(--shadow-panel); }
 input, textarea { caret-color: var(--gaon); }
 .step { padding: 24px; display: flex; flex-direction: column; gap: 12px; max-width: 520px; }

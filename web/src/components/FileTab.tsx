@@ -6,6 +6,7 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { CodeEditor } from "./CodeEditor";
 import { CsvTable, ImageView, MermaidDiagram, PdfView } from "./viewers";
 import { useShellUi } from "../shellUi";
+import { quoteCode } from "../quote";
 
 const PREVIEW_LABEL = { md: "미리보기", csv: "표로 보기", mermaid: "다이어그램 보기" } as const;
 
@@ -26,6 +27,7 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
   const loadFile = () => store.loadFile(path, worktree);
   const editDraft = (d: { base: string; text: string } | null) => store.editDraft(path, d, worktree);
   const saveFile = (text: string, base: string, force?: boolean) => store.saveFile(path, text, base, { force, worktree });
+  const quote = (q: { from: number; to: number; text: string }) => store.quoteToChat(quoteCode({ path, ...q, ...(worktree ? { worktree } : {}) }));
   // 마크다운은 편집기로 먼저 열고 미리보기로 바꿔 본다. CSV(표)·Mermaid(다이어그램)는 보기부터 연다.
   const previewKind = /\.(md|markdown)$/i.test(path) ? "md" : /\.(csv|tsv)$/i.test(path) ? "csv" : /\.(mmd|mermaid)$/i.test(path) ? "mermaid" : null;
   const [preview, setPreview] = useState(previewKind === "csv" || previewKind === "mermaid");
@@ -45,7 +47,7 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
 
   const body = (() => {
     // 파일이 지워졌거나 못 읽어도 초안이 있으면 편집기로 보여 줘야 복사할 수 있다.
-    if (draft && text === undefined) return <CodeEditor key={path} path={path} value={draft.text} readOnly={false} vimMode={vimMode} onChange={(t) => editDraft({ base: draft.base, text: t })} onSave={save} />;
+    if (draft && text === undefined) return <CodeEditor key={path} path={path} value={draft.text} readOnly={false} vimMode={vimMode} onChange={(t) => editDraft({ base: draft.base, text: t })} onSave={save} onQuote={quote} />;
     if (file?.error) return <p className="git-empty bad">{file.error}</p>;
     if (!view) return <p className="git-empty">불러오는 중…</p>;
     if (view.kind === "image") return <ImageView mediaType={view.mediaType} data={view.data} path={path} size={bytes(view.size)} />;
@@ -55,7 +57,7 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
     if (preview && previewKind === "csv") return <CsvTable text={draft?.text ?? view.text} sep={/\.tsv$/i.test(path) ? "\t" : ","} />;
     if (preview && previewKind === "mermaid") return <div className="file-md"><MermaidDiagram source={draft?.text ?? view.text} /></div>;
     const base = draft?.base ?? view.text;
-    return <CodeEditor key={path} path={path} value={draft?.text ?? view.text} readOnly={!!readOnly} vimMode={vimMode} onChange={(t) => editDraft({ base, text: t })} onSave={save} />;
+    return <CodeEditor key={path} path={path} value={draft?.text ?? view.text} readOnly={!!readOnly} vimMode={vimMode} onChange={(t) => editDraft({ base, text: t })} onSave={save} onQuote={quote} />;
   })();
 
   return (

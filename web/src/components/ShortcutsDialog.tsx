@@ -33,6 +33,7 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
       ["⌘D · ⇧⌘D · ⌘W", "터미널 안에서 나누기·닫기"],
       ["⌘F", "터미널 안에서 찾기"],
       ["⌘S", "파일 탭 저장"],
+      ["⌘L", "고른 코드(파일·diff)를 채팅 입력창에"],
       ["⌘Enter", "Git 패널 커밋 메시지에서 커밋"],
     ],
   },

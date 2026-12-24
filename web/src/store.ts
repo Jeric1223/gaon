@@ -881,6 +881,8 @@ interface Actions {
   takeComposerFill(): void;
   /** 컴포저에 글을 채운다(보내지는 않는다). */
   fillComposer(text: string): void;
+  /** 파일·diff에서 고른 코드를 활성 채팅 입력창에 붙이고 그 채팅 탭을 보여 준다(⌘L). */
+  quoteToChat(text: string): void;
   getData(source: string): void;
   listFiles(dir: string): void;
   getEntry(entry: string, packId: string): void;
@@ -1240,6 +1242,13 @@ export const useStore = create<State & Actions>((set, get) => {
     },
     takeComposerFill: () => dispatch({ type: "local.composerFill.taken" }),
     fillComposer: (text) => dispatch({ type: "local.composerFill", text }),
+    quoteToChat(text) {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      dispatch({ type: "local.composerFill", text });
+      const layout = usePanes.getState().layouts[w.id];
+      if (layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "chat", chatId: w.activeChat });
+    },
     commentsToChat() {
       const id = get().activeWorkspace;
       if (id) dispatch({ type: "local.comment.toChat", workspaceId: id });

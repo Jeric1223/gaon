@@ -7,6 +7,7 @@ import { syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { Vim, vim } from "@replit/codemirror-vim";
 import { languageFor } from "../codeLanguage";
+import { selectedLines } from "../quote";
 
 // Vim의 :w는 전역 명령이라 편집기마다 저장 함수를 따로 찾아 부른다.
 const savers = new WeakMap<EditorView, () => void>();
@@ -31,7 +32,7 @@ const theme = EditorView.theme({
  * 파일 탭의 편집기(CodeMirror 6). value가 밖에서 바뀌면(다시 읽기·초안 버림) 문서를 그것으로 바꾼다.
  * 한 경로에 하나씩 만들어 쓴다(부모가 key={path}). 되돌리기 기록은 그 안에서만 이어진다.
  */
-export function CodeEditor({ path, value, readOnly, vimMode = false, onChange, onSave }: { path: string; value: string; readOnly: boolean; vimMode?: boolean; onChange: (text: string) => void; onSave: () => void }) {
+export function CodeEditor({ path, value, readOnly, vimMode = false, onChange, onSave, onQuote }: { path: string; value: string; readOnly: boolean; vimMode?: boolean; onChange: (text: string) => void; onSave: () => void; onQuote?: (q: { from: number; to: number; text: string }) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const editable = useRef(new Compartment());
@@ -39,8 +40,8 @@ export function CodeEditor({ path, value, readOnly, vimMode = false, onChange, o
   // vim 확장은 다른 키맵보다 앞에 둬야 키를 먼저 받는다. 켜고 끌 수 있게 칸을 따로 둔다.
   const keys = useRef(new Compartment());
   // 편집기는 한 번만 만들므로 최신 콜백은 ref로 읽는다.
-  const latest = useRef({ onChange, onSave });
-  latest.current = { onChange, onSave };
+  const latest = useRef({ onChange, onSave, onQuote });
+  latest.current = { onChange, onSave, onQuote };
 
   useEffect(() => {
     const v = new EditorView({
@@ -49,7 +50,12 @@ export function CodeEditor({ path, value, readOnly, vimMode = false, onChange, o
         doc: value,
         extensions: [
           keys.current.of(vimMode ? vim({ status: true }) : []),
-          keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (latest.current.onSave(), true) }, indentWithTab]),
+          keymap.of([
+            { key: "Mod-s", preventDefault: true, run: () => (latest.current.onSave(), true) },
+            // ⌘L: 고른 줄(없으면 커서 줄)을 채팅 입력창에 넣는다.
+            { key: "Mod-l", preventDefault: true, run: (v) => (latest.current.onQuote?.(selectedLines(v.state)), true) },
+            indentWithTab,
+          ]),
           basicSetup,
           syntaxHighlighting(classHighlighter),
           theme,

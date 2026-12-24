@@ -3,6 +3,7 @@ import { FileDiff, FilePen, GitBranch, LoaderCircle, MessageSquarePlus, Minus, P
 import { Button } from "@/components/ui/button";
 import { useStore } from "../store";
 import { DiffView } from "./DiffView";
+import { quoteDiff } from "../quote";
 import { ImageCompare } from "./viewers";
 import { Tip } from "./Tip";
 
@@ -32,6 +33,7 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
   const commit = useStore((s) => s.commit);
   const suggestCommit = useStore((s) => s.suggestCommit);
   const openAllDiffs = useStore((s) => s.openAllDiffs);
+  const quoteToChat = useStore((s) => s.quoteToChat);
 
   useEffect(() => {
     loadGit();
@@ -152,6 +154,10 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
               comments={comments.filter((c) => c.path === open.path)}
               onAdd={(spot) => addComment({ ...spot, path: open.path })}
               onRemove={removeComment}
+              onQuote={(rows) => {
+                const t = quoteDiff(open.path, rows);
+                if (t) quoteToChat(t);
+              }}
             />
           ) : <p className="git-empty">보여 줄 변경이 없습니다(바이너리이거나 내용이 같음).</p>}
         </section>

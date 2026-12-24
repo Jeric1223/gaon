@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStore } from "../store";
 import { DiffView } from "./DiffView";
+import { quoteDiff } from "../quote";
 
 const REFRESH_MS = 5000;
 
@@ -13,6 +14,7 @@ export function AllDiffs({ workspaceId }: { workspaceId: string }) {
   const comments = useStore((s) => s.diffComments[workspaceId]) ?? [];
   const addComment = useStore((s) => s.addComment);
   const removeComment = useStore((s) => s.removeComment);
+  const quoteToChat = useStore((s) => s.quoteToChat);
   const [folded, setFolded] = useState<Set<string>>(new Set());
 
   // 에이전트가 고치는 중일 수 있어 화면에 보이는 동안 새로 받는다.
@@ -63,7 +65,7 @@ export function AllDiffs({ workspaceId }: { workspaceId: string }) {
                 <span className="ok">+{d.added}</span>
                 <span className="bad">−{d.removed}</span>
               </button>
-              {open && <DiffView diff={d} comments={comments.filter((c) => c.path === d.path)} onAdd={(spot) => addComment({ ...spot, path: d.path })} onRemove={removeComment} />}
+              {open && <DiffView diff={d} comments={comments.filter((c) => c.path === d.path)} onAdd={(spot) => addComment({ ...spot, path: d.path })} onRemove={removeComment} onQuote={(rows) => { const t = quoteDiff(d.path, rows); if (t) quoteToChat(t); }} />}
             </article>
           );
         })}

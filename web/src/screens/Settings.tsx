@@ -8,6 +8,8 @@ import type { PackManifest } from "../../../shared/pack";
 import { safeHttpsUrl } from "../safeUrl";
 import { type ThemePref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
+import { useShellUi } from "../shellUi";
+import { Switch } from "@/components/ui/switch";
 
 // 화면 구성(280px 내비, h2 머리말, 카드 그룹)은 Orca의 settings/navigation·section-layout을 따랐다.
 const SECTIONS = [
@@ -137,6 +139,7 @@ const THEMES: { id: ThemePref; label: string; icon: typeof Sun }[] = [
 
 function AppearanceSection() {
   const [pref, setPref] = useThemePref();
+  const { vimMode, setVimMode } = useShellUi();
   return (
     <Section title="화면" description="앱의 밝기를 고릅니다. 시스템을 고르면 macOS 설정을 따라 바뀝니다.">
       <Group title="테마">
@@ -163,6 +166,13 @@ function AppearanceSection() {
               ))}
             </div>
           }
+        />
+      </Group>
+      <Group title="편집기">
+        <Row
+          label="Vim 키"
+          description="파일 탭 편집기에서 Vim 키(노멀·입력·비주얼 모드)를 씁니다. 저장은 :w나 ⌘S. 이 컴퓨터에만 저장됩니다."
+          control={<Switch checked={vimMode} onCheckedChange={setVimMode} aria-label="Vim 키" />}
         />
       </Group>
     </Section>

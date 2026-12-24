@@ -5,7 +5,12 @@ import { EditorView, keymap } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
 import { syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
+import { Vim, vim } from "@replit/codemirror-vim";
 import { languageFor } from "../codeLanguage";
+
+// Vim의 :w는 전역 명령이라 편집기마다 저장 함수를 따로 찾아 부른다.
+const savers = new WeakMap<EditorView, () => void>();
+Vim.defineEx("write", "w", (cm: { cm6?: EditorView }) => cm.cm6 && savers.get(cm.cm6)?.());
 
 /** 밖에서 value를 넣은 변경. onChange로 되돌려 보내지 않는다(초안이 생기지 않게). */
 const external = Annotation.define<boolean>();
@@ -26,11 +31,13 @@ const theme = EditorView.theme({
  * 파일 탭의 편집기(CodeMirror 6). value가 밖에서 바뀌면(다시 읽기·초안 버림) 문서를 그것으로 바꾼다.
  * 한 경로에 하나씩 만들어 쓴다(부모가 key={path}). 되돌리기 기록은 그 안에서만 이어진다.
  */
-export function CodeEditor({ path, value, readOnly, onChange, onSave }: { path: string; value: string; readOnly: boolean; onChange: (text: string) => void; onSave: () => void }) {
+export function CodeEditor({ path, value, readOnly, vimMode = false, onChange, onSave }: { path: string; value: string; readOnly: boolean; vimMode?: boolean; onChange: (text: string) => void; onSave: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const editable = useRef(new Compartment());
   const lang = useRef(new Compartment());
+  // vim 확장은 다른 키맵보다 앞에 둬야 키를 먼저 받는다. 켜고 끌 수 있게 칸을 따로 둔다.
+  const keys = useRef(new Compartment());
   // 편집기는 한 번만 만들므로 최신 콜백은 ref로 읽는다.
   const latest = useRef({ onChange, onSave });
   latest.current = { onChange, onSave };
@@ -41,6 +48,7 @@ export function CodeEditor({ path, value, readOnly, onChange, onSave }: { path: 
       state: EditorState.create({
         doc: value,
         extensions: [
+          keys.current.of(vimMode ? vim({ status: true }) : []),
           keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (latest.current.onSave(), true) }, indentWithTab]),
           basicSetup,
           syntaxHighlighting(classHighlighter),
@@ -54,6 +62,7 @@ export function CodeEditor({ path, value, readOnly, onChange, onSave }: { path: 
       }),
     });
     view.current = v;
+    savers.set(v, () => latest.current.onSave());
     let alive = true;
     void languageFor(path)?.load().then((support) => {
       if (alive) v.dispatch({ effects: lang.current.reconfigure(support) });
@@ -71,6 +80,10 @@ export function CodeEditor({ path, value, readOnly, onChange, onSave }: { path: 
     if (!v || v.state.doc.toString() === value) return;
     v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, annotations: external.of(true) });
   }, [value]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: keys.current.reconfigure(vimMode ? vim({ status: true }) : []) });
+  }, [vimMode]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: editable.current.reconfigure([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]) });

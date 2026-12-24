@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { fileRootKey, useStore } from "../store";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CodeEditor } from "./CodeEditor";
+import { useShellUi } from "../shellUi";
 
 function bytes(n: number) {
   return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -18,6 +19,7 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
   const file = useStore((s) => s.openFiles[key]?.[path]);
   const draft = useStore((s) => s.drafts[key]?.[path]);
   const store = useStore();
+  const vimMode = useShellUi((s) => s.vimMode);
   const loadFile = () => store.loadFile(path, worktree);
   const editDraft = (d: { base: string; text: string } | null) => store.editDraft(path, d, worktree);
   const saveFile = (text: string, base: string, force?: boolean) => store.saveFile(path, text, base, { force, worktree });
@@ -40,14 +42,14 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
 
   const body = (() => {
     // 파일이 지워졌거나 못 읽어도 초안이 있으면 편집기로 보여 줘야 복사할 수 있다.
-    if (draft && text === undefined) return <CodeEditor key={path} path={path} value={draft.text} readOnly={false} onChange={(t) => editDraft({ base: draft.base, text: t })} onSave={save} />;
+    if (draft && text === undefined) return <CodeEditor key={path} path={path} value={draft.text} readOnly={false} vimMode={vimMode} onChange={(t) => editDraft({ base: draft.base, text: t })} onSave={save} />;
     if (file?.error) return <p className="git-empty bad">{file.error}</p>;
     if (!view) return <p className="git-empty">불러오는 중…</p>;
     if (view.kind === "image") return <div className="file-image"><img src={`data:${view.mediaType};base64,${view.data}`} alt={path} /></div>;
     if (view.kind === "binary") return <p className="git-empty">편집할 수 없는 파일입니다({bytes(view.size)}).</p>;
     if (isMd && preview) return <div className="file-md"><ChatMarkdown text={draft?.text ?? view.text} /></div>;
     const base = draft?.base ?? view.text;
-    return <CodeEditor key={path} path={path} value={draft?.text ?? view.text} readOnly={!!readOnly} onChange={(t) => editDraft({ base, text: t })} onSave={save} />;
+    return <CodeEditor key={path} path={path} value={draft?.text ?? view.text} readOnly={!!readOnly} vimMode={vimMode} onChange={(t) => editDraft({ base, text: t })} onSave={save} />;
   })();
 
   return (

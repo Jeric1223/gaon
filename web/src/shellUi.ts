@@ -6,18 +6,30 @@ type ShellUi = {
   panel: "git" | "files" | null;
   /** 사이드바(워크스페이스 목록)를 접었는지. ⌘B. 다음 실행에도 유지한다. */
   sidebarHidden: boolean;
+  /** 파일 편집기의 Vim 키. 설정 > 화면에서 켠다. 다음 실행에도 유지한다. */
+  vimMode: boolean;
   setPanel(panel: "git" | "files" | null): void;
   toggleSidebar(): void;
+  setVimMode(on: boolean): void;
 };
+
+// 테스트(bun)에는 localStorage가 없다. 없으면 저장하지 않는다.
+const noStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 
 export const useShellUi = create<ShellUi>()(
   persist(
     (set) => ({
       panel: null,
       sidebarHidden: false,
+      vimMode: false,
       setPanel: (panel) => set({ panel }),
       toggleSidebar: () => set((s) => ({ sidebarHidden: !s.sidebarHidden })),
+      setVimMode: (vimMode) => set({ vimMode }),
     }),
-    { name: "gaon.shell", storage: createJSONStorage(() => localStorage), partialize: (s) => ({ sidebarHidden: s.sidebarHidden }) },
+    {
+      name: "gaon.shell",
+      storage: createJSONStorage(() => (typeof localStorage === "undefined" ? noStorage : localStorage)),
+      partialize: (s) => ({ sidebarHidden: s.sidebarHidden, vimMode: s.vimMode }),
+    },
   ),
 );

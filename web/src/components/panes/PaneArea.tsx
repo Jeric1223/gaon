@@ -1,4 +1,5 @@
-import { Bot, ChevronDown, Columns2, FileDiff, FileText, GitBranch, History, LayoutPanelTop, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
+import { Bot, ChevronDown, Columns2, FileDiff, FileText, GitBranch, GitBranchPlus, History, LayoutPanelTop, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
+import { useShellUi } from "../../shellUi";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { create } from "zustand";
 import { cn } from "@/lib/class-names";
@@ -518,6 +519,7 @@ function AddMenu({ ctx, paneId, onNewChat }: { ctx: Ctx; paneId: string; onNewCh
           {!chatSpace && (
             <>
               <DropdownMenuItem onSelect={() => onNewChat({ worktree: true })}><GitBranch />새 채팅 (worktree)</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => useShellUi.getState().setBranchPicker(true)}><GitBranchPlus />가지 골라 새 채팅 (worktree)</DropdownMenuItem>
               {harnesses.length > 1 && (
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger><Bot />다른 에이전트로 새 채팅</DropdownMenuSubTrigger>

@@ -114,6 +114,8 @@ export interface State {
   history: Record<string, SessionSummary[]>;
   /** 워크스페이스별 현재 가지의 PR(git.pr 응답). */
   gitPr: Record<string, Extract<ServerMsg, { type: "git.pr" }>["pr"]>;
+  /** 워크스페이스별 worktree로 꺼낼 수 있는 가지(branches 응답). */
+  branches: Record<string, Extract<ServerMsg, { type: "branches" }>["list"]>;
   /** 워크스페이스별 마지막으로 읽은 이슈(git.issue 응답). issue가 null이면 못 읽었다. */
   /** 워크스페이스 폴더에서 열린 포트(ports 응답). */
   ports: Record<string, number[]>;
@@ -329,6 +331,7 @@ export const initialState = (): State => ({
   history: {},
   worktrees: {},
   gitPr: {},
+  branches: {},
   gitIssue: {},
   ports: {},
   historySearch: {},
@@ -737,6 +740,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, accounts: { active: m.active, list: m.list } };
     case "git.pr":
       return { ...s, gitPr: { ...s.gitPr, [m.workspaceId]: m.pr } };
+    case "branches":
+      return { ...s, branches: { ...s.branches, [m.workspaceId]: m.list } };
     case "git.issue":
       return { ...s, gitIssue: { ...s.gitIssue, [m.workspaceId]: { number: m.number, issue: m.issue } } };
     case "worktrees":
@@ -797,7 +802,8 @@ interface Actions {
   selectWorkspace(id: string): void;
   /** worktree: 저장소의 새 git worktree(가지 gaon/<이름>)에서 연다. */
   /** worktree: true면 새 이름으로, 문자열이면 그 이름의 worktree를 다시 써서 연다. */
-  newChat(opts?: { worktree?: boolean | string; harness?: string }): void;
+  /** branch: worktree를 새 가지 대신 이 가지로 만든다(worktree 이름과 같이). */
+  newChat(opts?: { worktree?: boolean | string; harness?: string; branch?: string }): void;
   /** 이 채팅(기본은 활성 채팅)의 대화를 갈라 새 탭으로 연다. Claude 채팅만. */
   forkChat(chatId?: string): void;
   /** 활성 워크스페이스의 지난 세션 목록을 받는다. */
@@ -806,6 +812,7 @@ interface Actions {
   loadGitIssue(number: number): void;
   /** workspaceId를 생략하면 지금 워크스페이스. */
   loadWorktrees(workspaceId?: string): void;
+  loadBranches(): void;
   /** 활성 워크스페이스의 worktree 폴더를 지운다(가지는 남는다). */
   removeWorktree(name: string): void;
   /** 활성 워크스페이스의 지난 세션 내용을 찾는다. 빈 글이면 결과를 지운다. */
@@ -1029,7 +1036,7 @@ export const useStore = create<State & Actions>((set, get) => {
       // chatId는 실행마다 c1부터 다시 세므로, 지난 실행의 worktree를 엉뚱하게 이어 쓰지 않게 이름은 따로 무작위로 만든다.
       const worktree = typeof opts?.worktree === "string" ? opts.worktree : opts?.worktree ? crypto.randomUUID().slice(0, 8) : undefined;
       dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, harness, ...(worktree ? { worktree } : {}) });
-      socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, ...(worktree ? { worktree } : {}) });
+      socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, ...(worktree ? { worktree, ...(opts?.branch ? { branch: opts.branch } : {}) } : {}) });
     },
     forkChat(chatId) {
       const w = activeWorkspaceView(get());
@@ -1142,6 +1149,10 @@ export const useStore = create<State & Actions>((set, get) => {
     loadGitIssue(number) {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "git.issue", workspaceId: w.id, number });
+    },
+    loadBranches() {
+      const id = activeWorkspaceView(get())?.id;
+      if (id) socket?.send({ type: "branch.list", workspaceId: id });
     },
     loadWorktrees(workspaceId) {
       const id = workspaceId ?? activeWorkspaceView(get())?.id;

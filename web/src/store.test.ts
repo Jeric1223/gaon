@@ -806,3 +806,9 @@ test("채팅 비용: 턴마다 온 costUsd(실패한 턴 포함)를 더한다", 
   const s = apply([open("/w"), ev({ type: "done", costUsd: 0.25 }), ev({ type: "done" }), ev({ type: "error", kind: "failed", message: "x", costUsd: 0.5 })]);
   expect(selectChat(s, "main").cost).toBe(0.75);
 });
+
+test("branches 응답을 워크스페이스별로 둔다", () => {
+  const list = [{ name: "main", remote: false, checkedOut: true }];
+  const s = apply([open("/w"), { type: "branches", workspaceId: "/w", list }]);
+  expect(s.branches["/w"]).toEqual(list);
+});

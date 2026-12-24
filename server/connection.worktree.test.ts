@@ -73,3 +73,14 @@ test("파일 탐색기·보기·저장·빠른 열기를 worktree 안에서 할 
   await c.handle({ type: "file.view", workspaceId: dir, path: "a.txt", worktree: "nope" });
   expect(sent.at(-1)).toMatchObject({ type: "file.view", worktree: "nope", error: expect.stringContaining("worktree를 찾을 수 없습니다") });
 });
+
+test("branch.list로 가지 목록을, chat.open branch로 그 가지 자체를 worktree 채팅으로 연다", async () => {
+  const { c, dir, sent } = await setup();
+  git(dir, "branch", "feature/x");
+  await c.handle({ type: "branch.list", workspaceId: dir });
+  const got = sent.filter((m): m is Extract<ServerMsg, { type: "branches" }> => m.type === "branches").at(-1)!;
+  expect(got.list.map((b) => [b.name, b.checkedOut]).sort()).toEqual([["feature/x", false], [git(dir, "branch", "--show-current").trim(), true]]);
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: dir, chatId: "c2", worktree: "feature-x", branch: "feature/x" });
+  const ready = sent.find((m): m is Extract<ServerMsg, { type: "chat.ready" }> => m.type === "chat.ready" && m.chatId === "c2")!;
+  expect(ready.worktree?.branch).toBe("feature/x");
+});

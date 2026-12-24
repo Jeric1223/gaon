@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Columns2, FileDiff, FolderOpen, GitFork, Keyboard, FolderTree, GitBranch, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
+import { useShellUi } from "../shellUi";
+import { Columns2, FileDiff, FolderOpen, GitFork, Keyboard, FolderTree, GitBranch, GitBranchPlus, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { usePanes } from "../panes/store";
 import { activePacks, activeWorkspaceView, chatKey, forkOpen, useStore } from "../store";
@@ -97,6 +98,11 @@ export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggle
           {activeWorkspace && (
             <CommandItem value="새 채팅 worktree 격리 git branch" onSelect={run(() => newChat({ worktree: true }))}>
               <GitBranch />새 채팅 (worktree)
+            </CommandItem>
+          )}
+          {activeWorkspace && (
+            <CommandItem value="가지 골라 새 채팅 worktree branch checkout 기존 가지" onSelect={run(() => useShellUi.getState().setBranchPicker(true))}>
+              <GitBranchPlus />가지 골라 새 채팅 (worktree)
             </CommandItem>
           )}
           {activeWorkspace && (

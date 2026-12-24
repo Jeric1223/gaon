@@ -10,24 +10,70 @@ const ADD_TIMEOUT = 120_000;
 
 const exists = (p: string) => stat(p).then(() => true, () => false);
 
+const hasRef = (top: string, ref: string) => exec(top, ["rev-parse", "--verify", "--quiet", ref]).then(() => true, () => false);
+
 /**
  * 채팅 하나가 쓸 worktree를 <root>/<저장소 이름>/<name>에 만들고(가지 gaon/<name>), 그 안에서 워크스페이스에 해당하는 폴더를 돌려준다.
+ * branch를 주면 새 가지 대신 그 가지(로컬, 또는 원격만 있으면 추적 로컬 가지를 만들어)를 꺼낸다.
  * 이미 있으면 그대로 쓴다. 채팅을 닫아도 지우지 않는다(지우는 것은 removeWorktree).
  */
-export async function ensureWorktree(dir: string, root: string, name: string): Promise<{ cwd: string; branch: string }> {
+export async function ensureWorktree(dir: string, root: string, name: string, branch?: string): Promise<{ cwd: string; branch: string }> {
   if (!NAME.test(name)) throw new Error(`worktree 이름으로 쓸 수 없습니다: ${name}`);
   const top = (await exec(dir, ["rev-parse", "--show-toplevel"]).catch(() => "")).trim();
   if (!top) throw new Error(`git 저장소가 아니라 worktree를 만들 수 없습니다: ${dir}`);
-  const branch = `gaon/${name}`;
+  const own = `gaon/${name}`;
   const wt = path.join(root, path.basename(top), name);
   // git은 실경로를 돌려주므로 워크스페이스 경로도 실경로로 맞춰야 하위 폴더를 바르게 계산한다(macOS /var → /private/var).
   const cwd = path.join(wt, path.relative(top, await realpath(dir)));
-  if (await exists(wt)) return { cwd, branch };
+  // 고른 가지로 만든 worktree도 있으니 가지 이름은 짐작하지 않고 그 안에서 읽는다.
+  if (await exists(wt)) return { cwd, branch: (await exec(wt, ["branch", "--show-current"]).catch(() => "")).trim() || own };
+  // 웹소켓으로 받은 가지 이름이 git 옵션으로 읽히지 않게 막고, 있는 가지만 받는다.
+  if (branch !== undefined) {
+    if (branch.startsWith("-")) throw new Error(`가지 이름으로 쓸 수 없습니다: ${branch}`);
+    const local = await hasRef(top, `refs/heads/${branch}`);
+    if (!local && !(await hasRef(top, `refs/remotes/${branch}`))) throw new Error(`가지를 찾을 수 없습니다: ${branch}`);
+  }
   // 폴더를 손으로 지웠으면 git에 남은 기록부터 정리해야 같은 경로에 다시 만들 수 있다.
   await exec(top, ["worktree", "prune"]);
-  const hasBranch = await exec(top, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(() => true, () => false);
-  await exec(top, hasBranch ? ["worktree", "add", wt, branch] : ["worktree", "add", "-b", branch, wt, "HEAD"], {}, ADD_TIMEOUT);
-  return { cwd, branch };
+  if (branch !== undefined) {
+    if (await hasRef(top, `refs/heads/${branch}`)) {
+      await exec(top, ["worktree", "add", wt, branch], {}, ADD_TIMEOUT);
+      return { cwd, branch };
+    }
+    const local = branch.slice(branch.indexOf("/") + 1);
+    await exec(top, ["worktree", "add", "--track", "-b", local, wt, branch], {}, ADD_TIMEOUT);
+    return { cwd, branch: local };
+  }
+  await exec(top, (await hasRef(top, `refs/heads/${own}`)) ? ["worktree", "add", wt, own] : ["worktree", "add", "-b", own, wt, "HEAD"], {}, ADD_TIMEOUT);
+  return { cwd, branch: own };
+}
+
+export interface Branch {
+  /** 로컬은 가지 이름, 원격은 "origin/이름". */
+  name: string;
+  remote: boolean;
+  /** 이미 어느 worktree(본 폴더 포함)에 체크아웃돼 있어 새 worktree로 꺼낼 수 없다. */
+  checkedOut: boolean;
+}
+
+const MAX_BRANCHES = 200;
+
+/** worktree로 꺼낼 수 있는 가지 목록. 최근 커밋 순. 원격 가지는 같은 이름의 로컬 가지가 없을 때만. */
+export async function listBranches(dir: string): Promise<Branch[]> {
+  const top = (await exec(dir, ["rev-parse", "--show-toplevel"]).catch(() => "")).trim();
+  if (!top) return [];
+  const out = await exec(top, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(worktreepath)", "refs/heads", "refs/remotes"]);
+  const rows = out.split("\n").filter(Boolean).map((l) => l.split("\0") as [string, string?]);
+  const locals = new Set(rows.flatMap(([ref]) => (ref.startsWith("refs/heads/") ? [ref.slice(11)] : [])));
+  const list: Branch[] = [];
+  for (const [ref, wt] of rows) {
+    if (ref.startsWith("refs/heads/")) list.push({ name: ref.slice(11), remote: false, checkedOut: !!wt });
+    else if (!ref.endsWith("/HEAD")) {
+      const name = ref.slice(13);
+      if (!locals.has(name.slice(name.indexOf("/") + 1))) list.push({ name, remote: true, checkedOut: false });
+    }
+  }
+  return list.slice(0, MAX_BRANCHES);
 }
 
 export interface Worktree {

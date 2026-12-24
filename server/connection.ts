@@ -17,7 +17,7 @@ import { type Planner, SquadRunner, type Synth } from "./goal/squad";
 import { GoalStore, SquadStore } from "./goal/store";
 import { runCheck } from "./goal/verify";
 import { exec } from "./git/status";
-import { ensureWorktree, listWorktrees, removeWorktree, worktreeCwd } from "./git/worktree";
+import { ensureWorktree, listBranches, listWorktrees, removeWorktree, worktreeCwd } from "./git/worktree";
 import { loadPack } from "./packs/loader";
 import { createPackReader, type Connect, type PackReader } from "./packs/reader";
 import { startRecords, type RecordClock } from "./packs/records";
@@ -654,7 +654,8 @@ export class Connection {
       case "chat.open":
         this.harnessId = msg.harness;
         if (msg.fork && (msg.harness !== "claude" || !msg.resume)) throw new Error("대화 갈라지기는 Claude 채팅의 지난 세션에서만 됩니다");
-        return this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork);
+        if (msg.branch !== undefined && !msg.worktree) throw new Error("가지를 고르면 worktree 이름도 줘야 합니다");
+        return this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork, msg.branch);
       case "chat.send": {
         const w = this.requireWorkspace(msg.workspaceId);
         const chatId = msg.chatId ?? DEFAULT_CHAT;
@@ -802,6 +803,11 @@ export class Connection {
       }
       case "worktree.list":
         return this.sendWorktrees(this.requireWorkspace(msg.workspaceId));
+      case "branch.list": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        this.send({ type: "branches", workspaceId: w.id, list: await listBranches(w.ws.dir) });
+        return;
+      }
       case "worktree.remove": {
         const w = this.requireWorkspace(msg.workspaceId);
         const error = await this.removeWorktreeIn(w, msg.name).then(
@@ -934,7 +940,7 @@ export class Connection {
     this.send({ type: "secrets", workspaceId, packId: pack.manifest.id, names });
   }
 
-  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true): Promise<void> {
+  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true, branch?: string): Promise<void> {
     const w = this.requireWorkspace(workspaceId);
     const { ws } = w;
     if (w.loading) await w.loading;
@@ -943,7 +949,7 @@ export class Connection {
     if (chatOnly && worktree) throw new Error("일반 채팅에서는 worktree를 쓸 수 없습니다");
     // worktree 채팅은 저장소의 별도 작업 폴더에서 돌아 다른 채팅의 변경과 섞이지 않는다.
     if (worktree && !this.deps.worktreeRoot) throw new Error("worktree 폴더가 정해지지 않아 worktree 채팅을 열 수 없습니다");
-    const wt = worktree ? await ensureWorktree(ws.dir, this.deps.worktreeRoot!, worktree) : undefined;
+    const wt = worktree ? await ensureWorktree(ws.dir, this.deps.worktreeRoot!, worktree, branch) : undefined;
     const cwd = wt?.cwd ?? ws.dir;
     await this.closeChat(w.id, chatId);
     this.transcripts.delete(this.tkey(w.id, chatId));

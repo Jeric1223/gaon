@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ensureWorktree, listWorktrees, removeWorktree, worktreeCwd } from "./worktree";
+import { ensureWorktree, listBranches, listWorktrees, removeWorktree, worktreeCwd } from "./worktree";
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd: dir, encoding: "utf8" });
@@ -118,4 +118,52 @@ test("worktreeCwd: 이미 있는 worktree의 작업 폴더(워크스페이스 �
   expect(await worktreeCwd(dir, r, "look1")).toBe(path.join(r, path.basename(dir), "look1"));
   await expect(worktreeCwd(dir, r, "nope")).rejects.toThrow("worktree를 찾을 수 없습니다");
   await expect(stat(path.join(r, path.basename(dir), "nope"))).rejects.toThrow();
+});
+
+// origin에 feature/x·only-remote가 있고, 로컬에는 main(체크아웃)과 feature/x가 있는 클론.
+async function cloned() {
+  const up = await repo();
+  git(up, "branch", "feature/x");
+  git(up, "branch", "only-remote");
+  const dir = await realpath(await mkdtemp(path.join(tmpdir(), "wt-clone-")));
+  git(dir, "clone", "-q", up, ".");
+  git(dir, "branch", "feature/x", "origin/feature/x");
+  return dir;
+}
+
+test("listBranches: 로컬 가지와 같은 이름 로컬이 없는 원격 가지, 이미 체크아웃된 가지 표시(origin/HEAD 빼고)", async () => {
+  const dir = await cloned();
+  const list = await listBranches(dir);
+  expect(list.map((b) => [b.name, b.remote, b.checkedOut]).sort()).toEqual([
+    ["feature/x", false, false],
+    ["main", false, true],
+    ["origin/only-remote", true, false],
+  ]);
+});
+
+test("가지를 고르면 그 가지 자체를 worktree로 꺼낸다(원격만 있으면 추적 로컬 가지를 만든다)", async () => {
+  const dir = await cloned();
+  const r = await root();
+  const a = await ensureWorktree(dir, r, "feature-x", "feature/x");
+  expect(a.branch).toBe("feature/x");
+  expect(git(a.cwd, "branch", "--show-current").trim()).toBe("feature/x");
+  const b = await ensureWorktree(dir, r, "only-remote", "origin/only-remote");
+  expect(b.branch).toBe("only-remote");
+  expect(git(b.cwd, "rev-parse", "--abbrev-ref", "only-remote@{upstream}").trim()).toBe("origin/only-remote");
+  expect((await listBranches(dir)).find((x) => x.name === "feature/x")?.checkedOut).toBe(true);
+});
+
+test("다시 열면 가지 이름을 짐작하지 않고 그 worktree의 실제 가지를 준다", async () => {
+  const dir = await cloned();
+  const r = await root();
+  await ensureWorktree(dir, r, "feature-x", "feature/x");
+  expect((await ensureWorktree(dir, r, "feature-x")).branch).toBe("feature/x");
+});
+
+test("없는 가지, -로 시작하는 가지, 이미 체크아웃된 가지는 거부한다", async () => {
+  const dir = await cloned();
+  const r = await root();
+  await expect(ensureWorktree(dir, r, "nope", "nope")).rejects.toThrow("가지");
+  await expect(ensureWorktree(dir, r, "dash", "--orphan")).rejects.toThrow("가지");
+  await expect(ensureWorktree(dir, r, "main", "main")).rejects.toThrow();
 });

@@ -208,7 +208,8 @@ export type ClientMsg =
   /** resume: 이어 열 지난 세션 id(history의 SessionSummary.id). */
   /** worktree: 이 이름의 git worktree(가지 gaon/<이름>)를 만들거나 다시 써서 그 안에서 채팅한다. 영소문자·숫자·하이픈. */
   /** fork: resume 세션을 그대로 잇지 않고 갈라 새 세션으로 연다(Claude만). */
-  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string; worktree?: string; fork?: true }
+  /** branch: worktree를 새 가지 대신 이 가지(로컬 또는 "origin/이름")로 만든다. worktree와 같이 준다. */
+  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string; worktree?: string; fork?: true; branch?: string }
   /** images: Claude 채팅만 받는다. */
   | { type: "chat.send"; text: string; images?: ChatImage[]; workspaceId?: string; chatId?: string }
   | { type: "chat.interrupt"; workspaceId?: string; chatId?: string }
@@ -272,6 +273,8 @@ export type ClientMsg =
   | { type: "git.issue"; workspaceId: string; number: number }
   /** 가온이 만든 worktree 목록. 응답은 worktrees. */
   | { type: "worktree.list"; workspaceId: string }
+  /** worktree로 꺼낼 수 있는 가지 목록. 응답은 branches. */
+  | { type: "branch.list"; workspaceId: string }
   /** worktree 폴더를 지운다(가지는 남긴다). 커밋 안 한 변경이 있거나 채팅이 열려 있으면 거부한다. */
   | { type: "worktree.remove"; workspaceId: string; name: string }
   /**
@@ -363,6 +366,8 @@ export type ServerMsg =
   | { type: "git.pr"; workspaceId: string; pr: { number: number; title: string; url: string; state: string; checks: { name: string; state: "pass" | "fail" | "pending" | "skip"; url?: string }[] } | null }
   | { type: "git.issue"; workspaceId: string; number: number; issue: { number: number; title: string; body: string; url: string } | null }
   | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean }[]; error?: string }
+  /** checkedOut: 이미 어느 worktree에 체크아웃돼 새로 꺼낼 수 없다. remote면 name이 "origin/이름". */
+  | { type: "branches"; workspaceId: string; list: { name: string; remote: boolean; checkedOut: boolean }[] }
   /** git.commit 결과. error가 없으면 커밋됐다. */
   | { type: "git.commit"; workspaceId: string; error?: string }
   /** git.suggest 결과: message나 error 중 하나. */

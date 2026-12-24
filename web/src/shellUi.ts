@@ -8,9 +8,12 @@ type ShellUi = {
   sidebarHidden: boolean;
   /** 파일 편집기의 Vim 키. 설정 > 화면에서 켠다. 다음 실행에도 유지한다. */
   vimMode: boolean;
+  /** "가지 골라 새 채팅" 창. 저장하지 않는다. */
+  branchPicker: boolean;
   setPanel(panel: "git" | "files" | null): void;
   toggleSidebar(): void;
   setVimMode(on: boolean): void;
+  setBranchPicker(open: boolean): void;
 };
 
 // 테스트(bun)에는 localStorage가 없다. 없으면 저장하지 않는다.
@@ -22,9 +25,11 @@ export const useShellUi = create<ShellUi>()(
       panel: null,
       sidebarHidden: false,
       vimMode: false,
+      branchPicker: false,
       setPanel: (panel) => set({ panel }),
       toggleSidebar: () => set((s) => ({ sidebarHidden: !s.sidebarHidden })),
       setVimMode: (vimMode) => set({ vimMode }),
+      setBranchPicker: (branchPicker) => set({ branchPicker }),
     }),
     {
       name: "gaon.shell",

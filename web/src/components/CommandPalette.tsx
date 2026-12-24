@@ -7,7 +7,7 @@ import { jumpToAttention, nextAttention } from "../attention";
 import { useThemePref } from "../theme";
 
 /** ⌘K 명령 팔레트. 워크스페이스·탭·지난 세션 전환과 자주 쓰는 동작을 검색해서 실행한다. */
-export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggleSidebar, onShortcuts }: { onOpenFolder: () => void; onOpenSettings: () => void; onPanel?: (panel: "git" | "files") => void; onToggleSidebar: () => void; onShortcuts: () => void }) {
+export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggleSidebar, onShortcuts, onWorktreeJump }: { onOpenFolder: () => void; onOpenSettings: () => void; onPanel?: (panel: "git" | "files") => void; onToggleSidebar: () => void; onShortcuts: () => void; onWorktreeJump: () => void }) {
   const { workspaces, activeWorkspace, selectWorkspace, newChat, packs, attachPack, chats, selectChat, loadHistory, resumeSession, searchHistory } = useStore();
   const found = useStore((s) => (activeWorkspace ? s.historySearch[activeWorkspace] : undefined));
   const attached = useStore(activePacks);
@@ -123,6 +123,9 @@ export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggle
               <FolderTree />파일 패널
             </CommandItem>
           )}
+          <CommandItem value="worktree로 이동 바로 가기 branch" onSelect={run(onWorktreeJump)}>
+            <GitBranch />worktree로 이동 (⇧⌘O)
+          </CommandItem>
           <CommandItem value="사이드바 접기 펴기" onSelect={run(onToggleSidebar)}>
             <PanelLeft />사이드바 접기·펴기 (⌘B)
           </CommandItem>

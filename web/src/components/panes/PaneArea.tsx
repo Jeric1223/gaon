@@ -1,12 +1,13 @@
-import { ChevronDown, Columns2, FileText, GitBranch, History, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
-import { useEffect, useMemo, useState, type DragEvent, type PointerEvent } from "react";
+import { ChevronDown, Columns2, FileText, GitBranch, History, LayoutPanelTop, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { create } from "zustand";
 import { cn } from "@/lib/class-names";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Chat } from "../../screens/Chat";
-import { type Edge, type PaneLayout, type PaneTab, cycleTab, sameTab, tabKey } from "../../panes/model";
+import { type Edge, type PaneLayout, type PaneTab, sameTab, tabKey } from "../../panes/model";
+import { type RecentEntry, recentTabs, stepIndex, useRecent } from "../../panes/recent";
 import { usePanes } from "../../panes/store";
 import { shortcutFor } from "../../panes/shortcuts";
 import { jumpToAttention } from "../../attention";
@@ -63,21 +64,13 @@ export function PaneArea(actions: Actions) {
     if (w && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "chat", chatId: w.activeChat });
   }, [w?.id, w?.activeChat]);
 
-  // Ctrl+Tab / Ctrl+Shift+Tab: 포커스된 칸 안에서 탭을 돌아가며 연다.
+  // 지금 보는 탭이 바뀔 때마다 최근 순서에 올린다(⌃Tab 목록).
+  const focusedPane = layout?.panes[layout.focused];
+  const currentTab = focusedPane?.tabs[focusedPane.active];
+  const currentKey = currentTab ? tabKey(currentTab) : undefined;
   useEffect(() => {
-    if (!w) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.metaKey || e.altKey || e.key !== "Tab") return;
-      const l = usePanes.getState().layouts[w.id];
-      const t = l && cycleTab(l, e.shiftKey ? -1 : 1);
-      if (!l || !t) return;
-      e.preventDefault();
-      usePanes.getState().activate(w.id, l.focused, t);
-      if (t.kind === "chat") useStore.getState().selectChat(t.chatId);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [w?.id]);
+    if (w && currentKey) useRecent.getState().touch(w.id, currentKey);
+  }, [w?.id, currentKey]);
 
   // ⌘W: 포커스된 칸의 탭을 닫는다. 창은 닫지 않는다(창 닫기는 ⇧⌘W, desktop/menu.ts).
   useEffect(() => {
@@ -127,6 +120,80 @@ export function PaneArea(actions: Actions) {
   return (
     <div className="pane-area">
       <PaneNodeView node={layout.root} ctx={ctx} />
+      <RecentTabs ctx={ctx} />
+    </div>
+  );
+}
+
+function tabLabel(t: PaneTab, ctx: Ctx, chats: ReturnType<typeof useStore.getState>["chats"]): string {
+  if (t.kind === "chat") return chats[chatKey(ctx.workspaceId, t.chatId)]?.title ?? `채팅 ${Math.max(0, ctx.chatIds.indexOf(t.chatId)) + 1}`;
+  if (t.kind === "term") return t.resumed ? "Claude 터미널 · 이어서" : "Claude 터미널";
+  if (t.kind === "file") return t.path.slice(t.path.lastIndexOf("/") + 1);
+  const hit = ctx.tabs.find((x) => x.pack.id === t.packId && x.tab.id === t.tabId);
+  return hit ? `${hit.pack.manifest.name} · ${hit.tab.title}` : t.tabId;
+}
+
+const TAB_ICON = { chat: MessageSquare, term: SquareTerminal, file: FileText, pack: LayoutPanelTop } as const;
+
+/**
+ * ⌃Tab 최근 탭 전환. ⌃를 누른 채 Tab(⇧Tab은 거꾸로)으로 고르고, ⌃를 떼면 그 탭으로 간다. Esc는 취소.
+ * 모든 칸의 탭을 최근에 본 순서로 보여 준다. 터미널이 키를 먹기 전에 캡처 단계에서 받는다.
+ */
+function RecentTabs({ ctx }: { ctx: Ctx }) {
+  const chats = useStore((s) => s.chats);
+  const mru = useRecent((s) => s.mru[ctx.workspaceId]);
+  const list = useMemo(() => recentTabs(ctx.layout, mru ?? []), [ctx.layout, mru]);
+  const [sel, setSel] = useState<number | null>(null);
+  const live = useRef({ list, sel });
+  live.current = { list, sel };
+  const go = (e: RecentEntry) => {
+    setSel(null);
+    usePanes.getState().activate(ctx.workspaceId, e.paneId, e.tab);
+    if (e.tab.kind === "chat") useStore.getState().selectChat(e.tab.chatId);
+  };
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (live.current.sel !== null && e.key === "Escape") {
+        e.preventDefault();
+        return setSel(null);
+      }
+      if (!e.ctrlKey || e.metaKey || e.altKey || e.key !== "Tab" || document.querySelector('[role="dialog"]')) return;
+      const n = live.current.list.length;
+      if (n < 2) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setSel((i) => stepIndex(i ?? 0, n, e.shiftKey ? -1 : 1));
+    };
+    const up = (e: KeyboardEvent) => {
+      const { list: l, sel: i } = live.current;
+      if (e.key !== "Control" || i === null) return;
+      const hit = l[i];
+      if (hit) go(hit);
+      else setSel(null);
+    };
+    const cancel = () => setSel(null);
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", cancel);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", cancel);
+    };
+  }, [ctx.workspaceId]);
+  if (sel === null) return null;
+  return (
+    <div className="recent-tabs" role="listbox" aria-label="최근 탭 (⌃를 떼면 이동)">
+      {list.map((e, i) => {
+        const Icon = TAB_ICON[e.tab.kind];
+        return (
+          <div key={tabKey(e.tab)} role="option" aria-selected={i === sel} className="recent-tab" onMouseDown={(ev) => ev.preventDefault()} onClick={() => go(e)}>
+            <Icon aria-hidden />
+            <span className="truncate">{tabLabel(e.tab, ctx, chats)}</span>
+            {e.tab.kind === "file" && (e.tab.worktree || e.tab.path.includes("/")) && <span className="recent-tab-path">{e.tab.worktree ? `${e.tab.worktree}: ` : ""}{e.tab.path}</span>}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -193,13 +260,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
   const current = pane.tabs[pane.active];
   const multiChat = chatIds.length > 1;
 
-  const labelOf = (t: PaneTab) => {
-    if (t.kind === "chat") return chats[chatKey(workspaceId, t.chatId)]?.title ?? `채팅 ${Math.max(0, chatIds.indexOf(t.chatId)) + 1}`;
-    if (t.kind === "term") return t.resumed ? "Claude 터미널 · 이어서" : "Claude 터미널";
-    if (t.kind === "file") return t.path.slice(t.path.lastIndexOf("/") + 1);
-    const hit = ctx.tabs.find((x) => x.pack.id === t.packId && x.tab.id === t.tabId);
-    return hit ? `${hit.pack.manifest.name} · ${hit.tab.title}` : t.tabId;
-  };
+  const labelOf = (t: PaneTab) => tabLabel(t, ctx, chats);
   const focusPane = (tab: PaneTab | undefined) => {
     focus(workspaceId, paneId);
     if (tab?.kind === "chat") selectChat(tab.chatId);

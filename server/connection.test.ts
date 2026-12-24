@@ -1030,3 +1030,11 @@ test("일반 채팅 폴더는 경로로 열어도 대화 전용이고, 다른 �
   expect(calls.opened.map((o) => !!o.chatOnly)).toEqual([true, false]);
   await c.close();
 });
+
+test("stats.get은 앱 CPU·메모리를 보낸다", async () => {
+  const { c, sent } = setup();
+  await c.handle({ type: "stats.get" });
+  const s = last(sent, "stats") as Extract<ServerMsg, { type: "stats" }>;
+  expect(s.memMb).toBeGreaterThan(0);
+  expect(s.cpu).toBeGreaterThanOrEqual(0);
+});

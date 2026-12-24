@@ -755,3 +755,8 @@ test("파일 탐색기는 보고 있는 채팅의 worktree(없으면 원래 폴�
   s = reduce(s, { type: "local.chat.select", workspaceId: "/w", chatId: "main" });
   expect(fileRootOf(s, "/w")).toBeUndefined();
 });
+
+test("stats는 앱 CPU·메모리를 그대로 담는다", () => {
+  expect(apply([{ type: "stats", cpu: 12.5, memMb: 640 }]).stats).toEqual({ cpu: 12.5, memMb: 640 });
+  expect(initialState().stats).toBeNull();
+});

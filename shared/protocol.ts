@@ -216,6 +216,8 @@ export type ClientMsg =
   | { type: "term.profile.get" }
   /** Claude 요금제 사용량 조회. 서버가 조회 간격을 제한하므로 자주 보내도 된다. */
   | { type: "usage.get" }
+  /** 앱 전체 CPU·메모리(상태 표시줄). 응답은 stats. */
+  | { type: "stats.get" }
   | { type: "account.list" }
   /** 계정 폴더를 만들고 목록에 올린다. 로그인은 사용자가 터미널에서 한다. */
   | { type: "account.add"; name: string }
@@ -330,6 +332,8 @@ export type ServerMsg =
   | { type: "term.profile"; profile: TermProfile | null }
   /** usage.get 응답. 로그인 전·API 키 사용이라 조회할 수 없으면 보내지 않는다. */
   | { type: "usage"; claude: UsageLimits }
+  /** cpu: 앱 프로세스 트리의 CPU 합(%, 코어 하나 = 100). memMb: 메모리(RSS) 합. */
+  | { type: "stats"; cpu: number; memMb: number }
   | { type: "history"; workspaceId: string; sessions: SessionSummary[] }
   /** query: 어느 검색의 답인지(입력이 바뀌는 동안 늦게 온 답을 버리려고). */
   | { type: "history.search"; workspaceId: string; query: string; hits: SessionHit[] }

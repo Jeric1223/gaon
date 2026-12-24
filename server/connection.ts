@@ -8,6 +8,7 @@ import { writePack } from "./maker/packWriter";
 import { gitCommit, gitStage, stagedSummary } from "./git/commit";
 import { gitIssue, gitPr } from "./git/pr";
 import { listPorts } from "./ports";
+import { appStats } from "./stats";
 import { gitDiff, gitStatus } from "./git/status";
 import { changeSummary } from "./goal/changes";
 import type { Judge } from "./goal/judge";
@@ -816,6 +817,10 @@ export class Connection {
       case "git.issue": {
         const w = this.requireWorkspace(msg.workspaceId);
         this.send({ type: "git.issue", workspaceId: w.id, number: msg.number, issue: await gitIssue(w.ws.dir, msg.number) });
+        return;
+      }
+      case "stats.get": {
+        this.send({ type: "stats", ...(await appStats()) });
         return;
       }
       case "ports.list": {

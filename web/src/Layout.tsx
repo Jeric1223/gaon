@@ -10,6 +10,8 @@ import { PackMenu } from "./components/PackMenu";
 import { GitPanel } from "./components/GitPanel";
 import { QuickOpen } from "./components/QuickOpen";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { StatusBar } from "./components/StatusBar";
+import { WorktreeJump } from "./components/WorktreeJump";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
@@ -25,6 +27,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   const { connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [jumpOpen, setJumpOpen] = useState(false);
   const { panel, setPanel, sidebarHidden, toggleSidebar } = useShellUi();
   // 일반 채팅에는 폴더 도구(터미널·팩·Git·파일)를 보이지 않는다.
   const folder = activeWorkspace && !workspaces.find((w) => w.id === activeWorkspace)?.chat ? activeWorkspace : null;
@@ -61,6 +64,18 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [shortcutsOpen]);
+
+  // ⇧⌘O: worktree 바로 가기. 다른 창이 떠 있으면 열지 않는다.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || !e.shiftKey || e.ctrlKey || e.altKey || e.repeat || e.code !== "KeyO") return;
+      if (!jumpOpen && document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      setJumpOpen(!jumpOpen);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [jumpOpen]);
 
   const onAdd = async () => {
     if (hasNativeFolderPicker()) {
@@ -117,9 +132,11 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       </main>
       {showGit && <GitPanel onClose={() => setPanel(null)} />}
       {showFiles && <FilePanel onClose={() => setPanel(null)} />}
+      <StatusBar />
       <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />
       <QuickOpen onOpen={(path) => openFile(path, activeWorkspace ? fileRootOf(useStore.getState(), activeWorkspace) : undefined)} />
-      <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} onPanel={folder ? setPanel : undefined} onToggleSidebar={toggleSidebar} onShortcuts={() => setShortcutsOpen(true)} />
+      <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} onPanel={folder ? setPanel : undefined} onToggleSidebar={toggleSidebar} onShortcuts={() => setShortcutsOpen(true)} onWorktreeJump={() => setJumpOpen(true)} />
+      <WorktreeJump open={jumpOpen} onOpenChange={setJumpOpen} />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </div>
   );

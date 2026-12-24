@@ -172,6 +172,8 @@ export interface State {
   notice: { kind: NoticeKind; message: string } | null;
   /** 마지막으로 받은 Claude 요금제 사용량과 받은 시각(ms). 조회할 수 없으면 null. */
   usage: { claude: UsageLimits; at: number } | null;
+  /** 앱 전체 CPU(%)·메모리(MB). 상태 표시줄이 주기적으로 묻는다. */
+  stats: { cpu: number; memMb: number } | null;
 }
 
 /** 워크스페이스에 붙은 팩 하나. */
@@ -315,6 +317,7 @@ export const initialState = (): State => ({
   chats: {},
   notice: null,
   usage: null,
+  stats: null,
   history: {},
   worktrees: {},
   gitPr: {},
@@ -671,6 +674,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, notice: { kind: "failed", message: m.message } };
     case "usage":
       return { ...s, usage: { claude: m.claude, at: Date.now() } };
+    case "stats":
+      return { ...s, stats: { cpu: m.cpu, memMb: m.memMb } };
     case "commands":
       return { ...s, commands: { ...s.commands, [m.workspaceId]: m.list } };
     case "git":
@@ -771,12 +776,14 @@ interface Actions {
   closeWorkspace(id: string): void;
   selectWorkspace(id: string): void;
   /** worktree: 저장소의 새 git worktree(가지 gaon/<이름>)에서 연다. */
-  newChat(opts?: { worktree?: boolean }): void;
+  /** worktree: true면 새 이름으로, 문자열이면 그 이름의 worktree를 다시 써서 연다. */
+  newChat(opts?: { worktree?: boolean | string }): void;
   /** 활성 워크스페이스의 지난 세션 목록을 받는다. */
   loadHistory(): void;
   loadGitPr(): void;
   loadGitIssue(number: number): void;
-  loadWorktrees(): void;
+  /** workspaceId를 생략하면 지금 워크스페이스. */
+  loadWorktrees(workspaceId?: string): void;
   /** 활성 워크스페이스의 worktree 폴더를 지운다(가지는 남는다). */
   removeWorktree(name: string): void;
   /** 활성 워크스페이스의 지난 세션 내용을 찾는다. 빈 글이면 결과를 지운다. */
@@ -865,6 +872,7 @@ interface Actions {
   clearBrowse(): void;
   /** 사용량을 다시 묻는다. 서버가 간격을 제한하므로 자주 불러도 된다. */
   refreshUsage(): void;
+  loadStats(): void;
   /** 폰 연결용 일회용 링크를 서버에 요청한다. 응답은 state.phonePair. */
   requestPhonePair(terminal?: boolean): void;
 }
@@ -992,7 +1000,7 @@ export const useStore = create<State & Actions>((set, get) => {
       if (!harness || !w) return;
       const chatId = `c${++chatSeq}`;
       // chatId는 실행마다 c1부터 다시 세므로, 지난 실행의 worktree를 엉뚱하게 이어 쓰지 않게 이름은 따로 무작위로 만든다.
-      const worktree = opts?.worktree ? crypto.randomUUID().slice(0, 8) : undefined;
+      const worktree = typeof opts?.worktree === "string" ? opts.worktree : opts?.worktree ? crypto.randomUUID().slice(0, 8) : undefined;
       dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, ...(worktree ? { worktree } : {}) });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, ...(worktree ? { worktree } : {}) });
     },
@@ -1085,9 +1093,9 @@ export const useStore = create<State & Actions>((set, get) => {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "git.issue", workspaceId: w.id, number });
     },
-    loadWorktrees() {
-      const w = activeWorkspaceView(get());
-      if (w) socket?.send({ type: "worktree.list", workspaceId: w.id });
+    loadWorktrees(workspaceId) {
+      const id = workspaceId ?? activeWorkspaceView(get())?.id;
+      if (id) socket?.send({ type: "worktree.list", workspaceId: id });
     },
     removeWorktree(name) {
       const w = activeWorkspaceView(get());
@@ -1213,6 +1221,7 @@ export const useStore = create<State & Actions>((set, get) => {
     listBrowse: (dir) => socket?.send({ type: "fs.list", path: dir }),
     clearBrowse: () => dispatch({ type: "local.browse.clear" }),
     refreshUsage: () => socket?.send({ type: "usage.get" }),
+    loadStats: () => socket?.send({ type: "stats.get" }),
     requestPhonePair: (terminal) => socket?.send({ type: "phone.pair", terminal: !!terminal }),
     answerPermission(id, allow, answers) {
       socket?.send({ type: "permission.answer", id, allow, ...(answers ? { answers } : {}) });

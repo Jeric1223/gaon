@@ -135,12 +135,6 @@ export function dropTerm(l: PaneLayout, termId: string): PaneLayout {
 }
 
 /** 포커스된 패널에서 step(±1)만큼 옆 탭. 탭이 하나뿐이면 null. */
-export function cycleTab(l: PaneLayout, step: number): PaneTab | null {
-  const p = l.panes[l.focused];
-  if (!p || p.tabs.length < 2) return null;
-  return p.tabs[(p.active + step + p.tabs.length) % p.tabs.length]!;
-}
-
 export type Edge = "left" | "right" | "top" | "bottom";
 
 function swapChildren(node: PaneNode, splitId: string): PaneNode {

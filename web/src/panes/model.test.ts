@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { leaves } from "../terminal/layout";
-import { type PaneTab, closeTab, cycleTab, dropTerm, initialLayout, moveTab, openTab, reconcile, revealTab, sameTab, splitPane, splitToEdge, tabKey } from "./model";
+import { type PaneTab, closeTab, dropTerm, initialLayout, moveTab, openTab, reconcile, revealTab, sameTab, splitPane, splitToEdge, tabKey } from "./model";
 
 const chat = (chatId: string): PaneTab => ({ kind: "chat", chatId });
 const pack = (packId: string, tabId: string): PaneTab => ({ kind: "pack", packId, tabId });
@@ -134,13 +134,6 @@ test("splitToEdge: 다른 패널의 탭을 이쪽 가장자리로 끌어오면, 
   const l1 = splitToEdge(l0, "p2", "p1", "bottom", "p3", "s2", pack("fin", "dash"));
   expect(leaves(l1.root)).toEqual(["p1", "p3"]);
   expect(l1.panes.p3!.tabs).toEqual([pack("fin", "dash")]);
-});
-
-test("Ctrl+Tab: 포커스된 패널 안에서 다음·이전 탭을 돌아가며 고른다. 탭이 하나면 없음", () => {
-  const l = openTab(openTab(initialLayout(["c1"], "c1"), "p1", chat("c2")), "p1", pack("fin", "dash"));
-  expect(cycleTab(l, 1)).toEqual(chat("c1"));
-  expect(cycleTab(l, -1)).toEqual(chat("c2"));
-  expect(cycleTab(initialLayout(["c1"], "c1"), 1)).toBeNull();
 });
 
 test("Claude 터미널 탭은 reconcile이 지우지 않고, 셸이 끝나면 dropTerm으로 어느 패널에서든 빠진다", () => {

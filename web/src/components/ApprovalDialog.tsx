@@ -47,10 +47,8 @@ export function ApprovalDialog() {
           <dt>이번 주 사용</dt>
           <dd>{krw(dialog.weekSpentKrw)}{lim.week !== undefined && ` / 주간 한도 ${krw(lim.week)}`}</dd>
         </dl>
-        <details className="perm-raw">
-          <summary>요청 원문</summary>
-          <pre className="perm-input">{JSON.stringify({ args: a.request.args, preview: a.preview }, null, 2)}</pre>
-        </details>
+        {/* 매수·매도·수량·가격·조건은 이 원문에만 있으므로 접지 않고 늘 보인다. */}
+        <pre className="perm-input">{JSON.stringify({ args: a.request.args, preview: a.preview }, null, 2)}</pre>
         {a.status === "failed" && (
           <div className="notice failed">
             <b>실행하지 않았습니다</b>

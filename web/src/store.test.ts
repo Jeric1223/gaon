@@ -13,7 +13,7 @@ const inW = (msgs: (ServerMsg | LocalMsg)[]) => apply([open("/w"), ...msgs]);
 
 test("스트리밍 텍스트 청크는 마지막 어시스턴트 메시지에 누적된다", () => {
   const s = inW([ev(text("안")), ev(text("녕"))]);
-  expect(selectChat(s).messages).toEqual([{ role: "assistant", text: "안녕" }]);
+  expect(selectChat(s).messages).toMatchObject([{ role: "assistant", text: "안녕" }]);
 });
 
 test("사용자 메시지 뒤의 청크는 새 어시스턴트 메시지로 시작한다", () => {
@@ -402,7 +402,7 @@ test("대기열: 추가·삭제는 채팅별로, 꺼내면 사용자 메시지�
   s = reduce(s, { type: "local.queue.send", workspaceId: "/w", chatId: "main" });
   expect(selectChat(s).queue).toEqual([{ text: "c" }]);
   expect(selectChat(s).streaming).toBe(true);
-  expect(selectChat(s).messages.at(-1)).toEqual({ role: "user", text: "a" });
+  expect(selectChat(s).messages.at(-1)).toMatchObject({ role: "user", text: "a" });
 });
 
 test("usage: 서버가 보낸 사용량을 받은 시각과 함께 보관한다", () => {
@@ -470,7 +470,7 @@ test("commands는 워크스페이스별로 저장한다", () => {
 test("이미지를 붙인 사용자 메시지는 화면에 이미지를 함께 남긴다", () => {
   const images = [{ data: "aGk=", mediaType: "image/png" }];
   const s = reduce(inW([]), { type: "local.user", text: "봐", images });
-  expect(selectChat(s).messages.at(-1)).toEqual({ role: "user", text: "봐", images });
+  expect(selectChat(s).messages.at(-1)).toMatchObject({ role: "user", text: "봐", images });
 });
 
 test("대기열 항목도 이미지를 들고 있다가 보낼 때 메시지에 붙인다", () => {
@@ -478,7 +478,7 @@ test("대기열 항목도 이미지를 들고 있다가 보낼 때 메시지에 
   let s = reduce(inW([]), { type: "local.queue.add", workspaceId: "/w", chatId: "main", text: "봐", images });
   expect(selectChat(s).queue).toEqual([{ text: "봐", images }]);
   s = reduce(s, { type: "local.queue.send", workspaceId: "/w", chatId: "main" });
-  expect(selectChat(s).messages.at(-1)).toEqual({ role: "user", text: "봐", images });
+  expect(selectChat(s).messages.at(-1)).toMatchObject({ role: "user", text: "봐", images });
 });
 
 test("git 상태와 열어 본 diff를 워크스페이스별로 저장한다", () => {
@@ -583,7 +583,7 @@ test("연결이 끊기면 대화는 남기고 열린 채팅을 다시 열 대상
   ]);
   const c = selectChat(s);
   expect(c).toMatchObject({ ready: false, streaming: false, stale: true, pendingPermissions: [] });
-  expect(c.messages).toEqual([{ role: "user", text: "안녕" }]);
+  expect(c.messages).toMatchObject([{ role: "user", text: "안녕" }]);
 });
 
 test("다시 열린 워크스페이스의 끊긴 채팅만 세션 id로 이어 연다", () => {
@@ -665,7 +665,7 @@ test("local.user에 chatId를 주면 활성이 아닌 그 채팅에 메시지가
 
 test("폰에서 보낸 글(chat.user)은 사용자 메시지로 들어가고 응답 중이 된다", () => {
   const s = inW([{ type: "chat.user", workspaceId: "/w", chatId: "main", text: "폰에서", from: "phone" }, ev(text("답"))]);
-  expect(selectChat(s).messages).toEqual([{ role: "user", text: "폰에서" }, { role: "assistant", text: "답" }]);
+  expect(selectChat(s).messages).toMatchObject([{ role: "user", text: "폰에서" }, { role: "assistant", text: "답" }]);
   expect(selectChat(inW([{ type: "chat.user", workspaceId: "/w", chatId: "main", text: "q", from: "phone" }])).streaming).toBe(true);
 });
 
@@ -788,4 +788,21 @@ test("파일 탐색기는 보고 있는 채팅의 worktree(없으면 원래 폴�
 test("stats는 앱 CPU·메모리를 그대로 담는다", () => {
   expect(apply([{ type: "stats", cpu: 12.5, memMb: 640 }]).stats).toEqual({ cpu: 12.5, memMb: 640 });
   expect(initialState().stats).toBeNull();
+});
+
+test("메시지 시각: 이번 실행에 보낸 글·시작된 답에만 at, 이어 붙는 글은 처음 시각 유지, 지난 기록에는 없다", () => {
+  const before = Date.now();
+  let s = apply([open("/w"), { type: "local.user", text: "질문" }, ev({ type: "text", text: "답" })]);
+  const [q, a] = selectChat(s, "main").messages;
+  expect(q!.at).toBeGreaterThanOrEqual(before);
+  expect(a!.at).toBeGreaterThanOrEqual(before);
+  s = reduce(s, ev({ type: "text", text: " 이어서" }));
+  expect(selectChat(s, "main").messages[1]).toEqual({ role: "assistant", text: "답 이어서", at: a!.at });
+  s = reduce(s, { type: "chat.transcript", workspaceId: "/w", chatId: "main", items: [{ type: "user", text: "옛 질문" }, { type: "text", text: "옛 답" }] });
+  expect(selectChat(s, "main").messages.map((m) => m.at)).toEqual([undefined, undefined]);
+});
+
+test("채팅 비용: 턴마다 온 costUsd(실패한 턴 포함)를 더한다", () => {
+  const s = apply([open("/w"), ev({ type: "done", costUsd: 0.25 }), ev({ type: "done" }), ev({ type: "error", kind: "failed", message: "x", costUsd: 0.5 })]);
+  expect(selectChat(s, "main").cost).toBe(0.75);
 });

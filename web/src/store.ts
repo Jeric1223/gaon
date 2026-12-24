@@ -28,6 +28,8 @@ export interface ChatMessage {
   input?: unknown;
   /** 서브에이전트 도구일 때 그 안에서 부른 도구 수와 마지막 호출. */
   sub?: { count: number; last: { name: string; input?: unknown } };
+  /** 보낸(답이 시작된) 시각(ms). 이번 실행에 생긴 메시지만 있고, 지난 기록에서 불러온 메시지에는 없다. */
+  at?: number;
 }
 
 export interface QueuedMsg {
@@ -36,11 +38,13 @@ export interface QueuedMsg {
 }
 
 /** 사용자 메시지(+이미지). 이미지가 없으면 키를 두지 않는다. */
-const userMsg = (text: string, images?: ChatImage[]): ChatMessage => ({ role: "user", text, ...(images?.length ? { images } : {}) });
+const userMsg = (text: string, images?: ChatImage[]): ChatMessage => ({ role: "user", text, ...(images?.length ? { images } : {}), at: Date.now() });
 
 /** 채팅 하나의 화면 상태. 워크스페이스·채팅 id 쌍(chatKey)마다 따로 가진다. */
 export interface ChatState {
   requested: boolean;
+  /** 이번 실행에서 이 채팅 턴들에 든 비용(USD) 합. */
+  cost?: number;
   /** 하네스 세션 id. 연결이 끊겼다 붙으면 이 값으로 이어 연다. */
   sessionId?: string;
   /** 사용자가 붙인 채팅 이름. 없으면 첫 메시지로 제목을 만든다. */
@@ -375,13 +379,14 @@ export function reopenChats(s: State, workspaceId: string, harness: string): Ext
   });
 }
 
-function onChatEvent(c: ChatState, e: ChatEvent): ChatState {
+/** at: 지금 막 온 이벤트면 받은 시각. 지난 기록을 다시 쌓을 때는 없다. */
+function onChatEvent(c: ChatState, e: ChatEvent, at?: number): ChatState {
   if (e.type === "text") {
     const last = c.messages.at(-1);
     const messages: ChatMessage[] =
       last?.role === "assistant"
-        ? [...c.messages.slice(0, -1), { role: "assistant", text: last.text + e.text }]
-        : [...c.messages, { role: "assistant", text: e.text }];
+        ? [...c.messages.slice(0, -1), { ...last, text: last.text + e.text }]
+        : [...c.messages, { role: "assistant", text: e.text, ...(at ? { at } : {}) }];
     return { ...c, messages };
   }
   if (e.type === "tool") {
@@ -407,8 +412,9 @@ function onChatEvent(c: ChatState, e: ChatEvent): ChatState {
     return { ...c, messages };
   }
   if (e.type === "context") return { ...c, context: e.window ? { tokens: e.tokens, window: e.window } : { tokens: e.tokens } };
-  if (e.type === "done") return { ...c, streaming: false, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };
-  return { ...c, streaming: false, notice: { kind: e.kind, message: e.message }, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };
+  const cost = e.costUsd ? { cost: (c.cost ?? 0) + e.costUsd } : {};
+  if (e.type === "done") return { ...c, streaming: false, ...cost, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };
+  return { ...c, streaming: false, ...cost, notice: { kind: e.kind, message: e.message }, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };
 }
 
 const omit = <T,>(r: Record<string, T>, k: string): Record<string, T> => {
@@ -751,7 +757,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       );
     case "chat.event": {
       const ended = (m.event.type === "done" || m.event.type === "error") && !isVisibleChat(s, m.workspaceId, m.chatId);
-      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...onChatEvent(c, m.event), ...(ended ? { unread: true } : {}) }));
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...onChatEvent(c, m.event, Date.now()), ...(ended ? { unread: true } : {}) }));
     }
     // 서버는 폰에서 보낸 글만 알린다(맥에서 보낸 글은 이미 그려져 있다).
     case "chat.user":

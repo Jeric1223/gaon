@@ -17,6 +17,7 @@ import { activeWorkspaceView, chatKey, selectChat, useStore } from "../store";
 import { draftFor, recall, saveDraft } from "../promptHistory";
 import { activityLabel, elapsedLabel } from "../activity";
 import { usageView } from "../usage";
+import { UsageDialog } from "../components/UsageDialog";
 import { filterCommands, goalQuery, resumable, resumeQuery, slashQuery } from "../slash";
 import { insertMention, mentionQuery } from "../mention";
 import { rankFiles } from "../quickOpen";
@@ -56,7 +57,8 @@ const GOAL: CommandInfo = { name: "goal", kind: "gaon", description: "목표를 
 export function Chat({ chatId }: { chatId?: string } = {}) {
   const s = useStore();
   const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
-  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId } = selectChat(s, chatId);
+  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost } = selectChat(s, chatId);
+  const [usageOpen, setUsageOpen] = useState(false);
   const notice = selectChat(s, chatId).notice ?? s.notice;
   // 탭마다 하네스가 다를 수 있다. 예전에 연 채팅은 기본 하네스.
   const harness = selectChat(s, chatId).harness ?? s.harness;
@@ -239,6 +241,11 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
                 </div>
               )}
               {m.role === "assistant" ? <ChatMarkdown text={m.text} /> : m.text}
+              {m.at && (
+                <time className="msg-time" dateTime={new Date(m.at).toISOString()} title={new Date(m.at).toLocaleString("ko-KR")}>
+                  {new Date(m.at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}
+                </time>
+              )}
             </div>
           ),
         )}
@@ -377,7 +384,12 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
               <GitFork />
             </Button>
           )}
-          {usage && <span className={`usage-chip ${usage.level}`} title={usage.title} aria-label={usage.title.replaceAll("\n", ", ")}>{usage.label}</span>}
+          {(usage || cost) && (
+            <button data-slot="usage-chip" className={`usage-chip ${usage?.level ?? ""}`} title={usage ? `${usage.title}\n눌러서 자세히` : "이 채팅 비용"} aria-label={`사용량 ${usage?.title.replaceAll("\n", ", ") ?? ""}`} onClick={() => setUsageOpen(true)}>
+              {usage?.label ?? `$${cost!.toFixed(2)}`}
+            </button>
+          )}
+          <UsageDialog open={usageOpen} onOpenChange={setUsageOpen} limits={s.usage?.claude} cost={cost} />
           {context && <ContextRing tokens={context.tokens} window={context.window} />}
           {streaming
             ? <Button size="icon-round" aria-label="중단" tooltip="중단" onClick={() => interrupt(chatId)}><Square className="fill-current" /></Button>

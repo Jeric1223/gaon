@@ -33,6 +33,8 @@ export interface OpenSessionOptions {
   askPermission: (req: { tool: string; server?: string; input?: unknown }) => Promise<PermissionReply>;
   /** 이어 열 세션 id. */
   resume?: string;
+  /** resume 세션을 갈라 새 세션으로 연다(Claude). 원래 세션은 그대로 남는다. */
+  fork?: true;
   /** 일반 채팅: 대화 전용. 파일·셸 도구와 사용자 설정 없이 연다(Claude만). */
   chatOnly?: boolean;
   /** 목표 비서: 읽기 도구와 결정 도구(in-process MCP)만 가진 판단용 세션. */
@@ -206,6 +208,8 @@ function openClaude(o: OpenSessionOptions): ChatSession {
         ...(s.permissionMode ? { permissionMode: s.permissionMode } : {}),
         ...(s.effort ? { effort: s.effort as "low" | "medium" | "high" | "xhigh" | "max" } : {}),
         ...(resume ? { resume } : {}),
+        // 첫 턴 전(아직 새 id가 없을 때)만 갈라 연다. 그 뒤에는 갈라진 새 세션을 잇는다.
+        ...(o.fork && resume === o.resume ? { forkSession: true } : {}),
         ...(o.chatOnly ? CHAT_ONLY.options : {}),
         ...(o.judge ? { ...JUDGE.options, mcpServers: { goal: o.judge.tools }, fallbackModel: o.judge.fallbackModel } : {}),
       },

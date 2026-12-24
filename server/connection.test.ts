@@ -105,6 +105,17 @@ test("팩 없는 chat.open: 게이트웨이 없이 세션을 연다", async () =
   expect(last(sent, "chat.ready")).toBeTruthy();
 });
 
+test("chat.open fork: 지난 세션을 갈라 새 세션으로 연다(Claude만)", async () => {
+  const { c, sent, calls } = setup();
+  await open(c);
+  await c.handle({ type: "chat.open", harness: "claude", chatId: "c2", resume: "s1", fork: true });
+  expect(calls.opened.at(-1)).toMatchObject({ harness: "claude", resume: "s1", fork: true });
+  await c.handle({ type: "chat.open", harness: "codex", chatId: "c3", resume: "s1", fork: true });
+  expect(last(sent, "error")).toMatchObject({ message: expect.stringContaining("Claude") });
+  expect(calls.opened.length).toBe(1);
+  expect(last(sent, "chat.ready")).toMatchObject({ chatId: "c2" });
+});
+
 test("pack.attach는 그 워크스페이스의 열린 세션을 닫고 매니페스트·비밀 이름을 workspaceId와 함께 보낸다", async () => {
   const { c, sent, calls, secretMap } = setup();
   secretMap.set("fin:TOSS_KEY", "v");

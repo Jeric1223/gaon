@@ -358,6 +358,13 @@ function withChat(s: State, workspaceId: string, chatId: string, f: (c: ChatStat
   return { ...s, workspaces, chats: { ...s.chats, [key]: f(s.chats[key] ?? EMPTY_CHAT) } };
 }
 
+/** 채팅을 갈라 새 탭으로 여는 메시지. 세션 id가 있는 Claude 채팅만(같은 worktree에서 연다). 못 가르면 null. */
+export function forkOpen(s: State, workspaceId: string, chatId: string, newChatId: string): Extract<ClientMsg, { type: "chat.open" }> | null {
+  const c = s.chats[chatKey(workspaceId, chatId)];
+  if (!c?.sessionId || (c.harness ?? s.harness) !== "claude") return null;
+  return { type: "chat.open", harness: "claude", workspaceId, chatId: newChatId, resume: c.sessionId, fork: true, ...(c.worktree ? { worktree: c.worktree.name } : {}) };
+}
+
 /** 다시 열린 워크스페이스에서 연결이 끊겼던 채팅을 이어 여는 메시지. */
 export function reopenChats(s: State, workspaceId: string, harness: string): Extract<ClientMsg, { type: "chat.open" }>[] {
   const w = s.workspaces.find((x) => x.id === workspaceId);
@@ -785,6 +792,8 @@ interface Actions {
   /** worktree: 저장소의 새 git worktree(가지 gaon/<이름>)에서 연다. */
   /** worktree: true면 새 이름으로, 문자열이면 그 이름의 worktree를 다시 써서 연다. */
   newChat(opts?: { worktree?: boolean | string; harness?: string }): void;
+  /** 이 채팅(기본은 활성 채팅)의 대화를 갈라 새 탭으로 연다. Claude 채팅만. */
+  forkChat(chatId?: string): void;
   /** 활성 워크스페이스의 지난 세션 목록을 받는다. */
   loadHistory(): void;
   loadGitPr(): void;
@@ -1013,6 +1022,20 @@ export const useStore = create<State & Actions>((set, get) => {
       const worktree = typeof opts?.worktree === "string" ? opts.worktree : opts?.worktree ? crypto.randomUUID().slice(0, 8) : undefined;
       dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, harness, ...(worktree ? { worktree } : {}) });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, ...(worktree ? { worktree } : {}) });
+    },
+    forkChat(chatId) {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      const src = chatId ?? w.activeChat;
+      const newId = `c${++chatSeq}`;
+      const msg = forkOpen(get(), w.id, src, newId);
+      if (!msg) return;
+      // 이름은 원래 채팅 이름(없으면 첫 질문 첫 줄)에 "갈래"를 붙인다.
+      const c = get().chats[chatKey(w.id, src)];
+      const base = c?.title ?? c?.messages.find((m) => m.role === "user")?.text.split("\n")[0]?.trim().slice(0, 30) ?? "대화";
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId: newId, harness: "claude", ...(msg.worktree ? { worktree: msg.worktree } : {}) });
+      dispatch({ type: "local.chat.rename", workspaceId: w.id, chatId: newId, title: `${base} · 갈래` });
+      socket?.send(msg);
     },
     loadCommands() {
       const w = activeWorkspaceView(get());

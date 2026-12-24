@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import { Columns2, FileDiff, FolderOpen, Keyboard, FolderTree, GitBranch, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
+import { Columns2, FileDiff, FolderOpen, GitFork, Keyboard, FolderTree, GitBranch, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { usePanes } from "../panes/store";
-import { activePacks, chatKey, useStore } from "../store";
+import { activePacks, activeWorkspaceView, chatKey, forkOpen, useStore } from "../store";
 import { jumpToAttention, nextAttention } from "../attention";
 import { useThemePref } from "../theme";
 
 /** ⌘K 명령 팔레트. 워크스페이스·탭·지난 세션 전환과 자주 쓰는 동작을 검색해서 실행한다. */
 export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggleSidebar, onShortcuts, onWorktreeJump }: { onOpenFolder: () => void; onOpenSettings: () => void; onPanel?: (panel: "git" | "files") => void; onToggleSidebar: () => void; onShortcuts: () => void; onWorktreeJump: () => void }) {
-  const { workspaces, activeWorkspace, selectWorkspace, newChat, packs, attachPack, chats, selectChat, loadHistory, resumeSession, searchHistory, openAllDiffs } = useStore();
+  const { workspaces, activeWorkspace, selectWorkspace, newChat, packs, attachPack, chats, selectChat, loadHistory, resumeSession, searchHistory, openAllDiffs, forkChat } = useStore();
+  const canFork = useStore((s) => forkOpen(s, s.activeWorkspace ?? "", activeWorkspaceView(s)?.activeChat ?? "", "") !== null);
   const found = useStore((s) => (activeWorkspace ? s.historySearch[activeWorkspace] : undefined));
   const attached = useStore(activePacks);
   const history = useStore((s) => (activeWorkspace ? s.history[activeWorkspace] : undefined));
@@ -116,6 +117,11 @@ export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggle
           {onPanel && (
             <CommandItem value="Git 변경 패널 diff commit" onSelect={run(() => onPanel("git"))}>
               <GitBranch />Git 변경 패널
+            </CommandItem>
+          )}
+          {canFork && (
+            <CommandItem value="여기서 갈라지기 fork 대화 분기" onSelect={run(() => forkChat())}>
+              <GitFork />이 대화에서 갈라지기
             </CommandItem>
           )}
           {activeWorkspace && (

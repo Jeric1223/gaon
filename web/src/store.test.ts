@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ChatEvent, Goal, ServerMsg, Squad } from "../../shared/protocol";
-import { activeConfirm, activePacks, activeTab, secretsOf, chatKey, chatStatus, entryKey, fileRootKey, fileRootOf, initialState, openFilePaths, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
+import { activeConfirm, activePacks, activeTab, secretsOf, chatKey, chatStatus, entryKey, fileRootKey, fileRootOf, forkOpen, initialState, openFilePaths, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
 import { initialLayout, splitPane } from "./panes/model";
 
 const apply = (msgs: (ServerMsg | LocalMsg)[]) => msgs.reduce(reduce, initialState());
@@ -630,6 +630,18 @@ test("채팅마다 하네스를 기억해 그 하네스로 다시 연다(저장�
   expect(reopenChats(s, "/w", "claude").map((m) => [m.chatId, m.harness])).toEqual([["c3", "codex"]]);
   const lost = reduce(s, { type: "local.chats.restore", workspaceId: "/w", list: [{ id: "c4" }], active: "c4" });
   expect(reopenChats(lost, "/w", "claude").find((m) => m.chatId === "c4")?.harness).toBe("claude");
+});
+
+test("갈라지기: 세션이 있는 Claude 채팅만, 같은 worktree에서 그 세션을 갈라 연다", () => {
+  let s = inW([{ type: "local.harness", id: "claude" }, ev({ type: "done", sessionId: "s1" })]);
+  expect(forkOpen(s, "/w", "main", "c9")).toEqual({ type: "chat.open", harness: "claude", workspaceId: "/w", chatId: "c9", resume: "s1", fork: true });
+  s = reduce(s, { type: "local.chat.new", workspaceId: "/w", chatId: "c2", harness: "codex", worktree: "ab" });
+  s = reduce(s, { type: "chat.event", workspaceId: "/w", chatId: "c2", event: { type: "done", sessionId: "s2" } });
+  expect(forkOpen(s, "/w", "c2", "c9")).toBeNull();
+  s = reduce(s, { type: "local.chat.new", workspaceId: "/w", chatId: "c3", worktree: "cd" });
+  expect(forkOpen(s, "/w", "c3", "c9")).toBeNull();
+  s = reduce(s, { type: "chat.event", workspaceId: "/w", chatId: "c3", event: { type: "done", sessionId: "s3" } });
+  expect(forkOpen(s, "/w", "c3", "c9")).toMatchObject({ resume: "s3", worktree: "cd", fork: true });
 });
 
 test("pack(manifest:null)을 받으면 그 워크스페이스에는 팩이 없다", () => {

@@ -653,7 +653,8 @@ export class Connection {
       }
       case "chat.open":
         this.harnessId = msg.harness;
-        return this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree);
+        if (msg.fork && (msg.harness !== "claude" || !msg.resume)) throw new Error("대화 갈라지기는 Claude 채팅의 지난 세션에서만 됩니다");
+        return this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork);
       case "chat.send": {
         const w = this.requireWorkspace(msg.workspaceId);
         const chatId = msg.chatId ?? DEFAULT_CHAT;
@@ -933,7 +934,7 @@ export class Connection {
     this.send({ type: "secrets", workspaceId, packId: pack.manifest.id, names });
   }
 
-  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string): Promise<void> {
+  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true): Promise<void> {
     const w = this.requireWorkspace(workspaceId);
     const { ws } = w;
     if (w.loading) await w.loading;
@@ -1007,6 +1008,7 @@ export class Connection {
       ...(access.length > 1 ? { gateways: access.slice(1) } : {}),
       askPermission: (req) => this.askPermission(w.id, chatId, req),
       ...(resume ? { resume } : {}),
+      ...(fork ? { fork } : {}),
       ...(chatOnly ? { chatOnly } : {}),
     });
     // 이어 연 세션은 처음 열 때 이미 안내문을 받았다.

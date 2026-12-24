@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, GitFork, Paperclip, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChatMarkdown } from "../components/ChatMarkdown";
 import { PermissionCard } from "../components/PermissionCard";
@@ -56,7 +56,7 @@ const GOAL: CommandInfo = { name: "goal", kind: "gaon", description: "목표를 
 export function Chat({ chatId }: { chatId?: string } = {}) {
   const s = useStore();
   const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
-  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree } = selectChat(s, chatId);
+  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId } = selectChat(s, chatId);
   const notice = selectChat(s, chatId).notice ?? s.notice;
   // 탭마다 하네스가 다를 수 있다. 예전에 연 채팅은 기본 하네스.
   const harness = selectChat(s, chatId).harness ?? s.harness;
@@ -372,6 +372,11 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
           />
           {options && <SessionControls options={options} settings={settings} onChange={(v) => configureChat(v, chatId)} />}
           <span className="spacer" />
+          {harness === "claude" && sessionId && !streaming && (
+            <Button variant="ghost" size="icon-sm" aria-label="여기서 갈라지기" tooltip="여기서 갈라지기: 지금까지의 대화를 이어받은 새 탭 (원래 채팅은 그대로)" onClick={() => s.forkChat(chatId)}>
+              <GitFork />
+            </Button>
+          )}
           {usage && <span className={`usage-chip ${usage.level}`} title={usage.title} aria-label={usage.title.replaceAll("\n", ", ")}>{usage.label}</span>}
           {context && <ContextRing tokens={context.tokens} window={context.window} />}
           {streaming

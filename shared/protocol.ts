@@ -207,7 +207,8 @@ export type ClientMsg =
   /** workspaceId 생략 = 마지막으로 연 워크스페이스, chatId 생략 = "main". */
   /** resume: 이어 열 지난 세션 id(history의 SessionSummary.id). */
   /** worktree: 이 이름의 git worktree(가지 gaon/<이름>)를 만들거나 다시 써서 그 안에서 채팅한다. 영소문자·숫자·하이픈. */
-  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string; worktree?: string }
+  /** fork: resume 세션을 그대로 잇지 않고 갈라 새 세션으로 연다(Claude만). */
+  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string; worktree?: string; fork?: true }
   /** images: Claude 채팅만 받는다. */
   | { type: "chat.send"; text: string; images?: ChatImage[]; workspaceId?: string; chatId?: string }
   | { type: "chat.interrupt"; workspaceId?: string; chatId?: string }

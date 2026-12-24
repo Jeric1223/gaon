@@ -181,3 +181,14 @@ test("gitImageDiff: 저장소 밖을 가리키는 링크의 내용은 읽지 않
   await symlink(outside, path.join(dir, "link.png"));
   expect(await gitImageDiff(dir, "link.png")).toEqual({ mediaType: "image/png" });
 });
+
+test("gitDiff·gitDiffAll: 추적 안 하는 링크는 가리키는 곳의 내용이 아니라 링크 글(git과 같음)을 보여 준다", async () => {
+  const dir = await repo();
+  const outside = path.join(await mkdtemp(path.join(tmpdir(), "out-")), "secret.txt");
+  await writeFile(outside, "secret\n");
+  await symlink(outside, path.join(dir, "link.txt"));
+  const d = await gitDiff(dir, "link.txt");
+  expect(d?.hunks.flatMap((h) => h.lines.map((l) => l.text))).toEqual([outside]);
+  const all = await gitDiffAll(dir);
+  expect(JSON.stringify(all)).not.toContain("secret\\n");
+});

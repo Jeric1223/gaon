@@ -1,6 +1,6 @@
 // 참고: ruri(MIT, justin06lee) server/gitState.ts — 잠금 없이 git을 묻는 방식(GIT_OPTIONAL_LOCKS=0)과 status 머리줄 해석.
 import { execFile } from "node:child_process";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, readlink, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { FileDiff, GitStatus, ImageDiff } from "../../shared/protocol";
 import { IMAGES, MAX_IMAGE } from "../files/view";
@@ -141,6 +141,8 @@ export async function gitDiff(dir: string, file: string): Promise<FileDiff | nul
   );
   if (tracked && hasHead) return parseUnifiedDiff(file, await run(top, ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-U3", "--", file]));
   // 아직 추적하지 않는 파일(또는 첫 커밋 전): 전체가 추가.
+  // 링크는 git처럼 가리키는 경로 글만 보인다(저장소 밖 파일의 내용을 읽지 않는다. 모든 변경 탭은 이걸 자동으로 돌린다).
+  if ((await lstat(abs)).isSymbolicLink()) return buildDiff(file, null, await readlink(abs));
   if ((await stat(abs)).size > MAX_NEW_FILE) throw new Error("파일이 너무 커서 보여 줄 수 없습니다");
   const text = await readFile(abs, "utf8");
   return text.includes("\0") ? null : buildDiff(file, null, text);

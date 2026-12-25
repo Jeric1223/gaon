@@ -21,7 +21,7 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.4",
-    "@justin06lee/yagami": "^0.14.0",
+    "@justin06lee/yagami": "0.17.0",
     "@lezer/highlight": "^1.2.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@replit/codemirror-vim": "^6.4.0",

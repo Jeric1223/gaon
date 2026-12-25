@@ -823,3 +823,9 @@ test("ssh.hosts 응답을 담는다(받기 전에는 null)", () => {
   expect(initialState().sshHosts).toBeNull();
   expect(apply([{ type: "ssh.hosts", hosts: ["dev-box"] }]).sshHosts).toEqual(["dev-box"]);
 });
+
+test("bots 응답을 담는다(받기 전에는 null)", () => {
+  expect(initialState().bots).toBeNull();
+  const list = [{ platform: "telegram" as const, running: false, hasToken: true }];
+  expect(apply([{ type: "bots", list }]).bots).toEqual(list);
+});

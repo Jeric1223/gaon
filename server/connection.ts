@@ -41,6 +41,7 @@ import { getGuard, type CommitRequest, type Read } from "./guards";
 import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
 import type { Hub } from "./phone/hub";
+import type { BotService } from "./bots/service";
 import { agentCommand, type SpawnPty, Terminals } from "./terminal/terminals";
 import { attachPack, createBlankPack, createWorkspace, exportPack, listPackIds, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
 
@@ -92,6 +93,8 @@ export interface ConnectionDeps {
   hub?: Hub;
   /** 폰 연결(페어링 링크 발급). 없으면 phone.pair를 거부한다. */
   phone?: { pair(opts?: { terminal?: boolean }): Promise<{ link: string; expiresAt: number }> };
+  /** 봇(Slack·Discord·Telegram) 연결. 없으면 bot.*을 거부한다. */
+  bots?: BotService;
   /** 채팅별 git worktree를 만드는 폴더(~/.gaon/worktrees). 없으면 worktree 채팅을 거부한다. */
   worktreeRoot?: string;
   /** 목표 저장소. 없으면 메모리에만 둔다. */
@@ -783,6 +786,18 @@ export class Connection {
         return this.terminals.resize(msg.termId, msg.cols, msg.rows);
       case "term.close":
         return this.terminals.close(msg.termId);
+      case "bot.status":
+      case "bot.token":
+      case "bot.start":
+      case "bot.stop": {
+        const bots = this.deps.bots;
+        if (!bots) throw new Error("봇 연결을 쓸 수 없습니다");
+        if (msg.type === "bot.token") await bots.setToken(msg.platform, msg.value);
+        else if (msg.type === "bot.start") await bots.start(msg.platform, { channel: msg.channel, allowUser: msg.allowUser });
+        else if (msg.type === "bot.stop") bots.stop(msg.platform);
+        this.send({ type: "bots", list: await bots.status() });
+        return;
+      }
       case "ssh.hosts":
         this.send({ type: "ssh.hosts", hosts: sshHosts(await this.sshConfig()) });
         return;

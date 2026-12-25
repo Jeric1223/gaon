@@ -6,6 +6,7 @@ import type { ChatEvent, ServerMsg } from "../shared/protocol";
 import { Connection, type ConnectionDeps } from "./connection";
 import type { PermissionReply } from "./harness/manager";
 import { Hub, type HubEvent } from "./phone/hub";
+import { BotRelay } from "./bots/relay";
 
 let tmp: string;
 beforeEach(async () => {
@@ -159,4 +160,47 @@ test("phone.pair의 terminal 옵션이 서비스로 전달된다", async () => {
   await c.handle({ type: "phone.pair" });
   expect(got).toEqual([{ terminal: true }, { terminal: false }]);
   expect(sent.filter((m) => m.type === "phone.pair")).toHaveLength(2);
+});
+
+test("봇: 허락한 사용자의 글이 실제 Connection 채팅으로 가고(가짜 하네스), 그 답이 봇 채널로 돌아온다", async () => {
+  const { c, hub, sent } = setup();
+  await open(c);
+  const replies: string[] = [];
+  const batches = [[{ user: "me", text: "안녕" }]];
+  const relay = new BotRelay(hub, { poll: async () => batches.shift() ?? [], send: async (t) => void replies.push(t) }, "me");
+  await relay.tick();
+  expect(replies).toEqual(["re:안녕"]);
+  expect(sent.some((m) => m.type === "chat.user" && m.from === "phone")).toBe(true);
+});
+
+test("bot.* 메시지: 서비스가 없으면 거부, 있으면 처리 뒤 상태(bots)를 보낸다", async () => {
+  const sent: ServerMsg[] = [];
+  const calls: string[] = [];
+  const base: ConnectionDeps = {
+    packs: [],
+    secrets: { get: async () => undefined, set: async () => {} },
+    harness: { list: () => [], open: () => { throw new Error("미사용"); } },
+    startGateway: async () => { throw new Error("미사용"); },
+  };
+  const without = new Connection((m) => sent.push(m), base);
+  await without.handle({ type: "bot.status" });
+  expect(sent.at(-1)).toEqual({ type: "error", message: "봇 연결을 쓸 수 없습니다" });
+  const list = [{ platform: "telegram" as const, running: true, hasToken: true, channel: "42", allowUser: "7" }];
+  const withBots = new Connection((m) => sent.push(m), {
+    ...base,
+    bots: {
+      setToken: async (p, v) => void calls.push(`token ${p} ${v}`),
+      start: async (p, o) => void calls.push(`start ${p} ${o.channel} ${o.allowUser}`),
+      stop: (p) => void calls.push(`stop ${p}`),
+      status: async () => list,
+      close: () => {},
+    },
+  });
+  await withBots.handle({ type: "bot.token", platform: "telegram", value: "T" });
+  await withBots.handle({ type: "bot.start", platform: "telegram", channel: "42", allowUser: "7" });
+  await withBots.handle({ type: "bot.stop", platform: "slack" });
+  await withBots.handle({ type: "bot.status" });
+  expect(calls).toEqual(["token telegram T", "start telegram 42 7", "stop slack"]);
+  expect(sent.filter((m) => m.type === "bots")).toHaveLength(4);
+  expect(sent.at(-1)).toEqual({ type: "bots", list });
 });

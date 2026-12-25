@@ -3,7 +3,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { type PaneLayout, tabKey } from "./panes/model";
@@ -125,6 +125,8 @@ export interface State {
   gitIssues: Record<string, IssueCard[] | null>;
   /** 원격 터미널을 열 수 있는 ~/.ssh/config Host. 받기 전에는 null. */
   sshHosts: string[] | null;
+  /** 봇 연결 상태(bots 응답). 받기 전에는 null. */
+  bots: BotStatus[] | null;
   /** 워크스페이스별 가온 worktree 목록(worktrees 응답). error는 마지막 삭제가 거부된 이유. */
   worktrees: Record<string, { list: Extract<ServerMsg, { type: "worktrees" }>["list"]; error?: string }>;
   /** 워크스페이스별 지난 세션 내용 검색. hits가 없으면 찾는 중. */
@@ -340,6 +342,7 @@ export const initialState = (): State => ({
   gitIssue: {},
   gitIssues: {},
   sshHosts: null,
+  bots: null,
   ports: {},
   historySearch: {},
   commands: {},
@@ -751,6 +754,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, branches: { ...s.branches, [m.workspaceId]: m.list } };
     case "ssh.hosts":
       return { ...s, sshHosts: m.hosts };
+    case "bots":
+      return { ...s, bots: m.list };
     case "git.issues":
       return { ...s, gitIssues: { ...s.gitIssues, [m.workspaceId]: m.issues } };
     case "git.issue":
@@ -823,6 +828,11 @@ interface Actions {
   loadGitIssue(number: number): void;
   loadIssues(): void;
   loadSshHosts(): void;
+  loadBots(): void;
+  /** 봇 토큰은 비밀 저장소로만 보낸다. */
+  setBotToken(platform: BotPlatform, value: string): void;
+  startBot(platform: BotPlatform, channel: string, allowUser: string): void;
+  stopBot(platform: BotPlatform): void;
   /** 지금 칸에 이슈 칸반 탭을 연다. */
   openIssues(): void;
   /** workspaceId를 생략하면 지금 워크스페이스. */
@@ -1177,6 +1187,10 @@ export const useStore = create<State & Actions>((set, get) => {
     loadSshHosts() {
       socket?.send({ type: "ssh.hosts" });
     },
+    loadBots: () => socket?.send({ type: "bot.status" }),
+    setBotToken: (platform, value) => socket?.send({ type: "bot.token", platform, value }),
+    startBot: (platform, channel, allowUser) => socket?.send({ type: "bot.start", platform, channel, allowUser }),
+    stopBot: (platform) => socket?.send({ type: "bot.stop", platform }),
     loadIssues() {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "git.issues", workspaceId: w.id });

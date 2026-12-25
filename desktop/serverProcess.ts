@@ -5,6 +5,7 @@ import { BRAND } from "../shared/brand";
 import { DeviceStore } from "../server/devices/store";
 import { Hub } from "../server/phone/hub";
 import { createPhoneService } from "../server/phone/service";
+import { createBotService } from "../server/bots/service";
 import { apnsSendFromEnv, createPush } from "../server/phone/push";
 import { Connection } from "../server/connection";
 import { startGateway, type SecretStore } from "../server/gateway/gateway";
@@ -34,6 +35,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   const goals = new GoalStore(path.join(settingsDir, "goals.json"));
   const squads = new SquadStore(path.join(settingsDir, "squads.json"));
   const accounts = new AccountStore(settingsDir);
+  const bots = createBotService({ hub, secrets: opts.secrets });
   const phone = createPhoneService({
     hub,
     devices: new DeviceStore(settingsDir),
@@ -67,6 +69,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
         trust,
         hub,
         phone,
+        bots,
         worktreeRoot: path.join(settingsDir, "worktrees"),
       });
       connections.push(connection);
@@ -74,5 +77,5 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     },
   });
   const busyTerminals = () => connections.reduce((n, c) => n + c.busyTerminals(), 0);
-  return { port: s.port, token, busyTerminals, close: () => Promise.all([...connections.map((c) => c.close()), s.close(), phone.close()]).then(() => {}) };
+  return { port: s.port, token, busyTerminals, close: () => Promise.all([...connections.map((c) => c.close()), s.close(), phone.close()]).then(() => bots.close()) };
 }

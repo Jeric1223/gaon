@@ -11,6 +11,7 @@ import { listHarnesses, openSession } from "./harness/manager";
 import { listPacks } from "./packs/loader";
 import { Hub } from "./phone/hub";
 import { createPhoneService } from "./phone/service";
+import { createBotService } from "./bots/service";
 import { apnsSendFromEnv, createPush } from "./phone/push";
 import { TrustStore } from "./packs/trust";
 import { suggestCommitMessage } from "./git/message";
@@ -28,7 +29,11 @@ const token = process.env.GAON_DEV_TOKEN ?? randomBytes(32).toString("hex");
 const userPacksDir = path.resolve("user-packs");
 const packs = await listPacks([path.resolve("packs"), userPacksDir]);
 // 비밀값은 macOS 키체인에 둔다(재시작해도 유지).
-const secrets = createDevSecretStore();
+// 격리한 HOME으로 화면을 확인할 때는 키체인이 없어 security가 멈춘다. GAON_DEV_MEMORY_SECRETS=1이면 비밀값을 메모리에만 둔다.
+const memory = new Map<string, string>();
+const secrets = process.env.GAON_DEV_MEMORY_SECRETS
+  ? { get: async (k: string) => memory.get(k), set: async (k: string, v: string) => void memory.set(k, v) }
+  : createDevSecretStore();
 // 승인한 팩 지문은 워크스페이스 밖(~/.gaon)에 둔다. 연결마다 새로 만들지 않고 하나를 같이 쓴다.
 const trust = new TrustStore(path.join(homedir(), BRAND.settingsDir, "trusted-packs.json"));
 
@@ -38,6 +43,12 @@ const settingsDir = path.join(homedir(), BRAND.settingsDir);
 const goals = new GoalStore(path.join(settingsDir, "goals.json"));
 const squads = new SquadStore(path.join(settingsDir, "squads.json"));
 const accounts = new AccountStore(settingsDir);
+// 봇 시험용: GAON_BOT_BASE_TELEGRAM 등으로 가짜 서버 주소를 줄 수 있다.
+const bots = createBotService({
+  hub,
+  secrets,
+  bases: { telegram: process.env.GAON_BOT_BASE_TELEGRAM, slack: process.env.GAON_BOT_BASE_SLACK, discord: process.env.GAON_BOT_BASE_DISCORD },
+});
 const phone = createPhoneService({
   hub,
   devices: new DeviceStore(settingsDir),
@@ -51,7 +62,7 @@ const s = await startServer({
   port: BRAND.serverPort,
   localToken: token,
   makeConnection: (send) =>
-    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, history: claudeHistory, goals, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, hub, phone, worktreeRoot: path.join(settingsDir, "worktrees") }),
+    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, history: claudeHistory, goals, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") }),
 });
 console.log(`server on 127.0.0.1:${s.port} (packs: ${packs.map((p) => p.manifest.id).join(", ") || "없음"})`);
 console.log(`웹 접속: http://127.0.0.1:5173/#port=${s.port}&token=${token}`);

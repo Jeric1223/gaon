@@ -1,10 +1,11 @@
 import { useState, type ReactNode, useEffect } from "react";
-import { ArrowLeft, Bot, ExternalLink, KeyRound, Monitor, Moon, Package, Palette, Smartphone, UserRound, Sun } from "lucide-react";
+import { ArrowLeft, Bot, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Smartphone, UserRound, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/class-names";
 import type { PackManifest } from "../../../shared/pack";
+import type { BotPlatform, BotStatus } from "../../../shared/protocol";
 import { safeHttpsUrl } from "../safeUrl";
 import { type ThemePref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
@@ -19,6 +20,7 @@ const SECTIONS = [
   { id: "secrets", title: "비밀값", icon: KeyRound },
   { id: "account", title: "계정", icon: UserRound },
   { id: "phone", title: "폰", icon: Smartphone },
+  { id: "bots", title: "봇", icon: MessagesSquare },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -61,6 +63,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
           {active === "secrets" && <SecretsSection />}
           {active === "account" && <AccountSection />}
           {active === "phone" && <PhoneSection />}
+          {active === "bots" && <BotsSection />}
         </div>
       </div>
     </div>
@@ -255,6 +258,86 @@ function PackSecrets({ packId, pack }: { packId: string; pack: PackManifest }) {
           />
         );
       })}
+    </Group>
+  );
+}
+
+const BOT_INFO: Record<BotPlatform, { name: string; channel: string; user: string }> = {
+  telegram: { name: "Telegram", channel: "채팅 id", user: "내 사용자 id" },
+  slack: { name: "Slack", channel: "채널 id (C…)", user: "내 멤버 id (U…)" },
+  discord: { name: "Discord", channel: "채널 id", user: "내 사용자 id" },
+};
+
+function BotsSection() {
+  const bots = useStore((s) => s.bots);
+  const loadBots = useStore((s) => s.loadBots);
+  // 설정 화면에는 오류 알림 자리가 없다. 이 화면을 연 뒤에 온 오류(토큰 저장·시작 실패)만 보인다.
+  const notice = useStore((s) => s.notice);
+  const [before] = useState(notice);
+  useEffect(() => loadBots(), [loadBots]);
+  // 폴링 오류는 시작한 뒤에 생기므로 켜져 있는 동안 상태를 다시 읽는다.
+  const anyRunning = !!bots?.some((b) => b.running);
+  useEffect(() => {
+    if (!anyRunning) return;
+    const t = setInterval(loadBots, 3000);
+    return () => clearInterval(t);
+  }, [anyRunning, loadBots]);
+  return (
+    <Section
+      title="봇"
+      description="Slack·Discord·Telegram 채널에 쓴 글을 가온의 열린 채팅으로 보내고 답을 채널에 돌려줍니다. 적어 둔 사용자 한 명의 글만 받고, 도구 권한 요청은 맥에서 답합니다. 토큰은 이 컴퓨터에만 저장되고 화면에는 다시 보내지 않습니다."
+    >
+      {notice && notice !== before && <p role="alert" className="px-1 text-sm text-destructive">{notice.message}</p>}
+      {!bots ? <p className="px-1 text-sm text-muted-foreground">불러오는 중…</p> : bots.map((b) => <BotGroup key={b.platform} status={b} />)}
+    </Section>
+  );
+}
+
+function BotGroup({ status }: { status: BotStatus }) {
+  const { setBotToken, startBot, stopBot } = useStore();
+  const info = BOT_INFO[status.platform];
+  const [token, setToken] = useState("");
+  const [channel, setChannel] = useState(status.channel ?? "");
+  const [user, setUser] = useState(status.allowUser ?? "");
+  return (
+    <Group title={info.name}>
+      <Row
+        label="봇 토큰"
+        description={status.hasToken ? "저장됨. 새 값을 넣으면 바꿉니다." : "아직 저장하지 않았습니다."}
+        control={
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setBotToken(status.platform, token);
+              setToken("");
+            }}
+          >
+            <Input type="password" autoComplete="off" aria-label={`${info.name} 봇 토큰`} className="h-8 w-56" value={token} onChange={(e) => setToken(e.target.value)} />
+            <Button size="sm" type="submit" disabled={!token.trim()}>저장</Button>
+          </form>
+        }
+      />
+      <Row
+        label={info.channel}
+        control={<Input aria-label={`${info.name} ${info.channel}`} className="h-8 w-56 font-mono" value={channel} disabled={status.running} onChange={(e) => setChannel(e.target.value)} />}
+      />
+      <Row
+        label={info.user}
+        description="이 사용자의 글만 채팅으로 보냅니다."
+        control={<Input aria-label={`${info.name} ${info.user}`} className="h-8 w-56 font-mono" value={user} disabled={status.running} onChange={(e) => setUser(e.target.value)} />}
+      />
+      <Row
+        label={status.running ? "연결됨" : "꺼짐"}
+        description={status.error ? <span className="text-destructive">오류: {status.error}</span> : status.running ? "3초마다 새 글을 확인합니다." : undefined}
+        control={
+          status.running ? (
+            <Button size="sm" variant="outline" onClick={() => stopBot(status.platform)}>멈추기</Button>
+          ) : (
+            <Button size="sm" disabled={!status.hasToken || !channel.trim() || !user.trim()} onClick={() => startBot(status.platform, channel, user)}>시작</Button>
+          )
+        }
+      />
     </Group>
   );
 }

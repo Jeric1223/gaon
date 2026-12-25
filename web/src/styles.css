@@ -58,6 +58,8 @@
   --border: oklch(0.915 0.008 262); --input: oklch(0.89 0.01 262); --ring: color-mix(in oklab, var(--gaon) 75%, transparent); --overlay: rgb(10 14 30 / .4); --overlay-strong: rgb(10 14 30 / .6);
   /* 메뉴·팔레트에서 고른 줄, 대화상자 아래 띠. ui 부품이 흑백 알파 직접값 대신 쓴다. */
   --row-active: color-mix(in oklab, var(--foreground) 8%, transparent); --dialog-band: color-mix(in srgb, var(--foreground) 6%, var(--background));
+  /* 터미널 ANSI 16색(xterm 기본값은 어두운 바탕용이라 라이트에서 노랑 등이 안 읽힌다). */
+  --term-black: #24292f; --term-red: #c4242b; --term-green: #1b7a3a; --term-yellow: #8f6100; --term-blue: #0b57b8; --term-magenta: #8344d4; --term-cyan: #13757d; --term-white: #6b7480; --term-brightBlack: #5a636e; --term-brightRed: #a3141f; --term-brightGreen: #12612b; --term-brightYellow: #744d00; --term-brightBlue: #0a60cf; --term-brightMagenta: #6b35b3; --term-brightCyan: #0f5f66; --term-brightWhite: #8a939d;
   /* 상태색은 글자로도 쓰여 흰 바탕 대비 4.5:1 이상인 단계로 둔다(ok 5.0, bad 4.8, warn 5.2). */
   --ok: #15803d; --bad: #dc2626; --warn: #c2410c;
   --shadow-panel: 0 0 0 1px var(--border), 0 1px 2px rgb(20 28 60 / .05), 0 6px 16px -8px rgb(20 28 60 / .1);
@@ -69,7 +71,8 @@
   --destructive: #e40014; --destructive-foreground: #fff;
   /* 빨간 버튼·배지 위 글자. 다크의 --destructive-foreground(어두운 빨강)는 반투명 빨강 위에서 대비가 안 나와 두 테마 모두 흰색으로 둔다. */
   --on-destructive: #fff;
-  --floating-surface: rgba(255, 255, 255, 0.82); --dialog-surface: color-mix(in srgb, var(--background) 96%, transparent);
+  /* 떠 있는 면은 불투명하게: 비치면 뒤 글자가 겹쳐 읽힌다(장식용 유리·흐림도 쓰지 않는다). */
+  --floating-surface: var(--popover); --dialog-surface: var(--background);
   --status-warning: #ca8a04; --status-warning-text: color-mix(in srgb, var(--status-warning) 60%, var(--foreground));
   --status-warning-background: color-mix(in srgb, var(--status-warning) 10%, transparent); --status-warning-border: color-mix(in srgb, var(--status-warning) 25%, transparent);
   --status-warning-foreground: color-mix(in srgb, var(--status-warning) 70%, var(--foreground));
@@ -82,6 +85,8 @@
   --secondary: oklch(0.25 0.009 262); --muted: oklch(0.25 0.009 262); --accent: oklch(0.3 0.011 262); --muted-foreground: oklch(0.72 0.012 262);
   --border: rgb(255 255 255 / .08); --input: rgb(255 255 255 / .15); --overlay: rgb(0 0 0 / .6); --overlay-strong: rgb(0 0 0 / .8);
   --row-active: color-mix(in oklab, var(--foreground) 12%, transparent); --dialog-band: color-mix(in srgb, var(--foreground) 12%, var(--background));
+  /* 터미널 ANSI 16색(xterm 기본값은 어두운 바탕용이라 라이트에서 노랑 등이 안 읽힌다). */
+  --term-black: #4b525c; --term-red: #f87a70; --term-green: #45b85c; --term-yellow: #d6a02c; --term-blue: #5ea8fb; --term-magenta: #bd8efb; --term-cyan: #3fc2cc; --term-white: #b4bcc6; --term-brightBlack: #7d858f; --term-brightRed: #ffa39a; --term-brightGreen: #5fd174; --term-brightYellow: #e6b84a; --term-brightBlue: #80c1ff; --term-brightMagenta: #d5adff; --term-brightCyan: #5cd3db; --term-brightWhite: #eef3f8;
   --ok: #4ade80; --bad: #f87171; --warn: #fb923c;
   --shadow-panel: 0 0 0 1px rgb(255 255 255 / .06), 0 2px 10px rgb(0 0 0 / .35);
   --bubble: color-mix(in oklab, var(--gaon) 12%, var(--secondary));
@@ -89,7 +94,7 @@
   --shadow-floating: 0 20px 44px rgb(0 0 0 / 0.42); --shadow-dialog: 0 24px 72px rgb(0 0 0 / 0.55);
   --popover: var(--card); --secondary-foreground: var(--foreground); --accent-foreground: var(--foreground);
   --destructive: #ff6568; --destructive-foreground: #450a0a;
-  --floating-surface: rgb(20 22 30 / 0.78); --dialog-surface: color-mix(in srgb, var(--card) 96%, transparent);
+  --floating-surface: var(--popover); --dialog-surface: var(--card);
   --status-warning: #eab308; --status-warning-text: var(--status-warning);
 }
 ::selection { background: color-mix(in oklab, var(--gaon) 28%, transparent); }
@@ -267,7 +272,7 @@ button.usage-chip:hover { background: var(--muted); color: var(--foreground); }
 .question-card fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .question-card fieldset + fieldset { border-top: 1px solid var(--border); padding-top: 10px; }
 .question-card legend { padding: 0; margin-bottom: 4px; font-weight: 500; }
-.q-header { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: var(--r-xs); font-size: var(--text-caption); background: var(--muted); color: var(--muted-foreground); }
+.q-header { display: inline-block; margin-right: 8px; padding: 0 6px; border-radius: var(--r-xs); font-size: var(--text-caption); background: var(--background); color: var(--muted-foreground); }
 .q-option { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; font-size: var(--text-body); }
 .q-option input { margin-top: 3px; }
 .q-option small { display: block; color: var(--muted-foreground); font-size: var(--text-caption); }
@@ -276,8 +281,9 @@ button.usage-chip:hover { background: var(--muted); color: var(--foreground); }
 .perm-card .tool-input { font-size: var(--text-caption); max-height: 160px; margin: 0; }
 .perm-actions { display: flex; gap: 8px; }
 .notice { border-radius: var(--radius); padding: 12px; background: var(--muted); border: 1px solid var(--border); }
-.notice.failed, .notice.refused { border-color: var(--bad); }
-.notice pre { margin: 4px 0 0; white-space: pre-wrap; }
+/* 실패 알림: 빨간 굵은 테두리 대신 옅은 빨강 면과 반투명 테두리. 원문은 코드 크기. */
+.notice.failed, .notice.refused { border-color: color-mix(in oklab, var(--bad) 40%, transparent); background: color-mix(in oklab, var(--bad) 6%, var(--card)); }
+.notice pre { margin: 4px 0 0; white-space: pre-wrap; font-size: var(--text-code); }
 
 .tabs { display: flex; align-items: center; gap: 2px; padding: 0 8px; height: var(--tab-row-height); border-bottom: 1px solid var(--border); flex: none; }
 .tabs button { height: 24px; padding: 0 10px; background: transparent; color: var(--muted-foreground); border: 0; }
@@ -590,7 +596,7 @@ aside.side[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .status-dot.working, .tool-icon.running, .animate-spin, .animate-pulse { animation: none; }
   /* 대화상자·팔레트·메뉴의 열림 움직임(tw-animate의 animate-in/out)도 사실상 끈다. 끝 상태는 그대로 남는다. */
-  .animate-in, .animate-out { animation-duration: 1ms !important; }
+  [class*="animate-in"], [class*="animate-out"] { animation-duration: 1ms !important; }
   *, *::before, *::after { transition-duration: 0ms !important; scroll-behavior: auto !important; }
 }
 

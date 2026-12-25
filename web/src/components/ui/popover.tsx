@@ -22,11 +22,11 @@ const popoverToneVariants = cva('', {
   variants: {
     tone: {
       default:
-        'overflow-hidden rounded-md border border-(--edge-floating) bg-floating-surface text-popover-foreground shadow-(--shadow-floating) backdrop-blur-2xl',
+        'overflow-hidden rounded-md border border-(--edge-floating) bg-floating-surface text-popover-foreground shadow-(--shadow-floating)',
       // The callout arrow sits outside the box.
       inverted:
         'overflow-visible rounded-lg bg-foreground p-2.5 text-xs text-background shadow-floating',
-      menu: cn('overflow-hidden backdrop-blur-2xl', MENU_SURFACE_CLASS)
+      menu: cn('overflow-hidden', MENU_SURFACE_CLASS)
     }
   }
 })

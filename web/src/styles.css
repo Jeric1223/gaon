@@ -348,7 +348,7 @@ main > .chat { flex: 1; min-height: 0; }
 .tool-icon.running { color: var(--muted-foreground); animation: status-spin 1s linear infinite; } .tool-icon.failed { color: var(--bad); }
 .status-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 /* 응답 중은 Orca 탭처럼 도는 링으로 그린다(깜빡임보다 덜 거슬린다). */
-.status-dot.working { width: 8px; height: 8px; border: 1.5px solid var(--warn); border-top-color: transparent; animation: status-spin .8s linear infinite; } .status-dot.waiting { background: var(--bad); }
+.status-dot.working { width: 8px; height: 8px; border: 1.5px solid var(--warn); border-top-color: transparent; animation: status-spin .8s linear infinite; } .status-dot.waiting { background: var(--bad); border-radius: 1px; transform: rotate(45deg); }
 .status-dot.unread { background: var(--ok); } .status-dot.done { box-shadow: inset 0 0 0 1px var(--muted-foreground); }
 @keyframes pulse { 50% { opacity: .3; } }
 @keyframes status-spin { to { transform: rotate(360deg); } }
@@ -380,8 +380,9 @@ main > .chat { flex: 1; min-height: 0; }
 aside.side .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 2px; padding-top: 8px; border-top: 1px solid var(--border); }
 aside.side details.packs summary { cursor: pointer; height: 28px; display: flex; align-items: center; padding: 0 8px; list-style: none; }
 aside.side details.packs summary::-webkit-details-marker { display: none; }
-aside.side details.packs summary::before { content: "›"; display: inline-block; width: 12px; transition: transform var(--dur-fast) var(--ease-out); }
-aside.side details.packs[open] summary::before { transform: rotate(90deg); }
+/* 펼침 화살표: 글자(›) 대신 선 두 개로 그린 꺾쇠. */
+aside.side details.packs summary::before { content: ""; width: 5px; height: 5px; margin: 0 8px 0 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--dur-fast) var(--ease-out); }
+aside.side details.packs[open] summary::before { transform: rotate(45deg); }
 aside.side form.new-pack { display: flex; gap: 4px; padding: 4px 8px; }
 aside.side form.new-pack input { flex: 1; min-width: 0; }
 
@@ -617,5 +618,8 @@ aside.side[hidden] { display: none; }
 .goal-start .row input[type="text"] { width: 260px; }
 .goal-start .warn { color: var(--status-warning-text); }
 
-/* 칸의 탭 줄: 넘쳐도 가로 스크롤바를 그리지 않는다(세로 휠로 넘긴다 — PaneArea). */
+/* 칸의 탭 줄: 넘쳐도 가로 스크롤바를 그리지 않는다(세로 휠로 넘긴다 — PaneArea). 가려진 탭이 있는 쪽 끝은 흐리게 지워 더 있다는 걸 알린다. */
 .tab-strip { scrollbar-width: none; } .tab-strip::-webkit-scrollbar { display: none; }
+.tab-strip[data-more="right"] { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
+.tab-strip[data-more="left"] { mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
+.tab-strip[data-more="both"] { mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); }

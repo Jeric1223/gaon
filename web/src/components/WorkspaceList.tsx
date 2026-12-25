@@ -128,8 +128,8 @@ function Row({ w }: { w: WorkspaceView }) {
         <Folder className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{nameOf(w.dir)}</span>
         {/* 접힌 행에서도 급한 것을 글자로 보여 준다(색 점만으로는 흘끗 볼 때 놓친다). */}
-        {att.waiting > 0 && <RowChip className="text-destructive"><ShieldAlert className="size-3" />승인 {att.waiting}</RowChip>}
-        {att.working > 0 && <RowChip className="text-status-warning"><Activity className="size-3" />응답 중</RowChip>}
+        {att.waiting > 0 && <RowChip className="text-destructive"><ShieldAlert className="size-3.5" />승인 {att.waiting}</RowChip>}
+        {att.working > 0 && <RowChip className="text-status-warning"><Activity className="size-3.5" />응답 중</RowChip>}
         {att.unread > 0 && <RowChip>새 답 {att.unread}</RowChip>}
         {goal && <span className="shrink-0 text-xs font-normal text-gaon">{goal}</span>}
       </button>
@@ -167,21 +167,21 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
       <p className="mt-1 truncate pl-6 text-xs text-muted-foreground" title={w.dir}>{w.dir}</p>
       <div className="mt-2 flex flex-wrap gap-1 pl-6">
         <Chip>
-          <MessageSquare className="size-3" />채팅 {w.chats.length}
+          <MessageSquare className="size-3.5" />채팅 {w.chats.length}
         </Chip>
         {busy && (
           <Chip className="text-status-warning">
-            <Activity className="size-3" />응답 중
+            <Activity className="size-3.5" />응답 중
           </Chip>
         )}
         {pending > 0 && (
           <Chip className="text-status-warning">
-            <ShieldAlert className="size-3" />승인 {pending}
+            <ShieldAlert className="size-3.5" />승인 {pending}
           </Chip>
         )}
         {changed && (
           <Chip>
-            <FileDiff className="size-3" />변경 {changed}
+            <FileDiff className="size-3.5" />변경 {changed}
           </Chip>
         )}
         {cost && <Chip>목표 {cost}</Chip>}
@@ -208,7 +208,7 @@ function ChatTree({ w }: { w: WorkspaceView }) {
       {groups.map((g) => (
         <div key={g.worktree ?? ""} className="flex flex-col gap-0.5">
           <div className="flex h-5 items-center gap-1.5 px-1 text-xs font-semibold text-muted-foreground" title={g.branch}>
-            <GitBranch className="size-3 shrink-0" />
+            <GitBranch className="size-3.5 shrink-0" />
             <span className="truncate">{g.worktree ? g.branch ?? g.worktree : g.branch ?? "기본"}</span>
             {!g.worktree && g.branch && <span className="rounded bg-muted px-1 text-xs font-normal">기본</span>}
           </div>

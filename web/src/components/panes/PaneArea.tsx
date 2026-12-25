@@ -263,6 +263,26 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
     if (!dragging) setInsertAt(null);
   }, [dragging]);
   const termActivity = useTerminals((s) => s.activity);
+  // 탭 줄은 스크롤바를 숨기므로, 가려진 탭이 있는 쪽을 data-more로 알려 CSS가 그 끝을 흐리게 한다.
+  const stripRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const update = () => {
+      const left = el.scrollLeft > 1;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      if (left || right) el.dataset.more = left && right ? "both" : left ? "left" : "right";
+      else delete el.dataset.more;
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro.disconnect();
+    };
+  }, [pane?.tabs.length]);
   if (!pane) return null;
   const focused = layout.focused === paneId;
   const current = pane.tabs[pane.active];
@@ -316,7 +336,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
       >
         <PackChips ctx={ctx} onPick={(t) => reveal(workspaceId, paneId, t)} />
         {/* 탭이 아닌 빈 자리 위에서는 맨 끝에 놓는다. 탭 위에서는 탭의 onDragOver가 자리를 정한다. */}
-        <div className="tab-strip flex min-w-0 flex-1 self-stretch overflow-x-auto" role="tablist" onDragOver={() => dragging && setInsertAt(pane.tabs.length)} onWheel={(e) => { if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }}>
+        <div ref={stripRef} className="tab-strip flex min-w-0 flex-1 self-stretch overflow-x-auto" role="tablist" onDragOver={() => dragging && setInsertAt(pane.tabs.length)} onWheel={(e) => { if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }}>
         {pane.tabs.map((t, i) => {
           const on = i === pane.active;
           const c = t.kind === "chat" ? chats[chatKey(workspaceId, t.chatId)] : undefined;
@@ -370,12 +390,12 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                 ) : t.kind === "file" ? <FileText className="size-3.5 shrink-0" /> : t.kind === "diff" ? <FileDiff className="size-3.5 shrink-0" /> : t.kind === "web" ? <Globe className="size-3.5 shrink-0" /> : t.kind === "issues" ? <KanbanSquare className="size-3.5 shrink-0" /> : accent && <Dot color={accent} />}
                 <span className="truncate" title={t.kind === "file" ? (t.worktree ? `${t.worktree}: ${t.path}` : t.path) : undefined}>{labelOf(t)}</span>
                 {t.kind === "chat" && harnessBadge(c?.harness) && <span className="shrink-0 rounded bg-muted px-1 text-xs text-muted-foreground">{harnessBadge(c?.harness)}</span>}
-                {c?.settings.permissionMode === "bypassPermissions" && <ShieldOff className="size-3 shrink-0 text-destructive" role="img" aria-label="전체 허용: 도구를 묻지 않고 실행" />}
-                {t.kind === "file" && t.worktree && <GitBranch className="size-3 shrink-0 text-muted-foreground" aria-label={`worktree ${t.worktree}`} />}
+                {c?.settings.permissionMode === "bypassPermissions" && <ShieldOff className="size-3.5 shrink-0 text-destructive" role="img" aria-label="전체 허용: 도구를 묻지 않고 실행" />}
+                {t.kind === "file" && t.worktree && <GitBranch className="size-3.5 shrink-0 text-muted-foreground" aria-label={`worktree ${t.worktree}`} />}
                 {t.kind === "file" && drafts[fileRootKey(workspaceId, t.worktree)]?.[t.path] && <span className="size-1.5 shrink-0 rounded-full bg-current" role="img" aria-label="저장하지 않은 편집" />}
                 {c?.worktree && (
                   <span className="shrink-0 text-muted-foreground" title={c.worktree.branch ?? "worktree 준비 중"} aria-label={`worktree ${c.worktree.branch ?? ""}`}>
-                    <GitBranch className="size-3" />
+                    <GitBranch className="size-3.5" />
                   </span>
                 )}
               </button>
@@ -468,7 +488,7 @@ function PackChips({ ctx, onPick }: { ctx: Ctx; onPick: (t: PaneTab) => void }) 
             <Button variant="ghost-muted" size="sm" className="shrink-0 gap-1.5" tooltip={`${pack.manifest.name} 탭 열기`}>
               <Dot color={packAccent(pack.manifest)} />
               {pack.manifest.name}
-              <ChevronDown className="size-3" />
+              <ChevronDown className="size-3.5" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-56">

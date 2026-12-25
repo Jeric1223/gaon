@@ -510,6 +510,16 @@ export function openFilePaths(layout: PaneLayout | undefined): { path: string; w
   return [...seen.values()];
 }
 
+/** 열린 파일 탭을 디스크에서 다시 읽는 요청. 초안(drafts)은 건드리지 않는다. */
+export function reloadFileMsgs(workspaceId: string, layout: PaneLayout | undefined): ClientMsg[] {
+  return openFilePaths(layout).map((f) => ({ type: "file.view" as const, workspaceId, ...f }));
+}
+
+/** 되돌리기가 파일을 바꾼 뒤 다시 읽을 것. 상위·하위 폴더를 따로 연 워크스페이스도 바뀌었을 수 있어 열린 곳 모두. */
+export function rewindRefreshMsgs(s: State, layouts: Record<string, PaneLayout | undefined>): ClientMsg[] {
+  return s.workspaces.flatMap((w) => [{ type: "git.status" as const, workspaceId: w.id }, ...reloadFileMsgs(w.id, layouts[w.id])]);
+}
+
 function withDraft(s: State, workspaceId: string, path: string, draft: { base: string; text: string } | null): State {
   const { [path]: _, ...rest } = s.drafts[workspaceId] ?? {};
   return { ...s, drafts: { ...s.drafts, [workspaceId]: draft && !sameText(draft.base, draft.text) ? { ...rest, [path]: draft } : rest } };
@@ -1054,11 +1064,14 @@ export const useStore = create<State & Actions>((set, get) => {
         dispatch({ type: "local.chat.select", workspaceId: note.workspaceId, chatId: note.chatId });
       });
     }
+    if (m.type === "chat.rewind" && m.result.state === "done") {
+      for (const msg of rewindRefreshMsgs(get(), usePanes.getState().layouts)) socket?.send(msg);
+    }
     // 응답이 끝난 채팅에 대기열이 있으면 다음 것을 보낸다. 오류로 끝나면 사용자가 보고 결정하도록 멈춘다.
     if (m.type === "chat.event" && m.event.type === "done") {
       socket?.send({ type: "usage.get" });
       // 에이전트가 고쳤을 수 있으니 열린 파일 탭을 다시 읽는다.
-      for (const f of openFilePaths(usePanes.getState().layouts[m.workspaceId])) socket?.send({ type: "file.view", workspaceId: m.workspaceId, ...f });
+      for (const msg of reloadFileMsgs(m.workspaceId, usePanes.getState().layouts[m.workspaceId])) socket?.send(msg);
       const next = get().chats[chatKey(m.workspaceId, m.chatId)]?.queue[0];
       if (next === undefined) return;
       dispatch({ type: "local.queue.send", workspaceId: m.workspaceId, chatId: m.chatId });

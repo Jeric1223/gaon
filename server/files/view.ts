@@ -71,7 +71,9 @@ function decode(buf: Buffer, partial = false) {
 /** 파일 뷰어에 보낼 내용. 워크스페이스 밖이면 throw. */
 export async function viewFile(ws: Workspace, rel: string): Promise<FileView> {
   const abs = await ws.resolve(rel);
-  const s = await stat(abs);
+  const s = await stat(abs).catch((e: NodeJS.ErrnoException) => {
+    throw e.code === "ENOENT" ? new Error(`파일이 없습니다(지워졌거나 옮겨졌습니다): ${rel}`) : e;
+  });
   if (!s.isFile()) throw new Error(`파일이 아닙니다: ${rel}`);
   const mediaType = IMAGES[path.extname(rel).toLowerCase()];
   if (mediaType) {

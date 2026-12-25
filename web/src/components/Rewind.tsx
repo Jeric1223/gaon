@@ -63,6 +63,8 @@ export function RewindDialog() {
             )}
           </>
         )}
+        {/* 상태와 상관없이 항상 보인다(바뀔 파일이 없어도). */}
+        <p className="text-xs text-status-warning">셸 명령으로 바뀐 파일은 돌아오지 않을 수 있습니다.</p>
         <DialogFooter>
           <Button variant="ghost" size="sm" disabled={applying} onClick={close}>{canApply ? "취소" : "닫기"}</Button>
           {canApply && <Button variant="destructive" size="sm" disabled={applying} onClick={apply}>{applying ? "되돌리는 중…" : "되돌리기"}</Button>}

@@ -59,7 +59,8 @@ test("갈라 연 직후(첫 턴 전)에도 갈라지기 전 메시지 전으로 
 type Step = { view: RewindView; files: Record<string, string> };
 type Sent = { uuid?: string; sessionId: string; kinds: string[] };
 type Wire = Record<"t1" | "t2" | "t3" | "compact" | "forkTurn" | "p1" | "command", Sent> &
-  Record<"preview" | "applied" | "unknown" | "beforeCompact" | "afterCompactApplied" | "forkPreview" | "forkApplied" | "noCheckpoint" | "commandUndo" | "commandApplied", Step> & { forkUuids: string[] };
+  Record<"preview" | "applied" | "unknown" | "beforeCompact" | "afterCompactApplied" | "forkPreview" | "forkApplied" | "noCheckpoint" | "commandUndo" | "commandApplied", Step> & { forkUuids: string[] } &
+  Record<"staleChanged" | "staleDeleted", { error?: string; view?: { kind: string; text?: string }; viewError?: string; files: Record<string, string> }>;
 
 describe("chat.rewind", () => {
   let wire: Wire;
@@ -71,6 +72,14 @@ describe("chat.rewind", () => {
     expect(wire.preview.view).toEqual({ state: "preview", files: ["a.txt", "b.txt"], insertions: 1, deletions: 2 });
     expect(wire.preview.files).toEqual({ "a.txt": "v2\n", "b.txt": "new\n" });
     expect(wire.applied).toEqual({ view: { state: "done", skipped: 0 }, files: { "a.txt": "v1\n" } });
+  });
+
+  test("되돌린 뒤 옛 내용 기준의 저장은 거부돼 되돌린 내용이 남고, 지워진 파일은 다시 생기지 않는다", () => {
+    expect(wire.staleChanged.error).toContain("다른 곳에서 바뀌었습니다");
+    expect(wire.staleChanged.view).toMatchObject({ kind: "text", text: "v1\n" });
+    expect(wire.staleDeleted.error).toBeDefined();
+    expect(wire.staleDeleted.viewError).toContain("파일이 없습니다");
+    expect(wire.staleDeleted.files).toEqual({ "a.txt": "v1\n" });
   });
 
   test("체크포인트에 없는 id는 이유를 알리고 파일을 두며, 그 뒤에도 대화가 이어진다", () => {

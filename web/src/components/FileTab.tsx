@@ -41,8 +41,10 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
   const readOnly = view?.kind === "text" ? (view.readOnly ?? (truncated ? `파일이 커서 앞부분(${bytes(view.text.length)})만 열었습니다(전체 ${bytes(view.size)})` : undefined)) : undefined;
   // 초안을 시작한 뒤 디스크가 바뀌었다(에이전트나 다른 편집기가 고침).
   const conflict = !!draft && text !== undefined && !truncated && text !== draft.base;
+  // 초안이 있는 파일을 디스크에서 읽지 못한다(되돌리기 등으로 지워짐). 저장하지 않고 초안을 남긴다.
+  const missing = !!draft && !!file?.error;
   const save = () => {
-    if (draft && !conflict && !file?.saving) saveFile(draft.text, draft.base);
+    if (draft && !conflict && !missing && !file?.saving) saveFile(draft.text, draft.base);
   };
 
   const body = (() => {
@@ -76,7 +78,7 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
         <Button variant="ghost" size="icon-sm" tooltip="디스크에서 다시 읽기" aria-label="다시 읽기" onClick={loadFile}>
           <RefreshCw className="size-3.5" />
         </Button>
-        <Button size="sm" disabled={!draft || conflict || !!file?.saving} onClick={save} aria-keyshortcuts="Meta+S" tooltip="저장 (⌘S)">저장</Button>
+        <Button size="sm" disabled={!draft || conflict || missing || !!file?.saving} onClick={save} aria-keyshortcuts="Meta+S" tooltip="저장 (⌘S)">저장</Button>
       </header>
       {readOnly && <p className="file-tab-note">읽기 전용: {readOnly}</p>}
       {conflict && (
@@ -84,6 +86,12 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
           <span>편집하는 사이 디스크의 파일이 바뀌었습니다(에이전트나 다른 프로그램).</span>
           <Button size="sm" variant="outline" onClick={() => editDraft(null)}>디스크 내용으로 바꾸기</Button>
           <Button size="sm" variant="destructive" onClick={() => saveFile(draft.text, draft.base, true)}>내 내용으로 덮어쓰기</Button>
+        </div>
+      )}
+      {missing && (
+        <div className="file-tab-conflict" role="alert">
+          <span>{file?.error} 저장하지 않은 편집은 남아 있습니다.</span>
+          <Button size="sm" variant="outline" onClick={() => editDraft(null)}>편집 버리기</Button>
         </div>
       )}
       {file?.saveError && <p className="file-tab-note bad" role="alert">{file.saveError}</p>}

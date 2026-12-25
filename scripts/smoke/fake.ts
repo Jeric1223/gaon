@@ -1,11 +1,33 @@
 // 모델을 부르지 않는 가짜 하네스와 세션 기록. 기록은 서버가 떠 있는 동안 메모리에만 둔다.
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import type { ConnectionDeps } from "../../server/connection";
 import type { TranscriptItem } from "../../shared/protocol";
 import { reply as perfReply } from "../perf/data";
 
 /** 화면 점검의 "[[rewind]]" 글만 되돌릴 기준(checkpoint)을 받는다. */
 const REWIND = { canRewind: true, filesChanged: ["src/app.ts", "notes.md"], insertions: 3, deletions: 1 };
+
+/** "[[rewind-files]]": 점검 작업 폴더(임시 HOME 안)에 git 저장소를 만들고 턴이 고친 상태로 둔다. 돌려주는 것은 되돌리기. */
+function fakeEdit(cwd: string): () => void {
+  if (!cwd.startsWith(homedir() + path.sep)) throw new Error("점검 폴더 밖에서는 파일을 만들지 않습니다");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, stdio: "ignore" });
+  const write = (name: string, text: string) => writeFileSync(path.join(cwd, name), text);
+  const old = ["clean.txt", "dirty.txt"];
+  const made = ["gone.txt", "gone-edited.txt"];
+  git("init", "-q");
+  for (const n of old) write(n, "원래 내용\n");
+  git("add", ...old);
+  git("commit", "-qm", "base");
+  for (const n of [...old, ...made]) write(n, "턴이 만든 내용\n");
+  return () => {
+    for (const n of old) write(n, "원래 내용\n");
+    for (const n of made) rmSync(path.join(cwd, n));
+  };
+}
 
 export const REPLY = "결과는 다음과 같습니다.\n\n| 항목 | 값 |\n| --- | ---: |\n| 점검용행 | 42 |\n";
 
@@ -41,6 +63,8 @@ async function* perfStream(): AsyncGenerator<string> {
 export function createFake(reply: string = REPLY, seed: Record<string, TranscriptItem[]> = {}): Pick<ConnectionDeps, "harness" | "history"> {
   const sessions = new Map<string, TranscriptItem[]>(Object.entries(seed));
   let seq = 0;
+  // 화면 점검의 되돌리기: uuid → 미리보기 결과와 실행할 일.
+  const rewinds = new Map<string, { files: string[]; apply?: () => void }>();
   return {
     harness: {
       list: () => [{ id: "claude", label: "Claude", installed: true, loginCommand: "claude login", installHint: "" }],
@@ -50,7 +74,9 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
           async *send(text) {
             const items = sessions.get(id) ?? [];
             sessions.set(id, items);
-            const uuid = text.includes("[[rewind]]") ? randomUUID() : undefined;
+            const uuid = text.includes("[[rewind") ? randomUUID() : undefined;
+            if (uuid && text.includes("[[rewind-files]]")) rewinds.set(uuid, { files: ["clean.txt", "dirty.txt", "gone.txt", "gone-edited.txt"], apply: fakeEdit(o.cwd) });
+            else if (uuid) rewinds.set(uuid, { files: text.includes("[[rewind-empty]]") ? [] : REWIND.filesChanged });
             items.push({ type: "user", text, ...(uuid ? { uuid } : {}) });
             if (uuid) yield { type: "checkpoint", uuid };
             for await (const chunk of answer(text, reply)) {
@@ -61,7 +87,12 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
             yield { type: "done", sessionId: id };
           },
           // 작업 폴더 안의 경로로 돌려준다(실제 CLI처럼 절대 경로).
-          rewind: async () => ({ ...REWIND, filesChanged: REWIND.filesChanged.map((name) => `${o.cwd}/${name}`) }),
+          rewind: async (uuid, dryRun) => {
+            const found = rewinds.get(uuid);
+            if (!found) return { canRewind: false };
+            if (!dryRun) found.apply?.();
+            return { ...REWIND, filesChanged: found.files.map((name) => `${o.cwd}/${name}`) };
+          },
           interrupt: async () => {},
           close: async () => {},
         };

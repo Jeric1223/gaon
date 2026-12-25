@@ -49,7 +49,8 @@ export class BotRelay {
     try {
       await this.hub.route(target.connId, { type: "chat.send", workspaceId, chatId: chat.chatId, text });
       const out = await done;
-      return out.length > MAX_REPLY ? `${out.slice(0, MAX_REPLY)}…` : out;
+      const max = Math.min(MAX_REPLY, (this.adapter.maxLength ?? Infinity) - 1);
+      return out.length > max ? `${out.slice(0, max)}…` : out;
     } finally {
       unsubscribe();
     }

@@ -78,6 +78,7 @@ test("discord: 첫 폴링은 가장 최근 id만 잡고, 그 뒤 글을 오래�
   await a.send("답");
   expect(f.reqs.map((r) => r.path)).toEqual(["/channels/C9/messages?limit=1", "/channels/C9/messages?after=10", "/channels/C9/messages"]);
   expect(f.reqs.at(-1)).toMatchObject({ auth: "Bot D1", body: { content: "답" } });
+  expect(a.maxLength).toBe(2000);
 });
 
 test("플랫폼이 오류를 주면 poll이 던진다(토큰이 틀렸을 때 상태로 보이게)", async () => {

@@ -59,7 +59,7 @@ test("실패하면 오류를, 쉬는 채팅이 없으면 안내를, 너무 오�
   expect(c.sent).toEqual(["응답 시간이 지났습니다. 맥에서 채팅을 확인하세요."]);
 });
 
-test("긴 답은 3500자에서 자른다", async () => {
+test("긴 답은 3500자에서, 어댑터가 더 짧은 한도(Discord 2000자)를 주면 그 한도에서 자른다", async () => {
   const { hub } = fakeHub({ reply: (h, id) => {
     h.emit(id, { type: "chat.event", workspaceId: "/w", chatId: "c1", event: { type: "text", text: "가".repeat(5000) } });
     h.emit(id, { type: "chat.event", workspaceId: "/w", chatId: "c1", event: { type: "done" } });
@@ -68,4 +68,7 @@ test("긴 답은 3500자에서 자른다", async () => {
   await new BotRelay(hub, adapter, "me").tick();
   expect(sent[0]!.length).toBe(3501);
   expect(sent[0]!.endsWith("…")).toBe(true);
+  const d = fakeAdapter([[{ user: "me", text: "x" }]]);
+  await new BotRelay(hub, { ...d.adapter, maxLength: 2000 }, "me").tick();
+  expect(d.sent[0]!.length).toBe(2000);
 });

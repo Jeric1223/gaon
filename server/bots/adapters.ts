@@ -9,6 +9,8 @@ export interface BotAdapter {
   /** 지난 폴링 뒤로 온 글(오래된 것부터). 첫 폴링은 커서만 잡고 빈 목록. 플랫폼 오류면 던진다. */
   poll(): Promise<BotMessage[]>;
   send(text: string): Promise<void>;
+  /** 한 메시지 최대 글자 수(플랫폼 한도). 없으면 받는 쪽 기본값. */
+  maxLength?: number;
 }
 
 export interface AdapterOptions {
@@ -77,6 +79,7 @@ export function discordAdapter({ token, channel, base = "https://discord.com/api
   const url = `${base}/channels/${encodeURIComponent(channel)}/messages`;
   let after: string | undefined;
   return {
+    maxLength: 2000,
     async poll() {
       const first = after === undefined;
       const list = (await call(first ? `${url}?limit=1` : `${url}?after=${after}`, { headers: auth })) as DiscordMsg[];

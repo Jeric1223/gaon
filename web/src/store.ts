@@ -156,6 +156,8 @@ export interface State {
   allDiffs: Record<string, { diffs: FileDiff[]; truncated?: true }>;
   /** 워크스페이스별 Git 패널 커밋 칸: 쓰는 중인 메시지, 기다리는 요청, 마지막 실패 이유. */
   commitBox: Record<string, { draft: string; busy?: "commit" | "suggest"; error?: string }>;
+  /** 워크스페이스별 마지막 push. 그 가지를 보고 있을 때만 보여 준다. */
+  pushBox: Record<string, { branch: string; busy?: true; done?: Extract<ServerMsg, { type: "git.push" }>["done"]; error?: string }>;
   /** 워크스페이스별, 아직 채팅에 넣지 않은 diff 줄 코멘트. */
   diffComments: Record<string, DiffComment[]>;
   /*
@@ -312,6 +314,7 @@ export type LocalMsg =
   /** 코멘트를 묶어 컴포저에 채우고 목록을 비운다. 보내는 건 사용자가 한다. */
   | { type: "local.comment.toChat"; workspaceId: string }
   | { type: "local.composerFill.taken" }
+  | { type: "local.git.push"; workspaceId: string; branch: string }
   | { type: "local.composerFill"; text: string }
   /** path null = 뷰어 닫기. */
   | { type: "local.file.close"; workspaceId: string; path: string; worktree?: string }
@@ -372,6 +375,7 @@ export const initialState = (): State => ({
   gitDiff: {},
   allDiffs: {},
   commitBox: {},
+  pushBox: {},
   diffComments: {},
   tree: {},
   openFiles: {},
@@ -567,7 +571,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const chats = Object.fromEntries(
         Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], stale: true as const } : c]),
       );
-      return { ...s, connected: false, chats, rewind: null };
+      // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
+      return { ...s, connected: false, chats, rewind: null, pushBox: {} };
     }
     case "local.rewind.open":
       return { ...s, rewind: { workspaceId: m.workspaceId, chatId: m.chatId, uuid: m.uuid, ...(m.blocked ? { result: { state: "error" as const, message: m.blocked } } : {}) } };
@@ -781,6 +786,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, commitBox: { ...s.commitBox, [m.workspaceId]: { draft: m.draft } } };
     case "local.git.busy":
       return { ...s, commitBox: { ...s.commitBox, [m.workspaceId]: { draft: s.commitBox[m.workspaceId]?.draft ?? "", busy: m.busy } } };
+    case "local.git.push":
+      return { ...s, pushBox: { ...s.pushBox, [m.workspaceId]: { branch: m.branch, busy: true } } };
+    case "git.push":
+      return { ...s, pushBox: { ...s.pushBox, [m.workspaceId]: { branch: m.branch, ...(m.done && { done: m.done }), ...(m.error && { error: m.error }) } } };
     case "git.commit":
     case "git.suggest": {
       const draft = s.commitBox[m.workspaceId]?.draft ?? "";
@@ -927,6 +936,8 @@ interface Actions {
   commit(): void;
   /** 올린 변경으로 AI 커밋 메시지를 받아 커밋 칸에 넣는다. */
   suggestCommit(): void;
+  /** 활성 워크스페이스의 지금 가지를 push한다. confirmMain은 main·master 확인 창에 보인 이름. */
+  push(branch: string, confirmMain?: string): void;
   /** 활성 워크스페이스의 폴더 목록을 받는다("" = 루트). fileRoot가 있으면 그 worktree 안. */
   loadTree(dir: string): void;
   /*
@@ -1236,6 +1247,12 @@ export const useStore = create<State & Actions>((set, get) => {
       if (!w || !message?.trim()) return;
       dispatch({ type: "local.git.busy", workspaceId: w.id, busy: "commit" });
       socket?.send({ type: "git.commit", workspaceId: w.id, message });
+    },
+    push(branch, confirmMain) {
+      const w = activeWorkspaceView(get());
+      if (!w || get().pushBox[w.id]?.busy) return;
+      dispatch({ type: "local.git.push", workspaceId: w.id, branch });
+      socket?.send({ type: "git.push", workspaceId: w.id, branch, ...(confirmMain !== undefined && { confirmMain }) });
     },
     suggestCommit() {
       const w = activeWorkspaceView(get());

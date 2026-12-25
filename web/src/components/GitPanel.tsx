@@ -3,6 +3,7 @@ import { CircleCheck, CircleMinus, CircleX, FileDiff, FilePen, GitBranch, Loader
 import { Button } from "@/components/ui/button";
 import { useStore } from "../store";
 import { DiffView } from "./DiffView";
+import { GitPush } from "./GitPush";
 import { quoteDiff } from "../quote";
 import { ImageCompare } from "./viewers";
 import { Tip } from "./Tip";
@@ -90,6 +91,7 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
           <X className="size-3.5" />
         </Button>
       </header>
+      {status && wsId && <GitPush key={wsId} workspaceId={wsId} branch={status.branch} />}
       {pr && (
         <a className="block truncate px-3 py-1 text-xs underline-offset-2 hover:underline" href={pr.url} target="_blank" rel="noreferrer noopener" title={pr.title}>
           PR #{pr.number} · {pr.state === "OPEN" ? "열림" : pr.state === "MERGED" ? "병합됨" : "닫힘"} — {pr.title}

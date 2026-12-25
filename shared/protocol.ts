@@ -323,6 +323,11 @@ export type ClientMsg =
   | { type: "git.commit"; workspaceId: string; message: string }
   /** 올린 변경으로 AI 커밋 메시지를 만든다. */
   | { type: "git.suggest"; workspaceId: string }
+  /**
+   * 지금 가지를 같은 이름의 원격 가지로 올린다(강제 없음). branch는 화면이 본 가지로, 다르면 거부한다.
+   * main·master는 확인 창에 보인 이름을 confirmMain에 담아야 한다. 응답은 git.push, 이어서 git 상태.
+   */
+  | { type: "git.push"; workspaceId: string; branch: string; confirmMain?: string }
   /** 현재 가지의 PR. 응답은 git.pr. */
   | { type: "git.pr"; workspaceId: string }
   /** 목표로 옮길 이슈를 읽는다. 응답은 git.issue. */
@@ -433,6 +438,8 @@ export type ServerMsg =
   | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean }[]; error?: string }
   /** checkedOut: 이미 어느 worktree에 체크아웃돼 새로 꺼낼 수 없다. remote면 name이 "origin/이름". */
   | { type: "branches"; workspaceId: string; list: { name: string; remote: boolean; checkedOut: boolean }[] }
+  /** git.push 결과. branch는 요청한 가지, done과 error 중 하나. */
+  | { type: "git.push"; workspaceId: string; branch: string; done?: { remote: string; upstreamSet?: true; upstream?: string }; error?: string }
   /** git.commit 결과. error가 없으면 커밋됐다. */
   | { type: "git.commit"; workspaceId: string; error?: string }
   /** git.suggest 결과: message나 error 중 하나. */

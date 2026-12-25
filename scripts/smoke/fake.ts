@@ -29,6 +29,21 @@ function fakeEdit(cwd: string): () => void {
   };
 }
 
+/**
+ * "[[ship]]": 점검 작업 폴더를 커밋 하나를 안 올린 main 저장소로 만든다. 원격은 임시 HOME 옆의 로컬 bare 저장소뿐이다.
+ */
+function fakeRepo(cwd: string): void {
+  if (!cwd.startsWith(homedir() + path.sep)) throw new Error("점검 폴더 밖에서는 파일을 만들지 않습니다");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, stdio: "ignore" });
+  const bare = path.join(path.dirname(homedir()), "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+  git("init", "-q", "-b", "main");
+  git("commit", "-q", "--allow-empty", "-m", "base");
+  git("remote", "add", "origin", bare);
+  git("push", "-q", "origin", "main");
+  git("commit", "-q", "--allow-empty", "-m", "local");
+}
+
 export const REPLY = "결과는 다음과 같습니다.\n\n| 항목 | 값 |\n| --- | ---: |\n| 점검용행 | 42 |\n";
 
 const paragraphs = (label: string, n: number) => Array.from({ length: n }, (_, i) => `${label} ${i + 1}번째 문단입니다.\n\n`).join("");
@@ -87,6 +102,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
                 ...(text.includes("[[rewind-skip]]") ? { left: ["src/app.ts"] } : {}),
                 ...(text.includes("[[rewind-fail]]") ? { fail: true as const } : {}),
               });
+            if (text.includes("[[ship]]")) fakeRepo(o.cwd);
             items.push({ type: "user", text, ...(uuid ? { uuid } : {}) });
             if (uuid) yield { type: "checkpoint", uuid };
             for await (const chunk of answer(text, reply)) {

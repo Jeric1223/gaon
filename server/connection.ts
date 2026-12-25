@@ -7,6 +7,7 @@ import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
 import { gitCommit, gitStage, stagedSummary } from "./git/commit";
 import { gitIssue, gitIssues, gitPr } from "./git/pr";
+import { gitPush } from "./git/ship";
 import { listPorts } from "./ports";
 import { activeRewinds, activeTurns, displayPath, fingerprint, overlaps, rewindError, touchesActive } from "./rewind";
 import { appStats } from "./stats";
@@ -913,6 +914,20 @@ export class Connection {
           (e: Error) => e.message,
         );
         this.send(error ? { type: "git.commit", workspaceId: w.id, error } : { type: "git.commit", workspaceId: w.id });
+        this.send({ type: "git", workspaceId: w.id, status: await gitStatus(w.ws.dir) });
+        return;
+      }
+      case "git.push": {
+        // 원격에 쓰는 일은 맥 화면에서 직접 누를 때만 한다.
+        if (origin === "phone") throw new Error("폰에서는 push할 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const { branch, confirmMain } = msg;
+        if (typeof branch !== "string" || !branch || (confirmMain !== undefined && typeof confirmMain !== "string")) throw new Error("push 요청이 올바르지 않습니다");
+        const result = await gitPush(w.ws.dir, { branch, ...(confirmMain !== undefined && { confirmed: confirmMain }) }).then(
+          ({ remote, upstreamSet, upstream }) => ({ done: { remote, ...(upstreamSet && { upstreamSet }), ...(upstream && { upstream }) } }),
+          (e: Error) => ({ error: e.message }),
+        );
+        this.send({ type: "git.push", workspaceId: w.id, branch, ...result });
         this.send({ type: "git", workspaceId: w.id, status: await gitStatus(w.ws.dir) });
         return;
       }

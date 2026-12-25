@@ -6,6 +6,7 @@ import { Connection } from "../../server/connection";
 import { startServer } from "../../server/index";
 import type { SpawnPty } from "../../server/terminal/terminals";
 import { TrustStore } from "../../server/packs/trust";
+import { SetupStore } from "../../server/worktreeSetup";
 import { BRAND } from "../../shared/brand";
 import { history } from "../perf/data";
 import { createFake, REPLY } from "./fake";
@@ -28,6 +29,7 @@ async function main() {
   const fake = createFake(REPLY, seed ? { perf: history(seed) } : {}, { codex: process.env.GAON_SMOKE_CODEX === "1" });
   const secrets = new Map<string, string>();
   const trust = new TrustStore(path.join(homedir(), BRAND.settingsDir, "trusted-packs.json"));
+  const setups = new SetupStore(path.join(homedir(), BRAND.settingsDir, "worktree-setup.json"));
   const server = await startServer({
     port: 0,
     localToken: process.env.GAON_SMOKE_TOKEN!,
@@ -40,6 +42,7 @@ async function main() {
           throw new Error("점검에서는 게이트웨이를 쓰지 않습니다");
         },
         trust,
+        setups,
         spawnPty: fakePty,
       }),
   });

@@ -24,6 +24,7 @@ import { type Planner, SquadRunner, type Synth } from "./goal/squad";
 import { GoalStore, SquadStore } from "./goal/store";
 import { runCheck } from "./goal/verify";
 import { exec } from "./git/status";
+import { SetupStore } from "./worktreeSetup";
 import { ensureWorktree, listBranches, listWorktrees, removeWorktree, worktreeCwd } from "./git/worktree";
 import { loadPack } from "./packs/loader";
 import { createPackReader, type Connect, type PackReader } from "./packs/reader";
@@ -106,6 +107,8 @@ export interface ConnectionDeps {
   phone?: { pair(opts?: { terminal?: boolean }): Promise<{ link: string; expiresAt: number }> };
   /** 봇(Slack·Discord·Telegram) 연결. 없으면 bot.*을 거부한다. */
   bots?: BotService;
+  /** 폴더별 worktree 준비 설정. 없으면 메모리에만 둔다. */
+  setups?: SetupStore;
   /** 채팅별 git worktree를 만드는 폴더(~/.gaon/worktrees). 없으면 worktree 채팅을 거부한다. */
   worktreeRoot?: string;
   /** 목표 저장소. 없으면 메모리에만 둔다. */
@@ -186,6 +189,7 @@ export class Connection {
   /** 메시지가 workspaceId를 생략했을 때 쓰는, 마지막으로 연 워크스페이스. */
   private active?: string;
   /** PR을 만드는 중인 워크스페이스(두 번 누르기). */
+  private setups: SetupStore;
   private creatingPr = new Set<string>();
   private permissions = new Map<string, PendingPermission>();
   private terminals: Terminals;
@@ -215,6 +219,7 @@ export class Connection {
       this.unregister = reg.unregister;
     }
     this.trust = deps.trust ?? new TrustStore();
+    this.setups = deps.setups ?? new SetupStore();
     if (deps.judge) {
       this.goals = new GoalRunner(deps.goals ?? new GoalStore(), deps.judge, {
         instruct: async (goal, text) => {
@@ -855,6 +860,24 @@ export class Connection {
       case "commands.list": {
         const w = this.requireWorkspace(msg.workspaceId);
         this.send({ type: "commands", workspaceId: w.id, list: await listCommands(w.ws) });
+        return;
+      }
+      case "worktree.setup.get":
+      case "worktree.setup.save": {
+        // 여기 저장한 명령은 맥에서 실행된다. 읽고 정하는 것 모두 맥 화면에서만 한다.
+        if (origin === "phone") throw new Error("폰에서는 worktree 준비 설정을 쓸 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        if (w.ws.dir === this.chatDir()) throw new Error("일반 채팅에는 worktree가 없습니다");
+        const saving = msg.type === "worktree.setup.save";
+        const failed = saving
+          ? await this.setups.save(w.ws.dir, { command: msg.command, files: msg.files }).then(
+              () => undefined,
+              (e: Error) => e.message,
+            )
+          : undefined;
+        const now = await this.setups.get(w.ws.dir);
+        const error = failed ?? now.error;
+        this.send({ type: "worktree.setup", workspaceId: w.id, setup: now.setup ?? { command: "", files: [] }, ...(saving && !failed && { saved: true as const }), ...(error && { error }) });
         return;
       }
       case "worktree.list":

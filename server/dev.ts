@@ -15,6 +15,7 @@ import { createPhoneService } from "./phone/service";
 import { createBotService } from "./bots/service";
 import { apnsSendFromEnv, createPush } from "./phone/push";
 import { TrustStore } from "./packs/trust";
+import { SetupStore } from "./worktreeSetup";
 import { suggestCommitMessage, suggestPr } from "./git/message";
 import { readItermProfile } from "./terminal/itermProfile";
 import { fetchClaudeUsage } from "./usage/claude";
@@ -39,6 +40,7 @@ const secrets = process.env.GAON_DEV_MEMORY_SECRETS
   ? { get: async (k: string) => memory.get(k), set: async (k: string, v: string) => void memory.set(k, v) }
   : createDevSecretStore();
 // 승인한 팩 지문은 워크스페이스 밖(~/.gaon)에 둔다. 연결마다 새로 만들지 않고 하나를 같이 쓴다.
+const setups = new SetupStore(path.join(homedir(), BRAND.settingsDir, "worktree-setup.json"));
 const trust = new TrustStore(path.join(homedir(), BRAND.settingsDir, "trusted-packs.json"));
 
 // 폰 미러링: 연결마다 Connection이 hub에 등록되고, 폰 리스너(별도 포트)는 "폰 연결"을 누르거나 페어링된 기기가 있을 때 연다.
@@ -67,7 +69,7 @@ const s = await startServer({
   port: Number(process.env.GAON_SERVER_PORT ?? BRAND.serverPort),
   localToken: token,
   makeConnection: (send) =>
-    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, prWriter: suggestPr, history: claudeHistory, goals, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") }),
+    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, prWriter: suggestPr, history: claudeHistory, goals, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, setups, hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") }),
 });
 console.log(`server on 127.0.0.1:${s.port} (packs: ${packs.map((p) => p.manifest.id).join(", ") || "없음"})`);
 console.log(`웹 접속: http://127.0.0.1:${process.env.GAON_WEB_PORT ?? BRAND.webPort}/#port=${s.port}&token=${token}`);

@@ -145,6 +145,8 @@ export interface State {
   sshHosts: string[] | null;
   /** 봇 연결 상태(bots 응답). 받기 전에는 null. */
   bots: BotStatus[] | null;
+  /** 워크스페이스별 worktree 준비 설정(worktree.setup 응답). */
+  worktreeSetup: Record<string, Omit<Extract<ServerMsg, { type: "worktree.setup" }>, "type" | "workspaceId">>;
   /** 워크스페이스별 가온 worktree 목록(worktrees 응답). error는 마지막 삭제가 거부된 이유. */
   worktrees: Record<string, { list: Extract<ServerMsg, { type: "worktrees" }>["list"]; error?: string }>;
   /** 워크스페이스별 지난 세션 내용 검색. hits가 없으면 찾는 중. */
@@ -325,6 +327,7 @@ export type LocalMsg =
   /** 코멘트를 묶어 컴포저에 채우고 목록을 비운다. 보내는 건 사용자가 한다. */
   | { type: "local.comment.toChat"; workspaceId: string }
   | { type: "local.composerFill.taken" }
+  | { type: "local.setup.open"; workspaceId: string }
   | { type: "local.discard"; workspaceId: string }
   | { type: "local.review.open"; workspaceId: string; chatId: string }
   | { type: "local.review.close"; workspaceId: string }
@@ -383,6 +386,7 @@ export const initialState = (): State => ({
   stats: null,
   history: {},
   worktrees: {},
+  worktreeSetup: {},
   gitPr: {},
   gitPrHelp: {},
   branches: {},
@@ -603,7 +607,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], stale: true as const } : c]),
       );
       // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
-      return { ...s, connected: false, chats, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {} };
+      return { ...s, connected: false, chats, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {} };
     }
     case "local.rewind.open":
       return { ...s, rewind: { workspaceId: m.workspaceId, chatId: m.chatId, uuid: m.uuid, ...(m.blocked ? { result: { state: "error" as const, message: m.blocked } } : {}) } };
@@ -932,6 +936,12 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, gitIssues: { ...s.gitIssues, [m.workspaceId]: m.issues } };
     case "git.issue":
       return { ...s, gitIssue: { ...s.gitIssue, [m.workspaceId]: { number: m.number, issue: m.issue } } };
+    case "local.setup.open":
+      return { ...s, worktreeSetup: omit(s.worktreeSetup, m.workspaceId) };
+    case "worktree.setup": {
+      const { type: _, workspaceId, ...state } = m;
+      return { ...s, worktreeSetup: { ...s.worktreeSetup, [workspaceId]: state } };
+    }
     case "worktrees":
       return { ...s, worktrees: { ...s.worktrees, [m.workspaceId]: { list: m.list, ...(m.error ? { error: m.error } : {}) } } };
     case "history":
@@ -1014,6 +1024,8 @@ interface Actions {
   /** 지금 칸에 이슈 칸반 탭을 연다. */
   openIssues(): void;
   /** workspaceId를 생략하면 지금 워크스페이스. */
+  loadWorktreeSetup(): void;
+  saveWorktreeSetup(command: string, files: string[]): void;
   loadWorktrees(workspaceId?: string): void;
   loadBranches(): void;
   /** 활성 워크스페이스의 worktree 폴더를 지운다(가지는 남는다). */
@@ -1514,6 +1526,16 @@ export const useStore = create<State & Actions>((set, get) => {
     loadBranches() {
       const id = activeWorkspaceView(get())?.id;
       if (id) socket?.send({ type: "branch.list", workspaceId: id });
+    },
+    loadWorktreeSetup() {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      dispatch({ type: "local.setup.open", workspaceId: w.id });
+      socket?.send({ type: "worktree.setup.get", workspaceId: w.id });
+    },
+    saveWorktreeSetup(command, files) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "worktree.setup.save", workspaceId: w.id, command, files });
     },
     loadWorktrees(workspaceId) {
       const id = workspaceId ?? activeWorkspaceView(get())?.id;

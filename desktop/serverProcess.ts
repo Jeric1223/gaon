@@ -22,6 +22,7 @@ import { AccountStore } from "../server/accounts";
 import { createPlanner, createSynth } from "../server/goal/squadJudge";
 import { GoalStore, SquadStore } from "../server/goal/store";
 import { TrustStore } from "../server/packs/trust";
+import { SetupStore } from "../server/worktreeSetup";
 
 /** 서버를 Electron 메인 프로세스 안에서 띄운다. 127.0.0.1의 임의 포트 + 매 실행마다 새 난수 토큰. */
 export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacksDir: string; secrets: SecretStore }) {
@@ -32,6 +33,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   const settingsDir = path.join(homedir(), BRAND.settingsDir);
   // 팩·스킬 승인을 파일에 남긴다(개발 서버와 같은 파일). 없으면 연결마다 메모리에만 있어 앱을 켤 때마다 다시 물었다.
   const trust = new TrustStore(path.join(settingsDir, "trusted-packs.json"));
+  const setups = new SetupStore(path.join(settingsDir, "worktree-setup.json"));
   const goals = new GoalStore(path.join(settingsDir, "goals.json"));
   const squads = new SquadStore(path.join(settingsDir, "squads.json"));
   const accounts = new AccountStore(settingsDir);
@@ -67,6 +69,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
         planner: createPlanner(openSession),
         synth: createSynth(openSession),
         trust,
+        setups,
         hub,
         phone,
         bots,

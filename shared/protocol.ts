@@ -161,6 +161,12 @@ export interface PrComment {
   clipped?: true;
 }
 
+/** 새 worktree를 쓸 수 있게 하는 준비. files는 워크스페이스 폴더 기준 상대 경로. */
+export interface WorktreeSetup {
+  command: string;
+  files: string[];
+}
+
 export interface FileDiff {
   /** 저장소 루트 기준 경로. */
   path: string;
@@ -356,6 +362,9 @@ export type ClientMsg =
   | { type: "git.issue"; workspaceId: string; number: number }
   /** 이슈 칸반용 목록(읽기만). 응답은 git.issues. */
   | { type: "git.issues"; workspaceId: string }
+  /** 이 폴더의 worktree 준비 설정 읽기·저장. 저장은 그 명령의 실행을 승인하는 것이다. 응답은 worktree.setup. */
+  | { type: "worktree.setup.get"; workspaceId: string }
+  | ({ type: "worktree.setup.save"; workspaceId: string } & WorktreeSetup)
   /** 가온이 만든 worktree 목록. 응답은 worktrees. */
   | { type: "worktree.list"; workspaceId: string }
   /** worktree로 꺼낼 수 있는 가지 목록. 응답은 branches. */
@@ -457,6 +466,7 @@ export type ServerMsg =
   | { type: "git.issues"; workspaceId: string; issues: IssueCard[] | null }
   | { type: "ssh.hosts"; hosts: string[] }
   | { type: "bots"; list: BotStatus[] }
+  | { type: "worktree.setup"; workspaceId: string; setup: WorktreeSetup; saved?: true; error?: string }
   | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean }[]; error?: string }
   /** checkedOut: 이미 어느 worktree에 체크아웃돼 새로 꺼낼 수 없다. remote면 name이 "origin/이름". */
   | { type: "branches"; workspaceId: string; list: { name: string; remote: boolean; checkedOut: boolean }[] }

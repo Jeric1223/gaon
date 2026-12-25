@@ -40,9 +40,20 @@ export function RewindDialog() {
         {!result && <p className="text-sm text-muted-foreground">바뀔 파일을 확인하는 중…</p>}
         {result?.state === "error" && <p className="text-sm" role="alert">{result.message}</p>}
         {result?.state === "done" && (
-          <p className="text-sm" role="status">
-            파일을 되돌렸습니다.{result.skipped > 0 && ` 안전하지 않은 파일 ${result.skipped}개는 건너뛰었습니다.`}
-          </p>
+          <div role="status" className="flex flex-col gap-1">
+            <p className="text-sm">{result.none ? "되돌린 파일이 없습니다." : "파일을 되돌렸습니다."}</p>
+            {result.skipped > 0 && (
+              <p className="text-sm text-status-warning">파일 {result.skipped}개는 되돌리지 못하고 건너뛰었습니다. 링크이거나 고칠 수 없는 파일일 수 있습니다.</p>
+            )}
+            {result.files && (
+              <ul className="flex max-h-60 flex-col gap-0.5 overflow-y-auto font-mono text-xs" aria-label="건너뛴 파일">
+                {result.files.map((f) => (
+                  <li key={f} className="break-all">{f}</li>
+                ))}
+              </ul>
+            )}
+            {result.unchecked && <p className="text-xs text-status-warning">남은 파일이 있는지는 확인하지 못했습니다. Git 패널에서 확인해 주세요.</p>}
+          </div>
         )}
         {result?.state === "preview" && (
           <>

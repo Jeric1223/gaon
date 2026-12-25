@@ -1,6 +1,6 @@
 // rewind.test.ts가 임시 HOME에서 띄우는 프로세스: 실제 Connection·하네스·기록 읽기로 chat.rewind를 거친다.
 import { AgentSession } from "@justin06lee/yagami";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ClientMsg, RewindView, ServerMsg, TranscriptItem } from "../../shared/protocol";
 import { Connection } from "../connection";
@@ -121,6 +121,26 @@ const command = await turn("cmd", "/make");
 const commandUndo = await rewind("cmd", command.uuid ?? "00000000-0000-4000-8000-000000000000");
 const commandApplied = await rewind("cmd", command.uuid ?? "00000000-0000-4000-8000-000000000000", true);
 
+/** 두 파일을 고친 턴 뒤에 일부를 되돌릴 수 없게 만들고, 미리 보고 확인한다. */
+async function skipCase(chatId: string, names: string[], sabotage: (first: string) => Promise<void>) {
+  for (const n of names) await writeFile(file(n), "old\n");
+  await open(chatId);
+  const t = await turn(chatId, chatId, names.flatMap((n) => [readStep(file(n)), writeStep(file(n), "new\n")]));
+  await sabotage(file(names[0]!));
+  await rewind(chatId, t.uuid!);
+  return rewind(chatId, t.uuid!, true);
+}
+const hardLink = await skipCase("hard", ["h1.txt", "h2.txt"], (f) => link(f, `${f}.link`));
+const symLink = await skipCase("soft", ["s1.txt", "s2.txt"], async (f) => {
+  await rm(f);
+  await writeFile(`${f}.target`, "other\n");
+  await symlink(`${f}.target`, f);
+});
+const readOnly = await skipCase("ro", ["r1.txt", "r2.txt"], (f) => chmod(f, 0o444));
+const allSkipped = await skipCase("all", ["o1.txt"], (f) => link(f, `${f}.link`));
+// 백업을 지우면 되돌릴 것이 하나도 없다. 다른 경우의 백업도 지워지므로 마지막에 한다.
+const noBackup = await skipCase("gone", ["g1.txt"], () => rm(path.join(process.env.CLAUDE_CONFIG_DIR!, "file-history"), { recursive: true }));
+
 await c.close();
-console.log(JSON.stringify({ t1, t2, t3, compact, forkTurn, preview, applied, unknown, beforeCompact, afterCompactApplied, forkUuids: transcript.flatMap((i) => (i.type === "user" ? [i.uuid] : [])), p1, forkPreview, forkApplied, noCheckpoint, command, commandUndo, commandApplied, staleChanged, staleDeleted }));
+console.log(JSON.stringify({ t1, t2, t3, compact, forkTurn, preview, applied, unknown, beforeCompact, afterCompactApplied, forkUuids: transcript.flatMap((i) => (i.type === "user" ? [i.uuid] : [])), p1, forkPreview, forkApplied, noCheckpoint, command, commandUndo, commandApplied, staleChanged, staleDeleted, hardLink, symLink, readOnly, allSkipped, noBackup }));
 process.exit(0);

@@ -1,6 +1,6 @@
 import { Bot, ChevronDown, Columns2, FileDiff, FileText, GitBranch, Globe, KanbanSquare, GitBranchPlus, History, LayoutPanelTop, Server, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
 import { useShellUi } from "../../shellUi";
-import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
 import { create } from "zustand";
 import { cn } from "@/lib/class-names";
 import { Button } from "../ui/button";
@@ -458,7 +458,11 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
         ) : current.kind === "issues" ? (
           <IssueBoard workspaceId={workspaceId} />
         ) : current.kind === "term" ? (
-          <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} {...(current.ssh ? { ssh: current.ssh } : { agent: { ...(current.session ? { session: current.session } : {}), ...(current.settings ? { settings: current.settings } : {}) } })} onClose={() => closePaneTab(workspaceId, paneId, current)} />
+          (() => {
+            const view = <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} {...(current.ssh ? { ssh: current.ssh } : { agent: { ...(current.session ? { session: current.session } : {}), ...(current.settings ? { settings: current.settings } : {}) } })} onClose={() => closePaneTab(workspaceId, paneId, current)} />;
+            // SSH는 Claude 세션이 아니다.
+            return current.ssh ? view : <RewindUnavailable>{view}</RewindUnavailable>;
+          })()
         ) : (
           (() => {
             const hit = ctx.tabs.find((x) => x.pack.id === current.packId && x.tab.id === current.tabId);
@@ -494,7 +498,21 @@ function ChatOrTerminal({ workspaceId, chatId, focused }: { workspaceId: string;
     ...(Object.values(c.settings).some(Boolean) ? { settings: c.settings } : {}),
     chat: { chatId, ...(c.worktree ? { worktree: c.worktree.name } : {}) },
   };
-  return <TerminalView key={c.term.id} workspaceId={workspaceId} termId={c.term.id} focused={focused} agent={agent} onClose={() => viewAsChat(chatId)} closeLabel="채팅으로 보기" />;
+  return (
+    <RewindUnavailable>
+      <TerminalView key={c.term.id} workspaceId={workspaceId} termId={c.term.id} focused={focused} agent={agent} onClose={() => viewAsChat(chatId)} closeLabel="채팅으로 보기" />
+    </RewindUnavailable>
+  );
+}
+
+/** Claude 세션을 터미널로 보는 동안에는 메시지가 없어 되돌리기 버튼도 없다. 그 이유를 터미널 위에 적는다. */
+function RewindUnavailable({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <p className="term-rewind-note">터미널로 보는 중에는 파일을 되돌릴 수 없습니다. 채팅으로 보면 내 메시지에서 되돌릴 수 있습니다.</p>
+      {children}
+    </div>
+  );
 }
 
 /** 보고 있는 Claude 세션을 채팅과 터미널 사이에서 바꾼다. 세션이 없는 탭(파일·SSH·Codex·일반 채팅)에는 나오지 않는다. */

@@ -5,7 +5,7 @@ import path from "node:path";
 import { openApp } from "../smoke/app";
 import type { Page } from "../smoke/chrome";
 import type { Run } from "../smoke/run";
-import { composer, expect, idle, say } from "./common";
+import { composer, expect, idle, pane, say } from "./common";
 
 const BUTTON = `document.querySelectorAll('.msg.user .msg-rewind')`;
 const dialog = `document.querySelector('[role="dialog"]')`;
@@ -28,7 +28,8 @@ async function press(page: Page, label: string): Promise<void> {
 }
 
 export async function rewindCheck(run: Run): Promise<void> {
-  const page = await openApp(run);
+  // Codex 채팅에서 이유가 보이는지도 봐야 해서 가짜 Codex를 켠다.
+  const page = await openApp(run, { serverEnv: { GAON_SMOKE_CODEX: "1" } });
   await page.waitFor(composer(0), "입력창", 20_000);
   await say(page, 0, "기준 없는 글");
   await page.waitFor(idle(0), "답");
@@ -77,7 +78,88 @@ export async function rewindCheck(run: Run): Promise<void> {
   await press(page, "닫기");
   await page.waitFor(`!${dialog}`, "창 닫힘");
 
+  await skipAndFailCheck(page);
   await refreshCheck(run, page);
+  await unavailableCheck(page);
+}
+
+/** 버튼·창에 이유가 화면에 실제로 보이는가. */
+const visible = (selector: string, text: string) =>
+  `[...document.querySelectorAll(${JSON.stringify(selector)})].some((e) => e.textContent.includes(${JSON.stringify(text)}) && e.checkVisibility({ opacityProperty: true }) && e.getBoundingClientRect().height > 0)`;
+const rewindSent = `globalThis.__sent.filter((m) => m.type === 'chat.rewind').length`;
+
+/** 되돌릴 수 없는 경우와 건너뛴 파일이 창에 보이는가. */
+async function skipAndFailCheck(page: Page): Promise<void> {
+  const open = async (text: string) => {
+    await say(page, 0, text);
+    await page.waitFor(`${idle(0)} && ${last(".msg.user .msg-rewind")}.getAttribute('aria-disabled') === 'false'`, "답");
+    await page.click(last(".msg.user .msg-rewind"), "되돌리기 버튼");
+  };
+  await open("[[rewind-fail]] 체크포인트 없음");
+  await page.waitFor(visible('[role="dialog"] [role="alert"]', "체크포인트가 없어 되돌릴 수 없습니다"), "되돌릴 수 없는 이유");
+  expect(!(await page.eval<boolean>(`!!${dialogButton("되돌리기")}`)), "canRewind false: 이유가 보이고 실행 버튼이 없음");
+  await press(page, "닫기");
+  await page.waitFor(`!${dialog}`, "창 닫힘");
+
+  await open("[[rewind-skip]] 일부 건너뜀");
+  await page.waitFor(dialogButton("되돌리기"), "실행 버튼");
+  await press(page, "되돌리기");
+  await page.waitFor(visible('[role="dialog"] [role="status"] p', "파일 1개는 되돌리지 못하고 건너뛰었습니다"), "건너뛴 수");
+  await page.waitFor(visible('[aria-label="건너뛴 파일"] li', "src/app.ts"), "건너뛴 파일 이름");
+  expect(await page.eval<boolean>(`!${dialogText}.includes('notes.md')`), "건너뛴 파일의 수와 이름을 알림(되돌린 파일은 빼고)");
+  await press(page, "닫기");
+  await page.waitFor(`!${dialog}`, "창 닫힘");
+}
+
+/** 터미널로 보는 중과 Codex 채팅: 이유가 보이고 되돌리기 요청이 나가지 않는다. */
+async function unavailableCheck(page: Page): Promise<void> {
+  const view = (name: string) => `[...document.querySelectorAll('[aria-label="이 세션 보기 방식"] [role="radio"]')].find((b) => b.textContent === '${name}')`;
+  await page.click(tab(await page.eval<string>(`globalThis.__chatTab`)), "채팅 탭");
+  await page.waitFor(`document.querySelector('.msg.user .msg-rewind')`, "채팅 보기");
+  await page.eval(`void (globalThis.__sent.length = 0)`);
+  // 앞 점검이 열어 둔 Git 패널이 보기 전환 버튼을 덮는다.
+  await page.click(`document.querySelector('[aria-label="Git 변경"]')`, "Git 패널 닫기");
+  await page.waitFor(`!document.querySelector('.git-panel')`, "Git 패널 닫힘");
+  await page.click(view("터미널"), "터미널로 보기");
+  await page.waitFor(visible(".term-rewind-note", "터미널로 보는 중에는 파일을 되돌릴 수 없습니다"), "터미널 보기의 이유");
+  expect(await page.eval<boolean>(`!document.querySelector('.msg-rewind') && !${dialog}`), "터미널로 보는 중: 이유가 보이고 되돌리기 버튼·창이 없음");
+  await Bun.sleep(300);
+  expect((await page.eval<number>(rewindSent)) === 0, "터미널로 보는 중에는 되돌리기 요청이 나가지 않음");
+  await page.click(view("채팅"), "채팅으로 보기");
+  await page.waitFor(`document.querySelector('.msg.user .msg-rewind[aria-disabled="false"]') && !document.querySelector('.term-rewind-note')`, "채팅으로 돌아오면 다시 쓸 수 있음", 20_000);
+  expect(true, "채팅으로 돌아오면 버튼이 다시 켜지고 안내가 사라짐");
+
+  // 응답 중: 눌러도 이유만 보인다.
+  await say(page, 0, "[[stream]] 조각");
+  await page.waitFor(`${last(".msg.user .msg-rewind")}?.title.includes('응답이 끝난 뒤')`, "응답 중 이유");
+  await page.eval(`void (globalThis.__sent.length = 0)`);
+  await page.click(last(".msg.user .msg-rewind"), "응답 중의 버튼");
+  await page.waitFor(visible('[role="dialog"] [role="alert"]', "응답이 끝난 뒤에 되돌릴 수 있습니다"), "응답 중 이유");
+  expect((await page.eval<number>(rewindSent)) === 0, "응답 중: 누르면 이유가 보이고 요청이 나가지 않음");
+  await press(page, "닫기");
+  await page.waitFor(idle(0), "응답 끝", 20_000);
+
+  // 처음부터 연 Claude 터미널 탭에도 같은 이유가 보인다.
+  await page.eval(`void (globalThis.__sent.length = 0)`);
+  await page.click(`document.querySelector('[aria-label="탭 추가"]')`, "탭 추가");
+  await page.click(`[...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent.includes('새 Claude 터미널'))`, "새 Claude 터미널");
+  await page.waitFor(visible(".term-rewind-note", "터미널로 보는 중에는 파일을 되돌릴 수 없습니다"), "터미널 탭의 이유");
+  expect((await page.eval<number>(rewindSent)) === 0, "Claude 터미널 탭에도 이유가 보임");
+
+  await page.click(`document.querySelector('[aria-label="탭 추가"]')`, "탭 추가");
+  const item = (name: string) => `[...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent.includes('${name}'))`;
+  await page.waitFor(item("다른 에이전트로 새 채팅"), "에이전트 메뉴");
+  // 하위 메뉴는 마우스 좌표로 누르면 건너가는 사이에 닫힐 수 있어 요소를 직접 누른다.
+  await page.eval(`void ${item("다른 에이전트로 새 채팅")}.click()`);
+  await page.waitFor(item("Codex"), "Codex 항목");
+  await page.eval(`void ${item("Codex")}.click()`);
+  await page.waitFor(`${composer(0)} && !${pane(0)}.querySelector('.msg.user')`, "Codex 입력창");
+  await say(page, 0, "[[rewind]] 코덱스에게");
+  await page.waitFor(`${idle(0)} && ${last(".msg.user .msg-rewind")}`, "Codex 답");
+  await page.eval(`void (globalThis.__sent.length = 0)`);
+  await page.click(last(".msg.user .msg-rewind"), "Codex의 버튼");
+  await page.waitFor(visible('[role="dialog"] [role="alert"]', "Claude 채팅에서만"), "Codex 이유");
+  expect(!(await page.eval<boolean>(`!!${dialogButton("되돌리기")}`)) && (await page.eval<number>(rewindSent)) === 0, "Codex 채팅: 누르면 이유가 보이고 요청이 나가지 않음");
 }
 
 /** 되돌린 뒤의 git 상태와 파일 탭(깨끗한 것·편집 중인 것·지워진 것). */
@@ -87,6 +169,7 @@ async function refreshCheck(run: Run, page: Page): Promise<void> {
   await say(page, 0, "[[rewind-files]] 파일 바꿔 줘");
   await page.waitFor(idle(0), "답");
   const chatTab = await page.eval<string>(`document.querySelector('[role="tab"][aria-selected="true"]').textContent`);
+  await page.eval(`void (globalThis.__chatTab = ${JSON.stringify(chatTab)})`);
 
   const gitButton = `document.querySelector('[aria-label="Git 변경"]')`;
   const gitFiles = `(document.querySelector('.git-panel')?.textContent ?? "")`;

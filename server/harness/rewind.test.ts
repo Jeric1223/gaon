@@ -60,6 +60,7 @@ type Step = { view: RewindView; files: Record<string, string> };
 type Sent = { uuid?: string; sessionId: string; kinds: string[] };
 type Wire = Record<"t1" | "t2" | "t3" | "compact" | "forkTurn" | "p1" | "command", Sent> &
   Record<"preview" | "applied" | "unknown" | "beforeCompact" | "afterCompactApplied" | "forkPreview" | "forkApplied" | "noCheckpoint" | "commandUndo" | "commandApplied", Step> & { forkUuids: string[] } &
+  Record<"hardLink" | "symLink" | "readOnly" | "allSkipped" | "noBackup", Step> &
   Record<"staleChanged" | "staleDeleted", { error?: string; view?: { kind: string; text?: string }; viewError?: string; files: Record<string, string> }>;
 
 describe("chat.rewind", () => {
@@ -109,6 +110,25 @@ describe("chat.rewind", () => {
     expect(wire.commandUndo.files["m.txt"]).toBe("cmd\n");
     expect(wire.commandApplied.view).toEqual({ state: "done", skipped: 0 });
     expect(wire.commandApplied.files["m.txt"]).toBeUndefined();
+  });
+
+  test.each([
+    ["하드 링크", "hardLink", "h"],
+    ["심볼릭 링크", "symLink", "s"],
+    ["읽기 전용(CLI의 skippedLinks에는 세지 않는다)", "readOnly", "r"],
+  ] as const)("건너뛴 파일을 이름으로 알리고 나머지는 되돌린다: %s", (_name, key, prefix) => {
+    expect(wire[key].view).toEqual({ state: "done", skipped: 1, files: [`${prefix}1.txt`] });
+    expect(wire[key].files[`${prefix}2.txt`]).toBe("old\n");
+  });
+
+  test("전부 건너뛰면 되돌린 것이 없다고 알린다", () => {
+    expect(wire.allSkipped.view).toEqual({ state: "done", skipped: 1, files: ["o1.txt"], none: true });
+    expect(wire.allSkipped.files["o1.txt"]).toBe("new\n");
+  });
+
+  test("백업이 없어 하나도 되돌리지 못하면 완료가 아니라 이유를 알린다", () => {
+    expect(wire.noBackup.view).toMatchObject({ state: "error", message: expect.stringContaining("하나도 되돌리지 못했습니다") });
+    expect(wire.noBackup.files["g1.txt"]).toBe("new\n");
   });
 
   test("체크포인트 없이 진행한 대화는 이유를 알리고 파일을 둔다", () => {

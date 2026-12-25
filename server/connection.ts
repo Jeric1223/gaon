@@ -1168,7 +1168,8 @@ export class Connection {
   /** 파일 되돌리기. 하는 동안 이 채팅과 같은 폴더의 전송을 막는다. 거절 사유는 던진다. */
   private async rewind(w: { id: string } & OpenWorkspace, chatId: string, uuid: string, apply: boolean): Promise<RewindView> {
     const chat = w.chats.get(chatId);
-    if (!chat) throw new Error("채팅이 열려 있지 않습니다");
+    // 터미널로 보는 동안에는 서버에 채팅이 없다.
+    if (!chat) throw new Error("채팅이 열려 있지 않습니다. 터미널로 보는 중이면 채팅으로 바꾼 뒤에 되돌릴 수 있습니다");
     if (!chat.session.rewind) throw new Error(w.ws.dir === this.chatDir() ? "파일을 고치지 않는 채팅이라 되돌릴 것이 없습니다" : "파일 되돌리기는 Claude 채팅에서만 됩니다");
     if (chat.busy) throw new Error("응답이 끝난 뒤에 되돌릴 수 있습니다");
     if (overlaps(activeTurns, chat.cwd)) throw new Error("같은 폴더의 다른 채팅이 응답 중입니다. 끝난 뒤에 되돌려 주세요");
@@ -1202,8 +1203,22 @@ export class Connection {
           ...(this.terminals.usesDir(chat.cwd) ? { terminal: true as const } : {}),
         };
       }
-      const done = await chat.session.rewind(uuid, false);
-      return done.canRewind ? { state: "done", skipped: done.skippedLinks ?? 0 } : { state: "error", message: rewindError(done.error) };
+      // 하나도 되돌리지 못하면 CLI는 canRewind false가 아니라 예외를 던지기도 한다.
+      const done = await chat.session.rewind(uuid, false).catch((e) => ({ canRewind: false, error: e instanceof Error ? e.message : String(e), skippedLinks: 0 }));
+      if (!done.canRewind) return { state: "error", message: rewindError(done.error) };
+      // CLI는 건너뛴 링크만 센다. 읽기 전용 등으로 못 되돌린 파일은 성공처럼 보이므로, 다시 미리 봐서 남은 것을 찾는다.
+      const left = await chat.session.rewind(uuid, true).then(
+        (r) => (r.canRewind ? (r.filesChanged ?? []) : undefined),
+        () => undefined,
+      );
+      const skipped = Math.max(done.skippedLinks ?? 0, left?.length ?? 0);
+      return {
+        state: "done",
+        skipped,
+        ...(left?.length ? { files: left.map((f) => displayPath(chat.cwd, f)) } : {}),
+        ...(skipped > 0 && skipped >= files.length ? { none: true as const } : {}),
+        ...(left ? {} : { unchecked: true as const }),
+      };
     } finally {
       chat.busy = false;
       activeRewinds.delete(lock);

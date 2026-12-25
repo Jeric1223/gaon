@@ -30,5 +30,6 @@ export const displayPath = (cwd: string, file: string) => (inside(cwd, file) ? p
 export function rewindError(message?: string): string {
   if (message?.includes("No file checkpoint found")) return "이 메시지에는 파일 체크포인트가 없어 되돌릴 수 없습니다. 체크포인트 없이 진행한 대화일 수 있습니다.";
   if (message?.includes("File rewinding is not enabled")) return "이 세션은 파일 체크포인트가 꺼져 있어 되돌릴 수 없습니다.";
+  if (message?.includes("No files were restored")) return "파일을 하나도 되돌리지 못했습니다. 백업이 없거나 파일을 고칠 수 없습니다.";
   return `되돌릴 수 없습니다${message ? `: ${message}` : ""}`;
 }

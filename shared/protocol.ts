@@ -92,7 +92,17 @@ export type ChatEvent =
 /** preview: 실행하면 바뀔 것(changed: 앞서 보여 준 뒤 달라져 실행하지 않았다). files는 작업 폴더 기준 경로. */
 export type RewindView =
   | { state: "preview"; files: string[]; insertions: number; deletions: number; changed?: true; /** 이 폴더에 터미널이 열려 있다(그 안의 작업은 막지 못한다). */ terminal?: true }
-  | { state: "done"; /** 안전하지 않아 건너뛴 파일 수. */ skipped: number }
+  | {
+      state: "done";
+      /** 되돌리지 못하고 건너뛴 파일 수. */
+      skipped: number;
+      /** 건너뛴 파일(작업 폴더 기준 경로). 개수만 알 때는 없다. */
+      files?: string[];
+      /** 하나도 되돌리지 못했다. */
+      none?: true;
+      /** 되돌린 뒤 남은 파일이 있는지 확인하지 못했다. */
+      unchecked?: true;
+    }
   | { state: "error"; message: string };
 
 /** 지난 대화 기록 한 줄. 사용자 글이거나 채팅 이벤트. */

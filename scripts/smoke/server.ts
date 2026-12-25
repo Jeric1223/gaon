@@ -4,15 +4,28 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { Connection } from "../../server/connection";
 import { startServer } from "../../server/index";
+import type { SpawnPty } from "../../server/terminal/terminals";
 import { TrustStore } from "../../server/packs/trust";
 import { BRAND } from "../../shared/brand";
 import { history } from "../perf/data";
 import { createFake, REPLY } from "./fake";
 
+/** 점검에서는 진짜 claude나 셸을 띄우지 않는다. 한 줄을 찍고, 죽이면 끝난다. */
+const fakePty: SpawnPty = (file) => {
+  let exit = (_e: { exitCode?: number }) => {};
+  return {
+    onData: (cb) => setTimeout(() => cb(`가짜 터미널: ${file}\r\n`), 50),
+    onExit: (cb) => (exit = cb),
+    write: () => {},
+    resize: () => {},
+    kill: () => void setTimeout(() => exit({ exitCode: 0 }), 10),
+  };
+};
+
 async function main() {
   // GAON_SMOKE_SEED=N이면 메시지 N개짜리 지난 세션 "perf"를 준비한다.
   const seed = Number(process.env.GAON_SMOKE_SEED) || 0;
-  const fake = createFake(REPLY, seed ? { perf: history(seed) } : {});
+  const fake = createFake(REPLY, seed ? { perf: history(seed) } : {}, { codex: process.env.GAON_SMOKE_CODEX === "1" });
   const secrets = new Map<string, string>();
   const trust = new TrustStore(path.join(homedir(), BRAND.settingsDir, "trusted-packs.json"));
   const server = await startServer({
@@ -27,6 +40,7 @@ async function main() {
           throw new Error("점검에서는 게이트웨이를 쓰지 않습니다");
         },
         trust,
+        spawnPty: fakePty,
       }),
   });
   console.log(`ready ${server.port}`);

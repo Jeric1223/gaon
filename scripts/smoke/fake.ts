@@ -60,23 +60,33 @@ async function* perfStream(): AsyncGenerator<string> {
 }
 
 /** seed: 이어 열 수 있게 미리 넣어 두는 세션(id → 기록). */
-export function createFake(reply: string = REPLY, seed: Record<string, TranscriptItem[]> = {}): Pick<ConnectionDeps, "harness" | "history"> {
+export function createFake(reply: string = REPLY, seed: Record<string, TranscriptItem[]> = {}, opts: { codex?: boolean } = {}): Pick<ConnectionDeps, "harness" | "history"> {
   const sessions = new Map<string, TranscriptItem[]>(Object.entries(seed));
   let seq = 0;
   // 화면 점검의 되돌리기: uuid → 미리보기 결과와 실행할 일.
-  const rewinds = new Map<string, { files: string[]; apply?: () => void }>();
+  // left: 실행한 뒤에도 남는(건너뛴) 파일.
+  const rewinds = new Map<string, { files: string[]; apply?: () => void; left?: string[]; applied?: true; fail?: true }>();
   return {
     harness: {
-      list: () => [{ id: "claude", label: "Claude", installed: true, loginCommand: "claude login", installHint: "" }],
+      list: () => [
+        { id: "claude", label: "Claude", installed: true, loginCommand: "claude login", installHint: "" },
+        ...(opts.codex ? [{ id: "codex", label: "Codex", installed: true, loginCommand: "codex login", installHint: "" }] : []),
+      ],
       open: (o) => {
         const id = o.resume ?? `smoke-${++seq}`;
         return {
           async *send(text) {
             const items = sessions.get(id) ?? [];
             sessions.set(id, items);
-            const uuid = text.includes("[[rewind") ? randomUUID() : undefined;
+            // 실제처럼 Codex에는 되돌릴 기준이 없다.
+            const uuid = o.harness === "claude" && text.includes("[[rewind") ? randomUUID() : undefined;
             if (uuid && text.includes("[[rewind-files]]")) rewinds.set(uuid, { files: ["clean.txt", "dirty.txt", "gone.txt", "gone-edited.txt"], apply: fakeEdit(o.cwd) });
-            else if (uuid) rewinds.set(uuid, { files: text.includes("[[rewind-empty]]") ? [] : REWIND.filesChanged });
+            else if (uuid)
+              rewinds.set(uuid, {
+                files: text.includes("[[rewind-empty]]") ? [] : REWIND.filesChanged,
+                ...(text.includes("[[rewind-skip]]") ? { left: ["src/app.ts"] } : {}),
+                ...(text.includes("[[rewind-fail]]") ? { fail: true as const } : {}),
+              });
             items.push({ type: "user", text, ...(uuid ? { uuid } : {}) });
             if (uuid) yield { type: "checkpoint", uuid };
             for await (const chunk of answer(text, reply)) {
@@ -87,12 +97,21 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
             yield { type: "done", sessionId: id };
           },
           // 작업 폴더 안의 경로로 돌려준다(실제 CLI처럼 절대 경로).
-          rewind: async (uuid, dryRun) => {
-            const found = rewinds.get(uuid);
-            if (!found) return { canRewind: false };
-            if (!dryRun) found.apply?.();
-            return { ...REWIND, filesChanged: found.files.map((name) => `${o.cwd}/${name}`) };
-          },
+          ...(o.harness !== "claude"
+            ? {}
+            : {
+                rewind: async (uuid: string, dryRun: boolean) => {
+                  const found = rewinds.get(uuid);
+                  if (!found || found.fail) return { canRewind: false, error: "No file checkpoint found for this message." };
+                  // 실제 CLI처럼 실행한 뒤의 미리보기에는 남은 파일만 있다.
+                  const files = found.applied ? (found.left ?? []) : found.files;
+                  if (!dryRun) {
+                    found.apply?.();
+                    found.applied = true;
+                  }
+                  return { ...REWIND, ...(dryRun ? {} : { skippedLinks: found.left?.length ?? 0 }), filesChanged: files.map((name) => `${o.cwd}/${name}`) };
+                },
+              }),
           interrupt: async () => {},
           close: async () => {},
         };

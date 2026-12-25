@@ -17,6 +17,20 @@ const hasRef = (top: string, ref: string) => exec(top, ["rev-parse", "--verify",
  * 이미 있으면 그대로 쓴다. 채팅을 닫아도 지우지 않는다(지우는 것은 removeWorktree).
  */
 export async function ensureWorktree(dir: string, root: string, name: string, branch?: string): Promise<{ cwd: string; branch: string; trusted: boolean }> {
+  // 같은 worktree를 동시에 열면 둘 다 만들려다 하나가 실패하므로 차례로 한다.
+  const key = `${root}\0${name}`;
+  const next = (creating.get(key) ?? Promise.resolve()).catch(() => {}).then(() => createWorktree(dir, root, name, branch));
+  creating.set(key, next);
+  try {
+    return await next;
+  } finally {
+    if (creating.get(key) === next) creating.delete(key);
+  }
+}
+
+const creating = new Map<string, Promise<unknown>>();
+
+async function createWorktree(dir: string, root: string, name: string, branch?: string): Promise<{ cwd: string; branch: string; trusted: boolean }> {
   if (!NAME.test(name)) throw new Error(`worktree 이름으로 쓸 수 없습니다: ${name}`);
   const top = (await exec(dir, ["rev-parse", "--show-toplevel"]).catch(() => "")).trim();
   if (!top) throw new Error(`git 저장소가 아니라 worktree를 만들 수 없습니다: ${dir}`);

@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorag
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import { installErrorLog } from "../server/log";
+import { registerOpenLogs } from "./logs";
 import { closeHandler, closeWarning, quitAfter, type Unfinished } from "./closeGuard";
 import { menuTemplate } from "./menu";
 import { LOCAL_PARTITION, blocksFrameNavigation, canAttachWebview, denyAllPermissions } from "./navigation";
@@ -13,8 +14,9 @@ import { startEmbeddedServer } from "./serverProcess";
 const root = path.resolve(import.meta.dirname, "../..");
 const packsDir = app.isPackaged ? path.join(process.resourcesPath, "packs") : path.join(root, "packs");
 
-// 처리되지 않은 오류를 ~/.gaon/logs/에 남긴다(서버도 이 프로세스에서 돈다).
+// 처리되지 않은 오류를 ~/.gaon/logs/에 남긴다(서버도 이 프로세스에서 돈다). 설정에서 그 폴더를 연다.
 installErrorLog("desktop", { roots: [root] });
+registerOpenLogs(ipcMain, (dir) => shell.openPath(dir));
 
 ipcMain.handle("gaon:pickFolder", async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);

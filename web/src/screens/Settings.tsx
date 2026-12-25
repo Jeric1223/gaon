@@ -1,5 +1,5 @@
 import { useState, type ReactNode, useEffect } from "react";
-import { ArrowLeft, Bot, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Smartphone, UserRound, Sun } from "lucide-react";
+import { ArrowLeft, Bot, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +24,7 @@ const SECTIONS = [
   { id: "account", title: "계정", icon: UserRound },
   { id: "phone", title: "폰", icon: Smartphone },
   { id: "bots", title: "봇", icon: MessagesSquare },
+  { id: "troubleshoot", title: "문제 해결", icon: Wrench },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -42,7 +43,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <nav className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-4">
           <p className="px-3 text-xs font-medium text-muted-foreground">설정</p>
           <div className="space-y-1">
-            {SECTIONS.map(({ id, title, icon: Icon }) => (
+            {SECTIONS.filter(({ id }) => id !== "troubleshoot" || window.gaon?.openLogs).map(({ id, title, icon: Icon }) => (
               <button
                 key={id}
                 data-slot="settings-nav-item"
@@ -68,6 +69,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
           {active === "account" && <AccountSection />}
           {active === "phone" && <PhoneSection />}
           {active === "bots" && <BotsSection />}
+          {active === "troubleshoot" && <TroubleshootSection />}
         </div>
       </div>
     </div>
@@ -231,6 +233,23 @@ function PacksSection() {
           />
         ))}
       </Group>
+    </Section>
+  );
+}
+
+/** 데스크톱 앱에서만 보인다(브라우저로 열면 폴더를 열 수 없다). */
+function TroubleshootSection() {
+  const [error, setError] = useState("");
+  const open = async () => {
+    setError("");
+    setError(await window.gaon!.openLogs!().catch((e) => String(e)));
+  };
+  return (
+    <Section title="문제 해결" description="처리되지 않은 오류는 ~/.gaon/logs에 남습니다. 오류 종류와 코드 위치만 적고, 메시지·대화 내용·비밀값은 적지 않습니다.">
+      <Group title="로그">
+        <Row label="오류 로그" description="파일 하나 1MB, 최대 7개, 14일이 지나면 지웁니다." control={<Button size="sm" variant="outline" onClick={() => void open()}>로그 폴더 열기</Button>} />
+      </Group>
+      {error && <p role="alert" className="px-1 text-sm text-destructive">로그 폴더를 열지 못했습니다: {error}</p>}
     </Section>
   );
 }

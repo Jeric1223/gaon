@@ -187,3 +187,13 @@ test("worktree를 동시에 두 번 만들어도 둘 다 성공한다", async ()
   const both = await Promise.all([1, 2].map(() => ensureWorktree(repo, path.join(tmp, "wt"), "two")));
   expect(both[0]!.cwd).toBe(both[1]!.cwd);
 });
+
+test("승인한 커밋과 다르면 복사하지 않고, 복사하는 사이 바뀌면 명령을 돌리지 않는다", async () => {
+  const commit = git(cwd, "rev-parse", "HEAD").trim();
+  const setup = { files: [".env.local"], command: "touch ran" };
+  expect(await go(setup, { commit: "0".repeat(40) })).toMatchObject({ ok: false, message: expect.stringContaining("커밋이 바뀌어") });
+  expect([existsSync(path.join(cwd, ".env.local")), existsSync(path.join(cwd, "ran"))]).toEqual([false, false]);
+  const got = await go(setup, { commit, afterCheck: async () => void git(cwd, "commit", "-q", "--allow-empty", "-m", "moved") });
+  expect(got).toMatchObject({ ok: false, message: expect.stringContaining("커밋이 바뀌어") });
+  expect(existsSync(path.join(cwd, "ran"))).toBe(false);
+});

@@ -162,6 +162,12 @@ export interface PrComment {
 }
 
 /** 새 worktree를 쓸 수 있게 하는 준비. files는 워크스페이스 폴더 기준 상대 경로. */
+/** 직접 고른 가지에서 준비를 실행하기 전에 보여 주는 내용. 승인은 이 내용에만 유효하다. */
+export interface SetupAsk extends WorktreeSetup {
+  id: string;
+  branch: string;
+  commit: string;
+}
 export interface WorktreeSetup {
   command: string;
   files: string[];
@@ -365,6 +371,8 @@ export type ClientMsg =
   /** 이 폴더의 worktree 준비 설정 읽기·저장. 저장은 그 명령의 실행을 승인하는 것이다. 응답은 worktree.setup. */
   /** 준비에 실패한 worktree 채팅을 같은 조건으로 다시 연다. */
   | { type: "chat.setup.retry"; workspaceId: string; chatId: string }
+  /** 직접 고른 가지에서 준비를 실행할지의 답. id는 화면에 보인 물음(SetupAsk)의 것. */
+  | { type: "chat.setup.answer"; workspaceId: string; chatId: string; id: string; allow: boolean }
   | { type: "worktree.setup.get"; workspaceId: string }
   | ({ type: "worktree.setup.save"; workspaceId: string } & WorktreeSetup)
   /** 가온이 만든 worktree 목록. 응답은 worktrees. */
@@ -469,7 +477,7 @@ export type ServerMsg =
   | { type: "ssh.hosts"; hosts: string[] }
   | { type: "bots"; list: BotStatus[] }
   /** worktree 채팅을 열기 전 준비의 진행. done이면 곧 chat.ready가 온다. skipped는 직접 고른 가지라 아무것도 하지 않은 것. */
-  | { type: "chat.setup"; workspaceId: string; chatId: string; worktree: string; state: "running" | "failed" | "skipped" | "done"; message?: string; output?: string }
+  | { type: "chat.setup"; workspaceId: string; chatId: string; worktree: string; state: "ask" | "running" | "failed" | "skipped" | "done"; message?: string; output?: string; ask?: SetupAsk }
   | { type: "worktree.setup"; workspaceId: string; setup: WorktreeSetup; saved?: true; error?: string }
   | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean }[]; error?: string }
   /** checkedOut: 이미 어느 worktree에 체크아웃돼 새로 꺼낼 수 없다. remote면 name이 "origin/이름". */

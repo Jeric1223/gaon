@@ -261,7 +261,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             </ul>
           </div>
         )}
-        {setup && <SetupCard setup={setup} onRetry={() => s.retrySetup(chatId)} />}
+        {setup && <SetupCard key={setup.ask?.id} setup={setup} onRetry={() => s.retrySetup(chatId)} onAnswer={(id, allow) => s.answerSetup(id, allow, chatId)} />}
         <RewindContext value={rewindContext}>
           <MessageList messages={messages} />
         </RewindContext>
@@ -347,7 +347,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         <textarea
           ref={textarea}
           value={text}
-          placeholder={!chatReady ? (setup?.state === "failed" ? "worktree 준비에 실패했습니다" : setup ? "worktree를 준비하는 중…" : "채팅을 여는 중…") : streaming ? "응답이 끝나면 보낼 메시지를 입력하세요" : "메시지를 입력하세요"}
+          placeholder={!chatReady ? (setup?.state === "failed" ? "worktree 준비에 실패했습니다" : setup?.state === "ask" ? "준비를 실행할지 먼저 정해 주세요" : setup ? "worktree를 준비하는 중…" : "채팅을 여는 중…") : streaming ? "응답이 끝나면 보낼 메시지를 입력하세요" : "메시지를 입력하세요"}
           disabled={!chatReady}
           onChange={(e) => {
             edit(e.target.value);

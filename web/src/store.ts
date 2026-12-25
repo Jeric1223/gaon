@@ -4,7 +4,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
@@ -58,7 +58,7 @@ export interface ChatState {
   stale?: true;
   ready: boolean;
   /** worktree 준비(chat.setup)의 진행·실패·건너뜀. */
-  setup?: { state: "running" | "failed" | "skipped"; worktree: string; message?: string; output?: string };
+  setup?: { state: "ask" | "running" | "failed" | "skipped"; worktree: string; message?: string; output?: string; ask?: SetupAsk };
   streaming: boolean;
   messages: ChatMessage[];
   pendingPermissions: Permission[];
@@ -791,14 +791,14 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "secrets":
       return { ...s, secretNames: { ...s.secretNames, [m.workspaceId]: { ...s.secretNames[m.workspaceId], [m.packId ?? ""]: m.names } } };
     case "chat.setup": {
-      const { state, worktree, message, output } = m;
+      const { state, worktree, message, output, ask } = m;
       // 분업 하위 작업처럼 화면이 요청하지 않은 채팅도 여기서 생긴다. requested로 두어 화면이 겹쳐 열지 않게 한다.
       return withChat(s, m.workspaceId, m.chatId, ({ setup: _, ...c }) => ({
         ...c,
         requested: true,
         ready: false,
         worktree: c.worktree ?? { name: worktree },
-        ...(state === "done" ? {} : { setup: { state, worktree, ...(message ? { message } : {}), ...(output ? { output } : {}) } }),
+        ...(state === "done" ? {} : { setup: { state, worktree, ...(message ? { message } : {}), ...(output ? { output } : {}), ...(ask ? { ask } : {}) } }),
       }));
     }
     case "chat.ready":
@@ -1125,6 +1125,8 @@ interface Actions {
   queueChat(text: string, images?: ChatImage[], chatId?: string): void;
   /** 실패한 worktree 준비를 다시 시도한다. */
   retrySetup(chatId?: string): void;
+  /** 직접 고른 가지의 준비를 실행할지 답한다. id는 화면에 보인 물음의 것. */
+  answerSetup(id: string, allow: boolean, chatId?: string): void;
   unqueueChat(index: number, chatId?: string): void;
   interrupt(chatId?: string): void;
   /** answers: 질문 도구에 대한 답(질문 → 답). */
@@ -1615,6 +1617,10 @@ export const useStore = create<State & Actions>((set, get) => {
     retrySetup(chatId) {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "chat.setup.retry", workspaceId: w.id, chatId: chatId ?? w.activeChat });
+    },
+    answerSetup(id, allow, chatId) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "chat.setup.answer", workspaceId: w.id, chatId: chatId ?? w.activeChat, id, allow });
     },
     queueChat(text, images, chatId) {
       const w = activeWorkspaceView(get());

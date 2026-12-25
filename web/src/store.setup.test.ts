@@ -22,3 +22,12 @@ test("worktree 준비의 진행·실패를 채팅에 두고, 채팅이 열리면
   s = reduce(s, { type: "chat.ready", workspaceId: "/w", chatId: "sq-1" });
   expect(chat(s)).toMatchObject({ ready: true, setup: { state: "skipped" } });
 });
+
+test("직접 고른 가지의 물음을 채팅에 두고, 다음 상태가 오면 바꾼다", () => {
+  const at = { workspaceId: "/w", chatId: "c1", worktree: "br" };
+  const ask = { id: "i", command: "bun install", files: [".env"], branch: "other", commit: "abc" };
+  let s = reduce(initialState(), { type: "chat.setup", ...at, state: "ask", ask });
+  expect(s.chats[chatKey("/w", "c1")]!.setup).toEqual({ state: "ask", worktree: "br", ask });
+  s = reduce(s, { type: "chat.setup", ...at, state: "running" });
+  expect(s.chats[chatKey("/w", "c1")]!.setup).toEqual({ state: "running", worktree: "br" });
+});

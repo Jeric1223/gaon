@@ -23,12 +23,15 @@ export interface PrepareOptions {
   cwd: string;
   setup: WorktreeSetup;
   timeoutMs?: number;
+  /** 승인받은 가지의 커밋. 복사·명령 직전에 HEAD가 다르면 실행하지 않는다. */
+  commit?: string;
   /** 원본을 확인한 뒤 열기 전. 테스트가 그사이 바뀌는 경우를 만든다. */
   afterCheck?: (file: string) => Promise<void>;
 }
 
 const code = (e: unknown) => (e as { code?: string }).code;
-const sha = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+export const headOf = async (dir: string) => (await exec(dir, ["rev-parse", "HEAD"])).trim();
+export const sha = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 const inside = (top: string, p: string) => {
   const rel = path.relative(top, p);
   return rel !== "" && !path.isAbsolute(rel) && rel.split(path.sep)[0] !== ".." ? rel : undefined;
@@ -142,6 +145,10 @@ async function copyFiles(opts: PrepareOptions, at: Awaited<ReturnType<typeof pla
   return lines;
 }
 
+async function sameCommit(opts: PrepareOptions): Promise<void> {
+  if (opts.commit && (await headOf(opts.cwd)) !== opts.commit) throw new Error("승인한 뒤 가지의 커밋이 바뀌어 실행하지 않았습니다. 다시 확인해 주세요");
+}
+
 async function run(opts: PrepareOptions, signal: AbortSignal, progress: (p: Progress) => void): Promise<Prepared> {
   let log = "";
   try {
@@ -149,10 +156,12 @@ async function run(opts: PrepareOptions, signal: AbortSignal, progress: (p: Prog
     await folders(at.wtTop, at.rel.split(path.sep));
     const done = await marker(opts.cwd, at.rel, opts.setup);
     if (await lstat(done).then(() => true, () => false)) return { ok: true };
+    await sameCommit(opts);
     progress({ step: "copy", output: "" });
     log = (await copyFiles(opts, at)).join("\n");
     if (signal.aborted) return { ok: false, message: "준비를 취소했습니다", output: log };
     if (opts.setup.command) {
+      await sameCommit(opts);
       progress({ step: "command", output: log });
       const timeout = opts.timeoutMs ?? SETUP_TIMEOUT;
       const result = await runCheck(opts.cwd, opts.setup.command, undefined, timeout, signal, {

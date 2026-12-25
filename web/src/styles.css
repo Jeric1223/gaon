@@ -290,8 +290,10 @@ button.usage-chip:hover { background: var(--muted); color: var(--foreground); }
 .notice pre { margin: 4px 0 0; white-space: pre-wrap; font-size: var(--text-code); }
 .notice .notice-action { margin-top: 8px; }
 .setup-card p { margin: 4px 0 0; }
+.setup-card .row { display: flex; gap: 8px; }
 /* 긴 출력은 끝부분이 먼저 보이게 뒤집어 쌓는다. */
-.setup-card pre { max-height: 12em; overflow: auto; display: flex; flex-direction: column-reverse; }
+.setup-card pre { max-height: 12em; overflow: auto; }
+.setup-card pre.setup-output { display: flex; flex-direction: column-reverse; }
 
 .tabs { display: flex; align-items: center; gap: 2px; padding: 0 8px; height: var(--tab-row-height); border-bottom: 1px solid var(--border); flex: none; }
 .tabs button { height: 24px; padding: 0 10px; background: transparent; color: var(--muted-foreground); border: 0; }

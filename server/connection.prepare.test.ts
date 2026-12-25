@@ -106,14 +106,117 @@ test("저장소 파일이나 가지 내용에 적힌 명령은 실행하지 않�
   expect([existsSync(evil), await runs()]).toEqual([false, 1]);
 });
 
-test("직접 고른 가지(믿지 않는 worktree)에서는 복사도 명령도 하지 않고 이유를 알린 뒤 연다", async () => {
+test("직접 고른 가지(믿지 않는 worktree)에서는 복사도 명령도 하지 않고 먼저 묻는다. 거절하면 실행 없이 연다", async () => {
   git(repo.work, "branch", "other");
   const t = await open();
   await t.save(good(), [".env.local"]);
   await t.chat("c1", "br", { branch: "other" });
+  const [ask] = t.of("chat.setup");
+  expect(ask).toMatchObject({ state: "ask", ask: { command: good(), files: [".env.local"], branch: "other", commit: git(repo.work, "rev-parse", "other") } });
+  expect([await runs(), existsSync(path.join(wt("br"), ".env.local")), t.sessions.length]).toEqual([0, false, 0]);
+  await t.send({ type: "chat.setup.answer", chatId: "c1", id: ask!.ask!.id, allow: false });
   expect([await runs(), existsSync(path.join(wt("br"), ".env.local"))]).toEqual([0, false]);
-  expect(t.of("chat.setup").map((m) => m.state)).toEqual(["skipped"]);
+  expect(t.of("chat.setup").map((m) => m.state)).toEqual(["ask", "skipped"]);
   expect(t.of("chat.ready")).toHaveLength(1);
+  // 거절한 뒤 늦게 온 승인은 버린다.
+  await t.send({ type: "chat.setup.answer", chatId: "c1", id: ask!.ask!.id, allow: true });
+  expect([await runs(), t.sessions.length]).toEqual([0, 1]);
+});
+
+/** 직접 고른 가지 "other"의 채팅 c1을 열어 물음까지 간 상태. */
+async function asked(more: Partial<ConnectionDeps> = {}) {
+  git(repo.work, "branch", "other");
+  const t = await open(more);
+  await t.save(good(), [".env.local"]);
+  await t.chat("c1", "br", { branch: "other" });
+  const last = () => t.of("chat.setup").filter((m) => m.state === "ask").at(-1)!;
+  const answer = (id = last().ask!.id, allow = true, origin?: "phone") => t.send({ type: "chat.setup.answer", chatId: "c1", id, allow }, origin);
+  const nothing = async () => expect([await runs(), existsSync(path.join(wt("br"), ".env.local")), t.sessions.length]).toEqual([0, false, 0]);
+  return { ...t, last, answer, nothing };
+}
+
+test("승인하면 보여 준 명령을 한 번만 실행하고 연다. 준비가 끝난 worktree는 다시 묻지 않는다", async () => {
+  const t = await asked();
+  const id = t.last().ask!.id;
+  await Promise.all([t.answer(id), t.answer(id)]);
+  await t.answer(id);
+  expect([await runs(), t.sessions]).toEqual([1, ["br:true"]]);
+  expect(await readFile(path.join(wt("br"), ".env.local"), "utf8")).toBe("TOKEN=1\n");
+  await t.chat("c2", "br");
+  expect([await runs(), t.of("chat.setup").filter((m) => m.state === "ask").length, t.sessions.length]).toEqual([1, 1, 2]);
+});
+
+test("겹쳐 온 답은 처음 것만 받는다(승인 직후의 거절이 진행 중인 준비를 뒤집지 않는다)", async () => {
+  const t = await asked();
+  const id = t.last().ask!.id;
+  await Promise.all([t.answer(id, true), t.answer(id, false)]);
+  expect([await runs(), t.sessions]).toEqual([1, ["br:true"]]);
+  expect(t.of("chat.setup").map((m) => m.state)).not.toContain("skipped");
+});
+
+test("물음과 다른 id나 allow가 참이 아닌 답으로는 실행하지 않는다", async () => {
+  const t = await asked();
+  await t.answer("0".repeat(64));
+  await t.send({ type: "chat.setup.answer", chatId: "c1", id: t.last().ask!.id, allow: "yes" });
+  await t.send({ type: "chat.setup.answer", chatId: "other-chat", id: t.last().ask!.id, allow: true });
+  await t.nothing();
+});
+
+test.each([
+  ["저장한 명령이", async (t: Awaited<ReturnType<typeof asked>>) => t.save(`${good()}; true`, [".env.local"])],
+  ["저장한 파일 목록이", async (t: Awaited<ReturnType<typeof asked>>) => t.save(good(), [])],
+  ["가지의 커밋이", async () => void git(wt("br"), "commit", "-q", "--allow-empty", "-m", "moved")],
+])("물은 뒤 %s 바뀌면 실행하지 않고 다시 묻고, 새 물음을 승인해야 실행한다", async (_, change) => {
+  const t = await asked();
+  const before = t.last().ask!;
+  await change(t);
+  await t.answer(before.id);
+  await t.nothing();
+  const after = t.last();
+  expect(after.ask!.id).not.toBe(before.id);
+  expect(after.message).toContain("바뀌었습니다");
+  await t.answer(before.id);
+  await t.nothing();
+  await t.answer(after.ask!.id);
+  expect([await runs(), t.sessions.length]).toEqual([1, 1]);
+});
+
+test.each([
+  ["채팅을", (t: Awaited<ReturnType<typeof asked>>) => t.send({ type: "chat.close", chatId: "c1" })],
+  ["폴더를", (t: Awaited<ReturnType<typeof asked>>) => t.send({ type: "workspace.close" })],
+  ["창을", (t: Awaited<ReturnType<typeof asked>>) => t.c.close()],
+])("답하지 않고 %s 닫으면 복사도 실행도 없고, 늦은 승인은 버린다", async (_, close) => {
+  const t = await asked();
+  const id = t.last().ask!.id;
+  await close(t);
+  await t.answer(id);
+  await t.nothing();
+});
+
+test("폰에서는 승인할 수도, 묻는 worktree를 열 수도 없다", async () => {
+  const hub = new Hub();
+  const t = await asked({ hub });
+  const { id } = hub.register({ snapshot: () => [], handle: (m, o) => t.c.handle(m, o) });
+  const msg = { type: "chat.setup.answer", workspaceId: repo.work, chatId: "c1", id: t.last().ask!.id, allow: true } as const;
+  await expect(hub.route(id, msg)).rejects.toThrow("폰에서 쓸 수 없는 명령");
+  await expect(hub.route(id, msg, { terminal: true })).rejects.toThrow("폰에서 쓸 수 없는 명령");
+  // hub의 허용 목록을 지나쳤다고 쳐도 서버가 거부한다.
+  await t.answer(undefined, true, "phone");
+  expect(t.of("error").at(-1)!.message).toBe("worktree 준비는 맥에서 승인해 주세요");
+  await expect(hub.route(id, { type: "chat.open", harness: "claude", workspaceId: repo.work, chatId: "p1", worktree: "br" })).rejects.toThrow("맥에서 준비해 주세요");
+  await t.nothing();
+});
+
+test("승인한 준비가 실패한 뒤의 다시 시도는 또 묻는다", async () => {
+  git(repo.work, "branch", "other");
+  const t = await open();
+  await t.save("false");
+  await t.chat("c1", "br", { branch: "other" });
+  const asks = () => t.of("chat.setup").filter((m) => m.state === "ask");
+  await t.send({ type: "chat.setup.answer", chatId: "c1", id: asks()[0]!.ask!.id, allow: true });
+  expect(t.of("chat.setup").at(-1)!.state).toBe("failed");
+  await t.send({ type: "chat.setup.retry", chatId: "c1" });
+  expect([asks().length, t.of("chat.setup").at(-1)!.state, t.sessions.length]).toEqual([2, "ask", 0]);
 });
 
 test("실패하면 채팅을 열지 않고 이유와 출력을 보이며, 다시 시도하면 처음부터 돈다", async () => {
@@ -211,4 +314,31 @@ test("분업 하위 작업의 준비가 실패하면 일시정지로 두고, 재
   await writeFile(path.join(repo.tmp, "fixed"), "");
   await t.send({ type: "squad.resume", squadId: squad!.id });
   await until(() => latest()?.status === "done");
+});
+
+const squadDeps = (more: Partial<ConnectionDeps> = {}): Partial<ConnectionDeps> => ({
+  goals: new GoalStore(),
+  squads: new SquadStore(),
+  judge: async () => ({ decision: { action: "done", evidence: "e", note: "n" }, costUsd: 0 }),
+  planner: async () => ({ tasks: [{ name: "one", text: "첫째" }], costUsd: 0 }),
+  synth: async () => ({ verdict: { achieved: true, summary: "됨" }, costUsd: 0 }),
+  ...more,
+});
+
+test("분업 하위 작업이 직접 고른 가지(남아 있던 gaon/이름)면 일시정지로 묻고, 승인한 뒤 재개하면 그 채팅에서 돈다", async () => {
+  git(repo.work, "branch", "gaon/one");
+  const t = await open(squadDeps());
+  const task = () => t.of("squad.update").at(-1)?.squad.tasks[0];
+  await t.save(good());
+  await t.send({ type: "squad.plan", text: "하기" });
+  await until(() => t.of("squad.update").at(-1)?.squad.status === "awaiting-approval");
+  const squadId = t.of("squad.update").at(-1)!.squad.id;
+  await t.send({ type: "squad.approve", squadId, tasks: [{ name: "one", text: "첫째" }] });
+  await until(() => task()?.status === "paused");
+  expect([await runs(), t.sessions.length]).toEqual([0, 0]);
+  const ask = t.of("chat.setup").at(-1)!;
+  await t.send({ type: "chat.setup.answer", chatId: ask.chatId, id: ask.ask!.id, allow: true });
+  await t.send({ type: "squad.resume", squadId });
+  await until(() => t.of("squad.update").at(-1)!.squad.status === "done");
+  expect([await runs(), t.sessions.length]).toEqual([1, 1]);
 });

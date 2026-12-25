@@ -54,11 +54,13 @@ export async function setupCheck(run: Run): Promise<void> {
 }
 
 const card = `document.querySelector('.setup-card')`;
+// 닫히는 창의 배경막은 창보다 늦게 사라지며 그사이의 클릭을 먹는다.
+const uncovered = `!document.querySelector('[data-slot="dialog-overlay"]')`;
 
 async function prepareCheck(run: Run, page: Page): Promise<void> {
   const home = path.join(await realpath(run.dir), "home");
   const work = path.join(home, "gaon");
-  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: work, env: { PATH: process.env.PATH, HOME: home } });
+  const git = (...args: string[]) => void execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: work, env: { PATH: process.env.PATH, HOME: home } });
   git("init", "-q");
   await writeFile(path.join(work, ".gitignore"), ".env.local\n");
   git("add", ".gitignore");
@@ -81,8 +83,49 @@ async function prepareCheck(run: Run, page: Page): Promise<void> {
   expect(await page.eval<boolean>(`${card}.textContent.includes('종료 코드 1') && ${card}.querySelector('pre').textContent.includes('설치하는 중') && !${composer(0)}`), "준비가 실패하면 이유와 출력이 보이고 채팅은 열리지 않음");
 
   await writeFile(path.join(home, "fixed"), "");
+  await page.waitFor(uncovered, "팔레트 배경막 사라짐");
   await page.click(`[...${card}.querySelectorAll('button')].find((b) => b.textContent === '다시 시도')`, "다시 시도");
   await page.waitFor(`!${card} && ${composer(0)}`, "채팅 열림", 20_000);
   const copied = (await readdir(path.join(home, ".gaon", "worktrees"), { recursive: true })).find((f) => f.endsWith(".env.local"));
   expect(!!copied && (await readFile(path.join(home, ".gaon", "worktrees", copied), "utf8")) === "TOKEN=1\n", "다시 시도하면 준비를 마치고 채팅이 열리며, 파일이 worktree에 복사됨");
+
+  await askCheck(page, home, git);
+}
+
+/** 직접 고른 가지: 명령과 파일을 그대로 보여 주고 묻는다. 거절하면 실행 없이 열고, 승인하면 실행한다. */
+async function askCheck(page: Page, home: string, git: (...args: string[]) => void): Promise<void> {
+  const command = 'echo x >> "$HOME/asked"';
+  const ran = () => readFile(path.join(home, "asked"), "utf8").catch(() => "");
+  await openDialog(page);
+  await fill(page, "준비 명령", command);
+  await page.click(button("저장"), "저장");
+  await page.waitFor(`${dialog}.textContent.includes('저장했습니다')`, "저장 알림");
+  await page.click(button("닫기"), "닫기");
+  await page.waitFor(`!${dialog}`, "창 닫힘");
+
+  const ask = `[...document.querySelectorAll('.setup-card')].find((c) => c.checkVisibility() && c.textContent.includes('실행할까요'))`;
+  const press = (label: string) => page.click(`[...${ask}.querySelectorAll('button')].find((b) => b.textContent === ${JSON.stringify(label)})`, label);
+  const pick = async (branch: string) => {
+    git("branch", branch);
+    await page.eval(`void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))`);
+    const option = (text: string) => `[...document.querySelectorAll('[role="option"]')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)}))`;
+    const settled = `${dialog}.getAnimations({ subtree: true }).every((a) => a.playState === 'finished')`;
+    await page.waitFor(`${option("가지 골라 새 채팅")} && ${settled}`, "명령 팔레트");
+    await page.click(option("가지 골라 새 채팅"), "가지 골라 새 채팅");
+    await page.waitFor(`${option(branch)} && ${settled}`, "가지 목록");
+    await page.click(option(branch), branch);
+    await page.waitFor(`!!${ask} && ${uncovered}`, "실행할지 물음", 20_000);
+  };
+
+  await pick("other-a");
+  expect(await page.eval<boolean>(`${ask}.querySelector('[aria-label="실행할 명령"]').textContent === ${JSON.stringify(command)} && ${ask}.querySelector('[aria-label="복사할 파일 목록"]').textContent === '.env.local' && !${composer(0)}`), "직접 고른 가지는 명령과 파일을 그대로 보여 주고 묻기 전에는 열지 않음");
+  expect((await ran()) === "", "답하기 전에는 실행하지 않음");
+  await press("실행하지 않고 열기");
+  await page.waitFor(`!${ask} && ${composer(0)}`, "채팅 열림", 20_000);
+  expect((await ran()) === "", "거절하면 실행 없이 채팅이 열림");
+
+  await pick("other-b");
+  await press("실행하고 열기");
+  await page.waitFor(`!${ask} && ${composer(0)}`, "채팅 열림", 20_000);
+  expect((await ran()) === "x\n", "승인하면 한 번 실행하고 채팅이 열림");
 }

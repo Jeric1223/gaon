@@ -1,5 +1,6 @@
 import type { ServerMsg } from "../../shared/protocol";
 import { chatKey, chatStatus, isVisibleChat, type State } from "./store";
+import { turnSummary } from "./turnSummary";
 
 export interface ChatNotification {
   title: string;
@@ -8,7 +9,7 @@ export interface ChatNotification {
   chatId: string;
 }
 
-/** 이 메시지로 OS 알림을 띄울지. 보고 있는 채팅이면 창이 포커스를 잃었을 때만 알린다. */
+/** 이 메시지로 OS 알림을 띄울지. 보고 있는 채팅이면 창이 포커스를 잃었을 때만 알린다. 끝난 턴은 답의 요지와 한 일을 본문에 싣는다. */
 export function notificationFor(m: ServerMsg, s: State, focused: boolean): ChatNotification | null {
   let title: string;
   if (m.type === "permission.request") title = `승인 필요: ${m.tool}`;
@@ -19,7 +20,15 @@ export function notificationFor(m: ServerMsg, s: State, focused: boolean): ChatN
   const w = s.workspaces.find((x) => x.id === m.workspaceId);
   const name = w?.dir.split("/").filter(Boolean).pop() ?? m.workspaceId;
   const i = w?.chats.indexOf(m.chatId) ?? -1;
-  return { title, body: `${name} · 채팅${i >= 0 ? ` ${i + 1}` : ""}`, workspaceId: m.workspaceId, chatId: m.chatId };
+  const c = s.chats[chatKey(m.workspaceId, m.chatId)];
+  const where = `${name} · ${c?.title ?? `채팅${i >= 0 ? ` ${i + 1}` : ""}`}`;
+  const lines: string[] = [];
+  if (m.type === "chat.event") {
+    const { gist, work } = turnSummary(c?.messages ?? [], Date.now());
+    lines.push(m.event.type === "error" ? (m.event.message.split("\n")[0] ?? "").slice(0, 120) : gist, work);
+  }
+  // 알림은 본문을 몇 줄만 보여 주므로 요지를 맨 앞에, 어느 채팅인지는 맨 뒤에 둔다.
+  return { title, body: [...lines, where].filter(Boolean).join("\n"), workspaceId: m.workspaceId, chatId: m.chatId };
 }
 
 /** 브라우저(Electron 렌더러 포함) 알림. 권한이 없으면 아무것도 하지 않는다. */

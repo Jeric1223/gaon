@@ -17,9 +17,25 @@ test("안 보고 있는 채팅이 끝나면 알림, 보고 있으면 창이 포�
   expect(notificationFor(done("c1"), state, false)?.body).toBe("app · 채팅 2");
 });
 
+test("끝난 턴의 요지와 한 일을 본문에 싣고, 사용자가 붙인 채팅 이름을 쓴다", () => {
+  const at = (event: unknown) => ({ type: "chat.event", workspaceId: "/p/app", chatId: "main", event }) as ServerMsg;
+  const s2 = ([
+    { type: "local.chat.rename", workspaceId: "/p/app", chatId: "main", title: "로그인" },
+    { type: "local.user", text: "고쳐 줘", chatId: "main" },
+    at({ type: "tool", id: "t", name: "Edit", status: "started", input: { file_path: "/a" } }),
+    at({ type: "tool", id: "t", name: "", status: "completed" }),
+    at({ type: "text", text: "**오류**를 고쳤습니다." }),
+    at({ type: "done" }),
+  ] as Parameters<typeof reduce>[1][]).reduce(reduce, state);
+  const body = notificationFor(done("main"), s2, true)!.body.split("\n");
+  expect(body[0]).toBe("오류를 고쳤습니다.");
+  expect(body[1]).toStartWith("파일 1개 수정 · ");
+  expect(body[2]).toBe("app · 로그인");
+});
+
 test("오류·승인 요청도 알린다. 그 밖의 이벤트는 알리지 않는다", () => {
   const err: ServerMsg = { type: "chat.event", workspaceId: "/p/app", chatId: "main", event: { type: "error", kind: "limit", message: "한도" } };
-  expect(notificationFor(err, state, true)?.title).toBe("오류로 멈춤");
+  expect(notificationFor(err, state, true)).toMatchObject({ title: "오류로 멈춤", body: "한도\napp · 채팅 1" });
   const perm: ServerMsg = { type: "permission.request", workspaceId: "/p/app", chatId: "main", id: "1", tool: "Bash" };
   expect(notificationFor(perm, state, true)).toMatchObject({ title: "승인 필요: Bash" });
   const text: ServerMsg = { type: "chat.event", workspaceId: "/p/app", chatId: "main", event: { type: "text", text: "x" } };

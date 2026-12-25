@@ -363,6 +363,8 @@ export type ClientMsg =
   /** 이슈 칸반용 목록(읽기만). 응답은 git.issues. */
   | { type: "git.issues"; workspaceId: string }
   /** 이 폴더의 worktree 준비 설정 읽기·저장. 저장은 그 명령의 실행을 승인하는 것이다. 응답은 worktree.setup. */
+  /** 준비에 실패한 worktree 채팅을 같은 조건으로 다시 연다. */
+  | { type: "chat.setup.retry"; workspaceId: string; chatId: string }
   | { type: "worktree.setup.get"; workspaceId: string }
   | ({ type: "worktree.setup.save"; workspaceId: string } & WorktreeSetup)
   /** 가온이 만든 worktree 목록. 응답은 worktrees. */
@@ -466,6 +468,8 @@ export type ServerMsg =
   | { type: "git.issues"; workspaceId: string; issues: IssueCard[] | null }
   | { type: "ssh.hosts"; hosts: string[] }
   | { type: "bots"; list: BotStatus[] }
+  /** worktree 채팅을 열기 전 준비의 진행. done이면 곧 chat.ready가 온다. skipped는 직접 고른 가지라 아무것도 하지 않은 것. */
+  | { type: "chat.setup"; workspaceId: string; chatId: string; worktree: string; state: "running" | "failed" | "skipped" | "done"; message?: string; output?: string }
   | { type: "worktree.setup"; workspaceId: string; setup: WorktreeSetup; saved?: true; error?: string }
   | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean }[]; error?: string }
   /** checkedOut: 이미 어느 worktree에 체크아웃돼 새로 꺼낼 수 없다. remote면 name이 "origin/이름". */

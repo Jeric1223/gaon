@@ -57,6 +57,8 @@ export interface ChatState {
   /** 연결이 끊겨 서버 쪽 세션이 사라졌다. 워크스페이스가 다시 열리면 이어 연다. */
   stale?: true;
   ready: boolean;
+  /** worktree 준비(chat.setup)의 진행·실패·건너뜀. */
+  setup?: { state: "running" | "failed" | "skipped"; worktree: string; message?: string; output?: string };
   streaming: boolean;
   messages: ChatMessage[];
   pendingPermissions: Permission[];
@@ -604,7 +606,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       if (m.connected) return { ...s, connected: true };
       // 서버는 연결마다 세션을 따로 쥐어서, 끊기면 진행 중인 응답과 승인 요청이 모두 사라진다.
       const chats = Object.fromEntries(
-        Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], stale: true as const } : c]),
+        Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], setup: undefined, stale: true as const } : c]),
       );
       // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
       return { ...s, connected: false, chats, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {} };
@@ -788,8 +790,21 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, dialog: null };
     case "secrets":
       return { ...s, secretNames: { ...s.secretNames, [m.workspaceId]: { ...s.secretNames[m.workspaceId], [m.packId ?? ""]: m.names } } };
+    case "chat.setup": {
+      const { state, worktree, message, output } = m;
+      // 분업 하위 작업처럼 화면이 요청하지 않은 채팅도 여기서 생긴다. requested로 두어 화면이 겹쳐 열지 않게 한다.
+      return withChat(s, m.workspaceId, m.chatId, ({ setup: _, ...c }) => ({
+        ...c,
+        requested: true,
+        ready: false,
+        worktree: c.worktree ?? { name: worktree },
+        ...(state === "done" ? {} : { setup: { state, worktree, ...(message ? { message } : {}), ...(output ? { output } : {}) } }),
+      }));
+    }
     case "chat.ready":
-      return withChat({ ...s, notice: null }, m.workspaceId, m.chatId, ({ stale: _stale, term: _term, sessionId, ...c }) => ({
+      return withChat({ ...s, notice: null }, m.workspaceId, m.chatId, ({ stale: _stale, term: _term, sessionId, setup, ...c }) => ({
+        // 건너뛴 이유는 채팅이 열린 뒤에도 남긴다.
+        ...(setup?.state === "skipped" ? { setup } : {}),
         ...c,
         ...(sessionId && !m.fresh ? { sessionId } : {}),
         ready: true,
@@ -1108,6 +1123,8 @@ interface Actions {
   sendChat(text: string, images?: ChatImage[], chatId?: string): void;
   /** 응답 중인 채팅의 대기열에 넣는다. */
   queueChat(text: string, images?: ChatImage[], chatId?: string): void;
+  /** 실패한 worktree 준비를 다시 시도한다. */
+  retrySetup(chatId?: string): void;
   unqueueChat(index: number, chatId?: string): void;
   interrupt(chatId?: string): void;
   /** answers: 질문 도구에 대한 답(질문 → 답). */
@@ -1594,6 +1611,10 @@ export const useStore = create<State & Actions>((set, get) => {
       askNotificationPermission();
       dispatch({ type: "local.user", text, images, chatId });
       socket?.send({ type: "chat.send", text, ...(images?.length ? { images } : {}), workspaceId: w.id, chatId: chatId ?? w.activeChat });
+    },
+    retrySetup(chatId) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "chat.setup.retry", workspaceId: w.id, chatId: chatId ?? w.activeChat });
     },
     queueChat(text, images, chatId) {
       const w = activeWorkspaceView(get());

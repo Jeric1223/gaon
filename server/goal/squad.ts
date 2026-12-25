@@ -16,6 +16,9 @@ export interface SquadResult {
 }
 export type Synth = (i: { squad: Squad; results: SquadResult[]; cwd: string }) => Promise<{ verdict?: { achieved: boolean; summary: string }; costUsd: number }>;
 
+/** worktree 준비에 실패해 채팅을 열지 못했다. 고치고 이어 갈 수 있어 작업을 실패가 아니라 일시정지로 둔다. */
+export class SetupFailed extends Error {}
+
 /** 분업이 바깥에 시키는 일. Connection이 구현한다. */
 export interface SquadHost {
   /** 하위 작업의 worktree 채팅을 연다. 이미 있으면 그 worktree를 이어 쓴다. */
@@ -28,6 +31,8 @@ export interface SquadHost {
   goal(goalId: string): Promise<Goal | undefined>;
   /** 이미 있는 가온 worktree 이름. */
   takenNames(workspaceId: string): Promise<string[]>;
+  /** 하위 작업의 채팅을 여는 중(worktree 준비)이면 취소한다. */
+  cancelOpen?(squad: Squad, task: SquadTask): void;
   diffStat(cwd: string): Promise<string>;
   changed(squad: Squad): void;
 }
@@ -176,6 +181,7 @@ export class SquadRunner {
     s.status = "stopped";
     for (const t of s.tasks) {
       if (finished(t)) continue;
+      this.host.cancelOpen?.(s, t);
       if (t.goalId) await this.host.stopGoal(t.goalId).catch(() => {});
       t.status = "stopped";
     }
@@ -231,8 +237,11 @@ export class SquadRunner {
         }
       }
     } catch (e) {
-      t.status = "failed";
-      t.error = message(e);
+      // 여는 사이 중단된 작업은 중단으로 남긴다.
+      if (!finished(t)) {
+        t.status = e instanceof SetupFailed ? "paused" : "failed";
+        t.error = message(e);
+      }
     }
     await this.save(s);
     if (finished(t)) await this.pump(s);

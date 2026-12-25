@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { SetupCard } from "../components/SetupCard";
 import { nextPinned } from "../stickToBottom";
 import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -60,7 +61,7 @@ const GOAL: CommandInfo = { name: "goal", kind: "gaon", description: "목표를 
 export function Chat({ chatId }: { chatId?: string } = {}) {
   const s = useStore();
   const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
-  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost } = selectChat(s, chatId);
+  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost, setup } = selectChat(s, chatId);
   const [usageOpen, setUsageOpen] = useState(false);
   // 이미 열려 있으면 그대로 둔다(toggle은 닫아 버린다).
   const openTerminal = (workspaceId: string) => {
@@ -260,6 +261,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             </ul>
           </div>
         )}
+        {setup && <SetupCard setup={setup} onRetry={() => s.retrySetup(chatId)} />}
         <RewindContext value={rewindContext}>
           <MessageList messages={messages} />
         </RewindContext>
@@ -345,7 +347,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         <textarea
           ref={textarea}
           value={text}
-          placeholder={!chatReady ? "채팅을 여는 중…" : streaming ? "응답이 끝나면 보낼 메시지를 입력하세요" : "메시지를 입력하세요"}
+          placeholder={!chatReady ? (setup?.state === "failed" ? "worktree 준비에 실패했습니다" : setup ? "worktree를 준비하는 중…" : "채팅을 여는 중…") : streaming ? "응답이 끝나면 보낼 메시지를 입력하세요" : "메시지를 입력하세요"}
           disabled={!chatReady}
           onChange={(e) => {
             edit(e.target.value);

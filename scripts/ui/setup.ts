@@ -1,5 +1,7 @@
 // worktree 준비 설정 창: 저장한 것만 임시 HOME의 파일에 남고, 다시 열면 그대로 보인다. 잘못된 값은 저장하지 않는다.
-import { readFile, realpath } from "node:fs/promises";
+// 이어서 worktree 채팅을 열면 저장한 준비가 돌고, 실패하면 출력과 "다시 시도"가 보인다. 임시 저장소만 쓴다.
+import { execFileSync } from "node:child_process";
+import { readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { openApp } from "../smoke/app";
 import type { Page } from "../smoke/chrome";
@@ -45,4 +47,42 @@ export async function setupCheck(run: Run): Promise<void> {
   await openDialog(page);
   await page.waitFor(`${field("준비 명령")}.value === 'bun install' && ${field("복사할 파일")}.value === '.env.local'`, "저장한 값");
   expect(true, "다시 열면 저장한 값이 보임");
+  await page.click(button("닫기"), "닫기");
+  await page.waitFor(`!${dialog}`, "창 닫힘");
+
+  await prepareCheck(run, page);
+}
+
+const card = `document.querySelector('.setup-card')`;
+
+async function prepareCheck(run: Run, page: Page): Promise<void> {
+  const home = path.join(await realpath(run.dir), "home");
+  const work = path.join(home, "gaon");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: work, env: { PATH: process.env.PATH, HOME: home } });
+  git("init", "-q");
+  await writeFile(path.join(work, ".gitignore"), ".env.local\n");
+  git("add", ".gitignore");
+  git("commit", "-qm", "init");
+  await writeFile(path.join(work, ".env.local"), "TOKEN=1\n");
+
+  await openDialog(page);
+  await fill(page, "준비 명령", 'echo 설치하는 중; test -e "$HOME/fixed"');
+  await fill(page, "복사할 파일", ".env.local");
+  await page.click(button("저장"), "저장");
+  await page.waitFor(`${dialog}.textContent.includes('저장했습니다')`, "저장 알림");
+  await page.click(button("닫기"), "닫기");
+  await page.waitFor(`!${dialog}`, "창 닫힘");
+
+  await page.eval(`void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))`);
+  const item = `[...document.querySelectorAll('[role="option"]')].find((e) => e.textContent.includes('새 채팅 (worktree)'))`;
+  await page.waitFor(`${item} && ${dialog}.getAnimations({ subtree: true }).every((a) => a.playState === 'finished')`, "명령 팔레트");
+  await page.click(item, "새 채팅 (worktree)");
+  await page.waitFor(`${card}?.getAttribute('role') === 'alert' && ${card}.checkVisibility()`, "준비 실패", 20_000);
+  expect(await page.eval<boolean>(`${card}.textContent.includes('종료 코드 1') && ${card}.querySelector('pre').textContent.includes('설치하는 중') && !${composer(0)}`), "준비가 실패하면 이유와 출력이 보이고 채팅은 열리지 않음");
+
+  await writeFile(path.join(home, "fixed"), "");
+  await page.click(`[...${card}.querySelectorAll('button')].find((b) => b.textContent === '다시 시도')`, "다시 시도");
+  await page.waitFor(`!${card} && ${composer(0)}`, "채팅 열림", 20_000);
+  const copied = (await readdir(path.join(home, ".gaon", "worktrees"), { recursive: true })).find((f) => f.endsWith(".env.local"));
+  expect(!!copied && (await readFile(path.join(home, ".gaon", "worktrees", copied), "utf8")) === "TOKEN=1\n", "다시 시도하면 준비를 마치고 채팅이 열리며, 파일이 worktree에 복사됨");
 }

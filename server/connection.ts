@@ -20,10 +20,11 @@ import { gitDiff, gitDiffAll, gitImageDiff, gitStatus, root as gitRoot } from ".
 import { changeSummary } from "./goal/changes";
 import type { Judge } from "./goal/judge";
 import { GoalRunner, type TurnResult } from "./goal/runner";
-import { type Planner, SquadRunner, type Synth } from "./goal/squad";
+import { type Planner, SetupFailed, SquadRunner, type Synth } from "./goal/squad";
 import { GoalStore, SquadStore } from "./goal/store";
 import { runCheck } from "./goal/verify";
 import { exec } from "./git/status";
+import { isPrepared, prepare, preparingIn } from "./worktreePrepare";
 import { SetupStore } from "./worktreeSetup";
 import { ensureWorktree, listBranches, listWorktrees, removeWorktree, worktreeCwd } from "./git/worktree";
 import { loadPack } from "./packs/loader";
@@ -109,6 +110,8 @@ export interface ConnectionDeps {
   bots?: BotService;
   /** 폴더별 worktree 준비 설정. 없으면 메모리에만 둔다. */
   setups?: SetupStore;
+  /** 준비 명령 시간 제한. 테스트가 줄인다. */
+  setupTimeoutMs?: number;
   /** 채팅별 git worktree를 만드는 폴더(~/.gaon/worktrees). 없으면 worktree 채팅을 거부한다. */
   worktreeRoot?: string;
   /** 목표 저장소. 없으면 메모리에만 둔다. */
@@ -125,7 +128,7 @@ export interface ConnectionDeps {
  * 앱(데스크톱·개발 서버)이 반드시 넘겨야 하는 의존성. 빠지면 typecheck가 실패한다 — 선택 항목이라 조용히 꺼지는 일이 없게.
  * 여기서 빼는 것은 Connection의 기본값을 그대로 쓰거나 테스트만 바꿔 끼우는 것뿐이다. ConnectionDeps에 새로 더한 것은 저절로 필수가 된다.
  */
-export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "recordClock">>;
+export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "recordClock" | "setupTimeoutMs">>;
 
 /** 폰이 붙을 때 보내는 지난 대화의 채팅당 상한(오래된 것부터 버린다). */
 const MAX_TRANSCRIPT_ITEMS = 500;
@@ -188,6 +191,9 @@ interface PendingPermission {
   req: { tool: string; server?: string; input?: unknown };
 }
 
+/** 폰에게 이유를 돌려줘야 하는 거절. 다른 오류와 달리 hub까지 던져 폰에 phone.error로 보낸다. */
+class PhoneRefusal extends Error {}
+
 /** WebSocket 한 연결의 상태와 메시지 처리. 전송 수단은 send 콜백으로 주입한다. */
 export class Connection {
   /** 열린 워크스페이스. 키 = workspace.dir(= 프로토콜의 workspaceId). */
@@ -195,9 +201,13 @@ export class Connection {
   /** 메시지가 workspaceId를 생략했을 때 쓰는, 마지막으로 연 워크스페이스. */
   private active?: string;
   /** PR을 만드는 중인 워크스페이스(두 번 누르기). */
-  private setups: SetupStore;
   private creatingPr = new Set<string>();
   private permissions = new Map<string, PendingPermission>();
+  private setups: SetupStore;
+  /** 준비 중인 채팅(tkey → 취소). 채팅·폴더를 닫으면 명령을 끝낸다. */
+  private opening = new Map<string, AbortController>();
+  /** 준비에 실패한 채팅의 다시 열기(tkey → 같은 조건의 openChat). */
+  private retries = new Map<string, () => Promise<unknown>>();
   private terminals: Terminals;
   private trust: TrustStore;
   /** 채팅별 지난 대화(키 = workspaceId + 채팅 id). 폰이 나중에 붙어도 이어 볼 수 있게 쌓는다. */
@@ -336,6 +346,7 @@ export class Connection {
     try {
       await this.dispatch(msg, origin);
     } catch (e) {
+      if (origin === "phone" && e instanceof PhoneRefusal) throw e;
       this.send({ type: "error", message: e instanceof Error ? e.message : String(e) });
     }
   }
@@ -581,6 +592,7 @@ export class Connection {
       case "workspace.close": {
         const w = this.workspaces.get(msg.workspaceId);
         if (!w) return;
+        this.cancelOpening(`${msg.workspaceId}\0`);
         for (const chatId of [...w.chats.keys()]) await this.closeChat(msg.workspaceId, chatId);
         this.terminals.closeWorkspace(msg.workspaceId);
         await this.closePacks(w);
@@ -693,7 +705,18 @@ export class Connection {
         this.harnessId = msg.harness;
         if (msg.fork && (msg.harness !== "claude" || !msg.resume)) throw new Error("대화 갈라지기는 Claude 채팅의 지난 세션에서만 됩니다");
         if (msg.branch !== undefined && !msg.worktree) throw new Error("가지를 고르면 worktree 이름도 줘야 합니다");
-        return this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork, msg.branch, msg.fromTerm);
+        await this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork, msg.branch, msg.fromTerm, origin);
+        return;
+      case "chat.setup.retry": {
+        if (origin === "phone") throw new Error("worktree 준비는 맥에서 해 주세요");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const key = this.tkey(w.id, msg.chatId);
+        const retry = this.retries.get(key);
+        // 두 번 눌러도 한 번만.
+        this.retries.delete(key);
+        await retry?.();
+        return;
+      }
       case "chat.send": {
         const w = this.requireWorkspace(msg.workspaceId);
         const chatId = msg.chatId ?? DEFAULT_CHAT;
@@ -1109,7 +1132,7 @@ export class Connection {
     this.send({ type: "secrets", workspaceId, packId: pack.manifest.id, names });
   }
 
-  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true, branch?: string, fromTerm?: string): Promise<void> {
+  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true, branch?: string, fromTerm?: string, origin?: "phone"): Promise<{ setupFailed: string } | void> {
     const w = this.requireWorkspace(workspaceId);
     const { ws } = w;
     if (w.loading) await w.loading;
@@ -1120,6 +1143,11 @@ export class Connection {
     if (worktree && !this.deps.worktreeRoot) throw new Error("worktree 폴더가 정해지지 않아 worktree 채팅을 열 수 없습니다");
     const wt = worktree ? await ensureWorktree(ws.dir, this.deps.worktreeRoot!, worktree, branch) : undefined;
     const cwd = wt?.cwd ?? ws.dir;
+    // 폰 요청으로는 맥에서 준비 명령이 시작되지 않는다. 열려 있던 채팅을 닫기 전에 거절한다.
+    if (wt?.trusted && origin === "phone") {
+      const { setup, error } = await this.setups.get(ws.dir);
+      if (error || (setup && !(await isPrepared(ws.dir, cwd, setup)))) throw new PhoneRefusal("이 worktree는 아직 준비되지 않았습니다. 맥에서 준비해 주세요");
+    }
     await this.closeChat(w.id, chatId);
     this.transcripts.delete(this.tkey(w.id, chatId));
     let fresh = false;
@@ -1132,6 +1160,14 @@ export class Connection {
         resume = undefined;
         fresh = true;
       }
+    }
+
+    if (wt) {
+      // fromTerm의 터미널은 이미 닫았으므로 다시 열 때는 넘기지 않는다.
+      const again = () => this.openChat(harness, w.id, chatId, resume, worktree, fork, branch);
+      const failed = await this.prepareWorktree(w, chatId, worktree!, wt, origin, again);
+      if (failed === "cancelled") return;
+      if (failed) return { setupFailed: failed.message };
     }
 
     const packs = chatOnly ? [] : [...w.packs].flatMap(([id, slot]) => (slot.pack ? [{ id, pack: slot.pack }] : []));
@@ -1208,6 +1244,65 @@ export class Connection {
     this.send({ type: "chat.ready", workspaceId: w.id, chatId, ...(wt ? { worktree: wt } : {}), ...(fresh ? { fresh: true as const } : {}) });
     const options = await session.options?.();
     if (options) this.send({ type: "chat.options", workspaceId: w.id, chatId, ...options });
+  }
+
+  /** 저장된 준비를 마친 뒤에 채팅을 연다. 열지 말아야 하면 이유를 돌려준다. */
+  private async prepareWorktree(
+    w: OpenWorkspace & { id: string },
+    chatId: string,
+    name: string,
+    wt: { cwd: string; trusted: boolean },
+    origin: "phone" | undefined,
+    again: () => Promise<unknown>,
+  ): Promise<{ message: string } | "cancelled" | undefined> {
+    const key = this.tkey(w.id, chatId);
+    const tell = (state: "running" | "failed" | "skipped" | "done", message?: string, output?: string) =>
+      this.send({ type: "chat.setup", workspaceId: w.id, chatId, worktree: name, state, ...(message && { message }), ...(output && { output }) });
+    const abort = new AbortController();
+    this.opening.set(key, abort);
+    try {
+      const { setup, error } = await this.setups.get(w.ws.dir);
+      if (abort.signal.aborted) return "cancelled";
+      if (!setup && !error) return;
+      // 직접 고른 가지는 남의 코드일 수 있다. 설치 명령이 그 가지의 스크립트를 돌리고 비밀 파일을 읽게 하지 않는다.
+      if (!wt.trusted) return void tell("skipped", "직접 고른 가지라 준비(파일 복사·명령)를 실행하지 않았습니다");
+      // 폰에서는 위에서 준비가 끝난 것만 통과시켰다. 그사이 바뀌었어도 실행하지 않는다.
+      if (origin === "phone") return;
+      let result: { message: string; output: string } | undefined;
+      if (error) result = { message: error, output: "" };
+      else {
+        let shown = 0;
+        let later: ReturnType<typeof setTimeout> | undefined;
+        let latest = { message: "", output: "" };
+        const flush = () => {
+          later = undefined;
+          shown = Date.now();
+          tell("running", latest.message, latest.output);
+        };
+        const done = await prepare({ source: w.ws.dir, cwd: wt.cwd, setup: setup!, timeoutMs: this.deps.setupTimeoutMs }, abort.signal, (p) => {
+          latest = { message: p.step === "copy" ? "파일 복사 중" : "준비 명령 실행 중", output: p.output };
+          // 출력이 쏟아져도 화면에는 0.2초에 한 번만 보낸다.
+          if (Date.now() - shown >= 200) flush();
+          else later ??= setTimeout(flush, 200);
+        });
+        clearTimeout(later);
+        if (abort.signal.aborted) return "cancelled";
+        if (!done.ok) result = done;
+        else tell("done");
+      }
+      if (!result) return;
+      this.retries.set(key, again);
+      tell("failed", result.message, result.output);
+      return { message: result.message };
+    } finally {
+      if (this.opening.get(key) === abort) this.opening.delete(key);
+    }
+  }
+
+  /** 열쇠가 prefix로 시작하는 준비를 취소한다. */
+  private cancelOpening(prefix: string): void {
+    for (const [key, abort] of this.opening) if (key.startsWith(prefix)) abort.abort();
+    for (const key of this.retries.keys()) if (key.startsWith(prefix)) this.retries.delete(key);
   }
 
   private async openTerm(msg: Extract<ClientMsg, { type: "term.open" }>): Promise<void> {
@@ -1423,7 +1518,8 @@ export class Connection {
     return {
       openTask: async (squad, task) => {
         const chatId = `sq-${squad.id.slice(0, 6)}-${task.name}`;
-        await this.openChat("claude", squad.workspaceId, chatId, undefined, task.name);
+        const opened = await this.openChat("claude", squad.workspaceId, chatId, undefined, task.name);
+        if (opened) throw new SetupFailed(opened.setupFailed);
         const chat = this.workspaces.get(squad.workspaceId)?.chats.get(chatId);
         if (!chat) throw new Error("하위 작업 채팅을 열지 못했습니다");
         return { chatId, cwd: chat.cwd };
@@ -1433,7 +1529,8 @@ export class Connection {
         let chat = this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
         // 화면이 아직 다시 열지 않았으면 같은 worktree로 연다(세션은 새로 시작한다).
         if (!chat) {
-          await this.openChat("claude", goal.workspaceId, goal.chatId, undefined, task.name);
+          const opened = await this.openChat("claude", goal.workspaceId, goal.chatId, undefined, task.name);
+          if (opened) throw new SetupFailed(opened.setupFailed);
           chat = this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
         }
         if (!chat) throw new Error("하위 작업 채팅을 열지 못했습니다");
@@ -1452,6 +1549,7 @@ export class Connection {
         const w = this.requireWorkspace(workspaceId);
         return this.deps.worktreeRoot ? (await listWorktrees(w.ws.dir, this.deps.worktreeRoot)).map((x) => x.name) : [];
       },
+      cancelOpen: (squad, task) => this.opening.get(this.tkey(squad.workspaceId, `sq-${squad.id.slice(0, 6)}-${task.name}`))?.abort(),
       diffStat: changeSummary,
       changed: (squad) => this.send({ type: "squad.update", squad }),
     };
@@ -1478,6 +1576,9 @@ export class Connection {
   }
 
   private async closeChat(workspaceId: string, chatId: string): Promise<void> {
+    const key = this.tkey(workspaceId, chatId);
+    this.opening.get(key)?.abort();
+    this.retries.delete(key);
     const w = this.workspaces.get(workspaceId);
     const chat = w?.chats.get(chatId);
     if (!w || !chat) return;
@@ -1521,6 +1622,7 @@ export class Connection {
     const wt = root ? (await listWorktrees(w.ws.dir, root)).find((x) => x.name === name) : undefined;
     if (!wt) throw new Error(`worktree를 찾을 수 없습니다: ${name}`);
     const inUse = [...this.workspaces.values()].some((o) => [...o.chats.values()].some((chat) => chat.cwd === wt.path || chat.cwd.startsWith(wt.path + path.sep)));
+    if (preparingIn(wt.path)) throw new Error(`준비 중이라 지우지 않았습니다: ${wt.branch}`);
     if (inUse) throw new Error(`채팅이 열려 있어 지우지 않았습니다. 그 채팅을 먼저 닫아 주세요: ${wt.branch}`);
     if (this.terminals.usesDir(wt.path)) throw new Error(`터미널이 열려 있어 지우지 않았습니다. 그 탭을 먼저 닫아 주세요: ${wt.branch}`);
     await removeWorktree(w.ws.dir, root!, name);
@@ -1545,6 +1647,7 @@ export class Connection {
   private async shutdown(): Promise<void> {
     clearInterval(this.scheduleTimer);
     this.unregister?.();
+    this.cancelOpening("");
     const terminals = this.terminals.closeAll();
     await this.goals?.closeAll("연결 끊김");
     for (const w of this.workspaces.values()) await this.closePacks(w);

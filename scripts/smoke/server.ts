@@ -43,6 +43,7 @@ async function main() {
         },
         trust,
         setups,
+        worktreeRoot: path.join(homedir(), BRAND.settingsDir, "worktrees"),
         spawnPty: fakePty,
       }),
   });

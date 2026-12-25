@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { renderMermaid } from "../mermaidFrame";
 import { Button } from "@/components/ui/button";
 import type { ImageDiff } from "../../../shared/protocol";
 import { parseDelimited } from "../csv";
@@ -83,10 +84,8 @@ export function ImageCompare({ image, path }: { image: ImageDiff; path: string }
   );
 }
 
-let seq = 0;
-
 /**
- * Mermaid 다이어그램. 라이브러리는 처음 쓸 때 불러온다.
+ * Mermaid 다이어그램. 네트워크가 막힌 칸에서 그린다(mermaidFrame). 라이브러리는 처음 쓸 때 불러온다.
  * 채팅(모델이 쓴 글)에서도 그리므로 SVG를 <img>로 넣는다: 이미지 안의 SVG는 스크립트를 돌리지 않고 밖의 자원도 읽지 않는다.
  */
 export function MermaidDiagram({ source }: { source: string }) {
@@ -95,10 +94,7 @@ export function MermaidDiagram({ source }: { source: string }) {
     let alive = true;
     void (async () => {
       try {
-        const { default: mermaid } = await import("mermaid");
-        const dark = document.documentElement.dataset.theme === "dark";
-        mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default" });
-        const { svg, width } = await mermaid.render(`gaon-mermaid-${++seq}`, source);
+        const { svg, width } = await renderMermaid(source, document.documentElement.dataset.theme === "dark");
         // SVG는 width="100%"로 나와서 그대로 두면 칸 너비만큼 커진다. 그린 크기를 쓰고 칸보다 크면 줄인다.
         if (alive) setOut({ src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width });
       } catch (e) {

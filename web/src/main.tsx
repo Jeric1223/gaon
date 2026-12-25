@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import { createRoot } from "react-dom/client";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ApprovalDialog } from "./components/ApprovalDialog";
 import { PaneArea } from "./components/panes/PaneArea";
 import { PackConfirmDialog } from "./components/PackConfirmDialog";
@@ -99,7 +100,9 @@ function App() {
   if (settingsOpen) {
     return (
       <div className="h-screen">
-        <Settings onClose={() => setSettingsOpen(false)} />
+        <ErrorBoundary name="설정" className="h-full" onClose={() => setSettingsOpen(false)}>
+          <Settings onClose={() => setSettingsOpen(false)} />
+        </ErrorBoundary>
         <ApprovalDialog />
       </div>
     );
@@ -138,7 +141,10 @@ function App() {
 
 startTheme();
 createRoot(document.getElementById("root")!).render(
-  <TooltipProvider>
-    <App />
-  </TooltipProvider>,
+  // 위의 어느 경계에도 안 걸린 예외의 마지막 방어선. 흰 화면 대신 다시 열 길을 남긴다.
+  <ErrorBoundary name="가온" className="h-screen">
+    <TooltipProvider>
+      <App />
+    </TooltipProvider>
+  </ErrorBoundary>,
 );

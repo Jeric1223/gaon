@@ -19,6 +19,7 @@ import { useTerminals } from "../../terminal/store";
 import { TerminalView } from "../terminal/TerminalView";
 import { StatusDot } from "../StatusDot";
 import { PackTabView } from "./PackTabView";
+import { ErrorBoundary } from "../ErrorBoundary";
 import { FileTab } from "../FileTab";
 import { AllDiffs } from "../AllDiffs";
 import { WebPane } from "../WebPane";
@@ -218,7 +219,13 @@ function closePaneTab(workspaceId: string, paneId: string, t: PaneTab) {
 
 function PaneNodeView({ node, ctx }: { node: PaneNode; ctx: Ctx }) {
   const resize = usePanes((s) => s.resize);
-  if (node.type === "leaf") return <PaneLeaf paneId={node.id} ctx={ctx} />;
+  if (node.type === "leaf") {
+    return (
+      <ErrorBoundary key={node.id} name="이 칸" className="flex-1">
+        <PaneLeaf paneId={node.id} ctx={ctx} />
+      </ErrorBoundary>
+    );
+  }
   const row = node.direction === "vertical";
   const onDivider = (e: PointerEvent<HTMLDivElement>) => {
     const box = e.currentTarget.parentElement!.getBoundingClientRect();
@@ -426,6 +433,8 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
         </div>
       </div>
       <div className="pane-body">
+        {/* 본문의 예외는 탭 줄을 남긴 채 여기서 멈춘다. key: 다른 탭으로 옮기면 오류 화면을 걷는다. */}
+        <ErrorBoundary key={current ? tabKey(current) : "empty"} name="이 칸" className="flex-1">
         {!current ? (
           // 빈 칸: 여기서 할 수 있는 일(채팅·터미널 열기, 탭 끌어오기)을 바로 보여 준다.
           <div className="pane-empty">
@@ -456,6 +465,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
             return hit ? <PackTabView pack={hit.pack} tab={hit.tab} onOpenChat={() => reveal(workspaceId, paneId, { kind: "chat", chatId: activeChatOf(workspaceId) })} onSkill={ctx.onSkill} onPack={ctx.onPack} /> : null;
           })()
         )}
+        </ErrorBoundary>
         {dragging && (
           <div
             className="pane-drop"

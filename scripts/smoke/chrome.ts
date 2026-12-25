@@ -18,6 +18,8 @@ export interface Page {
   /** 초점이 있는 곳에 글을 넣는다. */
   type(text: string): Promise<void>;
   enter(): Promise<void>;
+  /** 요소 가운데에서 휠을 굴린다(음수 = 위로). */
+  wheel(element: string, deltaY: number): Promise<void>;
   /** 페이지에서 잡히지 않은 예외. */
   errors: string[];
 }
@@ -89,6 +91,9 @@ export async function openChrome(run: Run): Promise<Page> {
   };
   const key = (type: string) => send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}) });
 
+  const center = (element: string) =>
+    evaluate<{ x: number; y: number }>(`(() => { const el = ${element}; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+
   return {
     errors,
     eval: evaluate,
@@ -102,8 +107,11 @@ export async function openChrome(run: Run): Promise<Page> {
     },
     async click(element, what) {
       await waitFor(element, what);
-      const at = await evaluate<{ x: number; y: number }>(`(() => { const el = ${element}; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      const at = await center(element);
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+    },
+    async wheel(element, deltaY) {
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", ...(await center(element)), deltaX: 0, deltaY });
     },
     type: async (text) => void (await send("Input.insertText", { text })),
     async enter() {

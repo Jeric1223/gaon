@@ -4,6 +4,25 @@ import type { TranscriptItem } from "../../shared/protocol";
 
 export const REPLY = "결과는 다음과 같습니다.\n\n| 항목 | 값 |\n| --- | ---: |\n| 점검용행 | 42 |\n";
 
+const paragraphs = (label: string, n: number) => Array.from({ length: n }, (_, i) => `${label} ${i + 1}번째 문단입니다.\n\n`).join("");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 화면 점검이 보낸 글의 표시에 따라 답을 바꾼다. 표시가 없으면 reply 하나. */
+async function* answer(prompt: string, reply: string): AsyncGenerator<string> {
+  if (prompt.includes("[[crash]]")) return yield "[[crash]] 답";
+  if (prompt.includes("[[long]]")) return yield paragraphs("긴 답", 80);
+  if (prompt.includes("[[stream]]")) {
+    // 첫 조각 전에 화면을 올려 둘 틈을 준다.
+    await sleep(700);
+    for (let i = 0; i < 40; i++) {
+      yield paragraphs(`조각 ${i + 1}`, 2);
+      await sleep(80);
+    }
+    return;
+  }
+  yield reply;
+}
+
 export function createFake(reply: string = REPLY): Pick<ConnectionDeps, "harness" | "history"> {
   const sessions = new Map<string, TranscriptItem[]>();
   let seq = 0;
@@ -16,8 +35,12 @@ export function createFake(reply: string = REPLY): Pick<ConnectionDeps, "harness
           async *send(text) {
             const items = sessions.get(id) ?? [];
             sessions.set(id, items);
-            items.push({ type: "user", text }, { type: "text", text: reply }, { type: "done", sessionId: id });
-            yield { type: "text", text: reply };
+            items.push({ type: "user", text });
+            for await (const chunk of answer(text, reply)) {
+              items.push({ type: "text", text: chunk });
+              yield { type: "text", text: chunk };
+            }
+            items.push({ type: "done", sessionId: id });
             yield { type: "done", sessionId: id };
           },
           interrupt: async () => {},

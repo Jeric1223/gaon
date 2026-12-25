@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p web/tsconfig.json",
     "test": "bun test",
     "smoke": "bun scripts/smoke.ts",
+    "check:ui": "bun scripts/ui-check.ts",
     "build:web": "vite build",
     "build:main": "bun scripts/build-main.ts",
     "build:app": "bun run build:web && bun run build:main && electron-builder",

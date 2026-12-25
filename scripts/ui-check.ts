@@ -1,0 +1,20 @@
+// `bun run check:ui [pane outside]`: 화면 동작을 실제 Chrome에서 확인한다(Chrome 필요, 모델은 부르지 않는다).
+import { withRun } from "./smoke/run";
+import { outsideCheck, paneCheck } from "./ui/boundary";
+
+const CHECKS = { pane: paneCheck, outside: outsideCheck };
+const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(CHECKS);
+let failed = 0;
+for (const name of names) {
+  const check = CHECKS[name as keyof typeof CHECKS];
+  console.log(`== ${name}`);
+  try {
+    if (!check) throw new Error(`없는 점검: ${name}`);
+    await withRun({ timeoutMs: 55_000 }, check);
+    console.log(`통과: ${name}`);
+  } catch (e) {
+    console.error(`실패: ${name} — ${e instanceof Error ? e.message.split("\n--- 화면 글")[0] : e}`);
+    failed++;
+  }
+}
+process.exit(failed ? 1 : 0);

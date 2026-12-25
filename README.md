@@ -68,6 +68,7 @@ bun run build:app   # dist/*.dmg 생성(서명 안 함, 개인용)
 bun run typecheck
 bun test
 bun run smoke       # 임시 HOME·가짜 하네스로 앱을 띄워 점검(Chrome 필요)
+bun run check:ui    # 오류 화면·스크롤 동작 점검(Chrome 필요)
 ```
 
 - **앱 설치·업데이트**: `bun run build:app` 뒤 실행 중인 가온을 끄고 `dist/Gaon-<버전>-arm64.dmg`를 열어 Applications로 끌어 넣는다(또는 `dist/mac-arm64/Gaon.app`을 `/Applications`에 덮어쓴다). 서명하지 않아 처음 열 때 막히면 우클릭 → 열기.

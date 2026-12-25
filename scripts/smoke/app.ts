@@ -11,9 +11,9 @@ const ROOT = path.resolve(import.meta.dirname, "../..");
 const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png" };
 
 /** dist를 건드리지 않고 임시 폴더에 빌드한다. */
-async function buildWeb(run: Run): Promise<string> {
+async function buildWeb(run: Run, config?: string): Promise<string> {
   const out = path.join(run.dir, "web");
-  const child = run.spawn(path.join(ROOT, "node_modules/.bin/vite"), ["build", "--outDir", out, "--emptyOutDir", "--logLevel", "error"], { cwd: ROOT, env: process.env });
+  const child = run.spawn(path.join(ROOT, "node_modules/.bin/vite"), ["build", "--outDir", out, "--emptyOutDir", "--logLevel", "error", ...(config ? ["--config", config] : [])], { cwd: ROOT, env: process.env });
   let log = "";
   child.stdout?.on("data", (d) => (log += d));
   child.stderr?.on("data", (d) => (log += d));
@@ -61,9 +61,10 @@ async function startFakeServer(run: Run, token: string): Promise<number> {
   });
 }
 
-export async function openApp(run: Run): Promise<Page> {
+/** viteConfig: 점검용으로 고쳐 빌드할 때의 설정 파일. 없으면 제품과 같은 빌드. */
+export async function openApp(run: Run, opts: { viteConfig?: string } = {}): Promise<Page> {
   const token = randomBytes(16).toString("hex");
-  const webPort = await serveStatic(run, await buildWeb(run));
+  const webPort = await serveStatic(run, await buildWeb(run, opts.viteConfig));
   const port = await startFakeServer(run, token);
   const page = await openChrome(run);
   await page.goto(`http://127.0.0.1:${webPort}/#port=${port}&token=${token}`);

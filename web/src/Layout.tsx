@@ -3,6 +3,7 @@ import { FolderTree, GitBranch, PanelLeft, Settings as SettingsIcon, SquareTermi
 import { BRAND } from "../../shared/brand";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/class-names";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { CommandPalette } from "./components/CommandPalette";
 import { FilePanel } from "./components/FilePanel";
 import { FolderPicker } from "./components/FolderPicker";
@@ -98,7 +99,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
             <SquareTerminal size={16} />
           </Button>
         )}
-        {folder && <PackMenu rail />}
+        {folder && <ErrorBoundary name="팩"><PackMenu rail /></ErrorBoundary>}
         {folder && (
           <Button variant="muted-field-icon" size="icon-sm" className={RAIL_PRESSED} tooltip="Git 변경" aria-label="Git 변경" aria-pressed={showGit} onClick={() => setPanel(showGit ? null : "git")}>
             <GitBranch size={16} />
@@ -115,7 +116,9 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       </nav>
       <aside className="side" hidden={sidebarHidden}>
         <h1>{BRAND.name}</h1>
-        <WorkspaceList onAdd={() => void onAdd()} />
+        <ErrorBoundary name="사이드바">
+          <WorkspaceList onAdd={() => void onAdd()} />
+        </ErrorBoundary>
         <div className="side-foot">
           {/* 연결 상태는 레일의 점이 늘 보여 준다. 여기서는 끊겼을 때만 알린다. */}
           {!connected && <small className="bad">서버에 연결 중…</small>}
@@ -129,12 +132,31 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
         </div>
       </aside>
       <main>
-        {children}
-        <TerminalPanel />
+        <ErrorBoundary key={activeWorkspace ?? ""} name="작업 화면" className="flex-1">
+          {children}
+        </ErrorBoundary>
+        <ErrorBoundary name="터미널 패널">
+          <TerminalPanel />
+        </ErrorBoundary>
       </main>
-      {showGit && <GitPanel onClose={() => setPanel(null)} />}
-      {showFiles && <FilePanel onClose={() => setPanel(null)} />}
-      <StatusBar />
+      {showGit && (
+        <ErrorBoundary name="Git 패널" className="git-panel" onClose={() => setPanel(null)}>
+          <GitPanel onClose={() => setPanel(null)} />
+        </ErrorBoundary>
+      )}
+      {showFiles && (
+        <ErrorBoundary name="파일 패널" className="git-panel" onClose={() => setPanel(null)}>
+          <FilePanel onClose={() => setPanel(null)} />
+        </ErrorBoundary>
+      )}
+      {/* 상태 표시줄은 맨 아래 한 줄 자리를 그대로 차지한다. */}
+      <div data-region="statusbar" className="contents">
+        <ErrorBoundary name="상태 표시줄" className="status-bar">
+          <StatusBar />
+        </ErrorBoundary>
+      </div>
+      {/* 대화상자들은 떠 있는 것이라 오류 화면도 격자 밖에 띄운다. */}
+      <ErrorBoundary name="대화상자" className="fixed right-3 bottom-9 z-50 rounded-lg bg-background shadow-panel">
       <FolderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />
       <QuickOpen onOpen={(path) => openFile(path, activeWorkspace ? fileRootOf(useStore.getState(), activeWorkspace) : undefined)} />
       <CommandPalette onOpenFolder={() => void onAdd()} onOpenSettings={onOpenSettings} onPanel={folder ? setPanel : undefined} onToggleSidebar={toggleSidebar} onShortcuts={() => setShortcutsOpen(true)} onWorktreeJump={() => setJumpOpen(true)} />
@@ -142,6 +164,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       <BranchPicker />
       <QuickCommandDialog />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      </ErrorBoundary>
     </div>
   );
 }

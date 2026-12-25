@@ -19,6 +19,7 @@ Claude Code 위에서 도는 macOS 에이전트 작업 환경. 기능·안전 �
 - `bun run typecheck`
 - `bun test`
 - `bun run smoke` 임시 HOME·가짜 하네스로 화면까지 점검(Chrome 필요, 60초 안)
+- `bun run check:ui` 오류 화면·스크롤 같은 화면 동작 점검. 화면을 고치면 돌린다
 
 터미널(node-pty)은 bun에서 동작하지 않는다. 서버는 node(tsx)·Electron에서만 돌리고,
 터미널 테스트는 `server/terminal/pipePty.ts`를 쓴다.

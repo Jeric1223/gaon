@@ -5,11 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/class-names";
 import type { PackManifest } from "../../../shared/pack";
-import type { BotPlatform, BotStatus } from "../../../shared/protocol";
+import type { BotPlatform, BotStatus, PermissionMode } from "../../../shared/protocol";
 import { safeHttpsUrl } from "../safeUrl";
 import { type ThemePref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
 import { useShellUi } from "../shellUi";
+import { useChatDefaults } from "../chatDefaults";
+import { chatHarnesses } from "../harness";
+import { PERMISSION_LABEL, SessionControls } from "../components/SessionControls";
 import { Switch } from "@/components/ui/switch";
 
 // 화면 구성(280px 내비, h2 머리말, 카드 그룹)은 Orca의 settings/navigation·section-layout을 따랐다.
@@ -107,7 +110,10 @@ function Row({ label, description, control }: { label: ReactNode; description?: 
 function AgentSection() {
   const { harnesses, harness, chooseHarness } = useStore();
   return (
-    <Section title="에이전트" description="채팅을 맡을 코딩 에이전트를 고릅니다. 설치된 에이전트만 고를 수 있습니다.">
+    <Section title="에이전트" description="채팅을 맡을 코딩 에이전트를 고릅니다. 설치된 에이전트만 고를 수 있습니다. 새 채팅이 쓸 모델과 권한도 여기서 정합니다.">
+      <Group title="새 채팅 기본값">
+        {chatHarnesses(harnesses).filter((h) => h.installed).map((h) => <DefaultsRow key={h.id} id={h.id} label={h.label} />)}
+      </Group>
       <Group title="에이전트">
         {harnesses.map((h) => (
           <Row
@@ -132,6 +138,30 @@ function AgentSection() {
         ))}
       </Group>
     </Section>
+  );
+}
+
+const NO_SETTINGS = {};
+const CLAUDE_MODES = { models: [], permissionModes: Object.keys(PERMISSION_LABEL) as PermissionMode[] };
+const NO_OPTIONS = { models: [], permissionModes: [] };
+
+/** 하네스 하나의 새 채팅 기본값. 모델 목록은 CLI가 주므로 이미 열린 그 하네스의 채팅에서 가져온다. */
+function DefaultsRow({ id, label }: { id: string; label: string }) {
+  const settings = useChatDefaults((s) => s.byHarness[id]) ?? NO_SETTINGS;
+  const setDefaults = useChatDefaults((s) => s.setDefaults);
+  const live = useStore((s) => Object.values(s.chats).find((c) => (c.harness ?? s.harness) === id && c.options?.models.length)?.options);
+  const options = live ?? (id === "claude" ? CLAUDE_MODES : NO_OPTIONS);
+  return (
+    <Row
+      label={label}
+      description={
+        <>
+          {id === "claude" ? "새 채팅과 새 Claude 터미널부터" : "새 채팅부터"} 적용됩니다. 이미 열린 채팅은 그대로이고, 채팅마다 입력창 아래에서 따로 바꿀 수 있습니다.
+          {!live && " 모델은 이 에이전트의 채팅을 한 번 연 뒤에 고를 수 있습니다."}
+        </>
+      }
+      control={<SessionControls forDefault options={options} settings={settings} onChange={(v) => setDefaults(id, v)} />}
+    />
   );
 }
 

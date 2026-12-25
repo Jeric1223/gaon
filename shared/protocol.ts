@@ -50,6 +50,14 @@ export interface ChatSettings {
   permissionMode?: PermissionMode;
 }
 
+/** 터미널 탭에서 돌릴 Claude Code. settings는 시작 옵션(--model 등)으로 넘긴다. */
+export interface TermAgent {
+  session?: string;
+  settings?: ChatSettings;
+  /** 채팅 탭을 터미널로 보는 경우. 서버가 그 채팅을 닫고 같은 폴더(worktree면 그 안)에서 띄운다. */
+  chat?: { chatId: string; worktree?: string };
+}
+
 /** 요금제 사용률(0~100)과 각 창의 리셋 시각(epoch ms). 모르는 값은 생략. */
 export interface UsageLimits {
   fiveHour?: number;
@@ -230,7 +238,7 @@ export type ClientMsg =
   /** worktree: 이 이름의 git worktree(가지 gaon/<이름>)를 만들거나 다시 써서 그 안에서 채팅한다. 영소문자·숫자·하이픈. */
   /** fork: resume 세션을 그대로 잇지 않고 갈라 새 세션으로 연다(Claude만). */
   /** branch: worktree를 새 가지 대신 이 가지(로컬 또는 "origin/이름")로 만든다. worktree와 같이 준다. */
-  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string; worktree?: string; fork?: true; branch?: string }
+  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string; worktree?: string; fork?: true; branch?: string; /** 터미널로 보던 세션을 채팅으로 연다. 이 터미널이 완전히 끝난 뒤에 연다. */ fromTerm?: string }
   /** images: Claude 채팅만 받는다. */
   | { type: "chat.send"; text: string; images?: ChatImage[]; workspaceId?: string; chatId?: string }
   | { type: "chat.interrupt"; workspaceId?: string; chatId?: string }
@@ -241,7 +249,7 @@ export type ClientMsg =
   | { type: "permission.answer"; id: string; allow: boolean; answers?: Record<string, string> }
   /** termId는 웹이 정한다. 이미 떠 있는 셸이면 크기만 맞추고 지난 출력을 replay로 돌려준다. */
   /** agent를 주면 셸 대신 Claude Code를 그 폴더에서 띄운다. session(UUID)이 있으면 그 세션 기록이 있을 때 이어 열고, 없으면 그 id로 새로 시작한다. */
-  | { type: "term.open"; termId: string; workspaceId: string; cols: number; rows: number; agent?: { session?: string }; /** 원격 터미널: ~/.ssh/config의 Host 이름. */ ssh?: string }
+  | { type: "term.open"; termId: string; workspaceId: string; cols: number; rows: number; agent?: TermAgent; /** 원격 터미널: ~/.ssh/config의 Host 이름. */ ssh?: string }
   /** 원격 터미널을 열 수 있는 ~/.ssh/config Host 목록. 응답은 ssh.hosts. */
   | { type: "ssh.hosts" }
   /** 봇(Slack·Discord·Telegram) 연결. 토큰은 비밀 저장소에만 둔다. 응답은 모두 bots. */
@@ -359,7 +367,8 @@ export type ServerMsg =
   | { type: "skill.saved"; name: string }
   | { type: "pack.written"; id: string }
   /** worktree: worktree에서 연 채팅이면 그 폴더와 가지. */
-  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string } }
+  /** fresh: 이어 열려던 터미널 세션에 대화가 없어 새 세션으로 열었다(가지고 있던 세션 id는 버린다). */
+  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string }; fresh?: true }
   | { type: "chat.event"; workspaceId: string; chatId: string; event: ChatEvent }
   /** chat.ready 뒤에 보낸다. permissionModes가 비면 권한 모드를 고를 수 없는 하네스. */
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }

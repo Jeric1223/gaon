@@ -15,9 +15,9 @@ export function closeTarget(l: PaneLayout, chatCount: number): { paneId: string;
   return { paneId: l.focused, tab };
 }
 
-/** 닫으면 끊기는 것이 있을 때 물어볼 말. 없으면 null. */
+/** 닫으면 끊기는 것이 있을 때 물어볼 말. 없으면 null. status "terminal"은 터미널로 보고 있는 채팅. */
 export function closeWarning(tab: PaneTab, status: string): string | null {
-  if (tab.kind === "term") return "이 Claude 터미널을 닫을까요? 실행 중인 작업이 종료됩니다.";
+  if (tab.kind === "term" || status === "terminal") return "이 Claude 터미널을 닫을까요? 실행 중인 작업이 종료됩니다.";
   if (tab.kind === "chat" && (status === "working" || status === "waiting")) return "응답 중인 채팅을 닫을까요? 응답이 중단됩니다.";
   return null;
 }

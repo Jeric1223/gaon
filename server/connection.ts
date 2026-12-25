@@ -42,7 +42,7 @@ import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
 import type { Hub } from "./phone/hub";
 import type { BotService } from "./bots/service";
-import { agentCommand, type SpawnPty, Terminals } from "./terminal/terminals";
+import { agentCommand, type Command, type SpawnPty, Terminals } from "./terminal/terminals";
 import { attachPack, createBlankPack, createWorkspace, exportPack, listPackIds, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
 
 import type { AccountStore } from "./accounts";
@@ -176,6 +176,8 @@ export class Connection {
   private terminals: Terminals;
   private trust: TrustStore;
   /** 채팅별 지난 대화(키 = workspaceId + 채팅 id). 폰이 나중에 붙어도 이어 볼 수 있게 쌓는다. */
+  /** 여는 중인 터미널(termId → 끝나면 풀린다). */
+  private termOpening = new Map<string, Promise<void>>();
   private transcripts = new Map<string, TranscriptItem[]>();
   private hubId?: string;
   private send: (m: ServerMsg) => void;
@@ -665,7 +667,7 @@ export class Connection {
         this.harnessId = msg.harness;
         if (msg.fork && (msg.harness !== "claude" || !msg.resume)) throw new Error("대화 갈라지기는 Claude 채팅의 지난 세션에서만 됩니다");
         if (msg.branch !== undefined && !msg.worktree) throw new Error("가지를 고르면 worktree 이름도 줘야 합니다");
-        return this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork, msg.branch);
+        return this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork, msg.branch, msg.fromTerm);
       case "chat.send": {
         const w = this.requireWorkspace(msg.workspaceId);
         const chatId = msg.chatId ?? DEFAULT_CHAT;
@@ -769,15 +771,15 @@ export class Connection {
         return;
       }
       case "term.open": {
-        const w = this.requireWorkspace(msg.workspaceId);
-        const session = msg.agent?.session;
-        // 세션 id는 기록 파일 경로에 들어가므로 agentCommand로 형식부터 확인한다(아니면 거부).
-        const fresh = msg.agent ? agentCommand(session) : undefined;
-        const started = session !== undefined && !this.terminals.has(msg.termId) && ((await this.deps.history?.has?.(w.ws.dir, session)) ?? false);
-        const run = msg.ssh !== undefined ? sshCommand(msg.ssh, sshHosts(await this.sshConfig())) : started ? agentCommand(session, true) : fresh;
-        const replay = this.terminals.open(msg.termId, w.id, w.ws.dir, msg.cols, msg.rows, run);
-        if (replay) this.send({ type: "term.data", termId: msg.termId, data: replay, replay: true });
-        return;
+        // 같은 터미널의 열기는 차례로 한다. chat.open(fromTerm)이 아직 뜨는 중인 터미널을 기다릴 수 있게 남겨 둔다.
+        const run = (this.termOpening.get(msg.termId) ?? Promise.resolve()).then(() => this.openTerm(msg));
+        const settled = run.catch(() => {});
+        this.termOpening.set(msg.termId, settled);
+        try {
+          return await run;
+        } finally {
+          if (this.termOpening.get(msg.termId) === settled) this.termOpening.delete(msg.termId);
+        }
       }
       case "term.input":
         if (typeof msg.data === "string") this.terminals.write(msg.termId, msg.data);
@@ -970,7 +972,7 @@ export class Connection {
     this.send({ type: "secrets", workspaceId, packId: pack.manifest.id, names });
   }
 
-  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true, branch?: string): Promise<void> {
+  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true, branch?: string, fromTerm?: string): Promise<void> {
     const w = this.requireWorkspace(workspaceId);
     const { ws } = w;
     if (w.loading) await w.loading;
@@ -983,6 +985,17 @@ export class Connection {
     const cwd = wt?.cwd ?? ws.dir;
     await this.closeChat(w.id, chatId);
     this.transcripts.delete(this.tkey(w.id, chatId));
+    let fresh = false;
+    if (fromTerm !== undefined) {
+      // 한 세션을 터미널과 채팅이 동시에 쓰지 않게, 터미널의 claude가 끝난 뒤에 잇는다.
+      await this.termOpening.get(fromTerm);
+      await this.terminals.closeAndWait(fromTerm);
+      // 터미널에서 한마디도 하지 않았으면 이어 열 기록이 없다. 그대로 이으면 첫 메시지가 실패한다.
+      if (resume && this.deps.history?.has && !(await this.deps.history.has(cwd, resume))) {
+        resume = undefined;
+        fresh = true;
+      }
+    }
 
     const packs = chatOnly ? [] : [...w.packs].flatMap(([id, slot]) => (slot.pack ? [{ id, pack: slot.pack }] : []));
     const reasons: string[] = [];
@@ -1055,9 +1068,44 @@ export class Connection {
       const past = await this.deps.history?.read(cwd, resume, MAKER_INSTRUCTION);
       if (past) this.send({ type: "chat.transcript", workspaceId: w.id, chatId, items: past.items });
     }
-    this.send({ type: "chat.ready", workspaceId: w.id, chatId, ...(wt ? { worktree: wt } : {}) });
+    this.send({ type: "chat.ready", workspaceId: w.id, chatId, ...(wt ? { worktree: wt } : {}), ...(fresh ? { fresh: true as const } : {}) });
     const options = await session.options?.();
     if (options) this.send({ type: "chat.options", workspaceId: w.id, chatId, ...options });
+  }
+
+  private async openTerm(msg: Extract<ClientMsg, { type: "term.open" }>): Promise<void> {
+    const w = this.requireWorkspace(msg.workspaceId);
+    const { agent } = msg;
+    const session = agent?.session;
+    // 세션 id는 기록 파일 경로에 들어가므로 agentCommand로 형식부터 확인한다(아니면 거부).
+    if (agent) agentCommand(session, false, { settings: agent.settings });
+    let run: Command | undefined;
+    let cwd = w.ws.dir;
+    if (msg.ssh !== undefined) run = sshCommand(msg.ssh, sshHosts(await this.sshConfig()));
+    else if (agent && !this.terminals.has(msg.termId)) {
+      if (w.loading) await w.loading;
+      let untrusted = false;
+      if (agent.chat) {
+        if (!session) throw new Error("터미널로 볼 세션 id가 없습니다");
+        // 일반 채팅은 파일·셸 도구가 없는 대화 전용이라 도구를 다 가진 터미널로 열지 않는다.
+        if (w.ws.dir === this.chatDir()) throw new Error("일반 채팅은 터미널로 볼 수 없습니다");
+        if (agent.chat.worktree) {
+          if (!this.deps.worktreeRoot) throw new Error("worktree 폴더가 정해지지 않아 worktree 채팅을 열 수 없습니다");
+          const wt = await ensureWorktree(w.ws.dir, this.deps.worktreeRoot, agent.chat.worktree);
+          cwd = wt.cwd;
+          untrusted = !wt.trusted;
+        }
+        await this.closeChat(w.id, agent.chat.chatId);
+      }
+      // 터미널은 팩 게이트웨이를 거치지 않는다. 사용자가 따로 등록한 같은 MCP로 승인 없이 commit 도구를 부르지 못하게, 채팅을 옮겨 왔거나 전체 허용이면 외부 MCP를 끈다.
+      // 승인을 기다리는 팩(pack 없음)은 MCP가 있는지 모르므로 있다고 본다.
+      const packMcp = [...w.packs.values()].some((s) => !s.pack || s.pack.manifest.mcp);
+      const strictMcp = packMcp && (!!agent.chat || agent.settings?.permissionMode === "bypassPermissions");
+      const started = session !== undefined && ((await this.deps.history?.has?.(cwd, session)) ?? false);
+      run = agentCommand(session, started, { settings: agent.settings, strictMcp, untrusted });
+    }
+    const replay = this.terminals.open(msg.termId, w.id, cwd, msg.cols, msg.rows, run);
+    if (replay) this.send({ type: "term.data", termId: msg.termId, data: replay, replay: true });
   }
 
   private async sendChat(w: { id: string } & OpenWorkspace, chatId: string, userText: string, images: ChatImage[] | undefined, origin?: "phone" | "schedule" | "goal"): Promise<TurnResult> {
@@ -1248,6 +1296,7 @@ export class Connection {
     if (!wt) throw new Error(`worktree를 찾을 수 없습니다: ${name}`);
     const inUse = [...this.workspaces.values()].some((o) => [...o.chats.values()].some((chat) => chat.cwd === wt.path || chat.cwd.startsWith(wt.path + path.sep)));
     if (inUse) throw new Error(`채팅이 열려 있어 지우지 않았습니다. 그 채팅을 먼저 닫아 주세요: ${wt.branch}`);
+    if (this.terminals.usesDir(wt.path)) throw new Error(`터미널이 열려 있어 지우지 않았습니다. 그 탭을 먼저 닫아 주세요: ${wt.branch}`);
     await removeWorktree(w.ws.dir, root!, name);
   }
 

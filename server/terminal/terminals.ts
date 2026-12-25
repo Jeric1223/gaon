@@ -1,6 +1,7 @@
 // 크기 값 검증(dimension)과 시작 시 ^L은 ruri(MIT, justin06lee) server/terminal.ts에서 가져왔다.
 import path from "node:path";
 import { spawn as spawnNodePty } from "node-pty";
+import type { ChatSettings } from "../../shared/protocol";
 import { Scrollback } from "./scrollback";
 
 /**
@@ -25,7 +26,7 @@ export interface Pty {
   onExit(cb: (e: { exitCode?: number }) => void): unknown;
   write(data: string): void;
   resize(cols: number, rows: number): void;
-  kill(): void;
+  kill(signal?: string): void;
 }
 export type SpawnPty = (file: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; cols: number; rows: number }) => Pty;
 
@@ -46,15 +47,44 @@ export interface Command {
  * 터미널 탭에서 돌릴 Claude Code. 셸을 거치지 않고 바로 띄워 .zshrc를 읽는 시간(nvm·compinit 등)을 건너뛴다.
  * PATH는 서버가 시작할 때 로그인 셸에서 받아 둔다(loginPath.ts).
  * session은 탭이 정한 세션 id(UUID). 기록이 있으면(started) 이어 열고, 없으면 그 id로 새로 시작해 앱을 다시 켤 때 이어 열 수 있게 한다.
+ * opts는 채팅과 같은 조건으로 띄우기 위한 시작 옵션.
  */
-export function agentCommand(session?: string, started = false): Command {
-  if (session === undefined) return { file: "claude", args: [] };
+export function agentCommand(session?: string, started = false, opts: AgentOptions = {}): Command {
+  const flags = agentFlags(opts);
+  if (session === undefined) return { file: "claude", args: flags };
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(session)) throw new Error("세션 id 형식이 아닙니다");
-  return { file: "claude", args: [started ? "--resume" : "--session-id", session] };
+  return { file: "claude", args: [started ? "--resume" : "--session-id", session, ...flags] };
+}
+
+export interface AgentOptions {
+  settings?: ChatSettings;
+  /** 사용자·폴더에 등록된 MCP 서버를 쓰지 않는다(채팅과 같은 조건). */
+  strictMcp?: boolean;
+  /** 믿을 수 없는 폴더(고른 가지의 worktree). 프로젝트 설정·훅을 읽지 않는다. */
+  untrusted?: boolean;
+}
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const MODES = ["default", "acceptEdits", "plan", "bypassPermissions"];
+
+/** 웹소켓으로 받은 값이 다른 옵션으로 읽히지 않게 형식을 확인한다. */
+function agentFlags({ settings = {}, strictMcp, untrusted }: AgentOptions): string[] {
+  const { model, effort, permissionMode } = settings;
+  if (model && !/^[A-Za-z0-9][\w.:/@[\]-]*$/.test(model)) throw new Error("모델 이름 형식이 아닙니다");
+  if (effort && !EFFORTS.includes(effort)) throw new Error(`알 수 없는 추론 강도: ${effort}`);
+  if (permissionMode && !MODES.includes(permissionMode)) throw new Error(`알 수 없는 권한 모드: ${permissionMode}`);
+  return [
+    ...(model && model !== "default" ? ["--model", model] : []),
+    ...(effort ? ["--effort", effort] : []),
+    ...(permissionMode ? ["--permission-mode", permissionMode] : []),
+    ...(untrusted ? ["--setting-sources", "user"] : []),
+    ...(strictMcp || untrusted ? ["--strict-mcp-config"] : []),
+  ];
 }
 
 interface Shell {
   workspaceId: string;
+  cwd: string;
   pty: Pty;
   buffer: Scrollback;
   exited: Promise<void>;
@@ -72,6 +102,11 @@ export class Terminals {
 
   has(termId: string): boolean {
     return this.shells.has(termId);
+  }
+
+  /** dir 안에서 띄운 터미널이 있는가. */
+  usesDir(dir: string): boolean {
+    return [...this.shells.values()].some((s) => s.cwd === dir || s.cwd.startsWith(dir + path.sep));
   }
 
   /** 셸 말고 다른 명령이 앞에서 도는 터미널 수. 프롬프트에서 쉬는 셸은 닫아도 잃는 것이 없어 세지 않는다. */
@@ -109,7 +144,7 @@ export class Terminals {
     }
     let done = () => {};
     const exited = new Promise<void>((r) => (done = r));
-    const entry: Shell = { workspaceId, pty, buffer: new Scrollback(SCROLLBACK), exited };
+    const entry: Shell = { workspaceId, cwd, pty, buffer: new Scrollback(SCROLLBACK), exited };
     this.shells.set(termId, entry);
     pty.onData((text) => {
       entry.buffer.push(text);
@@ -140,6 +175,18 @@ export class Terminals {
     if (!shell) return;
     this.shells.delete(termId);
     shell.pty.kill();
+  }
+
+  /** 닫고 프로세스가 끝날 때까지 기다린다. 2초 안에 끝나지 않으면 강제로 끝낸다(같은 세션을 둘이 쓰지 않게). */
+  async closeAndWait(termId: string): Promise<void> {
+    const shell = this.shells.get(termId);
+    if (!shell) return;
+    this.close(termId);
+    const force = setTimeout(() => shell.pty.kill("SIGKILL"), 2000);
+    let giveUp: ReturnType<typeof setTimeout>;
+    await Promise.race([shell.exited, new Promise<void>((r) => (giveUp = setTimeout(r, 4000)))]);
+    clearTimeout(force);
+    clearTimeout(giveUp!);
   }
 
   closeWorkspace(workspaceId: string): void {

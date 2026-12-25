@@ -3,7 +3,7 @@ import type { ChatSettings, ModelOption, PermissionMode } from "../../../shared/
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
-const PERMISSION_LABEL: Record<PermissionMode, string> = {
+export const PERMISSION_LABEL: Record<PermissionMode, string> = {
   default: "매번 묻기",
   acceptEdits: "편집 자동 허용",
   plan: "계획 모드",
@@ -12,10 +12,12 @@ const PERMISSION_LABEL: Record<PermissionMode, string> = {
 const EFFORT_LABEL: Record<string, string> = { low: "낮음", medium: "보통", high: "높음", xhigh: "매우 높음", max: "최대" };
 
 /** 컴포저 아래 모델·추론 강도·권한 모드 선택. 바꾼 값은 다음 턴부터 적용된다. */
-export function SessionControls({ options, settings, onChange }: {
+export function SessionControls({ options, settings, onChange, forDefault }: {
   options: { models: ModelOption[]; permissionModes: PermissionMode[] };
   settings: ChatSettings;
   onChange: (s: ChatSettings) => void;
+  /** 설정 화면에서 새 채팅의 기본값을 고를 때. */
+  forDefault?: boolean;
 }) {
   const { models, permissionModes } = options;
   // "전체 허용"은 도구를 하나도 묻지 않고 실행하므로 고를 때 한 번 확인한다.
@@ -56,9 +58,12 @@ export function SessionControls({ options, settings, onChange }: {
       <Dialog open={confirmBypass} onOpenChange={setConfirmBypass}>
         <DialogContent size="compact" initialFocus="cancel">
           <DialogHeader>
-            <DialogTitle>이 채팅을 "전체 허용"으로 바꿀까요?</DialogTitle>
+            <DialogTitle>{forDefault ? '새 채팅을 모두 "전체 허용"으로 시작할까요?' : '이 채팅을 "전체 허용"으로 바꿀까요?'}</DialogTitle>
             <DialogDescription>
-              파일 수정과 명령 실행을 하나도 묻지 않고 바로 합니다. 지우기·push 같은 되돌리기 어려운 명령도 그대로 실행됩니다. 다음 턴부터 이 채팅에만 적용되고, 켜져 있는 동안 탭과 입력창에 표시됩니다.
+              파일 수정과 명령 실행을 하나도 묻지 않고 바로 합니다. 지우기·push 같은 되돌리기 어려운 명령도 그대로 실행됩니다.{" "}
+              {forDefault
+                ? "앞으로 여는 채팅과 Claude 터미널에 모두 적용됩니다. 직접 고른 가지로 여는 worktree 채팅은 남의 코드일 수 있어 빼 둡니다."
+                : "다음 턴부터 이 채팅에만 적용되고, 켜져 있는 동안 탭과 입력창에 표시됩니다."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

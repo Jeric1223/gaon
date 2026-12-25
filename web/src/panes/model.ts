@@ -1,3 +1,4 @@
+import type { ChatSettings } from "../../../shared/protocol";
 import { type PaneNode, leaves, removeLeaf, split } from "../terminal/layout";
 
 /**
@@ -14,7 +15,7 @@ export type PaneTab =
   | { kind: "chat"; chatId: string }
   | { kind: "pack"; packId: string; tabId: string }
   /** session이 있으면 Claude 터미널, ssh가 있으면 그 Host로 접속한 원격 터미널. */
-  | { kind: "term"; termId: string; session?: string; resumed?: true; ssh?: string }
+  | { kind: "term"; termId: string; session?: string; resumed?: true; ssh?: string; /** 열 때의 기본 설정(모델·권한 등). */ settings?: ChatSettings }
   | { kind: "file"; path: string; worktree?: string }
   | { kind: "diff" }
   /** 로컬 개발 서버를 보는 브라우저 칸(localUrl로 거른 주소). */

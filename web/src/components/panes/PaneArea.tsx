@@ -89,7 +89,8 @@ export function PaneArea(actions: Actions) {
       const { workspaces, chats } = useStore.getState();
       const hit = l && closeTarget(l, workspaces.find((x) => x.id === w.id)?.chats.length ?? 0);
       if (!hit) return;
-      const status = hit.tab.kind === "chat" ? chatStatus(chats[chatKey(w.id, hit.tab.chatId)]) : "idle";
+      const c = hit.tab.kind === "chat" ? chats[chatKey(w.id, hit.tab.chatId)] : undefined;
+      const status = c?.term ? "terminal" : chatStatus(c);
       const warning = closeWarning(hit.tab, status);
       if (warning && !window.confirm(warning)) return;
       closePaneTab(w.id, hit.paneId, hit.tab);
@@ -384,15 +385,15 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                 />
               )}
               <button role="tab" aria-selected={on} className={cn("flex h-full min-w-0 items-center gap-1.5 border-0 bg-transparent px-3 text-inherit outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", closable && "pr-1")} onClick={() => open(t)}>
-                {t.kind === "chat" ? <StatusDot status={chatStatus(c)} /> : t.kind === "term" ? (
+                {t.kind === "chat" && !c?.term ? <StatusDot status={chatStatus(c)} /> : t.kind === "term" || t.kind === "chat" ? (
                   <>
                     <SquareTerminal className="size-3.5 shrink-0" />
-                    <StatusDot status={termActivity[t.termId] ?? "idle"} />
+                    <StatusDot status={termActivity[t.kind === "term" ? t.termId : (c?.term?.id ?? "")] ?? "idle"} />
                   </>
                 ) : t.kind === "file" ? <FileText className="size-3.5 shrink-0" /> : t.kind === "diff" ? <FileDiff className="size-3.5 shrink-0" /> : t.kind === "web" ? <Globe className="size-3.5 shrink-0" /> : t.kind === "issues" ? <KanbanSquare className="size-3.5 shrink-0" /> : accent && <Dot color={accent} />}
                 <span className="truncate" title={t.kind === "file" ? (t.worktree ? `${t.worktree}: ${t.path}` : t.path) : undefined}>{labelOf(t)}</span>
                 {t.kind === "chat" && harnessBadge(c?.harness) && <span className="shrink-0 rounded bg-muted px-1 text-xs text-muted-foreground">{harnessBadge(c?.harness)}</span>}
-                {c?.settings.permissionMode === "bypassPermissions" && <ShieldOff className="size-3.5 shrink-0 text-destructive" role="img" aria-label="전체 허용: 도구를 묻지 않고 실행" />}
+                {(t.kind === "term" ? t.settings : c?.settings)?.permissionMode === "bypassPermissions" && <ShieldOff className="size-3.5 shrink-0 text-destructive" role="img" aria-label="전체 허용: 도구를 묻지 않고 실행" />}
                 {t.kind === "file" && t.worktree && <GitBranch className="size-3.5 shrink-0 text-muted-foreground" aria-label={`worktree ${t.worktree}`} />}
                 {t.kind === "file" && drafts[fileRootKey(workspaceId, t.worktree)]?.[t.path] && <span className="size-1.5 shrink-0 rounded-full bg-current" role="img" aria-label="저장하지 않은 편집" />}
                 {c?.worktree && (
@@ -418,6 +419,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
         })}
         </div>
         <AddMenu ctx={ctx} paneId={paneId} onNewChat={newChatHere} />
+        <ViewToggle paneId={paneId} tab={current} />
         <div className="flex shrink-0 items-center">
           <Button variant="ghost-muted" size="icon-sm" aria-label="오른쪽으로 나누기" tooltip="오른쪽으로 나누기" onClick={() => split(workspaceId, paneId, "vertical")}><Columns2 /></Button>
           <Button variant="ghost-muted" size="icon-sm" aria-label="아래로 나누기" tooltip="아래로 나누기" onClick={() => split(workspaceId, paneId, "horizontal")}><Rows2 /></Button>
@@ -437,7 +439,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
             <small className="mt-1">⌘K 명령 팔레트 · ⌘P 파일 찾기</small>
           </div>
         ) : current.kind === "chat" ? (
-          <Chat key={current.chatId} chatId={current.chatId} />
+          <ChatOrTerminal key={current.chatId} workspaceId={workspaceId} chatId={current.chatId} focused={focused} />
         ) : current.kind === "file" ? (
           <FileTab key={tabKey(current)} workspaceId={workspaceId} path={current.path} worktree={current.worktree} />
         ) : current.kind === "diff" ? (
@@ -447,7 +449,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
         ) : current.kind === "issues" ? (
           <IssueBoard workspaceId={workspaceId} />
         ) : current.kind === "term" ? (
-          <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} {...(current.ssh ? { ssh: current.ssh } : { agent: current.session ? { session: current.session } : {} })} onClose={() => closePaneTab(workspaceId, paneId, current)} />
+          <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} {...(current.ssh ? { ssh: current.ssh } : { agent: { ...(current.session ? { session: current.session } : {}), ...(current.settings ? { settings: current.settings } : {}) } })} onClose={() => closePaneTab(workspaceId, paneId, current)} />
         ) : (
           (() => {
             const hit = ctx.tabs.find((x) => x.pack.id === current.packId && x.tab.id === current.tabId);
@@ -468,6 +470,55 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** 채팅 탭의 본문. 터미널로 보기로 했으면 같은 세션의 Claude 터미널을 그린다. */
+function ChatOrTerminal({ workspaceId, chatId, focused }: { workspaceId: string; chatId: string; focused: boolean }) {
+  const c = useStore((s) => s.chats[chatKey(workspaceId, chatId)]);
+  const viewAsChat = useStore((s) => s.viewAsChat);
+  if (!c?.term) return <Chat chatId={chatId} />;
+  const agent = {
+    ...(c.sessionId ? { session: c.sessionId } : {}),
+    ...(Object.values(c.settings).some(Boolean) ? { settings: c.settings } : {}),
+    chat: { chatId, ...(c.worktree ? { worktree: c.worktree.name } : {}) },
+  };
+  return <TerminalView key={c.term.id} workspaceId={workspaceId} termId={c.term.id} focused={focused} agent={agent} onClose={() => viewAsChat(chatId)} closeLabel="채팅으로 보기" />;
+}
+
+/** 보고 있는 Claude 세션을 채팅과 터미널 사이에서 바꾼다. 세션이 없는 탭(파일·SSH·Codex·일반 채팅)에는 나오지 않는다. */
+function ViewToggle({ paneId, tab }: { paneId: string; tab: PaneTab | undefined }) {
+  const { viewAsTerminal, viewAsChat, termToChat } = useStore();
+  const w = useStore(activeWorkspaceView);
+  const c = useStore((s) => (w && tab?.kind === "chat" ? s.chats[chatKey(w.id, tab.chatId)] : undefined));
+  const harness = useStore((s) => c?.harness ?? s.harness);
+  const goal = useStore((s) => (w && tab?.kind === "chat" ? s.goals[chatKey(w.id, tab.chatId)]?.status : undefined));
+  const termId = tab?.kind === "term" ? tab.termId : c?.term?.id;
+  // 출력으로 추정한 값이라 쉬고 있어도 잠깐 working일 수 있다.
+  const working = useTerminals((s) => !!termId && s.activity[termId] === "working");
+  if (!w || w.chat || !tab) return null;
+  if (tab.kind === "term" ? !tab.session : tab.kind !== "chat" || harness !== "claude") return null;
+  const inTerm = termId !== undefined;
+  // 채팅이 열리는 중이거나, 첫 응답 중이라 아직 세션 id를 모르면 옮길 수 없다.
+  const canTerm = !!c?.ready && !(c.streaming && !c.sessionId);
+  const toTerm = () => {
+    if (tab.kind !== "chat") return;
+    const busy = c?.streaming || !!c?.pendingPermissions.length;
+    const inGoal = goal === "running" || goal === "deciding" || goal === "waiting-user" || goal === "scheduled";
+    if ((busy || inGoal) && !window.confirm(`터미널로 바꾸면 ${inGoal ? "진행 중인 목표가 일시정지되고 응답이" : "지금 응답이"} 중단됩니다. 바꿀까요?`)) return;
+    viewAsTerminal(tab.chatId);
+  };
+  const toChat = () => {
+    if (working && !window.confirm("터미널에 아직 출력이 나오고 있습니다. Claude가 작업 중이면 채팅으로 바꿀 때 중단됩니다. 바꿀까요?")) return;
+    if (tab.kind === "term") termToChat(paneId, tab);
+    else if (tab.kind === "chat") viewAsChat(tab.chatId);
+  };
+  const item = (on: boolean) => cn("flex h-6 items-center gap-1 rounded-md px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50", on ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground");
+  return (
+    <div role="radiogroup" aria-label="이 세션 보기 방식" className="inline-flex shrink-0 rounded-lg bg-muted p-0.5">
+      <button data-slot="view-option" role="radio" aria-checked={!inTerm} className={item(!inTerm)} title="이 세션을 채팅으로 보기" onClick={() => inTerm && toChat()}><MessageSquare className="size-3.5" />채팅</button>
+      <button data-slot="view-option" role="radio" aria-checked={inTerm} className={item(inTerm)} disabled={!inTerm && !canTerm} title="이 세션을 Claude 터미널로 보기" onClick={() => !inTerm && toTerm()}><SquareTerminal className="size-3.5" />터미널</button>
     </div>
   );
 }

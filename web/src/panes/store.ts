@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { defaultSettings } from "../chatDefaults";
 import { setRatio } from "../terminal/layout";
 import { type Edge, type PaneLayout, type PaneTab, closeTab, initialLayout, moveTab, openTab, reconcile, revealTab, splitPane, splitToEdge } from "./model";
 
@@ -55,8 +56,10 @@ export const usePanes = create<PanesState>()(persist((set) => {
     move: (w, from, to, tab, index) => update(w, (l) => moveTab(l, from, to, tab, index)),
     moveToEdge: (w, from, target, edge, tab) => update(w, (l) => splitToEdge(l, from, target, edge, newId("p"), newId("s"), tab)),
     resize: (w, splitId, ratio) => update(w, (l) => ({ ...l, root: setRatio(l.root, splitId, ratio) })),
-    openTerm: (w, paneId, resume) =>
-      update(w, (l) => openTab(l, paneId, { kind: "term", termId: newTermId(), session: resume ?? crypto.randomUUID(), ...(resume ? { resumed: true as const } : {}) })),
+    openTerm: (w, paneId, resume) => {
+      const settings = defaultSettings("claude");
+      update(w, (l) => openTab(l, paneId, { kind: "term", termId: newTermId(), session: resume ?? crypto.randomUUID(), ...(resume ? { resumed: true as const } : {}), ...(settings ? { settings } : {}) }));
+    },
     openSsh: (w, paneId, host) => update(w, (l) => openTab(l, paneId, { kind: "term", termId: newId("ssh-"), ssh: host })),
   };
 }, {

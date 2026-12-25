@@ -10,6 +10,8 @@ export interface SavedChat {
   title?: string;
   /** 그 채팅을 연 하네스. 이 값이 생기기 전에 저장된 탭에는 없다(기본 하네스로 연다). */
   harness?: string;
+  /** 터미널로 보던 채팅이면 그 터미널 id. 다시 켜도 터미널로 연다. */
+  term?: string;
 }
 
 export interface SavedChats {
@@ -32,7 +34,7 @@ export function pickLayout(s: Pick<State, "workspaces" | "activeWorkspace" | "ch
     s.workspaces.map((w) => {
       const list = w.chats.map((id): SavedChat => {
         const c = s.chats[chatKey(w.id, id)];
-        return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}), ...(c && Object.values(c.settings).some(Boolean) ? { settings: c.settings } : {}), ...(c?.title ? { title: c.title } : {}), ...(c?.harness ? { harness: c.harness } : {}) };
+        return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}), ...(c && Object.values(c.settings).some(Boolean) ? { settings: c.settings } : {}), ...(c?.title ? { title: c.title } : {}), ...(c?.harness ? { harness: c.harness } : {}), ...(c?.term ? { term: c.term.id } : {}) };
       });
       return [w.dir, { list, active: w.activeChat }];
     }),

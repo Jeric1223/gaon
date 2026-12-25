@@ -6,7 +6,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal as Xterm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
-import type { TermProfile } from "../../../../shared/protocol";
+import type { TermAgent, TermProfile } from "../../../../shared/protocol";
 import { useTerminals } from "../../terminal/store";
 import { RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -48,7 +48,7 @@ function contextText(term: Xterm) {
  * 칸 하나의 셸 화면. 마운트되면 서버에 term.open을 보내고(이미 떠 있으면 replay를 받는다) 언마운트돼도 셸은 남는다.
  * agent를 주면 셸 대신 Claude Code를, ssh를 주면 그 Host로 ssh를 띄운다. termId마다 고정이라 바뀌어도 다시 열지 않는다.
  */
-export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose }: { workspaceId: string; termId: string; focused: boolean; agent?: { session?: string }; /** 원격 터미널: ~/.ssh/config Host. */ ssh?: string; onClose?: () => void }) {
+export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose, closeLabel = "닫기" }: { workspaceId: string; termId: string; focused: boolean; agent?: TermAgent; /** 원격 터미널: ~/.ssh/config Host. */ ssh?: string; onClose?: () => void; closeLabel?: string }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Xterm | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
@@ -207,7 +207,7 @@ export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose
         <div className="term-exited" role="status">
           <span>{ssh ? "SSH 연결이" : agent ? "Claude가" : "셸이"} 끝났습니다{exited.code !== undefined ? ` (종료 코드 ${exited.code})` : ""}</span>
           <Button size="xs" onClick={() => useTerminals.getState().restart(termId)}><RotateCw />다시 시작</Button>
-          {onClose && <Button size="xs" variant="ghost" onClick={onClose}>닫기</Button>}
+          {onClose && <Button size="xs" variant="ghost" onClick={onClose}>{closeLabel}</Button>}
         </div>
       )}
     </div>

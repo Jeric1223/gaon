@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { ChatEvent, Goal, ServerMsg, Squad } from "../../shared/protocol";
 import { activeConfirm, activePacks, activeTab, secretsOf, chatKey, chatStatus, entryKey, fileRootKey, fileRootOf, forkOpen, initialState, openFilePaths, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
 import { initialLayout, splitPane } from "./panes/model";
+import { pickLayout } from "./layoutSave";
 
 const apply = (msgs: (ServerMsg | LocalMsg)[]) => msgs.reduce(reduce, initialState());
 const open = (dir: string): ServerMsg => ({ type: "workspace.ready", dir, workspaceId: dir });
@@ -828,4 +829,32 @@ test("bots 응답을 담는다(받기 전에는 null)", () => {
   expect(initialState().bots).toBeNull();
   const list = [{ platform: "telegram" as const, running: false, hasToken: true }];
   expect(apply([{ type: "bots", list }]).bots).toEqual(list);
+});
+
+test("채팅을 터미널로 보면 세션 id를 기억하고, 재연결 때 채팅으로 다시 열지 않으며, 저장·복원된다", () => {
+  let s = inW([{ type: "chat.ready", workspaceId: "/w", chatId: "main" }, { type: "local.chat.term", workspaceId: "/w", chatId: "main", term: { id: "t1", session: "s1" } }]);
+  expect(selectChat(s)).toMatchObject({ ready: false, requested: true, sessionId: "s1", term: { id: "t1" } });
+  const saved = pickLayout(s).chats!["/w"]!;
+  expect(saved.list).toEqual([{ id: "main", sessionId: "s1", term: "t1" }]);
+  s = reduce(s, { type: "local.connected", connected: false });
+  expect(reopenChats(s, "/w", "claude")).toEqual([]);
+  const restored = inW([{ type: "local.chats.restore", workspaceId: "/w", ...saved }]);
+  expect(selectChat(restored)).toMatchObject({ sessionId: "s1", term: { id: "t1" } });
+  expect(reopenChats(restored, "/w", "claude")).toEqual([]);
+});
+
+test("채팅으로 되돌리면 세션을 유지하고, 터미널에서 대화가 없었으면(fresh) 세션 id를 버린다", () => {
+  const back = inW([{ type: "local.chat.term", workspaceId: "/w", chatId: "main", term: { id: "t1", session: "s1" } }, { type: "local.chat.term", workspaceId: "/w", chatId: "main", term: null }]);
+  expect(selectChat(back).term).toBeUndefined();
+  expect(selectChat(back)).toMatchObject({ requested: true, ready: false });
+  expect(selectChat(reduce(back, { type: "chat.ready", workspaceId: "/w", chatId: "main" })).sessionId).toBe("s1");
+  expect(selectChat(reduce(back, { type: "chat.ready", workspaceId: "/w", chatId: "main", fresh: true })).sessionId).toBeUndefined();
+});
+
+test("새 채팅은 기본 설정으로 시작하고, 이미 설정이 있는 채팅은 덮지 않는다", () => {
+  const settings = { permissionMode: "bypassPermissions" as const };
+  expect(selectChat(inW([{ type: "local.chat.new", workspaceId: "/w", chatId: "c1", settings }])).settings).toEqual(settings);
+  expect(selectChat(inW([{ type: "local.chatRequested", settings }])).settings).toEqual(settings);
+  const kept = inW([{ type: "local.chat.configure", workspaceId: "/w", chatId: "main", settings: { permissionMode: "default" } }, { type: "local.chatRequested", settings }]);
+  expect(selectChat(kept).settings).toEqual({ permissionMode: "default" });
 });

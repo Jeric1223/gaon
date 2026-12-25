@@ -7,13 +7,13 @@ import { Hub } from "../server/phone/hub";
 import { createPhoneService } from "../server/phone/service";
 import { createBotService } from "../server/bots/service";
 import { apnsSendFromEnv, createPush } from "../server/phone/push";
-import { Connection } from "../server/connection";
+import { Connection, type AppDeps } from "../server/connection";
 import { startGateway, type SecretStore } from "../server/gateway/gateway";
 import { listHarnesses, openSession } from "../server/harness/manager";
 import { startServer } from "../server/index";
 import { applyLoginPath } from "../server/loginPath";
 import { listPacks } from "../server/packs/loader";
-import { suggestCommitMessage } from "../server/git/message";
+import { suggestCommitMessage, suggestPr } from "../server/git/message";
 import { readItermProfile } from "../server/terminal/itermProfile";
 import { fetchClaudeUsage } from "../server/usage/claude";
 import { claudeHistory } from "../server/history/claude";
@@ -61,6 +61,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
         usage: fetchClaudeUsage,
         termProfile: readItermProfile,
         commitMessage: suggestCommitMessage,
+        prWriter: suggestPr,
         history: claudeHistory,
         goals,
         accounts,
@@ -74,7 +75,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
         phone,
         bots,
         worktreeRoot: path.join(settingsDir, "worktrees"),
-      });
+      } satisfies AppDeps);
       connections.push(connection);
       return connection;
     },

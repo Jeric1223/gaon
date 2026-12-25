@@ -59,10 +59,11 @@ await phone.start();
 
 const { startServer } = await import("./index");
 const s = await startServer({
-  port: BRAND.serverPort,
+  // 같은 컴퓨터에서 dev 서버를 둘 띄울 때(다른 worktree) 포트를 바꾼다.
+  port: Number(process.env.GAON_SERVER_PORT ?? BRAND.serverPort),
   localToken: token,
   makeConnection: (send) =>
     new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, history: claudeHistory, goals, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") }),
 });
 console.log(`server on 127.0.0.1:${s.port} (packs: ${packs.map((p) => p.manifest.id).join(", ") || "없음"})`);
-console.log(`웹 접속: http://127.0.0.1:5173/#port=${s.port}&token=${token}`);
+console.log(`웹 접속: http://127.0.0.1:${process.env.GAON_WEB_PORT ?? BRAND.webPort}/#port=${s.port}&token=${token}`);

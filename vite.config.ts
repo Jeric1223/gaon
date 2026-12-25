@@ -9,6 +9,6 @@ export default defineConfig({
   base: "./", // Electron이 file://로 불러온다
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": fileURLToPath(new URL("./web/src", import.meta.url)) } },
-  server: { host: "127.0.0.1", port: BRAND.webPort, strictPort: true, fs: { allow: [".."] } },
+  server: { host: "127.0.0.1", port: Number(process.env.GAON_WEB_PORT ?? BRAND.webPort), strictPort: true, fs: { allow: [".."] } },
   build: { outDir: "../dist/web", emptyOutDir: true },
 });

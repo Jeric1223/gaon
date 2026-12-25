@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 /** 서버와 같은 기준(server/git/ship.ts). 서버가 다시 확인한다. */
 const isMain = (branch: string) => /^(main|master)$/i.test(branch);
 
-export function GitPush({ workspaceId, branch }: { workspaceId: string; branch: string }) {
+export function GitPush({ workspaceId, branch, behind }: { workspaceId: string; branch: string; behind?: number }) {
   const push = useStore((s) => s.push);
   const box = useStore((s) => s.pushBox[workspaceId]);
   /** 확인 창에 보인 가지. 창을 띄운 뒤 가지가 바뀌면 서버가 거부한다. */
@@ -33,6 +33,7 @@ export function GitPush({ workspaceId, branch }: { workspaceId: string; branch: 
         {box?.busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <ArrowUpFromLine className="size-3.5" />}
         {box?.busy ? "push 중…" : "Push"}
       </Button>
+      {!!behind && <p role="note">원격이 커밋 {behind}개 앞서 있습니다. 터미널에서 git pull --rebase로 받은 뒤 Push하세요.</p>}
       {done && (
         <p role="status">
           {done.remote}/{branch}에 push했습니다.

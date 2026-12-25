@@ -52,6 +52,14 @@ export async function secretsOf(cwd: string, remote: string): Promise<string[]> 
   });
 }
 
+/** 모든 원격 주소의 비밀값. */
+export async function allSecrets(cwd: string): Promise<string[]> {
+  const remotes = (await ask(cwd, ["remote"])).split("\n").filter(Boolean);
+  return (await Promise.all(remotes.map((r) => secretsOf(cwd, r)))).flat();
+}
+
+export const NO_REMOTE = "원격 저장소가 없습니다. 터미널에서 git remote add origin <주소>로 추가하세요";
+
 /** 지금 가지와 보낼 원격. 고를 수 없으면 이유를 던진다. */
 export async function target(cwd: string): Promise<{ branch: string; remote: string; upstream?: { remote: string; branch: string } }> {
   const head = await ask(cwd, ["symbolic-ref", "-q", "HEAD"]);
@@ -60,7 +68,7 @@ export async function target(cwd: string): Promise<{ branch: string; remote: str
   if (!(await ask(cwd, ["rev-parse", "--verify", "-q", "HEAD^{commit}"]))) throw new Error("커밋이 없어 push할 것이 없습니다. 먼저 커밋하세요");
 
   const remotes = (await run(cwd, ["remote"])).split("\n").filter(Boolean);
-  if (!remotes.length) throw new Error("원격 저장소가 없습니다. 터미널에서 git remote add origin <주소>로 추가하세요");
+  if (!remotes.length) throw new Error(NO_REMOTE);
   const config = (key: string) => ask(cwd, ["config", "--get", key]);
   const upstreamRemote = await config(`branch.${branch}.remote`);
   const merge = await config(`branch.${branch}.merge`);
@@ -127,7 +135,8 @@ export async function gitPush(dir: string, want: { branch: string; confirmed?: s
   try {
     await push(cwd, pushArgs(remote, branch, !upstream), opts.timeout ?? TIMEOUT);
   } catch (e) {
-    throw new Error(redact(pushError((e as Error).message, remote, branch), secrets));
+    // 가린 뒤에 자른다. 먼저 자르면 잘린 비밀번호·토큰 조각이 남는다.
+    throw new Error(pushError(redact((e as Error).message, secrets), remote, branch));
   }
   return {
     remote,

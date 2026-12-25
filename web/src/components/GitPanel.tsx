@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { CircleCheck, CircleMinus, CircleX, FileDiff, FilePen, GitBranch, LoaderCircle, MessageSquarePlus, Minus, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useStore } from "../store";
+import { pushBehind, useStore } from "../store";
 import { DiffView } from "./DiffView";
 import { DiscardConfirm, DISCARD_LABEL, type DiscardAsk } from "./DiscardConfirm";
 import { GitPush } from "./GitPush";
@@ -31,6 +31,7 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
   const loadGit = useStore((s) => s.loadGit);
   const pr = useStore((s) => (wsId ? s.gitPr[wsId] : undefined));
   const loadGitPr = useStore((s) => s.loadGitPr);
+  const prHelp = useStore((s) => (wsId ? s.gitPrHelp[wsId] : undefined));
   const loadGitDiff = useStore((s) => s.loadGitDiff);
   const comments = useStore((s) => (wsId ? s.diffComments[wsId] : undefined)) ?? [];
   const addComment = useStore((s) => s.addComment);
@@ -100,7 +101,13 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
           <X className="size-3.5" />
         </Button>
       </header>
-      {status && wsId && <GitPush key={wsId} workspaceId={wsId} branch={status.branch} />}
+      {status && wsId && <GitPush
+        key={wsId}
+        workspaceId={wsId}
+        branch={status.branch}
+        behind={pushBehind(status)}
+      />}
+      {status?.branch && prHelp && <p className="git-empty" role="note">{prHelp}</p>}
       {/* 열린 PR이 있으면 새로 만들 것이 없다. */}
       {status?.branch && wsId && pr?.state !== "OPEN" && <PrCreate key={wsId} workspaceId={wsId} />}
       {pr && (

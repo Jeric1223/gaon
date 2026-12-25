@@ -1,7 +1,7 @@
 // Git 패널의 PR 만들기. 초안을 만드는 것은 읽기뿐이고, gh pr create는 사용자가 누를 때만 돈다.
 // 가지와 기준 가지는 여기서 git·gh로 정한다. 화면이 보낸 값은 비교에만 쓴다.
 import { ghError, type GhRun } from "./gh";
-import { redact, secretsOf, target } from "./ship";
+import { secretsOf, target } from "./ship";
 import { root, run } from "./status";
 
 const MAX_DIFF = 24 * 1024;
@@ -34,10 +34,12 @@ async function context(dir: string, gh: GhRun) {
     base = (JSON.parse(await gh(["repo", "view", "--json", "defaultBranchRef"], cwd)) as { defaultBranchRef: { name: string } }).defaultBranchRef.name;
   } catch (e) {
     // gh가 없거나 로그인 전이면 만들 수도 없으므로 여기서 알린다.
-    throw new Error(redact(ghError(e), secrets));
+    throw new Error(ghError(e, secrets));
   }
   if (branch === base) throw new Error(`${base}에서는 PR을 만들 수 없습니다. 작업 가지를 만든 뒤 push하세요 (git switch -c <이름>)`);
   const pushed = `refs/remotes/${remote}/${branch}`;
+  // 원격에만 있는 커밋이 있으면 초안에 빠진 채 PR에 담긴다.
+  if ((await exists(cwd, pushed)) && (await count(cwd, `HEAD..${pushed}`)) > 0) throw new Error(`${remote}/${branch}가 앞서 있습니다. 터미널에서 git pull --rebase ${remote} ${branch}로 받고 Push한 뒤 PR을 만드세요`);
   if (!(await exists(cwd, pushed)) || (await count(cwd, `${pushed}..HEAD`)) > 0) throw new Error("원격에 올리지 않은 커밋이 있습니다. 먼저 Push를 누른 뒤 PR을 만드세요");
   const from = `refs/remotes/${remote}/${base}`;
   if (!(await exists(cwd, from))) throw new Error(`기준 가지 ${remote}/${base}가 로컬에 없습니다. git fetch ${remote} 후 다시 누르세요`);
@@ -75,6 +77,6 @@ export async function prCreate(dir: string, want: { branch: string; base: string
     if (!url) throw new Error("gh가 PR 주소를 돌려주지 않았습니다. GitHub에서 확인하세요");
     return url;
   } catch (e) {
-    throw new Error(redact(ghError(e), secrets));
+    throw new Error(ghError(e, secrets));
   }
 }

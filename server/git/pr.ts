@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
 import type { IssueCard } from "../../shared/protocol";
+import { ghGuide } from "./gh";
+import { NO_REMOTE } from "./ship";
+import { run as git } from "./status";
 
 export interface PrCheck {
   name: string;
@@ -37,15 +40,21 @@ const gh: Gh = (args, cwd) =>
     execFile("gh", args, { cwd, timeout: 8000, encoding: "utf8", env: { ...process.env, GH_PROMPT_DISABLED: "1" } }, (err, out) => (err ? reject(err) : resolve(out))),
   );
 
-/** 현재 가지의 PR과 CI 체크(읽기만 한다). PR이 없거나 gh가 없거나 로그인 전이면 null. */
-export async function gitPr(cwd: string, run: Gh = gh): Promise<PullRequest | null> {
+/** 현재 가지의 PR과 CI 체크(읽기만 한다). 못 읽은 까닭이 원격·gh 설치·로그인이면 help에 할 일을 담는다. */
+export async function lookupPr(cwd: string, run: Gh = gh): Promise<{ pr: PullRequest | null; help?: string }> {
   try {
     const { number, title, url, state, statusCheckRollup } = JSON.parse(await run(["pr", "view", "--json", "number,title,url,state,statusCheckRollup"], cwd)) as Omit<PullRequest, "checks"> & { statusCheckRollup?: Rollup[] };
-    return url.startsWith("https://") ? { number, title, url, state, checks: (statusCheckRollup ?? []).map(toCheck) } : null;
-  } catch {
-    return null;
+    return { pr: url.startsWith("https://") ? { number, title, url, state, checks: (statusCheckRollup ?? []).map(toCheck) } : null };
+  } catch (e) {
+    // git 저장소가 아니면(실패) 원격이 있는 것으로 보고 원격 안내를 하지 않는다.
+    const remotes = await git(cwd, ["remote"]).catch(() => null);
+    const help = remotes?.trim() === "" ? NO_REMOTE : ghGuide(e);
+    return { pr: null, ...(help && { help }) };
   }
 }
+
+/** PR만. PR이 없거나 못 읽으면 null. */
+export const gitPr = async (cwd: string, run: Gh = gh): Promise<PullRequest | null> => (await lookupPr(cwd, run)).pr;
 
 export interface Issue {
   number: number;

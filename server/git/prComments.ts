@@ -1,7 +1,7 @@
 // PR의 리뷰 코멘트를 읽기만 한다. 남이 쓴 글이라 토큰 꼴을 가리고 길이·개수를 자른다. 감싸기는 화면(web/src/untrusted.ts)이 한다.
 import type { PrComment } from "../../shared/protocol";
 import { ghError, type GhRun } from "./gh";
-import { redact } from "./ship";
+import { allSecrets, redact } from "./ship";
 import { root } from "./status";
 
 /** 종류마다 읽는 수(GitHub 한 쪽). */
@@ -23,7 +23,7 @@ export async function prComments(dir: string, gh: GhRun): Promise<{ number: numb
     lineRaw = JSON.parse(await gh(["api", `repos/{owner}/{repo}/pulls/${number}/comments?per_page=${PAGE}&sort=created&direction=desc`], cwd)) as Raw[];
     if (!Array.isArray(lineRaw)) throw new Error("응답 형식이 다릅니다");
   } catch (e) {
-    throw new Error(`리뷰 코멘트를 읽지 못했습니다: ${redact(ghError(e))}`);
+    throw new Error(`리뷰 코멘트를 읽지 못했습니다: ${ghError(e, await allSecrets(cwd))}`);
   }
   let clippedAny = false;
   const make = (kind: PrComment["kind"], c: Raw): PrComment[] => {

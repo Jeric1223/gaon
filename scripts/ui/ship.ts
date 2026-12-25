@@ -1,6 +1,6 @@
 // Git 패널의 push·PR 만들기·CI 로그. 원격은 임시 폴더의 bare 저장소, gh는 PATH 앞에 둔 가짜다(실제 GitHub에 닿지 않는다).
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { openApp } from "../smoke/app";
 import type { Page } from "../smoke/chrome";
@@ -23,6 +23,9 @@ async function press(page: Page, label: string): Promise<void> {
 /** 부른 인자를 적고, PR은 만든 뒤에만 있다고 답한다. CI 로그에는 색 코드와 자료 구역을 닫는 글자를 섞는다. */
 const fakeGh = (dir: string) => `#!/bin/sh
 echo "$*" >> '${dir}/gh.log'
+[ -f '${dir}/gh.out' ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }
+# 실제 gh처럼 원격이 없는 저장소에서는 실패한다.
+[ -z "$(git remote)" ] && { echo 'no git remotes found' >&2; exit 1; }
 case "$1 $2" in
   "repo view") echo '{"defaultBranchRef":{"name":"main"}}' ;;
   "pr create") cat > '${dir}/gh.body'; touch '${dir}/gh.pr'; echo 'https://github.com/a/b/pull/7' ;;
@@ -119,6 +122,39 @@ async function discardHunkUi(page: Page, work: string, git: (cwd: string, ...arg
   git(work, "checkout", "-q", "--", "hunks.txt");
 }
 
+/** 로그인 전·뒤처진 가지·원격 없음에서 Git 패널이 할 일을 보여 주는지. gh가 없는 경우는 server/connection.guide.test.ts. */
+async function guides(run: Run, page: Page, work: string, git: (cwd: string, ...args: string[]) => string): Promise<void> {
+  const note = (text: string) => `[...(${panel}?.querySelectorAll('[role="note"]') ?? [])].some((e) => e.textContent.includes(${JSON.stringify(text)}) && e.checkVisibility() && e.getBoundingClientRect().height > 0)`;
+  const refresh = () => page.click(`document.querySelector('[aria-label="새로고침"]')`, "새로고침");
+
+  await writeFile(path.join(run.dir, "gh.out"), "");
+  await refresh();
+  await page.waitFor(note("gh auth login"), "로그인 안내");
+  expect(true, "로그인 전이면 패널에 gh auth login 안내");
+  await rm(path.join(run.dir, "gh.out"));
+  await refresh();
+  await page.waitFor(`!(${note("gh auth login")})`, "안내 사라짐");
+
+  const other = path.join(run.dir, "other");
+  git(run.dir, "clone", "-q", path.join(run.dir, "origin.git"), other);
+  git(other, "switch", "-q", "feat");
+  git(other, "commit", "-q", "--allow-empty", "-m", "theirs");
+  git(other, "push", "-q", "origin", "refs/heads/feat:refs/heads/feat");
+  git(work, "fetch", "-q");
+  await page.waitFor(note("원격이 커밋 1개 앞서 있습니다"), "뒤처짐 안내", 15_000);
+  expect(true, "뒤처진 가지면 pull --rebase 안내");
+
+  const url = git(work, "remote", "get-url", "origin");
+  git(work, "remote", "remove", "origin");
+  await refresh();
+  await page.waitFor(note("git remote add origin"), "원격 안내");
+  expect(true, "원격이 없으면 git remote add 안내");
+  git(work, "remote", "add", "origin", url);
+  git(work, "fetch", "-q");
+  await refresh();
+  await page.waitFor(`!(${note("git remote add origin")})`, "안내 사라짐");
+}
+
 export async function shipCheck(run: Run): Promise<void> {
   const bin = path.join(run.dir, "bin");
   await mkdir(bin);
@@ -162,6 +198,7 @@ export async function shipCheck(run: Run): Promise<void> {
   await prAndCi(run, page);
   await reviews(page);
   await discardHunkUi(page, work, git);
+  await guides(run, page, work, git);
 
   git(work, "switch", "-q", "main");
   await page.waitFor(`${panel}.querySelector('.git-branch')?.textContent === 'main' && ${pushButton}`, "main으로", 15_000);

@@ -1,5 +1,6 @@
 // PR 만들기·CI 로그에 쓰는 gh 실행. 테스트는 GhRun 자리에 가짜를 넣는다.
 import { spawn } from "node:child_process";
+import { NO_REMOTE, redact } from "./ship";
 
 export type GhRun = (args: string[], cwd: string, input?: string) => Promise<string>;
 
@@ -37,10 +38,24 @@ export const ghExec =
       child.stdin.end(input ?? "");
     });
 
-/** gh의 실패를 할 일로. 모르는 것은 그대로. */
-export function ghError(e: unknown): string {
+const MISSING = "gh가 설치돼 있지 않습니다. brew install gh 로 설치하고 gh auth login 으로 로그인하세요";
+const LOGGED_OUT = "gh에 로그인돼 있지 않습니다. 터미널에서 gh auth login 을 실행하세요";
+const NOT_GITHUB = "원격이 gh가 아는 GitHub 주소가 아닙니다. git remote -v로 확인하고, GitHub Enterprise라면 gh auth login --hostname <호스트> 로 로그인하세요";
+/** 이 오류 글에도 "gh auth login"이 들어 있어 로그인보다 먼저 본다. */
+const UNKNOWN_HOST = /none of the git remotes/i;
+
+/** gh가 없거나 로그인 전이면 할 일, 아니면 없음. */
+export function ghGuide(e: unknown): string | undefined {
   const err = e as Error & { code?: string };
-  if (err.code === "ENOENT") return "gh가 설치돼 있지 않습니다. brew install gh 로 설치하고 gh auth login 으로 로그인하세요";
-  if (/gh auth login|not logged in|authentication|HTTP 401/i.test(err.message)) return "gh에 로그인돼 있지 않습니다. 터미널에서 gh auth login 을 실행하세요";
-  return err.message.slice(-2000);
+  if (err.code === "ENOENT") return MISSING;
+  if (UNKNOWN_HOST.test(err.message)) return undefined;
+  return /gh auth login|not logged in|authentication|HTTP 401/i.test(err.message) ? LOGGED_OUT : undefined;
+}
+
+/** gh의 실패를 할 일로. 모르는 것은 토큰·secrets를 가린 뒤 끝부분을 그대로. */
+export function ghError(e: unknown, secrets: string[] = []): string {
+  const { message } = e as Error;
+  if (/no git remotes found/i.test(message)) return NO_REMOTE;
+  if (UNKNOWN_HOST.test(message)) return NOT_GITHUB;
+  return ghGuide(e) ?? redact(message, secrets).slice(-2000);
 }

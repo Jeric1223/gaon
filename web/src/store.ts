@@ -131,6 +131,8 @@ export interface State {
   history: Record<string, SessionSummary[]>;
   /** 워크스페이스별 현재 가지의 PR(git.pr 응답). */
   gitPr: Record<string, Extract<ServerMsg, { type: "git.pr" }>["pr"]>;
+  /** PR을 못 읽은 까닭이 원격·gh일 때의 할 일. */
+  gitPrHelp: Record<string, string>;
   /** 워크스페이스별 worktree로 꺼낼 수 있는 가지(branches 응답). */
   branches: Record<string, Extract<ServerMsg, { type: "branches" }>["list"]>;
   /** 워크스페이스별 마지막으로 읽은 이슈(git.issue 응답). issue가 null이면 못 읽었다. */
@@ -382,6 +384,7 @@ export const initialState = (): State => ({
   history: {},
   worktrees: {},
   gitPr: {},
+  gitPrHelp: {},
   branches: {},
   gitIssue: {},
   gitIssues: {},
@@ -538,6 +541,9 @@ export function openFilePaths(layout: PaneLayout | undefined): { path: string; w
 }
 
 /** 열린 파일 탭을 디스크에서 다시 읽는 요청. 초안(drafts)은 건드리지 않는다. */
+/** push를 막는 뒤처짐. upstream이 같은 이름일 때만 센다(origin/main을 따라가는 작업 가지는 push가 막히지 않는다). */
+export const pushBehind = (g: { branch: string; upstream?: string; behind?: number }) => (g.upstream?.slice(g.upstream.indexOf("/") + 1) === g.branch ? (g.behind ?? 0) : 0);
+
 export function reloadFileMsgs(workspaceId: string, layout: PaneLayout | undefined): ClientMsg[] {
   return openFilePaths(layout).map((f) => ({ type: "file.view" as const, workspaceId, ...f }));
 }
@@ -915,7 +921,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "accounts":
       return { ...s, accounts: { active: m.active, list: m.list } };
     case "git.pr":
-      return { ...s, gitPr: { ...s.gitPr, [m.workspaceId]: m.pr } };
+      return { ...s, gitPr: { ...s.gitPr, [m.workspaceId]: m.pr }, gitPrHelp: m.help ? { ...s.gitPrHelp, [m.workspaceId]: m.help } : omit(s.gitPrHelp, m.workspaceId) };
     case "branches":
       return { ...s, branches: { ...s.branches, [m.workspaceId]: m.list } };
     case "ssh.hosts":

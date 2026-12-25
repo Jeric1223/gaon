@@ -6,7 +6,7 @@ import { MAKER_INSTRUCTION, packInstruction } from "./maker/instruction";
 import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
 import { gitCommit, gitStage, stagedSummary } from "./git/commit";
-import { gitIssue, gitIssues, gitPr } from "./git/pr";
+import { gitIssue, gitIssues, lookupPr } from "./git/pr";
 import { gitPush } from "./git/ship";
 import { ciFailure } from "./git/ciLog";
 import { ghExec, type GhRun } from "./git/gh";
@@ -874,7 +874,7 @@ export class Connection {
       }
       case "git.pr": {
         const w = this.requireWorkspace(msg.workspaceId);
-        this.send({ type: "git.pr", workspaceId: w.id, pr: await gitPr(w.ws.dir, this.deps.gh) });
+        this.send({ type: "git.pr", workspaceId: w.id, ...(await lookupPr(w.ws.dir, this.deps.gh)) });
         return;
       }
       case "git.issue": {
@@ -970,7 +970,7 @@ export class Connection {
           )
           .finally(() => this.creatingPr.delete(w.id));
         this.send({ type: "git.prCreate", workspaceId: w.id, ...result });
-        if ("url" in result) this.send({ type: "git.pr", workspaceId: w.id, pr: await gitPr(w.ws.dir, this.deps.gh) });
+        if ("url" in result) this.send({ type: "git.pr", workspaceId: w.id, ...(await lookupPr(w.ws.dir, this.deps.gh)) });
         return;
       }
       case "git.ciLog": {

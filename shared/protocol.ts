@@ -451,7 +451,7 @@ export type ServerMsg =
   | { type: "git.diffAll"; workspaceId: string; diffs: FileDiff[]; truncated?: true }
   /** pr null = PR이 없거나 gh를 쓸 수 없음. */
   /** checks: CI 체크(GitHub Actions 등). url은 https일 때만. */
-  | { type: "git.pr"; workspaceId: string; pr: { number: number; title: string; url: string; state: string; checks: { name: string; state: "pass" | "fail" | "pending" | "skip"; url?: string }[] } | null }
+  | { type: "git.pr"; workspaceId: string; pr: { number: number; title: string; url: string; state: string; checks: { name: string; state: "pass" | "fail" | "pending" | "skip"; url?: string }[] } | null; help?: string }
   | { type: "git.issue"; workspaceId: string; number: number; issue: { number: number; title: string; body: string; url: string } | null }
   /** null이면 못 읽었다(gh 없음·로그인 전·GitHub 저장소 아님). */
   | { type: "git.issues"; workspaceId: string; issues: IssueCard[] | null }

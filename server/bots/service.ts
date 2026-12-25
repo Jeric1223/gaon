@@ -40,8 +40,8 @@ export function createBotService(opts: { hub: Pick<Hub, "snapshot" | "subscribe"
       const allowUser = o.allowUser.trim();
       if (!channel || !allowUser) throw new Error("채널 id와 허락할 사용자 id를 적으세요");
       stop(p);
-      const relay = new BotRelay(opts.hub, ADAPTERS[p]({ token, channel, ...(opts.bases?.[p] ? { base: opts.bases[p] } : {}) }), allowUser);
       const r: Run = { channel, allowUser, stopped: false };
+      const relay = new BotRelay(opts.hub, ADAPTERS[p]({ token, channel, ...(opts.bases?.[p] ? { base: opts.bases[p] } : {}) }), allowUser, { isStopped: () => r.stopped });
       running.set(p, r);
       const loop = async () => {
         try {

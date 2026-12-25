@@ -60,6 +60,20 @@ export function ChatMarkdown({ text }: { text: string }) {
           const List = b.t;
           return <List key={i}>{b.items.map((x, j) => <li key={j}><Inline text={x} /></li>)}</List>;
         }
+        if (b.t === "table") {
+          return (
+            <div key={i} className="md-table" tabIndex={0} role="region" aria-label="표">
+              <table>
+                <thead>
+                  <tr>{b.head.map((x, j) => <th key={j} scope="col" style={{ textAlign: b.align[j] ?? undefined }}><Inline text={x} /></th>)}</tr>
+                </thead>
+                <tbody>
+                  {b.rows.map((r, k) => <tr key={k}>{r.map((x, j) => <td key={j} style={{ textAlign: b.align[j] ?? undefined }}><Inline text={x} /></td>)}</tr>)}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
         if (b.t === "quote") return <blockquote key={i}><Inline text={b.text} /></blockquote>;
         if (b.t === "p") return <p key={i}><Inline text={b.text} /></p>;
         return null;

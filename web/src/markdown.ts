@@ -4,13 +4,32 @@ export type Block =
   | { t: "code"; lang: string; text: string }
   | { t: "ul" | "ol"; items: string[] }
   | { t: "quote"; text: string }
+  /** rows의 칸 수는 head와 같게 맞춘다. */
+  | { t: "table"; head: string[]; align: Align[]; rows: string[][] }
   | { t: "p"; text: string };
+
+export type Align = "left" | "center" | "right" | null;
 
 export type Inline =
   | { k: "text"; text: string }
   | { k: "code"; text: string }
   | { k: "bold"; text: string }
   | { k: "link"; text: string; href: string };
+
+/** 표 한 줄을 칸으로 나눈다. 양끝의 |는 없어도 되고, \|는 글자 |다. 칸 안의 <br>은 줄바꿈으로 본다. */
+function splitRow(line: string): string[] {
+  const cells = line.trim().replace(/^\|/, "").split(/(?<!\\)\|/);
+  if (cells.length > 1 && !cells.at(-1)!.trim()) cells.pop();
+  return cells.map((c) => c.trim().replaceAll("\\|", "|").replace(/<br ?\/?>/gi, "\n"));
+}
+
+/** 표 머리 바로 아래의 |---|:-:| 줄이면 칸별 정렬, 아니면 null. */
+function tableAlign(line: string | undefined): Align[] | null {
+  if (!line?.includes("|")) return null;
+  const cells = splitRow(line);
+  if (!cells.every((c) => /^:?-+:?$/.test(c))) return null;
+  return cells.map((c) => (c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : c.startsWith(":") ? "left" : null));
+}
 
 export function parseBlocks(src: string): Block[] {
   const blocks: Block[] = [];
@@ -29,6 +48,20 @@ export function parseBlocks(src: string): Block[] {
       // 스트리밍 중에는 닫는 펜스가 없을 수 있다. 끝까지를 코드로 본다.
       for (i++; i < lines.length && !/^```\s*$/.test(lines[i]!); i++) body.push(lines[i]!);
       blocks.push({ t: "code", lang: fence[1]!, text: body.join("\n") });
+      continue;
+    }
+    // 스트리밍 중 머리 줄만 온 동안은 문단이었다가, 구분 줄이 오면 표가 된다.
+    const align = line.includes("|") ? tableAlign(lines[i + 1]) : null;
+    const head = align ? splitRow(line) : [];
+    if (align && head.length === align.length) {
+      flush();
+      const rows: string[][] = [];
+      for (i += 2; i < lines.length && lines[i]!.includes("|"); i++) {
+        const cells = splitRow(lines[i]!);
+        rows.push(head.map((_, j) => cells[j] ?? ""));
+      }
+      i--;
+      blocks.push({ t: "table", head, align, rows });
       continue;
     }
     const h = /^(#{1,6})\s+(.*)$/.exec(line);

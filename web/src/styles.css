@@ -379,6 +379,14 @@ main > .chat { flex: 1; min-height: 0; }
 .md blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--border); color: var(--muted-foreground); white-space: pre-wrap; }
 .md a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .md-code { font-size: var(--text-code); padding: 1px 5px; border-radius: var(--r-xs); background: var(--muted); }
+/* 표: 낱말 중간에서 끊지 않고 줄을 바꾸고, 칸이 많아 좁아지면 표만 옆으로 스크롤한다. */
+.md-table { margin: 0 0 12px; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.md-table:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.md-table table { width: 100%; border-collapse: collapse; line-height: 1.55; }
+.md-table th, .md-table td { min-width: 6em; padding: 7px 12px; text-align: left; vertical-align: top; white-space: pre-line; word-break: keep-all; overflow-wrap: break-word; }
+.md-table th { background: var(--muted); font-weight: 600; }
+.md-table tbody tr { border-top: 1px solid var(--border); }
+.md-table th + th, .md-table td + td { border-left: 1px solid var(--border); }
 .md-codeblock { margin: 0 0 10px; border-radius: var(--radius); overflow: hidden; background: var(--muted); }
 .md-codehead { display: flex; justify-content: space-between; align-items: center; padding: 4px 6px 0 12px; font-size: var(--text-caption); color: var(--muted-foreground); }
 .md-codehead button { height: 20px; padding: 0 6px; font-size: var(--text-caption); border: 0; color: var(--muted-foreground); }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { LOCAL_PARTITION, blocksFrameNavigation, canAttachWebview } from "./navigation";
+import { LOCAL_PARTITION, blocksFrameNavigation, canAttachWebview, denyAllPermissions } from "./navigation";
 import { isLocalDevUrl } from "../shared/localUrl";
 
 test("위젯 iframe이 외부 주소로 이동하는 것은 막는다", () => {
@@ -30,4 +30,16 @@ test("브라우저 칸(gaon-local)의 webview만 이 컴퓨터의 개발 서버(
   expect(canAttachWebview("file:///etc/passwd", LOCAL_PARTITION)).toBe(false);
   expect(isLocalDevUrl("https://example.com/")).toBe(false);
   expect(isLocalDevUrl("http://localhost:3000/")).toBe(true);
+});
+
+test("브라우저 칸 세션은 카메라·마이크·위치 등 권한 요청을 모두 거절한다", () => {
+  let request: ((wc: unknown, p: string, cb: (ok: boolean) => void) => void) | undefined;
+  let check: ((...a: unknown[]) => boolean) | undefined;
+  const fake = { setPermissionRequestHandler: (h: typeof request) => (request = h), setPermissionCheckHandler: (h: typeof check) => (check = h) };
+  denyAllPermissions(fake as unknown as Parameters<typeof denyAllPermissions>[0]);
+  const answers: boolean[] = [];
+  request!(null, "media", (ok) => answers.push(ok));
+  request!(null, "geolocation", (ok) => answers.push(ok));
+  expect(answers).toEqual([false, false]);
+  expect(check!(null, "notifications")).toBe(false);
 });

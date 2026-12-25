@@ -17,3 +17,11 @@ export function canAttachWebview(src: string, partition?: string): boolean {
   if (partition === LOCAL_PARTITION) return isLocalDevUrl(src);
   return src.startsWith("https://");
 }
+
+type PermissionSession = Pick<Electron.Session, "setPermissionRequestHandler" | "setPermissionCheckHandler">;
+
+/** Electron은 권한(카메라·마이크·위치·알림 등)을 기본으로 허락한다. 브라우저 칸 세션은 모두 거절한다. */
+export function denyAllPermissions(ses: PermissionSession): void {
+  ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
+  ses.setPermissionCheckHandler(() => false);
+}

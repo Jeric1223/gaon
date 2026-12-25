@@ -3,7 +3,7 @@ import path from "node:path";
 import { BRAND } from "../shared/brand";
 import { closeHandler, closeWarning, quitAfter, type Unfinished } from "./closeGuard";
 import { menuTemplate } from "./menu";
-import { LOCAL_PARTITION, blocksFrameNavigation, canAttachWebview } from "./navigation";
+import { LOCAL_PARTITION, blocksFrameNavigation, canAttachWebview, denyAllPermissions } from "./navigation";
 import { isLocalDevUrl } from "../shared/localUrl";
 import { createKeychainSecretStore } from "./secrets";
 import { startEmbeddedServer } from "./serverProcess";
@@ -82,6 +82,7 @@ async function createWindow() {
   });
   // browser 위젯의 webview: https만 붙이고, 앱의 preload·Node 권한은 주지 않는다. 새 창은 기본 브라우저로 넘긴다.
   // 브라우저 칸(partition gaon-local)은 이 컴퓨터의 개발 서버만 붙이고, 위젯과 세션을 나눈다.
+  denyAllPermissions(session.fromPartition(LOCAL_PARTITION));
   win.webContents.on("will-attach-webview", (e, webPreferences, params) => {
     const local = params.partition === LOCAL_PARTITION;
     if (!canAttachWebview(params.src, params.partition)) return e.preventDefault();

@@ -1,7 +1,8 @@
 // 실제 claude CLI + 가짜 API(fakeApi.ts)로 체크포인트를 확인한다. claude가 설치돼 있어야 한다.
-import { beforeAll, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import type { RewindFilesResult } from "@anthropic-ai/claude-agent-sdk";
 import path from "node:path";
+import type { RewindView } from "../../shared/protocol";
 import { runIsolated } from "./fakeApi";
 
 type Turn = { uuids: string[]; sessionId: string };
@@ -52,4 +53,57 @@ test("이어 연 세션: dryRun은 파일을 두고, 실행하면 고친 파일�
 test("갈라 연 직후(첫 턴 전)에도 갈라지기 전 메시지 전으로 되돌린다", () => {
   expect(run.rewoundFresh.preview.canRewind).toBe(true);
   expect(run.rewoundFresh.after).toEqual({ "a.txt": "v0\n" });
+});
+
+// ── 여기부터는 chat.rewind(Connection)를 거친다.
+type Step = { view: RewindView; files: Record<string, string> };
+type Sent = { uuid?: string; sessionId: string; kinds: string[] };
+type Wire = Record<"t1" | "t2" | "t3" | "compact" | "forkTurn" | "p1" | "command", Sent> &
+  Record<"preview" | "applied" | "unknown" | "beforeCompact" | "afterCompactApplied" | "forkPreview" | "forkApplied" | "noCheckpoint" | "commandUndo" | "commandApplied", Step> & { forkUuids: string[] };
+
+describe("chat.rewind", () => {
+  let wire: Wire;
+  beforeAll(async () => {
+    wire = await runIsolated<Wire>(path.join(import.meta.dirname, "rewind.connection.fixture.ts"));
+  }, 120_000);
+
+  test("미리보기는 파일 목록과 줄 수만 주고 파일을 두며, 확인하면 되돌린다", () => {
+    expect(wire.preview.view).toEqual({ state: "preview", files: ["a.txt", "b.txt"], insertions: 1, deletions: 2 });
+    expect(wire.preview.files).toEqual({ "a.txt": "v2\n", "b.txt": "new\n" });
+    expect(wire.applied).toEqual({ view: { state: "done", skipped: 0 }, files: { "a.txt": "v1\n" } });
+  });
+
+  test("체크포인트에 없는 id는 이유를 알리고 파일을 두며, 그 뒤에도 대화가 이어진다", () => {
+    expect(wire.unknown.view).toMatchObject({ state: "error", message: expect.stringContaining("체크포인트가 없어") });
+    expect(wire.unknown.files).toEqual(wire.applied.files);
+    expect(wire.t3.kinds).toContain("done");
+    expect(wire.t3.sessionId).toBe(wire.t1.sessionId);
+  });
+
+  test("/compact 앞의 메시지 전으로도 되돌린다. /compact 글에는 되돌릴 id가 없다", () => {
+    expect(wire.compact.uuid).toBeUndefined();
+    expect(wire.beforeCompact.view).toMatchObject({ state: "preview", files: ["a.txt", "c.txt"] });
+    expect(wire.afterCompactApplied).toEqual({ view: { state: "done", skipped: 0 }, files: { "a.txt": "v0\n" } });
+  });
+
+  test("갈라 연 채팅은 첫 턴 전에도 갈라지기 전 메시지 전으로 되돌리고, 이어서 보낼 수 있다", () => {
+    expect(wire.forkUuids).toEqual([wire.p1.uuid!]);
+    expect(wire.forkPreview.view).toMatchObject({ state: "preview", files: ["a.txt"] });
+    expect(wire.forkPreview.files["a.txt"]).toBe("p1\n");
+    expect(wire.forkApplied.files["a.txt"]).toBe("v0\n");
+    expect(wire.forkTurn.kinds).toContain("done");
+    expect(wire.forkTurn.sessionId).not.toBe(wire.p1.sessionId);
+  });
+
+  test("사용자 정의 슬래시 명령으로 보낸 글도 되돌릴 id가 있고 그 턴을 무른다", () => {
+    expect(wire.command.uuid).toBeDefined();
+    expect(wire.commandUndo.files["m.txt"]).toBe("cmd\n");
+    expect(wire.commandApplied.view).toEqual({ state: "done", skipped: 0 });
+    expect(wire.commandApplied.files["m.txt"]).toBeUndefined();
+  });
+
+  test("체크포인트 없이 진행한 대화는 이유를 알리고 파일을 둔다", () => {
+    expect(wire.noCheckpoint.view).toMatchObject({ state: "error", message: expect.stringContaining("체크포인트") });
+    expect(wire.noCheckpoint.files["n.txt"]).toBe("nocp\n");
+  });
 });

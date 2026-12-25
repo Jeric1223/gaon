@@ -214,3 +214,13 @@ test("파일 체크포인트는 파일을 고치는 채팅에서만 켠다", () 
   }
   for (const off of [{ chatOnly: true }, { judge: { tools: {} } }]) expect(options(off).enableFileCheckpointing).toBeUndefined();
 });
+
+test("되돌리기가 실패해 세션을 거듭 다시 만들어도 대화(세션 id)를 잃지 않는다", async () => {
+  turns = [[init, ok]];
+  const s = open();
+  await turn(s);
+  // 가짜 세션에는 rewindFiles가 없어 실패하고, 다음 호출은 세션을 새로 만든다.
+  for (let i = 0; i < 3; i++) await expect(s.rewind!("u", true)).rejects.toThrow();
+  expect(made.slice(1).map((m) => m.opts.options.resume)).toEqual(["s-1", "s-1"]);
+  expect(openSession({ harness: "claude", cwd: "/tmp", mcp: undefined, chatOnly: true, askPermission: async () => ({ allow: false }) }).rewind).toBeUndefined();
+});

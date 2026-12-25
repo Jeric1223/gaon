@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { nextPinned } from "../stickToBottom";
 import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MessageList } from "../components/MessageList";
+import { RewindContext } from "../components/Rewind";
+import { rewindBlock } from "../rewind";
 import { PermissionCard } from "../components/PermissionCard";
 import { ContextRing, SessionControls } from "../components/SessionControls";
 import { QuestionCard } from "../components/QuestionCard";
@@ -69,6 +71,10 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   // 탭마다 하네스가 다를 수 있다. 예전에 연 채팅은 기본 하네스.
   const harness = selectChat(s, chatId).harness ?? s.harness;
   const w = activeWorkspaceView(s);
+  const rewindChat = chatId ?? w?.activeChat ?? "";
+  const rewindBlocked = w ? rewindBlock(s, w.id, rewindChat) : null;
+  // 값이 그대로면 되돌리기 버튼을 다시 그리지 않는다(글을 칠 때마다 Chat이 다시 그려진다).
+  const rewindContext = useMemo(() => (w ? { workspaceId: w.id, chatId: rewindChat, blocked: rewindBlocked } : null), [w?.id, rewindChat, rewindBlocked]);
   const draftKey = w ? chatKey(w.id, chatId ?? w.activeChat) : "";
   const [text, setText] = useState(() => draftFor(draftKey));
   // chatId 없이 쓰는 팩 chat 위젯은 활성 채팅이 바뀌어도 다시 마운트되지 않으므로 그 채팅의 초안으로 갈아 끼운다.
@@ -254,7 +260,9 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             </ul>
           </div>
         )}
-        <MessageList messages={messages} />
+        <RewindContext value={rewindContext}>
+          <MessageList messages={messages} />
+        </RewindContext>
         {pendingPermissions.map((p) => {
           const questions = p.tool === "AskUserQuestion" ? parseQuestions(p.input) : null;
           return questions ? (

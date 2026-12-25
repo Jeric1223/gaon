@@ -1,4 +1,4 @@
-import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+import type { McpSdkServerConfigWithInstance, RewindFilesResult } from "@anthropic-ai/claude-agent-sdk";
 import {
   AgentSession,
   AuthRequiredError,
@@ -100,6 +100,8 @@ export interface ChatSession {
   options?(): Promise<ChatOptions>;
   /** 원하는 전체 설정. 응답 중에 바뀌어도 다음 send부터 적용한다. */
   configure?(settings: ChatSettings): void;
+  /** 파일을 uuid 메시지 전으로 되돌린다. 파일 체크포인트가 없는 세션(일반 채팅·다른 하네스)에는 없다. 응답 중에 부르지 않는다. */
+  rewind?(uuid: string, dryRun: boolean): Promise<RewindFilesResult>;
 }
 
 const GATEWAY = "gateway";
@@ -254,11 +256,14 @@ function openClaude(o: OpenSessionOptions): ChatSession {
   let dead = false;
   let closed = false;
   let interrupted = false;
+  // 마지막으로 확인한 세션 id. 세션을 다시 만든 직후(아직 턴이 없음)에 또 만들어도 대화를 잃지 않게 한다.
+  let known = o.resume;
 
   /** 지금까지의 대화를 이어 새 세션을 만든다. */
   const remake = (s: ChatSettings) => {
-    // 첫 턴 전에는 sessionId가 아직 없으므로 처음 받은 resume을 쓴다.
-    const resume = session.sessionId ?? o.resume;
+    // 첫 턴 전에는 sessionId가 아직 없으므로 알고 있던 id를 쓴다.
+    const resume = session.sessionId ?? known;
+    known = resume;
     session.close();
     session = make(s, resume);
     lastCost = resume ? undefined : 0;
@@ -278,7 +283,19 @@ function openClaude(o: OpenSessionOptions): ChatSession {
     applied = { ...wanted };
   };
 
+  const rewind = async (uuid: string, dryRun: boolean) => {
+    if (dead) remake(applied);
+    if (!session.sessionId && !known) throw new Error("되돌릴 대화 기록이 없습니다");
+    try {
+      return await session.rewindFiles(uuid, { dryRun });
+    } catch (e) {
+      dead = true;
+      throw e;
+    }
+  };
+
   return {
+    ...(o.judge || o.chatOnly ? {} : { rewind }),
     async *send(text, images) {
       try {
         interrupted = false;
@@ -308,6 +325,7 @@ function openClaude(o: OpenSessionOptions): ChatSession {
             apiError = m.error;
           }
           if (m.type === "result") {
+            known = session.sessionId ?? known;
             if (usage) yield { type: "context", tokens: contextTokens(usage), ...(session.contextWindow ? { window: session.contextWindow } : {}) };
             const total = (m as { total_cost_usd?: number }).total_cost_usd;
             const costUsd = total === undefined ? undefined : turnCost(total, lastCost);

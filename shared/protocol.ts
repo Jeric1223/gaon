@@ -89,6 +89,12 @@ export type ChatEvent =
   /** 실패한 턴. 턴이 끝까지 돌았으면 done처럼 sessionId·costUsd를 싣는다. done은 따로 오지 않는다. */
   | { type: "error"; kind: "needs-login" | "not-installed" | "limit" | "refused" | "failed"; message: string; sessionId?: string; costUsd?: number };
 
+/** preview: 실행하면 바뀔 것(changed: 앞서 보여 준 뒤 달라져 실행하지 않았다). files는 작업 폴더 기준 경로. */
+export type RewindView =
+  | { state: "preview"; files: string[]; insertions: number; deletions: number; changed?: true; /** 이 폴더에 터미널이 열려 있다(그 안의 작업은 막지 못한다). */ terminal?: true }
+  | { state: "done"; /** 안전하지 않아 건너뛴 파일 수. */ skipped: number }
+  | { state: "error"; message: string };
+
 /** 지난 대화 기록 한 줄. 사용자 글이거나 채팅 이벤트. */
 export type TranscriptItem = { type: "user"; text: string; uuid?: string } | ChatEvent;
 /** 이어 열 수 있는 지난 세션. updatedAt은 epoch ms. */
@@ -244,6 +250,8 @@ export type ClientMsg =
   /** images: Claude 채팅만 받는다. */
   | { type: "chat.send"; text: string; images?: ChatImage[]; workspaceId?: string; chatId?: string }
   | { type: "chat.interrupt"; workspaceId?: string; chatId?: string }
+  /** 파일을 그 메시지 전으로 되돌린다. apply가 없으면 바뀔 내용만 본다. apply는 같은 메시지를 미리 본 뒤에만 실행한다. */
+  | { type: "chat.rewind"; workspaceId: string; chatId: string; uuid: string; apply?: true }
   | { type: "chat.close"; workspaceId?: string; chatId?: string }
   /** settings는 원하는 전체 설정(부분 갱신 아님). */
   | { type: "chat.configure"; settings: ChatSettings; workspaceId?: string; chatId?: string }
@@ -372,6 +380,8 @@ export type ServerMsg =
   /** fresh: 이어 열려던 터미널 세션에 대화가 없어 새 세션으로 열었다(가지고 있던 세션 id는 버린다). */
   | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string }; fresh?: true }
   | { type: "chat.event"; workspaceId: string; chatId: string; event: ChatEvent }
+  /** chat.rewind 결과. */
+  | { type: "chat.rewind"; workspaceId: string; chatId: string; uuid: string; result: RewindView }
   /** chat.ready 뒤에 보낸다. permissionModes가 비면 권한 모드를 고를 수 없는 하네스. */
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "goal.update"; goal: Goal }

@@ -1,6 +1,7 @@
 import { memo } from "react";
 import type { ChatMessage } from "../store";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { RewindButton } from "./Rewind";
 import { ToolChip } from "./ToolChip";
 
 /** 스토어는 바뀐 메시지만 새 객체로 만든다. 그래서 memo만으로 지난 메시지는 다시 그리지(마크다운을 다시 읽지) 않는다. */
@@ -16,6 +17,7 @@ const Message = memo(function Message({ m }: { m: ChatMessage }) {
         </div>
       )}
       {m.role === "assistant" ? <ChatMarkdown text={m.text} /> : m.text}
+      {m.role === "user" && <RewindButton uuid={m.uuid} />}
       {m.at && (
         <time className="msg-time" dateTime={new Date(m.at).toISOString()} title={new Date(m.at).toLocaleString("ko-KR")}>
           {new Date(m.at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}

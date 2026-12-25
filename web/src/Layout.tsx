@@ -10,6 +10,7 @@ import { FolderPicker } from "./components/FolderPicker";
 import { PackMenu } from "./components/PackMenu";
 import { GitPanel } from "./components/GitPanel";
 import { QuickOpen } from "./components/QuickOpen";
+import { RewindDialog } from "./components/Rewind";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StatusBar } from "./components/StatusBar";
 import { WorktreeJump } from "./components/WorktreeJump";
@@ -163,6 +164,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       <WorktreeJump open={jumpOpen} onOpenChange={setJumpOpen} />
       <BranchPicker />
       <QuickCommandDialog />
+      <RewindDialog />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       </ErrorBoundary>
     </div>

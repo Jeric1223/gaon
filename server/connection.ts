@@ -8,6 +8,7 @@ import { writePack } from "./maker/packWriter";
 import { gitCommit, gitStage, stagedSummary } from "./git/commit";
 import { gitIssue, gitIssues, gitPr } from "./git/pr";
 import { listPorts } from "./ports";
+import { activeRewinds, activeTurns, displayPath, fingerprint, overlaps, rewindError, touchesActive } from "./rewind";
 import { appStats } from "./stats";
 import { gitDiff, gitDiffAll, gitImageDiff, gitStatus } from "./git/status";
 import { changeSummary } from "./goal/changes";
@@ -32,7 +33,7 @@ import { readSshConfig, sshCommand, sshHosts } from "./terminal/ssh";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack, PackManifest } from "../shared/pack";
-import type { ChatImage, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits } from "../shared/protocol";
+import type { ChatImage, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
@@ -137,6 +138,8 @@ interface Chat {
   spend?: SpendLedger;
   busy: boolean;
   instructed: boolean;
+  /** 사용자에게 보여 준 되돌리기 미리보기. 같은 것을 확인했을 때만 실행한다. */
+  rewindPreview?: { uuid: string; fingerprint: string };
 }
 /** 워크스페이스에 붙은 팩 하나(dir = <ws>/.gaon/packs/<id>)와 그 팩의 실행 상태. */
 interface PackSlot {
@@ -746,6 +749,20 @@ export class Connection {
         await w.chats.get(msg.chatId ?? DEFAULT_CHAT)?.session.interrupt();
         return;
       }
+      case "chat.rewind": {
+        if (origin) throw new Error("파일 되돌리기는 맥에서만 할 수 있습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const { chatId, uuid } = msg;
+        if (typeof uuid !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uuid)) throw new Error("메시지 id 형식이 아닙니다");
+        let result: RewindView;
+        try {
+          result = await this.rewind(w, chatId, uuid, msg.apply === true);
+        } catch (e) {
+          result = { state: "error", message: e instanceof Error ? e.message : String(e) };
+        }
+        this.send({ type: "chat.rewind", workspaceId: w.id, chatId, uuid, result });
+        return;
+      }
       case "chat.close": {
         const w = this.requireWorkspace(msg.workspaceId);
         await this.goals?.chatClosed(w.id, msg.chatId ?? DEFAULT_CHAT);
@@ -1112,7 +1129,15 @@ export class Connection {
     const chat = w.chats.get(chatId);
     if (!chat) throw new Error("채팅이 열려 있지 않습니다");
     if (chat.busy) throw new Error("이전 응답이 끝나지 않았습니다");
+    // 화면은 이미 "응답 중"이므로 던지지 않고 그 채팅의 실패로 알려 끝낸다.
+    if (overlaps(activeRewinds, chat.cwd)) {
+      this.send({ type: "chat.event", workspaceId: w.id, chatId, event: { type: "error", kind: "failed", message: "이 폴더의 파일을 되돌리는 중입니다. 끝난 뒤에 다시 보내 주세요." } });
+      return { reply: "", error: "failed" };
+    }
     chat.busy = true;
+    chat.rewindPreview = undefined;
+    const turn = { cwd: chat.cwd };
+    activeTurns.add(turn);
     try {
       const packIds = [...w.packs].filter(([, s]) => s.pack).map(([k]) => k);
       const text = chat.instructed ? userText : MAKER_INSTRUCTION + (packIds.length ? packInstruction(packIds) : "") + userText;
@@ -1136,6 +1161,52 @@ export class Connection {
       return result;
     } finally {
       chat.busy = false;
+      activeTurns.delete(turn);
+    }
+  }
+
+  /** 파일 되돌리기. 하는 동안 이 채팅과 같은 폴더의 전송을 막는다. 거절 사유는 던진다. */
+  private async rewind(w: { id: string } & OpenWorkspace, chatId: string, uuid: string, apply: boolean): Promise<RewindView> {
+    const chat = w.chats.get(chatId);
+    if (!chat) throw new Error("채팅이 열려 있지 않습니다");
+    if (!chat.session.rewind) throw new Error(w.ws.dir === this.chatDir() ? "파일을 고치지 않는 채팅이라 되돌릴 것이 없습니다" : "파일 되돌리기는 Claude 채팅에서만 됩니다");
+    if (chat.busy) throw new Error("응답이 끝난 뒤에 되돌릴 수 있습니다");
+    if (overlaps(activeTurns, chat.cwd)) throw new Error("같은 폴더의 다른 채팅이 응답 중입니다. 끝난 뒤에 되돌려 주세요");
+    if (overlaps(activeRewinds, chat.cwd)) throw new Error("이 폴더의 파일을 이미 되돌리는 중입니다");
+    const shown = chat.rewindPreview;
+    chat.rewindPreview = undefined;
+    chat.busy = true;
+    const lock = { cwd: chat.cwd };
+    activeRewinds.add(lock);
+    try {
+      // 목표는 턴 사이(비서가 판단 중)에도 곧 파일을 고친다.
+      for (const g of (await this.goals?.list(w.id)) ?? []) {
+        if (!["running", "deciding", "waiting-user"].includes(g.status)) continue;
+        const cwd = w.chats.get(g.chatId)?.cwd;
+        if (cwd === undefined || overlaps(new Set([{ cwd }]), chat.cwd)) throw new Error("이 폴더에서 목표가 진행 중입니다. 목표를 멈춘 뒤에 되돌려 주세요");
+      }
+      const preview = await chat.session.rewind(uuid, true);
+      if (!preview.canRewind) return { state: "error", message: rewindError(preview.error) };
+      const files = preview.filesChanged ?? [];
+      if (touchesActive(files)) throw new Error("바뀔 파일이 응답 중인 다른 채팅의 폴더에 있습니다. 끝난 뒤에 되돌려 주세요");
+      const now = await fingerprint(preview);
+      const confirmed = apply && shown?.uuid === uuid && shown.fingerprint === now;
+      if (!confirmed) {
+        chat.rewindPreview = { uuid, fingerprint: now };
+        return {
+          state: "preview",
+          files: files.map((f) => displayPath(chat.cwd, f)),
+          insertions: preview.insertions ?? 0,
+          deletions: preview.deletions ?? 0,
+          ...(apply && shown?.uuid === uuid ? { changed: true as const } : {}),
+          ...(this.terminals.usesDir(chat.cwd) ? { terminal: true as const } : {}),
+        };
+      }
+      const done = await chat.session.rewind(uuid, false);
+      return done.canRewind ? { state: "done", skipped: done.skippedLinks ?? 0 } : { state: "error", message: rewindError(done.error) };
+    } finally {
+      chat.busy = false;
+      activeRewinds.delete(lock);
     }
   }
 

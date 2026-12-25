@@ -3,7 +3,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
@@ -30,6 +30,8 @@ export interface ChatMessage {
   input?: unknown;
   /** 서브에이전트 도구일 때 그 안에서 부른 도구 수와 마지막 호출. */
   sub?: { count: number; last: { name: string; input?: unknown } };
+  /** role이 user일 때, 파일을 이 메시지 전으로 되돌리는 데 쓰는 id. 없으면 되돌릴 기준이 없다. */
+  uuid?: string;
   /** 보낸(답이 시작된) 시각(ms). 이번 실행에 생긴 메시지만 있고, 지난 기록에서 불러온 메시지에는 없다. */
   at?: number;
 }
@@ -95,7 +97,17 @@ export interface DataEntry {
   error?: string;
 }
 
+/** 열려 있는 되돌리기 창. result가 없으면 서버를 기다리는 중. */
+export interface RewindDialogState {
+  workspaceId: string;
+  chatId: string;
+  uuid: string;
+  applying?: true;
+  result?: RewindView;
+}
+
 export interface State {
+  rewind: RewindDialogState | null;
   /** 에이전트가 낸 스킬·팩 제안. 사용자가 수락하거나 버릴 때까지 보관한다. */
   suggestion: { skill?: SkillDraft; pack?: PackManifest } | null;
   /** 마지막 저장 결과 안내 문구 */
@@ -266,6 +278,10 @@ function markSeen(s: State): State {
 export type LocalMsg =
   | { type: "local.connected"; connected: boolean }
   | { type: "local.permission.answered"; id: string }
+  /** 되돌리기 창. blocked면 서버에 묻지 않고 이유만 보인다. */
+  | { type: "local.rewind.open"; workspaceId: string; chatId: string; uuid: string; blocked?: string }
+  | { type: "local.rewind.apply" }
+  | { type: "local.rewind.close" }
   | { type: "local.harness"; id: string }
   | { type: "local.pack.confirm.dismiss"; workspaceId: string; packId: string }
   | { type: "local.user"; text: string; images?: ChatImage[]; chatId?: string }
@@ -321,6 +337,7 @@ function withGoals(s: State, list: Goal[]): State {
 }
 
 export const initialState = (): State => ({
+  rewind: null,
   goals: {},
   goalHistory: {},
   squads: {},
@@ -430,8 +447,15 @@ function onChatEvent(c: ChatState, e: ChatEvent, at?: number): ChatState {
     messages[i] = { ...m, sub: { count: (m.sub?.count ?? 0) + 1, last: e.input === undefined ? { name: e.name } : { name: e.name, input: e.input } } };
     return { ...c, messages };
   }
-  // 되돌리기 화면이 생기기 전에는 쓰지 않는다. 아래의 done·error 처리로 흘러가면 안 된다.
-  if (e.type === "checkpoint") return c;
+  // 이번 턴에 보낸 글(마지막 내 메시지)에 되돌리기 기준을 붙인다.
+  if (e.type === "checkpoint") {
+    let i = c.messages.length - 1;
+    while (i >= 0 && c.messages[i]!.role !== "user") i--;
+    if (i < 0 || c.messages[i]!.uuid) return c;
+    const messages = c.messages.slice();
+    messages[i] = { ...messages[i]!, uuid: e.uuid };
+    return { ...c, messages };
+  }
   if (e.type === "context") return { ...c, context: e.window ? { tokens: e.tokens, window: e.window } : { tokens: e.tokens } };
   const cost = e.costUsd ? { cost: (c.cost ?? 0) + e.costUsd } : {};
   if (e.type === "done") return { ...c, streaming: false, ...cost, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };
@@ -533,7 +557,19 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const chats = Object.fromEntries(
         Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], stale: true as const } : c]),
       );
-      return { ...s, connected: false, chats };
+      return { ...s, connected: false, chats, rewind: null };
+    }
+    case "local.rewind.open":
+      return { ...s, rewind: { workspaceId: m.workspaceId, chatId: m.chatId, uuid: m.uuid, ...(m.blocked ? { result: { state: "error" as const, message: m.blocked } } : {}) } };
+    case "local.rewind.apply":
+      return s.rewind?.result?.state === "preview" ? { ...s, rewind: { ...s.rewind, applying: true } } : s;
+    case "local.rewind.close":
+      return { ...s, rewind: null };
+    case "chat.rewind": {
+      // 닫았거나 다른 메시지를 연 뒤에 온 답은 버린다.
+      const r = s.rewind;
+      if (!r || r.workspaceId !== m.workspaceId || r.chatId !== m.chatId || r.uuid !== m.uuid) return s;
+      return { ...s, rewind: { workspaceId: r.workspaceId, chatId: r.chatId, uuid: r.uuid, result: m.result } };
     }
     case "local.harness":
       return { ...s, harness: m.id };
@@ -786,7 +822,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "chat.transcript":
       return withChat(s, m.workspaceId, m.chatId, (c) =>
         m.items.reduce<ChatState>(
-          (acc, it) => (it.type === "user" ? { ...acc, messages: [...acc.messages, { role: "user", text: it.text }] } : onChatEvent(acc, it)),
+          (acc, it) => (it.type === "user" ? { ...acc, messages: [...acc.messages, { role: "user", text: it.text, ...(it.uuid ? { uuid: it.uuid } : {}) }] } : onChatEvent(acc, it)),
           { ...c, messages: [] },
         ),
       );
@@ -938,6 +974,9 @@ interface Actions {
   removeComment(id: string): void;
   commentsToChat(): void;
   /** Chat이 composerFill을 컴포저에 넣은 뒤 부른다. */
+  openRewind(workspaceId: string, chatId: string, uuid: string, blocked?: string): void;
+  applyRewind(): void;
+  closeRewind(): void;
   takeComposerFill(): void;
   /** 컴포저에 글을 채운다(보내지는 않는다). */
   fillComposer(text: string): void;
@@ -1366,6 +1405,17 @@ export const useStore = create<State & Actions>((set, get) => {
       const id = get().activeWorkspace;
       if (id) dispatch({ type: "local.comment.remove", workspaceId: id, id: commentId });
     },
+    openRewind(workspaceId, chatId, uuid, blocked) {
+      dispatch({ type: "local.rewind.open", workspaceId, chatId, uuid, ...(blocked ? { blocked } : {}) });
+      if (!blocked) socket?.send({ type: "chat.rewind", workspaceId, chatId, uuid });
+    },
+    applyRewind() {
+      const r = get().rewind;
+      if (!r || r.applying || r.result?.state !== "preview") return;
+      dispatch({ type: "local.rewind.apply" });
+      socket?.send({ type: "chat.rewind", workspaceId: r.workspaceId, chatId: r.chatId, uuid: r.uuid, apply: true });
+    },
+    closeRewind: () => dispatch({ type: "local.rewind.close" }),
     takeComposerFill: () => dispatch({ type: "local.composerFill.taken" }),
     fillComposer(text) {
       dispatch({ type: "local.composerFill", text });

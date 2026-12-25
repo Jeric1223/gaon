@@ -1,7 +1,11 @@
 // 모델을 부르지 않는 가짜 하네스와 세션 기록. 기록은 서버가 떠 있는 동안 메모리에만 둔다.
+import { randomUUID } from "node:crypto";
 import type { ConnectionDeps } from "../../server/connection";
 import type { TranscriptItem } from "../../shared/protocol";
 import { reply as perfReply } from "../perf/data";
+
+/** 화면 점검의 "[[rewind]]" 글만 되돌릴 기준(checkpoint)을 받는다. */
+const REWIND = { canRewind: true, filesChanged: ["src/app.ts", "notes.md"], insertions: 3, deletions: 1 };
 
 export const REPLY = "결과는 다음과 같습니다.\n\n| 항목 | 값 |\n| --- | ---: |\n| 점검용행 | 42 |\n";
 
@@ -46,7 +50,9 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
           async *send(text) {
             const items = sessions.get(id) ?? [];
             sessions.set(id, items);
-            items.push({ type: "user", text });
+            const uuid = text.includes("[[rewind]]") ? randomUUID() : undefined;
+            items.push({ type: "user", text, ...(uuid ? { uuid } : {}) });
+            if (uuid) yield { type: "checkpoint", uuid };
             for await (const chunk of answer(text, reply)) {
               items.push({ type: "text", text: chunk });
               yield { type: "text", text: chunk };
@@ -54,6 +60,8 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
             items.push({ type: "done", sessionId: id });
             yield { type: "done", sessionId: id };
           },
+          // 작업 폴더 안의 경로로 돌려준다(실제 CLI처럼 절대 경로).
+          rewind: async () => ({ ...REWIND, filesChanged: REWIND.filesChanged.map((name) => `${o.cwd}/${name}`) }),
           interrupt: async () => {},
           close: async () => {},
         };

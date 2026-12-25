@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Pause, Play, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { Goal, Squad, SquadTask } from "../../../shared/protocol";
+import type { Goal, Squad, SquadOptions, SquadTask } from "../../../shared/protocol";
 import { squadCosts } from "../squad";
 
 export const SQUAD_STATUS: Record<Squad["status"], string> = {
@@ -29,7 +29,7 @@ interface Props {
   squad: Squad;
   /** 이 워크스페이스의 목표들(하위 작업 비용을 읽는다). */
   goals: Goal[];
-  onApprove(squadId: string, tasks: { name: string; text: string }[]): void;
+  onApprove(squadId: string, tasks: { name: string; text: string }[], options: SquadOptions): void;
   onAction(squadId: string, action: "pause" | "resume" | "stop"): void;
 }
 
@@ -38,6 +38,8 @@ export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
   const [closed, setClosed] = useState(false);
   const [draft, setDraft] = useState(() => squad.tasks.map(({ name, text }) => ({ name, text })));
   const finished = squad.status === "done" || squad.status === "partial" || squad.status === "stopped" || squad.status === "failed";
+  const [autonomy, setAutonomy] = useState<Goal["autonomy"]>("ask-user");
+  const [verify, setVerify] = useState("");
   if (closed && finished) return null;
   const costs = squadCosts(squad, goals);
   const approving = squad.status === "awaiting-approval";
@@ -72,8 +74,20 @@ export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
               </li>
             ))}
           </ol>
+          <fieldset>
+            <label>
+              <input type="radio" name={`autonomy-${squad.id}`} checked={autonomy === "ask-user"} onChange={() => setAutonomy("ask-user")} /> 질문은 비서가 답하고, 권한은 내가 승인
+            </label>
+            <label>
+              <input type="radio" name={`autonomy-${squad.id}`} checked={autonomy === "auto"} onChange={() => setAutonomy("auto")} /> 권한까지 비서에게 맡기기
+            </label>
+            {autonomy === "auto" && <span className="warn">모든 하위 작업의 권한을 비서가 대신 승인합니다. 명령 실행·파일 수정이 확인 없이 진행됩니다.</span>}
+          </fieldset>
+          <label>
+            완료 검사 명령 <input type="text" aria-label="완료 검사 명령" placeholder="예: bun test (비우면 비서 판단만)" value={verify} maxLength={4000} onChange={(e) => setVerify(e.target.value)} />
+          </label>
           <div className="row">
-            <Button size="xs" disabled={!draft.length} onClick={() => onApprove(squad.id, draft)}>{draft.length}개 시작</Button>
+            <Button size="xs" disabled={!draft.length} onClick={() => onApprove(squad.id, draft, { autonomy, verify: verify.trim() || undefined })}>{draft.length}개 시작</Button>
             <span className="warn">시작하면 하위 작업마다 작업 채팅과 비서가 돌아 비용이 듭니다.</span>
           </div>
         </div>
@@ -90,6 +104,11 @@ export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
             ))}
           </ul>
         )
+      )}
+      {!approving && squad.tasks.length > 0 && (squad.verify || squad.autonomy === "auto") && (
+        <span className="goal-num">
+          {[squad.autonomy === "auto" && "권한까지 비서에게 맡김", squad.verify && `완료 검사: ${squad.verify}`].filter(Boolean).join(" · ")}
+        </span>
       )}
       {squad.verdict && <p className="squad-verdict">{squad.verdict}</p>}
     </div>

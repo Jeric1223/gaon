@@ -789,7 +789,7 @@ export class Connection {
         return;
       }
       case "squad.approve":
-        await this.squads?.approve(msg.squadId, msg.tasks);
+        await this.squads?.approve(msg.squadId, msg.tasks, { autonomy: msg.autonomy, verify: msg.verify });
         return;
       case "squad.pause":
         await this.squads?.pause(msg.squadId);
@@ -1559,7 +1559,7 @@ export class Connection {
         if (!chat) throw new Error("하위 작업 채팅을 열지 못했습니다");
         return { chatId, cwd: chat.cwd };
       },
-      startGoal: (squad, task, at, maxUsd) => goals().start({ text: task.text, workspaceId: squad.workspaceId, chatId: at.chatId, cwd: at.cwd, maxUsd, lastReply: "" }),
+      startGoal: (squad, task, at, maxUsd) => goals().start({ text: task.text, workspaceId: squad.workspaceId, chatId: at.chatId, cwd: at.cwd, maxUsd, autonomy: squad.autonomy, verify: squad.verify, lastReply: "" }),
       resumeGoal: async (goal, task) => {
         let chat = this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
         // 화면이 아직 다시 열지 않았으면 같은 worktree로 연다(세션은 새로 시작한다).

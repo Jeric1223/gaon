@@ -327,7 +327,7 @@ export type ClientMsg =
   /** 목표를 하위 작업으로 나눈다(플래너 모델 1회). 승인 전에는 아무것도 실행하지 않는다. */
   | { type: "squad.plan"; workspaceId: string; text: string; maxUsd?: number }
   /** 사용자가 고친 하위 작업 목록으로 실행을 시작한다. */
-  | { type: "squad.approve"; squadId: string; tasks: { name: string; text: string }[] }
+  | ({ type: "squad.approve"; squadId: string; tasks: { name: string; text: string }[] } & SquadOptions)
   | { type: "squad.pause"; squadId: string }
   | { type: "squad.resume"; squadId: string }
   | { type: "squad.stop"; squadId: string }
@@ -554,7 +554,12 @@ export interface SquadTask {
 }
 
 /** 목표 하나를 하위 작업 여러 개로 나눠 동시에(최대 3개) 돌린다. */
-export interface Squad {
+/** 분업을 시작할 때 정해 모든 하위 목표에 적용하는 값. */
+export interface SquadOptions {
+  autonomy?: "ask-user" | "auto";
+  verify?: string;
+}
+export interface Squad extends SquadOptions {
   id: string;
   workspaceId: string;
   text: string;

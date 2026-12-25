@@ -4,7 +4,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
@@ -1111,7 +1111,7 @@ interface Actions {
   replyGoal(goalId: string, text: string): void;
   /** 활성 워크스페이스의 목표를 하위 작업으로 나눈다(플래너 모델 1회). */
   planSquad(text: string, maxUsd?: number): void;
-  approveSquad(squadId: string, tasks: { name: string; text: string }[]): void;
+  approveSquad(squadId: string, tasks: { name: string; text: string }[], options?: SquadOptions): void;
   squadAction(squadId: string, action: "pause" | "resume" | "stop"): void;
   selectChat(chatId: string): void;
   renameChat(chatId: string, title: string): void;
@@ -1649,7 +1649,7 @@ export const useStore = create<State & Actions>((set, get) => {
       askNotificationPermission();
       socket?.send({ type: "squad.plan", workspaceId: w.id, text, ...(maxUsd ? { maxUsd } : {}) });
     },
-    approveSquad: (squadId, tasks) => socket?.send({ type: "squad.approve", squadId, tasks }),
+    approveSquad: (squadId, tasks, options) => socket?.send({ type: "squad.approve", squadId, tasks, ...options }),
     squadAction: (squadId, action) => socket?.send({ type: `squad.${action}`, squadId }),
     listApprovals: () => socket?.send({ type: "approval.list" }),
     openApproval: (id) => socket?.send({ type: "approval.open", id }),

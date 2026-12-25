@@ -650,6 +650,7 @@ aside.side[hidden] { display: none; }
 .squad-tasks .warn, .squad-approve .warn { color: var(--status-warning-text); }
 .squad-approve { display: flex; flex-direction: column; gap: 6px; }
 .squad-approve p, .squad-verdict { margin: 0; white-space: pre-wrap; }
+.squad-approve fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .squad-approve ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .squad-approve li { display: grid; grid-template-columns: 140px 1fr auto; gap: 6px; align-items: start; }
 .squad-approve input, .squad-approve textarea { border: 1px solid var(--input); border-radius: var(--r-sm); background: var(--card); color: inherit; padding: 4px 8px; font: inherit; }

@@ -6,6 +6,7 @@ import { Connection } from "../../server/connection";
 import { startServer } from "../../server/index";
 import type { SpawnPty } from "../../server/terminal/terminals";
 import { TrustStore } from "../../server/packs/trust";
+import { GoalStore, SquadStore } from "../../server/goal/store";
 import { SetupStore } from "../../server/worktreeSetup";
 import { BRAND } from "../../shared/brand";
 import { history } from "../perf/data";
@@ -30,6 +31,8 @@ async function main() {
   const secrets = new Map<string, string>();
   const trust = new TrustStore(path.join(homedir(), BRAND.settingsDir, "trusted-packs.json"));
   const setups = new SetupStore(path.join(homedir(), BRAND.settingsDir, "worktree-setup.json"));
+  const goals = new GoalStore();
+  const squads = new SquadStore();
   const server = await startServer({
     port: 0,
     localToken: process.env.GAON_SMOKE_TOKEN!,
@@ -45,6 +48,12 @@ async function main() {
         setups,
         worktreeRoot: path.join(homedir(), BRAND.settingsDir, "worktrees"),
         spawnPty: fakePty,
+        // 분업 점검용 가짜 비서: 바로 완료라고 답한다. 모델은 부르지 않는다.
+        goals,
+        squads,
+        judge: async () => ({ decision: { action: "done" as const, evidence: "가짜", note: "가짜" }, costUsd: 0 }),
+        planner: async () => ({ tasks: [{ name: "one", text: "첫째" }, { name: "two", text: "둘째" }], costUsd: 0 }),
+        synth: async () => ({ verdict: { achieved: true, summary: "가짜 종합: 모두 끝남" }, costUsd: 0 }),
       }),
   });
   console.log(`ready ${server.port}`);

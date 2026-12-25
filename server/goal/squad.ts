@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { Goal, Squad, SquadTask } from "../../shared/protocol";
+import type { Goal, Squad, SquadOptions, SquadTask } from "../../shared/protocol";
 import { isWorktreeName } from "../git/worktree";
 import type { SquadStore } from "./store";
 
 /** 동시에 도는 하위 작업 상한. 저장된 값이나 요청이 더 커도 이 값으로 자른다. */
 export const MAX_PARALLEL = 3;
 export const MAX_TASKS = 8;
+const MAX_VERIFY = 4000;
 
 export type Planner = (i: { text: string; cwd: string }) => Promise<{ tasks?: { name: string; text: string }[]; costUsd: number }>;
 
@@ -117,7 +118,7 @@ export class SquadRunner {
   }
 
   /** 사용자가 고친 목록으로 시작한다. */
-  async approve(id: string, tasks: { name: string; text: string }[]): Promise<void> {
+  async approve(id: string, tasks: { name: string; text: string }[], options: SquadOptions = {}): Promise<void> {
     const s = await this.get(id);
     if (s.status !== "awaiting-approval") throw new Error("승인할 수 있는 상태가 아닙니다");
     if (!tasks.length || tasks.length > MAX_TASKS) throw new Error(`하위 작업은 1~${MAX_TASKS}개여야 합니다`);
@@ -130,6 +131,12 @@ export class SquadRunner {
       if (!t.text.trim()) throw new Error(`내용이 비었습니다: ${t.name}`);
       seen.add(t.name);
     }
+    // 웹소켓 값이라 확인하고 쓴다. verify는 맥에서 그대로 실행된다.
+    const { autonomy = "ask-user", verify = "" } = options;
+    if (autonomy !== "ask-user" && autonomy !== "auto") throw new Error("권한 방식이 올바르지 않습니다");
+    if (typeof verify !== "string" || verify.length > MAX_VERIFY || verify.includes("\0")) throw new Error(`완료 검사 명령은 ${MAX_VERIFY}자까지의 글이어야 합니다`);
+    s.autonomy = autonomy;
+    s.verify = verify.trim() || undefined;
     s.tasks = tasks.map((t) => ({ id: randomUUID(), name: t.name, text: t.text.trim(), status: "queued" }));
     s.status = "running";
     await this.save(s);

@@ -4,6 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { LOCAL_GIT, noGh } from "../noGh";
 import { openChrome, type Page } from "./chrome";
 import type { Run } from "./run";
 
@@ -46,7 +47,8 @@ async function startFakeServer(run: Run, token: string, env: Record<string, stri
   // 사용자의 환경(API 키·CLAUDE_CONFIG_DIR 등)은 넘기지 않는다.
   const child = run.spawn("node", ["--import", "tsx", "scripts/smoke/server.ts"], {
     cwd: ROOT,
-    env: { PATH: process.env.PATH, HOME: home, TMPDIR: run.dir, SHELL: "/bin/sh", LANG: "ko_KR.UTF-8", GAON_SMOKE_TOKEN: token, ...env },
+    // 화면 점검이 실제 gh를 부르지 않게 한다. gh가 필요한 점검은 env.PATH에 자기 가짜를 앞세운다.
+    env: { PATH: `${noGh(run.dir)}:${process.env.PATH}`, HOME: home, TMPDIR: run.dir, SHELL: "/bin/sh", LANG: "ko_KR.UTF-8", GAON_SMOKE_TOKEN: token, ...LOCAL_GIT, ...env },
   });
   let out = "";
   let err = "";

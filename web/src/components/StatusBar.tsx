@@ -47,10 +47,10 @@ export function StatusBar() {
         </span>
       )}
       {it.ports.length > 0 && (
-        <a className="status-item" href={`http://localhost:${it.ports[0]}`} target="_blank" rel="noreferrer" title={`열린 포트 ${it.ports.join(", ")} · 누르면 ${it.ports[0]}을 브라우저로 엽니다`}>
+        <button data-slot="status-port" className="status-item" onClick={() => useStore.getState().openWeb(String(it.ports[0]))} title={`열린 포트 ${it.ports.join(", ")} · 누르면 ${it.ports[0]}을 브라우저 칸으로 엽니다 (⌘K에서 다른 포트)`}>
           <Radio aria-hidden />
           포트 {it.ports.length === 1 ? it.ports[0] : `${it.ports.length}개`}
-        </a>
+        </button>
       )}
       {it.stats && (
         <span className="status-item status-end" title="가온 전체(화면·터미널 포함)의 CPU와 메모리">

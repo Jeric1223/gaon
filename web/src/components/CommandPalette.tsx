@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useShellUi } from "../shellUi";
 import { useQuickCommands } from "../quickCommands";
 import { useTerminals } from "../terminal/store";
-import { Columns2, FileDiff, FolderOpen, GitFork, Zap, Keyboard, FolderTree, GitBranch, GitBranchPlus, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
+import { Columns2, FileDiff, FolderOpen, GitFork, Globe, Zap, Keyboard, FolderTree, GitBranch, GitBranchPlus, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { usePanes } from "../panes/store";
 import { activePacks, activeWorkspaceView, chatKey, forkOpen, useStore } from "../store";
@@ -10,10 +10,12 @@ import { jumpToAttention, nextAttention } from "../attention";
 import { useThemePref } from "../theme";
 
 const NO_QUICK: never[] = [];
+const NO_PORTS: number[] = [];
 
 /** ⌘K 명령 팔레트. 워크스페이스·탭·지난 세션 전환과 자주 쓰는 동작을 검색해서 실행한다. */
 export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggleSidebar, onShortcuts, onWorktreeJump }: { onOpenFolder: () => void; onOpenSettings: () => void; onPanel?: (panel: "git" | "files") => void; onToggleSidebar: () => void; onShortcuts: () => void; onWorktreeJump: () => void }) {
   const { workspaces, activeWorkspace, selectWorkspace, newChat, packs, attachPack, chats, selectChat, loadHistory, resumeSession, searchHistory, openAllDiffs, forkChat } = useStore();
+  const ports = useStore((s) => (activeWorkspace ? s.ports[activeWorkspace] : undefined)) ?? NO_PORTS;
   const quick = useQuickCommands((s) => (activeWorkspace ? s.byWorkspace[activeWorkspace] : undefined)) ?? NO_QUICK;
   const canFork = useStore((s) => forkOpen(s, s.activeWorkspace ?? "", activeWorkspaceView(s)?.activeChat ?? "", "") !== null);
   const found = useStore((s) => (activeWorkspace ? s.historySearch[activeWorkspace] : undefined));
@@ -105,6 +107,11 @@ export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggle
               <GitBranch />새 채팅 (worktree)
             </CommandItem>
           )}
+          {ports.map((p) => (
+            <CommandItem key={p} value={`브라우저 칸 localhost ${p} 포트 미리보기`} onSelect={run(() => useStore.getState().openWeb(String(p)))}>
+              <Globe />브라우저 칸: localhost:{p}
+            </CommandItem>
+          ))}
           {activeWorkspace && quick.map((q) => (
             <CommandItem key={q.id} value={`빠른 명령 ${q.name} ${q.command}`} onSelect={run(() => useTerminals.getState().runCommand(activeWorkspace, q.command))}>
               <Zap />빠른 명령: {q.name}

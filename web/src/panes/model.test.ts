@@ -161,3 +161,10 @@ test("파일 탭은 경로로 구분되고, reconcile이 지우지 않으며, �
   // worktree 안의 같은 경로는 다른 파일이다.
   expect(sameTab(file("src/a.ts"), { kind: "file", path: "src/a.ts", worktree: "wt1" })).toBe(false);
 });
+
+test("브라우저 칸 탭은 주소로 구분되고 reconcile이 지우지 않는다", () => {
+  const web: PaneTab = { kind: "web", url: "http://localhost:3000/" };
+  expect(tabKey(web)).toBe("w:http://localhost:3000/");
+  const l = openTab(initialLayout(["c1"]), "p1", web);
+  expect(reconcile(l, ["c1"], [])).toBe(l);
+});

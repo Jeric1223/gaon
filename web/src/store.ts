@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
@@ -827,6 +828,8 @@ interface Actions {
   loadAllDiffs(): void;
   /** 바뀐 파일 전부를 한 화면에 보는 탭을 연다. */
   openAllDiffs(): void;
+  /** 로컬 개발 서버 주소(포트만도 됨)를 지금 칸의 브라우저 탭으로 연다. 이 컴퓨터 밖·가온 자신이면 false. */
+  openWeb(input: string): boolean;
   /** 활성 워크스페이스에서 파일을 올리거나(stage) 내린다. */
   stageFiles(paths: string[], stage: boolean): void;
   setCommitDraft(draft: string): void;
@@ -1075,6 +1078,14 @@ export const useStore = create<State & Actions>((set, get) => {
       const w = activeWorkspaceView(get());
       const layout = w && usePanes.getState().layouts[w.id];
       if (w && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "diff" });
+    },
+    openWeb(input) {
+      const w = activeWorkspaceView(get());
+      const layout = w && usePanes.getState().layouts[w.id];
+      const url = localUrl(input, ownPorts());
+      if (!w || !layout || !url) return false;
+      usePanes.getState().reveal(w.id, layout.focused, { kind: "web", url });
+      return true;
     },
     stageFiles(paths, stage) {
       const w = activeWorkspaceView(get());

@@ -191,7 +191,7 @@ input, textarea { caret-color: var(--gaon); }
 .todos li::before { content: ""; display: inline-block; box-sizing: border-box; width: 8px; height: 8px; margin: 0 8px 1px 2px; border: 1.5px solid currentColor; border-radius: 50%; vertical-align: middle; }
 .todos li.in_progress { color: var(--foreground); }
 .todos li.in_progress::before { border-color: var(--warn); background: var(--warn); }
-.todos li.completed { text-decoration: line-through; opacity: .6; }
+.todos li.completed { text-decoration: line-through; }
 .todos li.completed::before { width: 5px; height: 9px; margin: 0 9px 3px 4px; border-width: 0 1.5px 1.5px 0; border-radius: 0; border-color: var(--ok); transform: rotate(45deg); }
 .msg.tool summary::-webkit-details-marker { display: none; }
 .msg.tool summary:hover .tool-name { color: var(--foreground); }
@@ -219,7 +219,8 @@ input, textarea { caret-color: var(--gaon); }
 .composer.bypass:focus-within { box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive) 14%, transparent); }
 .composer textarea { resize: none; height: 56px; border: 0; padding: 4px; }
 .queue { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.queue li { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border: 1px dashed var(--border); border-radius: var(--r-sm); font-size: var(--text-caption); color: var(--muted-foreground); }
+/* composer 안이라 테두리 상자 대신 옅은 면으로(카드 안 카드 금지). */
+.queue li { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 8px; background: var(--muted); border-radius: var(--r-sm); font-size: var(--text-caption); color: var(--muted-foreground); }
 .queue li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-bar { display: flex; align-items: center; gap: 8px; }
 .composer-bar .spacer { flex: 1; }

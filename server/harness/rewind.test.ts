@@ -1,6 +1,8 @@
 // 실제 claude CLI + 가짜 API(fakeApi.ts)로 체크포인트를 확인한다. claude가 설치돼 있어야 한다.
 import { beforeAll, describe, expect, test } from "bun:test";
 import type { RewindFilesResult } from "@anthropic-ai/claude-agent-sdk";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { RewindView } from "../../shared/protocol";
 import { runIsolated } from "./fakeApi";
@@ -134,5 +136,78 @@ describe("chat.rewind", () => {
   test("체크포인트 없이 진행한 대화는 이유를 알리고 파일을 둔다", () => {
     expect(wire.noCheckpoint.view).toMatchObject({ state: "error", message: expect.stringContaining("체크포인트") });
     expect(wire.noCheckpoint.files["n.txt"]).toBe("nocp\n");
+  });
+});
+
+// ── 임시 폴더에서 파일 수정·새 파일·여러 턴(chat.rewind). 내용은 바이트(base64)로 비교한다.
+type Snap = { bytes: Record<string, string>; marks: Record<string, string> };
+type Undo = { before: Snap; preview: RewindView; afterPreview: Snap; done: RewindView; after: Snap };
+type Turns = { root: string; home: string; config: string; sessionId: string; projects: string[]; backups: string[]; one: Undo & { start: Snap }; s0: Snap; s1: Snap; s2: Snap; s3: Snap; s4: Snap; toThird: Undo; toFirst: Undo };
+
+describe("여러 턴의 되돌리기", () => {
+  let turns: Turns;
+  beforeAll(async () => {
+    turns = await runIsolated<Turns>(path.join(import.meta.dirname, "rewind.turns.fixture.ts"));
+  }, 120_000);
+
+  const b64 = (files: Record<string, string | number[]>) => Object.fromEntries(Object.entries(files).map(([n, v]) => [n, Buffer.from(v as string).toString("base64")]));
+  const initial = () =>
+    b64({ "a.txt": "\uFEFF머리\r\nalpha\r\n끝줄(줄바꿈 없음)", "b.txt": "bee\n", "sub/c.txt": "\tsee  \n\n", "untouched.bin": [0, 255, 13, 10, 128, 0] });
+  const a = (word: string) => `\uFEFF머리\r\n${word}\r\n끝줄(줄바꿈 없음)`;
+  /** 두 상태 사이에서 생기거나 없어지거나 내용이 달라진 파일. */
+  const differ = (x: Snap, y: Snap) => [...new Set([...Object.keys(x.bytes), ...Object.keys(y.bytes)])].filter((n) => x.bytes[n] !== y.bytes[n]).sort();
+  const listed = (v: RewindView) => (v.state === "preview" ? [...v.files].sort() : v);
+
+  test("수정: 있던 파일을 고친 턴을 되돌리면 바이트까지 원래 내용이다", () => {
+    const { start, before, after, done } = turns.one;
+    expect(start.bytes).toEqual(initial());
+    expect(before.bytes["sub/c.txt"]).toBe(b64({ x: "changed\n" }).x!);
+    expect(done).toEqual({ state: "done", skipped: 0 });
+    expect(after.bytes).toEqual(initial());
+  });
+
+  test("턴마다 실제로 파일이 바뀌었다(수정·새 파일·같은 파일 거듭 고치기·한 턴에 섞기)", () => {
+    expect(turns.s0.bytes).toEqual(initial());
+    expect(differ(turns.s0, turns.s1)).toEqual(["a.txt"]);
+    expect(differ(turns.s1, turns.s2)).toEqual(["b.txt", "deep/dir/n.txt", "new.txt"]);
+    expect(differ(turns.s2, turns.s3)).toEqual(["a.txt", "new.txt"]);
+    expect(differ(turns.s3, turns.s4)).toEqual(["a.txt", "t4.txt"]);
+    expect(turns.s4.bytes).toEqual({ ...initial(), ...b64({ "a.txt": a("four"), "b.txt": "two\n", "new.txt": "newer\n", "deep/dir/n.txt": "deep\n", "t4.txt": "four\n" }) });
+  });
+
+  test("중간 메시지로 되돌리면 그 직전 상태가 되고, 앞 턴의 변경은 남는다", () => {
+    expect(turns.toThird.done).toEqual({ state: "done", skipped: 0 });
+    expect(turns.toThird.after.bytes).toEqual(turns.s2.bytes);
+    expect(turns.toThird.after.bytes).toEqual({ ...initial(), ...b64({ "a.txt": a("one"), "b.txt": "two\n", "new.txt": "new\n", "deep/dir/n.txt": "deep\n" }) });
+  });
+
+  test("이어서 첫 메시지로 되돌리면 처음 상태다: 새 파일은 없어지고 관계없는 파일은 그대로다", () => {
+    expect(turns.toFirst.done).toEqual({ state: "done", skipped: 0 });
+    expect(turns.toFirst.after.bytes).toEqual(initial());
+    for (const name of ["new.txt", "deep/dir/n.txt", "t4.txt"]) expect(turns.toFirst.after.bytes[name]).toBeUndefined();
+    // 관계없는 파일은 내용만이 아니라 다시 쓰이지도 않았다.
+    for (const name of ["sub/c.txt", "untouched.bin"]) expect(turns.toFirst.after.marks[name]).toBe(turns.s0.marks[name]!);
+  });
+
+  test("미리보기(dryRun)는 파일을 바꾸지 않고, 알려 준 목록이 실제로 바뀐 파일과 같다", () => {
+    for (const r of [turns.one, turns.toThird, turns.toFirst]) {
+      expect(r.afterPreview).toEqual(r.before);
+      expect(listed(r.preview)).toEqual(differ(r.before, r.after));
+    }
+    expect(listed(turns.toThird.preview)).toEqual(["a.txt", "new.txt", "t4.txt"]);
+    expect(listed(turns.toFirst.preview)).toEqual(["a.txt", "b.txt", "deep/dir/n.txt", "new.txt"]);
+  });
+
+  test("임시 폴더 안에서만 돌고(실제 ~/.claude에 흔적 없음), 끝나면 치운다", () => {
+    expect(turns.home).toBe(turns.root);
+    expect(turns.config).toBe(path.join(turns.root, ".claude"));
+    expect(turns.backups.length).toBeGreaterThan(0);
+    expect(turns.root).not.toBe(homedir());
+    expect(existsSync(path.join(homedir(), ".claude", "file-history", turns.sessionId))).toBe(false);
+    const project = path.join(turns.root, "work").replace(/[^A-Za-z0-9]/g, "-");
+    // 기록 폴더는 임시 설정 폴더에 생겼고, 실제 설정 폴더에는 없다.
+    expect(turns.projects).toContain(project);
+    expect(existsSync(path.join(homedir(), ".claude", "projects", project))).toBe(false);
+    expect(existsSync(turns.root)).toBe(false);
   });
 });

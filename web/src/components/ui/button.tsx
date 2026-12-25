@@ -1,4 +1,4 @@
-// Orca(stablyai/orca, MIT, Copyright (c) 2026 Lovecast Inc.)의 src/renderer/src/components/ui/button.tsx 를 복사했다. 가온에서 tooltip prop만 더했다. THIRD_PARTY_NOTICES.md 참조.
+// Orca(stablyai/orca, MIT, Copyright (c) 2026 Lovecast Inc.)의 src/renderer/src/components/ui/button.tsx 를 복사했다. 가온에서 tooltip prop을 더하고 글자 크기를 가온 단계로 바꿨다. THIRD_PARTY_NOTICES.md 참조.
 import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import * as Slot from 'radix-ui/slot'
@@ -65,7 +65,7 @@ const buttonVariants = cva(
         // A link-style action on an error line, e.g. "Delete anyway" under a failed row.
         'destructive-link': 'text-destructive underline-offset-4 hover:underline',
         'menu-launch':
-          'min-w-0 flex-1 justify-start rounded-l-[7px] rounded-r-none text-foreground',
+          'min-w-0 flex-1 justify-start rounded-l-md rounded-r-none text-foreground',
         'menu-segment': 'rounded-l-none border-l border-border',
         'pane-title': 'pane-title-split-trigger',
         'pane-title-close': 'pane-title-close',
@@ -102,7 +102,7 @@ const buttonVariants = cva(
         pill: "h-7 gap-1.5 rounded-full px-3 text-xs [&_svg:not([class*='size-'])]:size-3",
         menu: 'h-8 gap-2 px-2 py-1.5 text-xs leading-5',
         // A launch-menu row's label segment, matching DropdownMenuItem's `launch` rows.
-        'menu-launch': 'h-9 gap-2 px-2 text-[13px] leading-4',
+        'menu-launch': 'h-9 gap-2 px-2 text-sm leading-4',
         lg: 'h-10 rounded-md px-6 has-[>svg]:px-4',
         icon: 'size-9',
         'icon-xs': "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3",
@@ -113,7 +113,7 @@ const buttonVariants = cva(
         'icon-round': 'size-8 rounded-full pointer-coarse:size-10',
         'icon-round-compact': 'size-6 rounded-full pointer-coarse:size-8',
         'icon-lg': 'size-10',
-        chip: "h-4 gap-0.5 rounded px-0.5 text-[10px] leading-none has-[>svg]:px-0.5 [&_svg:not([class*='size-'])]:size-2.5"
+        chip: "h-4 gap-0.5 rounded px-0.5 text-xs leading-none has-[>svg]:px-0.5 [&_svg:not([class*='size-'])]:size-2.5"
       }
     },
     defaultVariants: {

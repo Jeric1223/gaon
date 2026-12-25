@@ -1,4 +1,4 @@
-// Orca(stablyai/orca, MIT, Copyright (c) 2026 Lovecast Inc.)의 src/renderer/src/components/ui/dropdown-menu.tsx 를 그대로 복사했다. THIRD_PARTY_NOTICES.md 참조.
+// Orca(stablyai/orca, MIT, Copyright (c) 2026 Lovecast Inc.)의 src/renderer/src/components/ui/dropdown-menu.tsx 를 복사했다. 글자 크기·둥글기·그림자 직접값은 가온 토큰으로 바꿨다. THIRD_PARTY_NOTICES.md 참조.
 import * as React from 'react'
 import { cva } from 'class-variance-authority'
 import { CheckIcon, ChevronRightIcon, CircleIcon } from 'lucide-react'
@@ -145,7 +145,7 @@ function DropdownMenuItem({
       data-variant={variant}
       className={cn(
         menuItemVariants({ density: rowDensity, menu: 'dropdown' }),
-        'data-[variant=create]:rounded-[7px] data-[variant=create]:px-2 data-[variant=create]:py-1.5 data-[variant=create]:text-[12px] data-[variant=create]:leading-5 data-[variant=create]:font-medium',
+        'data-[variant=create]:rounded-md data-[variant=create]:px-2 data-[variant=create]:py-1.5 data-[variant=create]:text-sm data-[variant=create]:leading-5 data-[variant=create]:font-medium',
         className
       )}
       onPointerMove={keepFocusWhileMenuCloses(onPointerMove)}

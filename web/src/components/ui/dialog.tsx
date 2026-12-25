@@ -1,4 +1,4 @@
-// Orca(stablyai/orca, MIT, Copyright (c) 2026 Lovecast Inc.)의 src/renderer/src/components/ui/dialog.tsx 를 그대로 복사했다. THIRD_PARTY_NOTICES.md 참조.
+// Orca(stablyai/orca, MIT, Copyright (c) 2026 Lovecast Inc.)의 src/renderer/src/components/ui/dialog.tsx 를 복사했다. 글자 크기·둥글기·그림자 직접값은 가온 토큰으로 바꿨다. THIRD_PARTY_NOTICES.md 참조.
 'use client'
 
 import { SECURITY_SURFACE_CLASS } from './security-surface'
@@ -57,7 +57,7 @@ function DialogOverlay({
       data-slot="dialog-overlay"
       className={cn(
         'fixed inset-0 z-50 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0',
-        scrim === 'dark' ? 'bg-black/80' : 'bg-black/55',
+        scrim === 'dark' ? 'bg-(--overlay-strong)' : 'bg-(--overlay)',
         className
       )}
       {...props}
@@ -79,7 +79,7 @@ const dialogContentVariants = cva('', {
       default: '',
       /** The tinted, edge-to-edge panel of the two-column feature tip dialogs. */
       'feature-tip':
-        'gap-0 bg-[color-mix(in_srgb,var(--foreground)_8%,var(--background))] p-0 dark:bg-[color-mix(in_srgb,var(--foreground)_16%,var(--background))]',
+        'gap-0 bg-(--dialog-band) p-0',
       /** Edge to edge, for an embedded panel that brings its own header and padding. */
       panel: 'gap-0 p-0',
       /** `panel`, opaque: content scrolling under sticky headings (`bg-popover`) must not show through. */
@@ -178,10 +178,10 @@ function DialogContent({
         data-size={size}
         // Match dropdown surface/border/shadow tokens for dark-mode contrast; minmax(0,1fr) prevents long tokens from widening the grid and pushing footers outside.
         className={cn(
-          'fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border border-black/14 bg-dialog-surface p-6 text-foreground shadow-[0_20px_60px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.08)] duration-200 outline-none dark:border-white/14 dark:shadow-[0_24px_72px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.06)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg data-[size=compact]:sm:max-w-sm data-[size=flush]:gap-0 data-[size=flush]:p-0',
+          'fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border border-(--edge-floating) bg-dialog-surface p-6 text-foreground shadow-(--shadow-dialog) duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg data-[size=compact]:sm:max-w-sm data-[size=flush]:gap-0 data-[size=flush]:p-0',
           unified &&
             cn(
-              'gap-3 rounded-[10px] p-5 [&_[data-slot=checkbox][data-state=unchecked]]:border-muted-foreground',
+              'gap-3 rounded-lg p-5 [&_[data-slot=checkbox][data-state=unchecked]]:border-muted-foreground',
               unifiedDialogSizeClass[size]
             ),
           dialogContentVariants({ density, surface }),
@@ -257,7 +257,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
 
 // Why data-slot: a Radix checkbox is also a <button> and must keep its own box.
 const unifiedFooterButtonClass =
-  '[&>[data-slot=button]]:h-auto [&>[data-slot=button]]:min-h-8 [&>[data-slot=button]]:text-[13px] [&>[data-slot=button]]:max-w-full [&>[data-slot=button]]:py-1.5 [&>[data-slot=button]]:text-center [&>[data-slot=button]]:whitespace-normal [&>[data-slot=button]]:[overflow-wrap:anywhere]'
+  '[&>[data-slot=button]]:h-auto [&>[data-slot=button]]:min-h-8 [&>[data-slot=button]]:text-sm [&>[data-slot=button]]:max-w-full [&>[data-slot=button]]:py-1.5 [&>[data-slot=button]]:text-center [&>[data-slot=button]]:whitespace-normal [&>[data-slot=button]]:[overflow-wrap:anywhere]'
 
 // Why: a ghost action's text lines up with the dialog's left edge, like the link-style extras.
 const unifiedFooterStartClass = 'has-[>[data-variant=ghost]:first-child]:-ml-3'
@@ -354,8 +354,8 @@ function DialogTitle({
       data-slot="dialog-title"
       data-size={size}
       className={cn(
-        'text-lg leading-snug font-semibold break-words data-[size=compact]:text-sm data-[size=display]:text-2xl data-[size=display]:leading-tight data-[size=display]:tracking-tight md:data-[size=display]:text-[1.75rem]',
-        unified && 'text-[15px] data-[size=compact]:text-[15px]',
+        'text-lg leading-snug font-semibold break-words data-[size=compact]:text-sm data-[size=display]:text-2xl data-[size=display]:leading-tight data-[size=display]:tracking-tight ',
+        unified && 'text-base data-[size=compact]:text-base',
         className
       )}
       {...props}
@@ -379,7 +379,7 @@ function DialogDescription({
       data-size={size}
       className={cn(
         'text-sm text-muted-foreground data-[size=compact]:text-xs',
-        unified && 'text-[13px] leading-normal',
+        unified && 'text-sm leading-normal',
         className
       )}
       {...props}

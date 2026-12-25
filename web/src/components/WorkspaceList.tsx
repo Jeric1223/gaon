@@ -103,13 +103,13 @@ function ChatSection() {
         >
           <StatusDot status={c.status} />
           <span className="min-w-0 flex-1 truncate">{c.title}</span>
-          {c.goal && <span className="shrink-0 text-[11px] text-gaon">{c.goal}</span>}
+          {c.goal && <span className="shrink-0 text-xs text-gaon">{c.goal}</span>}
         </button>
       ))}
       {active && past.slice(0, 15).map((x) => (
         <button key={x.id} data-slot="past-row" className={cn(row, "text-muted-foreground")} title={x.title} onClick={() => state.resumeSession(x.id)}>
           <span className="min-w-0 flex-1 truncate">{x.title}</span>
-          <span className="shrink-0 text-[11px]">{ago(x.updatedAt)}</span>
+          <span className="shrink-0 text-xs">{ago(x.updatedAt)}</span>
         </button>
       ))}
     </div>
@@ -124,14 +124,14 @@ function Row({ w }: { w: WorkspaceView }) {
   const goal = useStore((s) => chatGroups(s, w).flatMap((g) => g.chats).find((c) => c.goal)?.goal);
   return (
     <div className="group/row relative flex h-8 items-center rounded-lg hover:bg-foreground/6">
-      <button data-slot="ws-row" className="flex min-w-0 flex-1 items-center gap-2 px-2 text-left text-[13px] font-semibold" title={w.dir} onClick={() => selectWorkspace(w.id)}>
+      <button data-slot="ws-row" className="flex min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm font-semibold" title={w.dir} onClick={() => selectWorkspace(w.id)}>
         <Folder className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{nameOf(w.dir)}</span>
         {/* 접힌 행에서도 급한 것을 글자로 보여 준다(색 점만으로는 흘끗 볼 때 놓친다). */}
         {att.waiting > 0 && <RowChip className="text-destructive"><ShieldAlert className="size-3" />승인 {att.waiting}</RowChip>}
         {att.working > 0 && <RowChip className="text-status-warning"><Activity className="size-3" />응답 중</RowChip>}
         {att.unread > 0 && <RowChip>새 답 {att.unread}</RowChip>}
-        {goal && <span className="shrink-0 text-[11px] font-normal text-gaon">{goal}</span>}
+        {goal && <span className="shrink-0 text-xs font-normal text-gaon">{goal}</span>}
       </button>
       <CloseButton w={w} onClose={() => closeWorkspace(w.id)} className="invisible group-hover/row:visible" />
     </div>
@@ -161,7 +161,7 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
     <div className="group/row relative rounded-lg bg-background px-2 py-2 shadow-panel">
       <div className="flex items-center gap-2">
         <Folder className="size-4 shrink-0 text-gaon" />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{nameOf(w.dir)}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold">{nameOf(w.dir)}</span>
         <CloseButton w={w} onClose={() => closeWorkspace(w.id)} />
       </div>
       <p className="mt-1 truncate pl-6 text-xs text-muted-foreground" title={w.dir}>{w.dir}</p>
@@ -207,10 +207,10 @@ function ChatTree({ w }: { w: WorkspaceView }) {
     <div className="mt-2 flex flex-col gap-1.5 border-t border-foreground/8 pt-2">
       {groups.map((g) => (
         <div key={g.worktree ?? ""} className="flex flex-col gap-0.5">
-          <div className="flex h-5 items-center gap-1.5 px-1 text-[11px] font-semibold text-muted-foreground" title={g.branch}>
+          <div className="flex h-5 items-center gap-1.5 px-1 text-xs font-semibold text-muted-foreground" title={g.branch}>
             <GitBranch className="size-3 shrink-0" />
             <span className="truncate">{g.worktree ? g.branch ?? g.worktree : g.branch ?? "기본"}</span>
-            {!g.worktree && g.branch && <span className="rounded bg-muted px-1 text-[11px] font-normal">기본</span>}
+            {!g.worktree && g.branch && <span className="rounded bg-muted px-1 text-xs font-normal">기본</span>}
           </div>
           {g.chats.map((c) => c.id === renaming ? (
             <input
@@ -244,8 +244,8 @@ function ChatTree({ w }: { w: WorkspaceView }) {
             >
               <StatusDot status={c.status} />
               <span className="min-w-0 flex-1 truncate">{c.title}</span>
-              {c.goal && <span className="shrink-0 text-[11px] text-gaon">{c.goal}</span>}
-              {c.model && <span className="shrink-0 text-[11px] text-muted-foreground">{c.model.replace(/^claude-/, "")}</span>}
+              {c.goal && <span className="shrink-0 text-xs text-gaon">{c.goal}</span>}
+              {c.model && <span className="shrink-0 text-xs text-muted-foreground">{c.model.replace(/^claude-/, "")}</span>}
             </button>
           ))}
         </div>
@@ -255,11 +255,12 @@ function ChatTree({ w }: { w: WorkspaceView }) {
 }
 
 function RowChip({ className, children }: { className?: string; children: React.ReactNode }) {
-  return <span className={cn("inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-foreground/6 px-1.5 text-[11px] font-medium text-muted-foreground", className)}>{children}</span>;
+  // 물든 틀 위에 놓이므로 바탕을 패널색으로 깐다(틀 위 상태색 글자는 4.5:1이 안 나온다).
+  return <span className={cn("inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-background px-1.5 text-xs font-medium text-muted-foreground", className)}>{children}</span>;
 }
 
 function Chip({ className, children }: { className?: string; children: React.ReactNode }) {
-  return <span className={cn("inline-flex h-5 items-center gap-1 rounded-md bg-muted px-1.5 text-[11px] text-muted-foreground", className)}>{children}</span>;
+  return <span className={cn("inline-flex h-5 items-center gap-1 rounded-md bg-muted px-1.5 text-xs text-muted-foreground", className)}>{children}</span>;
 }
 
 function CloseButton({ w, onClose, className }: { w: WorkspaceView; onClose: () => void; className?: string }) {

@@ -10,3 +10,11 @@ test("accent가 없으면 id로 정한 색을 쓴다. 같은 id는 늘 같은 �
   expect(packAccent({ id: "finance" })).not.toBe(packAccent({ id: "fitness" }));
   expect(packAccent({ id: "finance" })).toMatch(/^hsl\(\d+ 60% 62%\)$/);
 });
+
+test("id로 정한 색은 가온 색(파랑)·상태색(빨강·주황·초록) 색상 범위를 피한다", () => {
+  const ids = ["finance", "fitness", "notes", "travel", "health", "music", "a", "b", "zz", "kakao", "rock-lee", "diet"];
+  for (const id of ids) {
+    const h = Number(packAccent({ id }).match(/^hsl\((\d+) /)![1]);
+    expect(h >= 50 && h <= 95 || h >= 165 && h <= 200 || h >= 295 && h <= 340).toBe(true);
+  }
+});

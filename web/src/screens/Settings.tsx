@@ -30,13 +30,13 @@ export function Settings({ onClose }: { onClose: () => void }) {
     <div className="flex h-full w-full bg-background text-foreground">
       <aside className="flex w-[280px] shrink-0 flex-col border-r border-border">
         <div className="flex h-12 shrink-0 items-center border-b border-border px-3">
-          <Button variant="ghost" size="sm" className="w-full justify-start gap-2 text-[13px] text-muted-foreground" onClick={onClose}>
+          <Button variant="ghost" size="sm" className="w-full justify-start gap-2 text-sm text-muted-foreground" onClick={onClose}>
             <ArrowLeft className="size-4" />
             앱으로 돌아가기
           </Button>
         </div>
         <nav className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-4">
-          <p className="px-3 text-[11px] font-medium uppercase tracking-[0.18em] text-muted-foreground">설정</p>
+          <p className="px-3 text-xs font-medium text-muted-foreground">설정</p>
           <div className="space-y-1">
             {SECTIONS.map(({ id, title, icon: Icon }) => (
               <button
@@ -44,7 +44,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 data-slot="settings-nav-item"
                 onClick={() => setActive(id)}
                 className={cn(
-                  "flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[13px] outline-none transition-colors duration-150 focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                  "flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm outline-none transition-colors duration-150 focus-visible:ring-[3px] focus-visible:ring-ring/50",
                   id === active ? "bg-accent font-medium text-accent-foreground ring-1 ring-ring/25" : "text-foreground/60 hover:bg-accent/60 hover:text-foreground",
                 )}
               >
@@ -159,7 +159,7 @@ function AppearanceSection() {
                   aria-checked={pref === id}
                   onClick={() => setPref(id)}
                   className={cn(
-                    "flex h-7 items-center gap-1.5 rounded-md px-3 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                    "flex h-7 items-center gap-1.5 rounded-md px-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                     pref === id ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -229,7 +229,7 @@ function PackSecrets({ packId, pack }: { packId: string; pack: PackManifest }) {
         return (
           <Row
             key={name}
-            label={help?.label ?? <span className="font-mono text-[13px]">{name}</span>}
+            label={help?.label ?? <span className="font-mono text-sm">{name}</span>}
             description={
               <>
                 <span>{secretNames.includes(name) ? "저장됨. 새 값을 넣으면 바꿉니다." : "아직 저장하지 않았습니다."}</span>

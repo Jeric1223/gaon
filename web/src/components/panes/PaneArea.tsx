@@ -348,7 +348,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                 closeAny(t);
               }}
               className={cn(
-                "group/tab relative flex h-full max-w-56 shrink-0 items-center border-x text-[13px] transition-colors",
+                "group/tab relative flex h-full max-w-56 shrink-0 items-center border-x text-sm transition-colors",
                 on ? "border-border bg-background text-foreground" : "border-transparent text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
               )}
             >
@@ -369,10 +369,10 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                   </>
                 ) : t.kind === "file" ? <FileText className="size-3.5 shrink-0" /> : t.kind === "diff" ? <FileDiff className="size-3.5 shrink-0" /> : t.kind === "web" ? <Globe className="size-3.5 shrink-0" /> : t.kind === "issues" ? <KanbanSquare className="size-3.5 shrink-0" /> : accent && <Dot color={accent} />}
                 <span className="truncate" title={t.kind === "file" ? (t.worktree ? `${t.worktree}: ${t.path}` : t.path) : undefined}>{labelOf(t)}</span>
-                {t.kind === "chat" && harnessBadge(c?.harness) && <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">{harnessBadge(c?.harness)}</span>}
+                {t.kind === "chat" && harnessBadge(c?.harness) && <span className="shrink-0 rounded bg-muted px-1 text-xs text-muted-foreground">{harnessBadge(c?.harness)}</span>}
                 {c?.settings.permissionMode === "bypassPermissions" && <ShieldOff className="size-3 shrink-0 text-destructive" role="img" aria-label="전체 허용: 도구를 묻지 않고 실행" />}
                 {t.kind === "file" && t.worktree && <GitBranch className="size-3 shrink-0 text-muted-foreground" aria-label={`worktree ${t.worktree}`} />}
-                {t.kind === "file" && drafts[fileRootKey(workspaceId, t.worktree)]?.[t.path] && <span className="shrink-0 text-[8px]" role="img" aria-label="저장하지 않은 편집">●</span>}
+                {t.kind === "file" && drafts[fileRootKey(workspaceId, t.worktree)]?.[t.path] && <span className="size-1.5 shrink-0 rounded-full bg-current" role="img" aria-label="저장하지 않은 편집" />}
                 {c?.worktree && (
                   <span className="shrink-0 text-muted-foreground" title={c.worktree.branch ?? "worktree 준비 중"} aria-label={`worktree ${c.worktree.branch ?? ""}`}>
                     <GitBranch className="size-3" />

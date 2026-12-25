@@ -9,6 +9,7 @@ import { LOCAL_PARTITION, blocksFrameNavigation, canAttachWebview, denyAllPermis
 import { isLocalDevUrl } from "../shared/localUrl";
 import { createKeychainSecretStore } from "./secrets";
 import { startEmbeddedServer } from "./serverProcess";
+import { showWindow } from "./window";
 
 // 이 파일은 dist/main/main.js 로 번들된다. 웹은 dist/web, 팩은 개발 중 ./packs, 패키징 후 resources/packs.
 const root = path.resolve(import.meta.dirname, "../..");
@@ -81,6 +82,8 @@ async function createWindow() {
   // 그 밖에 창 닫기·종료로 잃는 것이 있으면 먼저 묻는다.
   win.on("close", closeHandler(win, { state: unfinished, quitting: () => quitting, cancelQuit: () => void (quitting = false), quit: () => app.quit(), ask }));
   app.on("activate", () => win.show());
+  // 알림을 누르면 숨기거나 최소화한 창을 다시 띄운다.
+  ipcMain.on("gaon:show", () => showWindow(win));
   // 외부 링크는 앱 안에서 열지 않는다.
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);

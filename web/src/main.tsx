@@ -63,6 +63,8 @@ function App() {
     }
   }, [justCreated, packs]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 알림에서 채팅을 열면 설정 화면이 가리지 않게 닫는다.
+  useEffect(() => setSettingsOpen(false), [s.revealed]);
   // ⌘, 로 설정을 열고 닫는다(macOS 앱 관례).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

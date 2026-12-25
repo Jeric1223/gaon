@@ -52,6 +52,7 @@ type Ctx = Actions & { workspaceId: string; layout: PaneLayout; chatIds: string[
 /** 채팅·팩 탭을 칸마다 자기 탭 줄로 나눠 보여 준다(VS Code 편집기 그룹과 같은 방식). */
 export function PaneArea(actions: Actions) {
   const w = useStore(activeWorkspaceView);
+  const revealed = useStore((s) => s.revealed);
   const packs = useStore(activePacks);
   const layout = usePanes((s) => (w ? s.layouts[w.id] : undefined));
   // 채팅 위젯만 있는 팩 탭은 채팅 탭과 겹치므로 목록에서 뺀다.
@@ -66,9 +67,10 @@ export function PaneArea(actions: Actions) {
   }, [w?.id, chatKeyList, packTabKeys]);
 
   // 알림 등 다른 곳에서 활성 채팅이 바뀌면 그 채팅이 있는 칸으로 포커스를 옮긴다.
+  // revealed는 활성 채팅이 그대로여도 앞에 있는 파일 탭 등을 넘기고 채팅을 보이게 한다.
   useEffect(() => {
     if (w && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "chat", chatId: w.activeChat });
-  }, [w?.id, w?.activeChat]);
+  }, [w?.id, w?.activeChat, revealed]);
 
   // 지금 보는 탭이 바뀔 때마다 최근 순서에 올린다(⌃Tab 목록).
   const focusedPane = layout?.panes[layout.focused];

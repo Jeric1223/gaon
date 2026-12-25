@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { USER_PAUSE } from "../../shared/goalNotice";
 import type { Goal, GoalStart } from "../../shared/protocol";
 import type { PermissionReply } from "../harness/manager";
 import { fitsJudge, type Judge } from "./judge";
@@ -201,7 +202,7 @@ export class GoalRunner {
     if (!goal) return;
     this.run(goal.id).userNotes.push(text);
     // 예약은 사용자가 그 전에 채팅을 써도 남긴다.
-    if (goal.status !== "paused" && goal.status !== "scheduled") await this.pause(goal.id, "사용자 개입");
+    if (goal.status !== "paused" && goal.status !== "scheduled") await this.pause(goal.id, USER_PAUSE.intervene);
   }
 
   /** 사용자가 직접 돌린 턴의 답도 다음 판단에 보이게 한다. */
@@ -312,7 +313,7 @@ export class GoalRunner {
         goal.costUsd += turn.costUsd ?? 0;
         if (run.gen !== gen) return await this.save(goal);
         run.lastReply = turn.reply;
-        if (turn.interrupted) return await this.pause(goal.id, "사용자 중단");
+        if (turn.interrupted) return await this.pause(goal.id, USER_PAUSE.interrupt);
         if (turn.error && turn.error !== "failed") return await this.pause(goal.id, turn.error === "limit" ? "사용량 한도" : turn.error === "needs-login" ? "로그인 필요" : "작업 채팅 실행 거부");
         run.errors = turn.error ? run.errors + 1 : 0;
         if (run.errors >= 3) {

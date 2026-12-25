@@ -16,6 +16,7 @@ import type { Judge } from "./goal/judge";
 import { GoalRunner, type TurnResult } from "./goal/runner";
 import { type Planner, SquadRunner, type Synth } from "./goal/squad";
 import { GoalStore, SquadStore } from "./goal/store";
+import { EXIT_PAUSE, USER_PAUSE } from "../shared/goalNotice";
 import { runCheck } from "./goal/verify";
 import { exec } from "./git/status";
 import { ensureWorktree, listBranches, listWorktrees, removeWorktree, worktreeCwd } from "./git/worktree";
@@ -691,7 +692,7 @@ export class Connection {
         return;
       }
       case "goal.pause":
-        await this.goals?.pause(msg.goalId, "일시정지");
+        await this.goals?.pause(msg.goalId, USER_PAUSE.pause);
         return;
       case "goal.stop": {
         if (!this.goals) return;
@@ -745,7 +746,7 @@ export class Connection {
       }
       case "chat.interrupt": {
         const w = this.requireWorkspace(msg.workspaceId);
-        await this.goals?.halt(w.id, msg.chatId ?? DEFAULT_CHAT, "사용자 중단");
+        await this.goals?.halt(w.id, msg.chatId ?? DEFAULT_CHAT, USER_PAUSE.interrupt);
         await w.chats.get(msg.chatId ?? DEFAULT_CHAT)?.session.interrupt();
         return;
       }
@@ -1285,7 +1286,7 @@ export class Connection {
         if (chat.busy) throw new Error("응답이 끝난 뒤에 재개해 주세요");
         await goals().resume(goal.id, this.lastReply(goal.workspaceId, goal.chatId));
       },
-      pauseGoal: (id) => goals().pause(id, "분업 일시정지"),
+      pauseGoal: (id) => goals().pause(id, USER_PAUSE.squad),
       stopGoal: async (id) => {
         const goal = await goals().find(id);
         const running = goal.status === "running" || goal.status === "waiting-user";
@@ -1326,7 +1327,7 @@ export class Connection {
     const w = this.workspaces.get(workspaceId);
     const chat = w?.chats.get(chatId);
     if (!w || !chat) return;
-    await this.goals?.halt(workspaceId, chatId, "채팅을 다시 열었거나 닫았습니다");
+    await this.goals?.halt(workspaceId, chatId, USER_PAUSE.reopen);
     w.chats.delete(chatId);
     this.transcripts.delete(this.tkey(workspaceId, chatId));
     for (const [id, p] of this.permissions) {
@@ -1391,7 +1392,7 @@ export class Connection {
     clearInterval(this.scheduleTimer);
     this.unregister?.();
     const terminals = this.terminals.closeAll();
-    await this.goals?.closeAll("연결 끊김");
+    await this.goals?.closeAll(EXIT_PAUSE.disconnect);
     for (const w of this.workspaces.values()) await this.closePacks(w);
     await this.closeAllChats();
     await terminals;

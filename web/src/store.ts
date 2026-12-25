@@ -5,7 +5,8 @@ import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
-import { askNotificationPermission, notificationFor, showNotification } from "./notify";
+import { goalAlert, goalMoving } from "../../shared/goalNotice";
+import { askNotificationPermission, goalNotificationFor, notificationFor, showNotification } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
 import { usePanes } from "./panes/store";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
@@ -119,6 +120,8 @@ export interface State {
   phonePair: { link: string; expiresAt: number } | null;
   /** entryKey(워크스페이스, entry) → 위젯 HTML */
   entries: Record<string, { html?: string; error?: string }>;
+  /** 알림 등 화면 밖에서 채팅을 열 때마다 1 는다. 설정 화면을 닫고 채팅 탭을 앞으로 가져온다. */
+  revealed: number;
   /** chatKey → 그 채팅의 가장 최근 목표. */
   goals: Record<string, Goal>;
   /** 워크스페이스별 목표 전체(지난 것 포함). */
@@ -295,6 +298,7 @@ export type LocalMsg =
   /** 지난 실행에서 열어 두었던 채팅 탭을 되살린다. */
   | ({ type: "local.chats.restore"; workspaceId: string } & SavedChats)
   | { type: "local.chat.select"; workspaceId: string; chatId: string }
+  | { type: "local.revealed" }
   | { type: "local.chat.rename"; workspaceId: string; chatId: string; title: string }
   | { type: "local.packTab"; workspaceId: string; tab: { packId: string; tabId: string } | null }
   | { type: "local.first"; workspaceId: string; text: string | null }
@@ -320,6 +324,9 @@ export type LocalMsg =
   | { type: "local.fileRoot"; workspaceId: string; worktree?: string }
   | { type: "local.history.search"; workspaceId: string; query: string };
 
+/** 지금 갖고 있는 같은 목표(이 메시지를 반영하기 전 상태를 볼 때 쓴다). */
+const findGoal = (s: State, g: Goal) => s.goalHistory[g.workspaceId]?.find((x) => x.id === g.id);
+
 /** 채팅마다 가장 나중에 만든 목표만 둔다. 늦게 온 옛 목표의 알림이 새 목표를 덮지 않는다. */
 function withGoals(s: State, list: Goal[]): State {
   const goals = { ...s.goals };
@@ -337,6 +344,7 @@ function withGoals(s: State, list: Goal[]): State {
 }
 
 export const initialState = (): State => ({
+  revealed: 0,
   rewind: null,
   goals: {},
   goalHistory: {},
@@ -614,6 +622,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.chat.select":
       // 채팅을 바꾸면 파일 탐색기도 그 채팅이 일하는 곳을 따라간다(직접 고른 곳은 지운다).
       return markSeen({ ...s, fileRoot: omit(s.fileRoot, m.workspaceId), packTab: omit(s.packTab, m.workspaceId), workspaces: s.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.chatId) ? { ...w, activeChat: m.chatId } : w)) });
+    case "local.revealed":
+      return { ...s, revealed: s.revealed + 1 };
     case "local.chat.term":
       return withChat(s, m.workspaceId, m.chatId, ({ term: _term, ...c }) => ({
         ...c, requested: true, ready: false, streaming: false, pendingPermissions: [], notice: null,
@@ -785,8 +795,14 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return withFile(s, fileRootKey(m.workspaceId, m.worktree), m.path, () => (m.error ? { error: m.error } : { view: m.view }));
     case "files.all":
       return { ...s, allFiles: { ...s.allFiles, [fileRootKey(m.workspaceId, m.worktree)]: m.truncated ? { paths: m.paths, truncated: true } : { paths: m.paths } } };
-    case "goal.update":
-      return withGoals(s, [m.goal]);
+    case "goal.update": {
+      const g = m.goal;
+      const key = chatKey(g.workspaceId, g.chatId);
+      const s2 = withGoals(s, [g]);
+      // 도는 동안의 턴은 안 읽음으로 세지 않으므로, 끝난 순간에 한 번 표시한다.
+      const ended = (g.status === "done" || g.status === "failed") && !!goalAlert(findGoal(s, g), g);
+      return ended && s.chats[key] && !isVisibleChat(s, g.workspaceId, g.chatId) ? withChat(s2, g.workspaceId, g.chatId, (c) => ({ ...c, unread: true })) : s2;
+    }
     case "goal.list":
       return withGoals(s, m.goals);
     case "squad.update": {
@@ -827,7 +843,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         ),
       );
     case "chat.event": {
-      const ended = (m.event.type === "done" || m.event.type === "error") && !isVisibleChat(s, m.workspaceId, m.chatId);
+      const ended = (m.event.type === "done" || m.event.type === "error") && !isVisibleChat(s, m.workspaceId, m.chatId) && !goalMoving(s.goals[chatKey(m.workspaceId, m.chatId)]);
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...onChatEvent(c, m.event, Date.now()), ...(ended ? { unread: true } : {}) }));
     }
     // 서버는 폰에서 보낸 글만 알린다(맥에서 보낸 글은 이미 그려져 있다).
@@ -948,6 +964,8 @@ interface Actions {
   approveSquad(squadId: string, tasks: { name: string; text: string }[]): void;
   squadAction(squadId: string, action: "pause" | "resume" | "stop"): void;
   selectChat(chatId: string): void;
+  /** 알림처럼 화면 밖에서 채팅을 연다. 다른 워크스페이스·설정 화면·앞에 있는 파일 탭에서도 그 채팅이 보인다. */
+  revealChat(workspaceId: string, chatId: string): void;
   renameChat(chatId: string, title: string): void;
   closeChat(chatId: string): void;
   /** 보고 있는 채팅의 설정을 바꾼다. 다음 턴부터 적용된다. */
@@ -1016,6 +1034,7 @@ export const useStore = create<State & Actions>((set, get) => {
     }
     if (m.type === "workspace.closed") useTerminals.getState().forgetWorkspace(m.workspaceId);
     const before = get().chats;
+    const goalBefore = m.type === "goal.update" ? findGoal(get(), m.goal) : undefined;
     set((s) => reduce(s, m));
     // 탭이 사라졌거나 서버가 채팅으로 다시 열었으면 그 채팅의 터미널도 끝낸다. 되돌리는 중(local.chat.term)이면 chat.open의 fromTerm이 끝낸다.
     if (m.type !== "local.chat.term" && before !== get().chats) {
@@ -1047,12 +1066,10 @@ export const useStore = create<State & Actions>((set, get) => {
       const { harness } = get();
       if (harness) reopenChats(get(), m.workspaceId, harness).forEach((o) => socket?.send(o));
     }
-    if (m.type === "chat.event" || m.type === "permission.request") {
-      const note = notificationFor(m, get(), typeof document === "undefined" || (!document.hidden && document.hasFocus()));
-      if (note) showNotification(note, () => {
-        if (get().activeWorkspace !== note.workspaceId) dispatch({ type: "local.workspace.select", id: note.workspaceId });
-        dispatch({ type: "local.chat.select", workspaceId: note.workspaceId, chatId: note.chatId });
-      });
+    if (m.type === "chat.event" || m.type === "permission.request" || m.type === "goal.update") {
+      const focused = typeof document === "undefined" || (!document.hidden && document.hasFocus());
+      const note = m.type === "goal.update" ? goalNotificationFor(m.goal, goalBefore, get(), focused) : notificationFor(m, get(), focused);
+      if (note) showNotification(note, () => get().revealChat(note.workspaceId, note.chatId));
     }
     // 응답이 끝난 채팅에 대기열이 있으면 다음 것을 보낸다. 오류로 끝나면 사용자가 보고 결정하도록 멈춘다.
     if (m.type === "chat.event" && m.event.type === "done") {
@@ -1331,6 +1348,12 @@ export const useStore = create<State & Actions>((set, get) => {
     selectChat(chatId) {
       const w = activeWorkspaceView(get());
       if (w) dispatch({ type: "local.chat.select", workspaceId: w.id, chatId });
+    },
+    revealChat(workspaceId, chatId) {
+      if (!get().workspaces.some((w) => w.id === workspaceId && w.chats.includes(chatId))) return;
+      if (get().activeWorkspace !== workspaceId) dispatch({ type: "local.workspace.select", id: workspaceId });
+      dispatch({ type: "local.chat.select", workspaceId, chatId });
+      dispatch({ type: "local.revealed" });
     },
     closeChat(chatId) {
       const w = activeWorkspaceView(get());

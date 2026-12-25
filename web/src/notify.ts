@@ -1,4 +1,5 @@
-import type { ServerMsg } from "../../shared/protocol";
+import { goalAlert, goalMoving, goalNeedsUser } from "../../shared/goalNotice";
+import type { Goal, ServerMsg } from "../../shared/protocol";
 import { chatKey, chatStatus, isVisibleChat, type State } from "./store";
 import { turnSummary } from "./turnSummary";
 
@@ -7,9 +8,21 @@ export interface ChatNotification {
   body: string;
   workspaceId: string;
   chatId: string;
+  /** 같은 tag의 알림은 새것이 앞의 것을 조용히 바꾼다. 없으면 채팅마다 하나. */
+  tag?: string;
 }
 
-/** 이 메시지로 OS 알림을 띄울지. 보고 있는 채팅이면 창이 포커스를 잃었을 때만 알린다. 끝난 턴은 답의 요지와 한 일을 본문에 싣는다. */
+/** 알림에 적을 "폴더 · 채팅 이름". */
+function whereOf(s: State, workspaceId: string, chatId: string): string {
+  const w = s.workspaces.find((x) => x.id === workspaceId);
+  const name = w?.dir.split("/").filter(Boolean).pop() ?? workspaceId;
+  const i = w?.chats.indexOf(chatId) ?? -1;
+  return `${name} · ${s.chats[chatKey(workspaceId, chatId)]?.title ?? `채팅${i >= 0 ? ` ${i + 1}` : ""}`}`;
+}
+
+const firstLine = (text: string | undefined, max: number) => (text?.trim().split("\n")[0] ?? "").slice(0, max);
+
+/** 이 메시지로 OS 알림을 띄울지. 목표가 도는 채팅의 턴은 goalNotificationFor가 목표 상태로 대신 알린다. 보고 있는 채팅이면 창이 포커스를 잃었을 때만 알린다. 끝난 턴은 답의 요지와 한 일을 본문에 싣는다. */
 export function notificationFor(m: ServerMsg, s: State, focused: boolean): ChatNotification | null {
   let title: string;
   if (m.type === "permission.request") title = `승인 필요: ${m.tool}`;
@@ -17,11 +30,10 @@ export function notificationFor(m: ServerMsg, s: State, focused: boolean): ChatN
   else if (m.type === "chat.event" && m.event.type === "error") title = "오류로 멈춤";
   else return null;
   if (focused && isVisibleChat(s, m.workspaceId, m.chatId)) return null;
-  const w = s.workspaces.find((x) => x.id === m.workspaceId);
-  const name = w?.dir.split("/").filter(Boolean).pop() ?? m.workspaceId;
-  const i = w?.chats.indexOf(m.chatId) ?? -1;
-  const c = s.chats[chatKey(m.workspaceId, m.chatId)];
-  const where = `${name} · ${c?.title ?? `채팅${i >= 0 ? ` ${i + 1}` : ""}`}`;
+  const key = chatKey(m.workspaceId, m.chatId);
+  if (m.type === "chat.event" && goalMoving(s.goals[key])) return null;
+  const c = s.chats[key];
+  const where = whereOf(s, m.workspaceId, m.chatId);
   const lines: string[] = [];
   if (m.type === "chat.event") {
     const { gist, work } = turnSummary(c?.messages ?? [], Date.now());
@@ -31,11 +43,22 @@ export function notificationFor(m: ServerMsg, s: State, focused: boolean): ChatN
   return { title, body: [...lines, where].filter(Boolean).join("\n"), workspaceId: m.workspaceId, chatId: m.chatId };
 }
 
+/** 목표가 답 대기·멈춤·실패·완료로 바뀐 순간의 알림. before는 이 메시지를 반영하기 전의 같은 목표. */
+export function goalNotificationFor(g: Goal, before: Goal | undefined, s: State, focused: boolean): ChatNotification | null {
+  const title = goalAlert(before, g);
+  if (!title || (focused && isVisibleChat(s, g.workspaceId, g.chatId))) return null;
+  const why = g.status === "waiting-user" ? g.question : g.status === "paused" || g.status === "failed" ? g.pauseReason : undefined;
+  const body = [firstLine(why, 120), firstLine(g.text, 100), whereOf(s, g.workspaceId, g.chatId)].filter(Boolean).join("\n");
+  return { title, body, workspaceId: g.workspaceId, chatId: g.chatId, tag: `${g.id}\n${g.status}\n${g.updatedAt}` };
+}
+
 /** 브라우저(Electron 렌더러 포함) 알림. 권한이 없으면 아무것도 하지 않는다. */
 export function showNotification(n: ChatNotification, onClick: () => void) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-  const note = new Notification(n.title, { body: n.body, tag: `${n.workspaceId}\n${n.chatId}` });
+  const note = new Notification(n.title, { body: n.body, tag: n.tag ?? `${n.workspaceId}\n${n.chatId}` });
   note.onclick = () => {
+    // 숨긴 데스크톱 창은 window.focus()로 다시 뜨지 않아 메인에 맡긴다.
+    window.gaon?.showWindow?.();
     window.focus();
     onClick();
     note.close();
@@ -47,10 +70,11 @@ export function askNotificationPermission() {
   if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
 }
 
-/** 데스크톱 앱에 넘길 상태. badge는 사용자를 기다리는 채팅(승인 대기·읽지 않음) 수, responding은 응답 중인 채팅 수, drafts는 저장하지 않은 편집 수. */
+/** 데스크톱 앱에 넘길 상태. badge는 사용자를 기다리는 채팅(승인 대기·읽지 않음·답이나 재개가 필요한 목표) 수, responding은 응답 중인 채팅 수, drafts는 저장하지 않은 편집 수. */
 export function desktopStatus(s: State): { badge: number; responding: number; goals: number; drafts: number } {
-  const chats = s.workspaces.flatMap((w) => w.chats.map((id) => s.chats[chatKey(w.id, id)]));
-  const badge = chats.filter((c) => ["waiting", "unread"].includes(chatStatus(c))).length;
+  const keys = s.workspaces.flatMap((w) => w.chats.map((id) => chatKey(w.id, id)));
+  const chats = keys.map((k) => s.chats[k]);
+  const badge = keys.filter((k) => ["waiting", "unread"].includes(chatStatus(s.chats[k])) || goalNeedsUser(s.goals[k])).length;
   const goals = Object.values(s.goals).filter((g) => g.status === "scheduled" || g.status === "running" || g.status === "deciding" || g.status === "waiting-user").length;
   const drafts = Object.values(s.drafts).reduce((n, files) => n + Object.keys(files).length, 0);
   return { badge, responding: chats.filter((c) => c?.streaming).length, goals, drafts };

@@ -24,5 +24,6 @@ test("목표는 턴 사이에도 진행 중이고, 답 대기·한도 멈춤은 
   // main은 보고 있는 채팅이라 안 읽음이 섞이지 않는다.
   const paused = (pauseReason: string) => run(user("main", "목표"), ev("main", { type: "done" }), goal("main", "paused", { pauseReason })).map((i) => [i.kind, i.detail]);
   expect(paused("비용 상한")).toEqual([["waiting", "목표 멈춤"]]);
+  expect(paused("앱 재시작")).toEqual([["waiting", "목표 멈춤"]]);
   expect(paused("일시정지")).toEqual([]);
 });

@@ -324,8 +324,16 @@ export type LocalMsg =
   | { type: "local.fileRoot"; workspaceId: string; worktree?: string }
   | { type: "local.history.search"; workspaceId: string; query: string };
 
-/** 지금 갖고 있는 같은 목표(이 메시지를 반영하기 전 상태를 볼 때 쓴다). */
-const findGoal = (s: State, g: Goal) => s.goalHistory[g.workspaceId]?.find((x) => x.id === g.id);
+/**
+ * 이 메시지로 알릴 상태가 된 목표와 그 전 모습. s는 메시지를 반영하기 전이다.
+ * goal.list는 이 화면이 알던 목표만 본다: 연결이 끊긴 사이 바뀐 것은 알리고, 앱을 켤 때 읽은 지난 목표는 알리지 않는다(폰 푸시도 goal.update만 알린다).
+ */
+function goalChanges(s: State, m: Extract<ServerMsg, { type: "goal.update" | "goal.list" }>): { goal: Goal; before?: Goal }[] {
+  return (m.type === "goal.update" ? [m.goal] : m.goals).flatMap((goal) => {
+    const before = s.goalHistory[goal.workspaceId]?.find((x) => x.id === goal.id);
+    return (before || m.type === "goal.update") && goalAlert(before, goal) ? [{ goal, before }] : [];
+  });
+}
 
 /** 채팅마다 가장 나중에 만든 목표만 둔다. 늦게 온 옛 목표의 알림이 새 목표를 덮지 않는다. */
 function withGoals(s: State, list: Goal[]): State {
@@ -795,16 +803,13 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return withFile(s, fileRootKey(m.workspaceId, m.worktree), m.path, () => (m.error ? { error: m.error } : { view: m.view }));
     case "files.all":
       return { ...s, allFiles: { ...s.allFiles, [fileRootKey(m.workspaceId, m.worktree)]: m.truncated ? { paths: m.paths, truncated: true } : { paths: m.paths } } };
-    case "goal.update": {
-      const g = m.goal;
-      const key = chatKey(g.workspaceId, g.chatId);
-      const s2 = withGoals(s, [g]);
-      // 도는 동안의 턴은 안 읽음으로 세지 않으므로, 끝난 순간에 한 번 표시한다.
-      const ended = (g.status === "done" || g.status === "failed") && !!goalAlert(findGoal(s, g), g);
-      return ended && s.chats[key] && !isVisibleChat(s, g.workspaceId, g.chatId) ? withChat(s2, g.workspaceId, g.chatId, (c) => ({ ...c, unread: true })) : s2;
-    }
+    case "goal.update":
     case "goal.list":
-      return withGoals(s, m.goals);
+      // 도는 동안의 턴은 안 읽음으로 세지 않으므로, 끝난 순간에 한 번 표시한다.
+      return goalChanges(s, m).reduce(
+        (acc, { goal: g }) => ((g.status === "done" || g.status === "failed") && s.chats[chatKey(g.workspaceId, g.chatId)] && !isVisibleChat(s, g.workspaceId, g.chatId) ? withChat(acc, g.workspaceId, g.chatId, (c) => ({ ...c, unread: true })) : acc),
+        withGoals(s, m.type === "goal.update" ? [m.goal] : m.goals),
+      );
     case "squad.update": {
       const list = s.squads[m.squad.workspaceId] ?? [];
       const next = list.some((x) => x.id === m.squad.id) ? list.map((x) => (x.id === m.squad.id ? m.squad : x)) : [...list, m.squad];
@@ -1034,7 +1039,7 @@ export const useStore = create<State & Actions>((set, get) => {
     }
     if (m.type === "workspace.closed") useTerminals.getState().forgetWorkspace(m.workspaceId);
     const before = get().chats;
-    const goalBefore = m.type === "goal.update" ? findGoal(get(), m.goal) : undefined;
+    const goals = m.type === "goal.update" || m.type === "goal.list" ? goalChanges(get(), m) : [];
     set((s) => reduce(s, m));
     // 탭이 사라졌거나 서버가 채팅으로 다시 열었으면 그 채팅의 터미널도 끝낸다. 되돌리는 중(local.chat.term)이면 chat.open의 fromTerm이 끝낸다.
     if (m.type !== "local.chat.term" && before !== get().chats) {
@@ -1066,10 +1071,10 @@ export const useStore = create<State & Actions>((set, get) => {
       const { harness } = get();
       if (harness) reopenChats(get(), m.workspaceId, harness).forEach((o) => socket?.send(o));
     }
-    if (m.type === "chat.event" || m.type === "permission.request" || m.type === "goal.update") {
+    if (m.type === "chat.event" || m.type === "permission.request" || goals.length) {
       const focused = typeof document === "undefined" || (!document.hidden && document.hasFocus());
-      const note = m.type === "goal.update" ? goalNotificationFor(m.goal, goalBefore, get(), focused) : notificationFor(m, get(), focused);
-      if (note) showNotification(note, () => get().revealChat(note.workspaceId, note.chatId));
+      const notes = goals.length ? goals.map((g) => goalNotificationFor(g.goal, g.before, get(), focused)) : [notificationFor(m as ServerMsg, get(), focused)];
+      for (const note of notes) if (note) showNotification(note, () => get().revealChat(note.workspaceId, note.chatId));
     }
     // 응답이 끝난 채팅에 대기열이 있으면 다음 것을 보낸다. 오류로 끝나면 사용자가 보고 결정하도록 멈춘다.
     if (m.type === "chat.event" && m.event.type === "done") {

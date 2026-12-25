@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { EXIT_PAUSE, USER_PAUSE, goalAlert, goalNeedsUser } from "./goalNotice";
+import { APP_PAUSE, USER_PAUSE, goalAlert, goalNeedsUser } from "./goalNotice";
 import type { Goal } from "./protocol";
 
 const goal = (status: Goal["status"], o: Partial<Goal> = {}) => ({ id: "g", status, ...o }) as Goal;
@@ -24,10 +24,14 @@ test("권한 대기(질문 없음)는 알리지도, 사람이 필요한 목표�
   expect(goalNeedsUser(goal("waiting-user"))).toBe(false);
 });
 
-test("사용자가 직접 멈췄거나 앱·연결이 끝나 멈춘 것은 뺀다", () => {
-  for (const pauseReason of [...Object.values(USER_PAUSE), ...Object.values(EXIT_PAUSE)]) {
+test("빼는 것은 사용자가 직접 멈춘 네 가지뿐이다. 앱 재시작·연결 끊김도 사람이 볼 것으로 센다", () => {
+  expect(Object.values(USER_PAUSE).sort()).toEqual(["분업 일시정지", "사용자 개입", "사용자 중단", "일시정지"]);
+  for (const pauseReason of Object.values(USER_PAUSE)) {
     expect(goalAlert(goal("running"), goal("paused", { pauseReason }))).toBeUndefined();
     expect(goalNeedsUser(goal("paused", { pauseReason }))).toBe(false);
   }
-  expect(goalNeedsUser(goal("paused", { pauseReason: "사용량 한도" }))).toBe(true);
+  for (const pauseReason of [...Object.values(APP_PAUSE), "사용량 한도", undefined]) {
+    expect(goalAlert(goal("running"), goal("paused", { pauseReason }))).toBe("목표 일시정지");
+    expect(goalNeedsUser(goal("paused", { pauseReason }))).toBe(true);
+  }
 });

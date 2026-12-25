@@ -16,7 +16,7 @@ import type { Judge } from "./goal/judge";
 import { GoalRunner, type TurnResult } from "./goal/runner";
 import { type Planner, SquadRunner, type Synth } from "./goal/squad";
 import { GoalStore, SquadStore } from "./goal/store";
-import { EXIT_PAUSE, USER_PAUSE } from "../shared/goalNotice";
+import { APP_PAUSE, USER_PAUSE } from "../shared/goalNotice";
 import { runCheck } from "./goal/verify";
 import { exec } from "./git/status";
 import { ensureWorktree, listBranches, listWorktrees, removeWorktree, worktreeCwd } from "./git/worktree";
@@ -1327,7 +1327,7 @@ export class Connection {
     const w = this.workspaces.get(workspaceId);
     const chat = w?.chats.get(chatId);
     if (!w || !chat) return;
-    await this.goals?.halt(workspaceId, chatId, USER_PAUSE.reopen);
+    await this.goals?.halt(workspaceId, chatId, APP_PAUSE.reopen);
     w.chats.delete(chatId);
     this.transcripts.delete(this.tkey(workspaceId, chatId));
     for (const [id, p] of this.permissions) {
@@ -1392,7 +1392,7 @@ export class Connection {
     clearInterval(this.scheduleTimer);
     this.unregister?.();
     const terminals = this.terminals.closeAll();
-    await this.goals?.closeAll(EXIT_PAUSE.disconnect);
+    await this.goals?.closeAll(APP_PAUSE.disconnect);
     for (const w of this.workspaces.values()) await this.closePacks(w);
     await this.closeAllChats();
     await terminals;

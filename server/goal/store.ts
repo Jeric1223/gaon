@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { EXIT_PAUSE } from "../../shared/goalNotice";
+import { APP_PAUSE } from "../../shared/goalNotice";
 import type { Goal, Squad } from "../../shared/protocol";
 
 /** id가 있는 항목 목록을 JSON 파일에 둔다. file이 없으면 메모리에만 둔다(테스트용). revive는 읽을 때 한 번 고친다. */
@@ -53,7 +53,7 @@ class JsonStore<T extends { id: string }> {
 /** 목표 목록. 앱이 꺼지며 끊긴 루프는 저절로 다시 돌지 않는다. */
 export class GoalStore extends JsonStore<Goal> {
   constructor(file?: string) {
-    super(file, (g) => (g.status === "scheduled" || g.status === "running" || g.status === "deciding" || g.status === "waiting-user" ? { ...g, status: "paused", pauseReason: EXIT_PAUSE.restart } : g));
+    super(file, (g) => (g.status === "scheduled" || g.status === "running" || g.status === "deciding" || g.status === "waiting-user" ? { ...g, status: "paused", pauseReason: APP_PAUSE.restart } : g));
   }
 }
 

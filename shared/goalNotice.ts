@@ -1,16 +1,15 @@
 import type { Goal, GoalStatus } from "./protocol";
 
-/** 사용자가 직접 한 일로 목표가 멈춘 이유. 이미 알고 있으므로 데스크톱에서 알리지 않는다. */
+/** 사용자가 직접 멈춘 이유. 이미 알고 있으므로 데스크톱에서 알리지도 배지에 세지도 않는다. 이 넷 말고는 모두 알린다. */
 export const USER_PAUSE = {
   pause: "일시정지",
   intervene: "사용자 개입",
   interrupt: "사용자 중단",
   squad: "분업 일시정지",
-  reopen: "채팅을 다시 열었거나 닫았습니다",
 } as const;
-/** 앱·연결이 끝나며 멈춘 이유. 그때는 알릴 창이 없다. */
-export const EXIT_PAUSE = { restart: "앱 재시작", disconnect: "연결 끊김" } as const;
-const QUIET = new Set<string>([...Object.values(USER_PAUSE), ...Object.values(EXIT_PAUSE)]);
+/** 앱이 멈춘 이유. 사용자가 모를 수 있으므로 배지에 센다. */
+export const APP_PAUSE = { restart: "앱 재시작", disconnect: "연결 끊김", reopen: "채팅을 다시 열었거나 닫았습니다" } as const;
+const QUIET = new Set<string>(Object.values(USER_PAUSE));
 
 /** 사용자에게 알릴 목표 상태의 제목(폰 푸시와 데스크톱이 같이 쓴다). */
 export const GOAL_TITLE: Partial<Record<GoalStatus, string>> = { "waiting-user": "목표 확인 필요", done: "목표 완료", paused: "목표 일시정지", failed: "목표 실패" };

@@ -172,3 +172,25 @@ test("없어진 채팅의 알림을 눌러도 화면을 옮기지 않는다", ()
   useStore.getState().revealChat("/p/app", "없음");
   expect(useStore.getState().activeWorkspace).toBe("/p/web");
 });
+
+const list = (...goals: object[]) =>
+  receive({ type: "goal.list", workspaceId: "/p/app", goals: goals.map((g) => ({ workspaceId: "/p/app", text: "t", costUsd: 0, log: [], createdAt: 1, updatedAt: 1, ...g })) } as unknown as ServerMsg);
+
+test("앱을 다시 켜서 멈춘 목표는 배지에 센다. 켤 때 읽은 목록이라 알림은 띄우지 않는다", () => {
+  list({ id: "a", chatId: "c1", status: "paused", pauseReason: "앱 재시작" }, { id: "b", chatId: "main", status: "paused", pauseReason: "일시정지" });
+  expect(badge()).toBe(1);
+  expect(titles()).toEqual([]);
+  goal("c1", "deciding", { id: "a" });
+  expect(badge()).toBe(0);
+});
+
+test("연결이 끊긴 사이 멈추거나 끝난 목표는 다시 붙었을 때 한 번 알린다", () => {
+  goal("main", "running");
+  goal("c1", "running");
+  useStore.getState().selectWorkspace("/p/web");
+  const now = [{ id: "g-main", chatId: "main", status: "paused", pauseReason: "연결 끊김" }, { id: "g-c1", chatId: "c1", status: "done" }];
+  list(...now);
+  list(...now);
+  expect(titles()).toEqual(["목표 일시정지", "목표 완료"]);
+  expect(badge()).toBe(2);
+});

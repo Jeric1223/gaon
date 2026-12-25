@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, Columns2, FileDiff, FileText, GitBranch, Globe, KanbanSquare, GitBranchPlus, History, LayoutPanelTop, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
+import { Bot, ChevronDown, Columns2, FileDiff, FileText, GitBranch, Globe, KanbanSquare, GitBranchPlus, History, LayoutPanelTop, Server, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
 import { useShellUi } from "../../shellUi";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { create } from "zustand";
@@ -132,7 +132,7 @@ export function PaneArea(actions: Actions) {
 
 function tabLabel(t: PaneTab, ctx: Ctx, chats: ReturnType<typeof useStore.getState>["chats"]): string {
   if (t.kind === "chat") return chats[chatKey(ctx.workspaceId, t.chatId)]?.title ?? `채팅 ${Math.max(0, ctx.chatIds.indexOf(t.chatId)) + 1}`;
-  if (t.kind === "term") return t.resumed ? "Claude 터미널 · 이어서" : "Claude 터미널";
+  if (t.kind === "term") return t.ssh ? `SSH · ${t.ssh}` : t.resumed ? "Claude 터미널 · 이어서" : "Claude 터미널";
   if (t.kind === "file") return t.path.slice(t.path.lastIndexOf("/") + 1);
   if (t.kind === "diff") return "모든 변경";
   if (t.kind === "web") return new URL(t.url).host;
@@ -425,7 +425,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
         ) : current.kind === "issues" ? (
           <IssueBoard workspaceId={workspaceId} />
         ) : current.kind === "term" ? (
-          <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} agent={current.session ? { session: current.session } : {}} onClose={() => closePaneTab(workspaceId, paneId, current)} />
+          <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} {...(current.ssh ? { ssh: current.ssh } : { agent: current.session ? { session: current.session } : {} })} onClose={() => closePaneTab(workspaceId, paneId, current)} />
         ) : (
           (() => {
             const hit = ctx.tabs.find((x) => x.pack.id === current.packId && x.tab.id === current.tabId);
@@ -515,10 +515,17 @@ function AddMenu({ ctx, paneId, onNewChat }: { ctx: Ctx; paneId: string; onNewCh
   const { loadHistory, resumeSession } = useStore();
   const harnesses = chatHarnesses(useStore((s) => s.harnesses));
   const history = useStore((s) => s.history[ctx.workspaceId]);
+  const sshHosts = useStore((s) => s.sshHosts);
   const chatSpace = useStore((s) => !!s.workspaces.find((w) => w.id === ctx.workspaceId)?.chat);
   const { focus, openTerm } = usePanes();
   return (
-    <DropdownMenu onOpenChange={(o) => o && loadHistory()}>
+    <DropdownMenu
+      onOpenChange={(o) => {
+        if (!o) return;
+        loadHistory();
+        useStore.getState().loadSshHosts();
+      }}
+    >
         <DropdownMenuTrigger asChild>
           <Button variant="ghost-muted" size="icon-sm" aria-label="탭 추가" tooltip="채팅·터미널·팩 탭 추가"><Plus /></Button>
         </DropdownMenuTrigger>
@@ -542,6 +549,18 @@ function AddMenu({ ctx, paneId, onNewChat }: { ctx: Ctx; paneId: string; onNewCh
                 </DropdownMenuSub>
               )}
               <DropdownMenuItem onSelect={() => openTerm(ctx.workspaceId, paneId)}><SquareTerminal />새 Claude 터미널</DropdownMenuItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger><Server />원격 터미널 (SSH)</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="max-h-80 w-64 overflow-y-auto">
+                  {!sshHosts && <DropdownMenuItem disabled>불러오는 중…</DropdownMenuItem>}
+                  {sshHosts?.length === 0 && <DropdownMenuItem disabled>~/.ssh/config에 Host가 없습니다</DropdownMenuItem>}
+                  {sshHosts?.map((h) => (
+                    <DropdownMenuItem key={h} onSelect={() => usePanes.getState().openSsh(ctx.workspaceId, paneId, h)}>
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs">{h}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
               {history && history.length > 0 && (
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger><SquareTerminal />지난 세션을 터미널로</DropdownMenuSubTrigger>

@@ -230,7 +230,9 @@ export type ClientMsg =
   | { type: "permission.answer"; id: string; allow: boolean; answers?: Record<string, string> }
   /** termId는 웹이 정한다. 이미 떠 있는 셸이면 크기만 맞추고 지난 출력을 replay로 돌려준다. */
   /** agent를 주면 셸 대신 Claude Code를 그 폴더에서 띄운다. session(UUID)이 있으면 그 세션 기록이 있을 때 이어 열고, 없으면 그 id로 새로 시작한다. */
-  | { type: "term.open"; termId: string; workspaceId: string; cols: number; rows: number; agent?: { session?: string } }
+  | { type: "term.open"; termId: string; workspaceId: string; cols: number; rows: number; agent?: { session?: string }; /** 원격 터미널: ~/.ssh/config의 Host 이름. */ ssh?: string }
+  /** 원격 터미널을 열 수 있는 ~/.ssh/config Host 목록. 응답은 ssh.hosts. */
+  | { type: "ssh.hosts" }
   | { type: "term.input"; termId: string; data: string }
   | { type: "term.resize"; termId: string; cols: number; rows: number }
   | { type: "term.close"; termId: string }
@@ -379,6 +381,7 @@ export type ServerMsg =
   | { type: "git.issue"; workspaceId: string; number: number; issue: { number: number; title: string; body: string; url: string } | null }
   /** null이면 못 읽었다(gh 없음·로그인 전·GitHub 저장소 아님). */
   | { type: "git.issues"; workspaceId: string; issues: IssueCard[] | null }
+  | { type: "ssh.hosts"; hosts: string[] }
   | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean }[]; error?: string }
   /** checkedOut: 이미 어느 worktree에 체크아웃돼 새로 꺼낼 수 없다. remote면 name이 "origin/이름". */
   | { type: "branches"; workspaceId: string; list: { name: string; remote: boolean; checkedOut: boolean }[] }

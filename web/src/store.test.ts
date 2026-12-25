@@ -818,3 +818,8 @@ test("git.issues 응답은 워크스페이스별로 담는다(null이면 못 읽
   const s = inW([{ type: "git.issues", workspaceId: "/w", issues: [card] }, { type: "git.issues", workspaceId: "/x", issues: null }]);
   expect(s.gitIssues).toEqual({ "/w": [card], "/x": null });
 });
+
+test("ssh.hosts 응답을 담는다(받기 전에는 null)", () => {
+  expect(initialState().sshHosts).toBeNull();
+  expect(apply([{ type: "ssh.hosts", hosts: ["dev-box"] }]).sshHosts).toEqual(["dev-box"]);
+});

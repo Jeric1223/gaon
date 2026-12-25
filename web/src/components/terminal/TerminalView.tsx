@@ -43,9 +43,9 @@ function contextText(term: Xterm) {
 
 /**
  * 칸 하나의 셸 화면. 마운트되면 서버에 term.open을 보내고(이미 떠 있으면 replay를 받는다) 언마운트돼도 셸은 남는다.
- * agent를 주면 셸 대신 Claude Code를 띄운다(패널 탭의 Claude 터미널). termId마다 고정이라 바뀌어도 다시 열지 않는다.
+ * agent를 주면 셸 대신 Claude Code를, ssh를 주면 그 Host로 ssh를 띄운다. termId마다 고정이라 바뀌어도 다시 열지 않는다.
  */
-export function TerminalView({ workspaceId, termId, focused, agent, onClose }: { workspaceId: string; termId: string; focused: boolean; agent?: { session?: string }; onClose?: () => void }) {
+export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose }: { workspaceId: string; termId: string; focused: boolean; agent?: { session?: string }; /** 원격 터미널: ~/.ssh/config Host. */ ssh?: string; onClose?: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Xterm | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
@@ -107,7 +107,7 @@ export function TerminalView({ workspaceId, termId, focused, agent, onClose }: {
       if (replay) term.reset();
       term.write(data);
     });
-    send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows, agent });
+    send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows, agent, ...(ssh ? { ssh } : {}) });
     const typing = term.onData((data) => send({ type: "term.input", termId, data }));
 
     let last = `${term.cols}x${term.rows}`;
@@ -154,7 +154,7 @@ export function TerminalView({ workspaceId, termId, focused, agent, onClose }: {
     const term = termRef.current;
     if (generation === seenGeneration.current || !term) return;
     seenGeneration.current = generation;
-    useTerminals.getState().send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows, agent });
+    useTerminals.getState().send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows, agent, ...(ssh ? { ssh } : {}) });
   }, [generation, termId, workspaceId]);
 
   // "다시 시작": 지난 출력 아래에 구분선을 찍고 같은 칸 id로 새 셸(Claude 탭이면 같은 세션)을 띄운다.
@@ -166,7 +166,7 @@ export function TerminalView({ workspaceId, termId, focused, agent, onClose }: {
     if (restarts === seenRestarts.current || !term) return;
     seenRestarts.current = restarts;
     term.write("\r\n\x1b[2m── 다시 시작 ──\x1b[0m\r\n");
-    useTerminals.getState().send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows, agent });
+    useTerminals.getState().send({ type: "term.open", termId, workspaceId, cols: term.cols, rows: term.rows, agent, ...(ssh ? { ssh } : {}) });
     term.focus();
   }, [restarts, termId, workspaceId]);
 
@@ -202,7 +202,7 @@ export function TerminalView({ workspaceId, termId, focused, agent, onClose }: {
       {copied && <span className="term-toast">복사됨</span>}
       {exited && (
         <div className="term-exited" role="status">
-          <span>{agent ? "Claude가" : "셸이"} 끝났습니다{exited.code !== undefined ? ` (종료 코드 ${exited.code})` : ""}</span>
+          <span>{ssh ? "SSH 연결이" : agent ? "Claude가" : "셸이"} 끝났습니다{exited.code !== undefined ? ` (종료 코드 ${exited.code})` : ""}</span>
           <Button size="xs" onClick={() => useTerminals.getState().restart(termId)}><RotateCw />다시 시작</Button>
           {onClose && <Button size="xs" variant="ghost" onClick={onClose}>닫기</Button>}
         </div>

@@ -123,6 +123,8 @@ export interface State {
   gitIssue: Record<string, { number: number; issue: Extract<ServerMsg, { type: "git.issue" }>["issue"] }>;
   /** 워크스페이스별 이슈 칸반 목록(git.issues 응답). null이면 못 읽었다. */
   gitIssues: Record<string, IssueCard[] | null>;
+  /** 원격 터미널을 열 수 있는 ~/.ssh/config Host. 받기 전에는 null. */
+  sshHosts: string[] | null;
   /** 워크스페이스별 가온 worktree 목록(worktrees 응답). error는 마지막 삭제가 거부된 이유. */
   worktrees: Record<string, { list: Extract<ServerMsg, { type: "worktrees" }>["list"]; error?: string }>;
   /** 워크스페이스별 지난 세션 내용 검색. hits가 없으면 찾는 중. */
@@ -337,6 +339,7 @@ export const initialState = (): State => ({
   branches: {},
   gitIssue: {},
   gitIssues: {},
+  sshHosts: null,
   ports: {},
   historySearch: {},
   commands: {},
@@ -746,6 +749,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, gitPr: { ...s.gitPr, [m.workspaceId]: m.pr } };
     case "branches":
       return { ...s, branches: { ...s.branches, [m.workspaceId]: m.list } };
+    case "ssh.hosts":
+      return { ...s, sshHosts: m.hosts };
     case "git.issues":
       return { ...s, gitIssues: { ...s.gitIssues, [m.workspaceId]: m.issues } };
     case "git.issue":
@@ -817,6 +822,7 @@ interface Actions {
   loadGitPr(): void;
   loadGitIssue(number: number): void;
   loadIssues(): void;
+  loadSshHosts(): void;
   /** 지금 칸에 이슈 칸반 탭을 연다. */
   openIssues(): void;
   /** workspaceId를 생략하면 지금 워크스페이스. */
@@ -1167,6 +1173,9 @@ export const useStore = create<State & Actions>((set, get) => {
     loadGitIssue(number) {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "git.issue", workspaceId: w.id, number });
+    },
+    loadSshHosts() {
+      socket?.send({ type: "ssh.hosts" });
     },
     loadIssues() {
       const w = activeWorkspaceView(get());

@@ -104,3 +104,26 @@ test("Claude Code 터미널: 세션 기록이 있으면 --resume, 없으면 --se
     ["claude", "--session-id", fresh],
   ]);
 });
+
+test("원격 터미널: ssh.hosts로 Host 목록을 주고, term.open의 ssh가 목록에 있을 때만 ssh로 띄운다", async () => {
+  const spawned: string[][] = [];
+  const sent: ServerMsg[] = [];
+  c = new Connection((m) => sent.push(m), {
+    packs: [],
+    secrets: { get: async () => undefined, set: async () => {} },
+    harness: { list: () => [], open: () => { throw new Error("채팅은 이 테스트에서 쓰지 않는다"); } },
+    startGateway: async () => { throw new Error("게이트웨이는 이 테스트에서 쓰지 않는다"); },
+    sshConfig: async () => "Host dev-box\nHost *\n",
+    spawnPty: (file, args) => {
+      spawned.push([file, ...args]);
+      return { onData: () => {}, onExit: () => {}, write: () => {}, resize: () => {}, kill: () => {} };
+    },
+  });
+  await c.handle({ type: "workspace.open", dir: tmp });
+  await c.handle({ type: "ssh.hosts" });
+  expect(sent.at(-1)).toEqual({ type: "ssh.hosts", hosts: ["dev-box"] });
+  await c.handle({ type: "term.open", termId: "s1", workspaceId: tmp, cols: 80, rows: 24, ssh: "dev-box" });
+  await c.handle({ type: "term.open", termId: "s2", workspaceId: tmp, cols: 80, rows: 24, ssh: "evil; rm -rf ~" });
+  expect(spawned).toEqual([["ssh", "--", "dev-box"]]);
+  expect(sent.at(-1)).toEqual({ type: "error", message: "~/.ssh/config에 없는 Host입니다: evil; rm -rf ~" });
+});

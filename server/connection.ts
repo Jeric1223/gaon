@@ -28,6 +28,7 @@ import { listSkills, saveSkill, skillFingerprint, skillPrompt } from "./skills/s
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
+import { readSshConfig, sshCommand, sshHosts } from "./terminal/ssh";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack, PackManifest } from "../shared/pack";
@@ -68,6 +69,8 @@ export interface ConnectionDeps {
   usage?: () => Promise<UsageLimits | null>;
   /** 터미널 모양(iTerm 프로필). 없으면 term.profile.get에 null을 보낸다. */
   termProfile?: () => Promise<TermProfile | null>;
+  /** ~/.ssh/config 내용(원격 터미널 Host 목록). 없으면 집 폴더의 파일을 읽는다. */
+  sshConfig?: () => Promise<string>;
   /** 올린 변경으로 커밋 메시지를 만든다. 없으면 git.suggest에 error를 보낸다. */
   commitMessage?: (s: { diff: string; recent: string[] }) => Promise<string>;
   /** 작업 폴더의 지난 세션 목록과 내용. strip은 첫 메시지 앞의 가온 안내문. */
@@ -344,6 +347,10 @@ export class Connection {
     const dir = this.deps.defaultWorkspaceDir ?? path.join(homedir(), BRAND.settingsDir.slice(1));
     await mkdir(dir, { recursive: true });
     return dir;
+  }
+
+  private sshConfig(): Promise<string> {
+    return (this.deps.sshConfig ?? readSshConfig)();
   }
 
   private chatDir(): string {
@@ -764,7 +771,7 @@ export class Connection {
         // 세션 id는 기록 파일 경로에 들어가므로 agentCommand로 형식부터 확인한다(아니면 거부).
         const fresh = msg.agent ? agentCommand(session) : undefined;
         const started = session !== undefined && !this.terminals.has(msg.termId) && ((await this.deps.history?.has?.(w.ws.dir, session)) ?? false);
-        const run = started ? agentCommand(session, true) : fresh;
+        const run = msg.ssh !== undefined ? sshCommand(msg.ssh, sshHosts(await this.sshConfig())) : started ? agentCommand(session, true) : fresh;
         const replay = this.terminals.open(msg.termId, w.id, w.ws.dir, msg.cols, msg.rows, run);
         if (replay) this.send({ type: "term.data", termId: msg.termId, data: replay, replay: true });
         return;
@@ -776,6 +783,9 @@ export class Connection {
         return this.terminals.resize(msg.termId, msg.cols, msg.rows);
       case "term.close":
         return this.terminals.close(msg.termId);
+      case "ssh.hosts":
+        this.send({ type: "ssh.hosts", hosts: sshHosts(await this.sshConfig()) });
+        return;
       case "term.profile.get":
         this.send({ type: "term.profile", profile: (await this.deps.termProfile?.()) ?? null });
         return;

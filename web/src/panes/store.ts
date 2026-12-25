@@ -19,6 +19,8 @@ type PanesState = {
   resize(workspaceId: string, splitId: string, ratio: number): void;
   /** paneId에 Claude Code 터미널 탭을 새로 연다. resume을 주면 그 세션을 이어 연다. */
   openTerm(workspaceId: string, paneId: string, resume?: string): void;
+  /** ~/.ssh/config의 Host로 원격 터미널 탭을 연다. */
+  openSsh(workspaceId: string, paneId: string, host: string): void;
   /** 셸이 끝난 터미널 탭을 모든 워크스페이스에서 뺀다. */
 };
 
@@ -55,6 +57,7 @@ export const usePanes = create<PanesState>()(persist((set) => {
     resize: (w, splitId, ratio) => update(w, (l) => ({ ...l, root: setRatio(l.root, splitId, ratio) })),
     openTerm: (w, paneId, resume) =>
       update(w, (l) => openTab(l, paneId, { kind: "term", termId: newTermId(), session: resume ?? crypto.randomUUID(), ...(resume ? { resumed: true as const } : {}) })),
+    openSsh: (w, paneId, host) => update(w, (l) => openTab(l, paneId, { kind: "term", termId: newId("ssh-"), ssh: host })),
   };
 }, {
   name: "gaon.panes",

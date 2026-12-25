@@ -284,6 +284,7 @@ button.usage-chip:hover { background: var(--muted); color: var(--foreground); }
 /* 실패 알림: 빨간 굵은 테두리 대신 옅은 빨강 면과 반투명 테두리. 원문은 코드 크기. */
 .notice.failed, .notice.refused { border-color: color-mix(in oklab, var(--bad) 40%, transparent); background: color-mix(in oklab, var(--bad) 6%, var(--card)); }
 .notice pre { margin: 4px 0 0; white-space: pre-wrap; font-size: var(--text-code); }
+.notice .notice-action { margin-top: 8px; }
 
 .tabs { display: flex; align-items: center; gap: 2px; padding: 0 8px; height: var(--tab-row-height); border-bottom: 1px solid var(--border); flex: none; }
 .tabs button { height: 24px; padding: 0 10px; background: transparent; color: var(--muted-foreground); border: 0; }

@@ -12,6 +12,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { pickLayout, saveLayout } from "./layoutSave";
 import { desktopStatus } from "./notify";
 import { startTheme } from "./theme";
+import { trayItems } from "./tray";
 import { Onboarding } from "./screens/Onboarding";
 import { Start } from "./screens/Start";
 import { PackStart } from "./screens/PackStart";
@@ -95,6 +96,13 @@ function App() {
   useEffect(() => {
     window.gaon?.setStatus({ badge, responding, goals, drafts });
   }, [badge, responding, goals, drafts]);
+
+  // 메뉴 막대. 답 조각마다 다시 그리지 않게 내용이 바뀔 때만 보낸다.
+  const tray = window.gaon?.setTray ? JSON.stringify(trayItems(s)) : "";
+  useEffect(() => {
+    if (tray) window.gaon?.setTray?.(JSON.parse(tray));
+  }, [tray]);
+  useEffect(() => window.gaon?.onReveal?.((to) => useStore.getState().revealChat(to.workspaceId, to.chatId)), []);
 
   const onSkill = () => setWizard({ kind: "skill", draft: s.suggestion?.skill });
   const onPack = () => setWizard({ kind: "pack", draft: s.suggestion!.pack! });

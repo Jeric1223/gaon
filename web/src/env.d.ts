@@ -13,6 +13,10 @@ interface GaonBridge {
   openLogs?(): Promise<string>;
   /** 숨기거나 최소화한 창을 다시 띄운다. */
   showWindow?(): void;
+  /** 메뉴 막대에 보여 줄 채팅들. */
+  setTray?(items: import("../../shared/tray").TrayItem[]): void;
+  /** 메뉴 막대에서 채팅을 고르면 부른다. 돌려받은 함수로 그만 듣는다. */
+  onReveal?(f: (to: { workspaceId: string; chatId: string }) => void): () => void;
   setStatus(s: { badge: number; responding: number; goals: number; drafts: number }): void;
 }
 

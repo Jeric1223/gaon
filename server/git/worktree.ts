@@ -35,7 +35,7 @@ export async function ensureWorktree(dir: string, root: string, name: string, br
     if (await exists(wt)) {
       const cur = await current();
       if (cur !== want) throw new Error(`이 worktree(${name})는 다른 가지(${cur || "분리된 HEAD"})를 쓰고 있습니다`);
-      return { cwd, branch: want, trusted: await trustedWorktree(wt, own) };
+      return { cwd, branch: want, trusted: false };
     }
     await exec(top, ["worktree", "prune"]);
     // 고른 가지의 내용은 믿을 수 없다. core.hooksPath가 저장소 안(.husky 등)을 가리키면 그 가지의 post-checkout이 돌므로 훅을 끈다.
@@ -47,7 +47,13 @@ export async function ensureWorktree(dir: string, root: string, name: string, br
   if (await exists(wt)) return { cwd, branch: (await current()) || own, trusted: await trustedWorktree(wt, own) };
   // 폴더를 손으로 지웠으면 git에 남은 기록부터 정리해야 같은 경로에 다시 만들 수 있다.
   await exec(top, ["worktree", "prune"]);
-  await exec(top, (await hasRef(top, `refs/heads/${own}`)) ? ["worktree", "add", wt, own] : ["worktree", "add", "-b", own, wt, "HEAD"], {}, ADD_TIMEOUT);
+  // 이미 있던 gaon/<이름> 가지는 원격에서 받아 온 것일 수 있어 지금 폴더(HEAD)에서 새로 만든 가지만 믿는다.
+  if (await hasRef(top, `refs/heads/${own}`)) {
+    await exec(top, ["-c", "core.hooksPath=/dev/null", "worktree", "add", wt, own], {}, ADD_TIMEOUT);
+    await markOrigin(wt, "branch");
+    return { cwd, branch: own, trusted: false };
+  }
+  await exec(top, ["worktree", "add", "-b", own, wt, "HEAD"], {}, ADD_TIMEOUT);
   await markOrigin(wt, "head");
   return { cwd, branch: own, trusted: true };
 }
@@ -63,15 +69,14 @@ async function markOrigin(wt: string, origin: "head" | "branch"): Promise<void> 
   await writeFile(path.join(await adminDir(wt), ORIGIN), origin);
 }
 
-/** 프로젝트 설정(.claude 훅 등)을 읽어도 되는 worktree인가. 표시가 없는 옛 worktree는 가온 가지 그대로일 때만. 못 읽으면 믿지 않는다. */
+/**
+ * 프로젝트 설정(.claude 훅 등)을 읽어도 되는 worktree인가. 가온이 지금 폴더에서 새로 만들었고(표시 head) 지금도 그 가온 가지일 때만.
+ * 표시가 없거나(옛 worktree 포함) 읽지 못하거나 HEAD를 뗐거나 다른 가지면 믿지 않는다.
+ */
 async function trustedWorktree(wt: string, own: string): Promise<boolean> {
   try {
-    const origin = await readFile(path.join(await adminDir(wt), ORIGIN), "utf8").catch((e: NodeJS.ErrnoException) => {
-      if (e.code === "ENOENT") return null;
-      throw e;
-    });
-    if (origin !== null) return origin.trim() === "head";
-    return (await exec(wt, ["branch", "--show-current"])).trim() === own;
+    const origin = (await readFile(path.join(await adminDir(wt), ORIGIN), "utf8")).trim();
+    return origin === "head" && (await exec(wt, ["branch", "--show-current"])).trim() === own;
   } catch {
     return false;
   }

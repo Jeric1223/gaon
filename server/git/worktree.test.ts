@@ -203,13 +203,34 @@ test("믿을지는 만들 때 남긴 표시로 정한다: 가온 가지는 trust
   expect((await ensureWorktree(dir, r, "theirs")).trusted).toBe(false);
 });
 
-test("표시가 없는 옛 worktree는 가온 가지 그대로일 때만 믿는다(HEAD를 떼면 믿지 않는다)", async () => {
+test("표시가 없는 worktree(옛 것·표시를 못 남김)는 믿지 않는다", async () => {
   const dir = await repo();
   const r = await root();
   const wt = await ensureWorktree(dir, r, "old1");
   const { rm } = await import("node:fs/promises");
   await rm(path.join(git(wt.cwd, "rev-parse", "--absolute-git-dir").trim(), "gaon-origin"));
-  expect((await ensureWorktree(dir, r, "old1")).trusted).toBe(true);
-  git(wt.cwd, "checkout", "-q", "--detach");
   expect((await ensureWorktree(dir, r, "old1")).trusted).toBe(false);
+});
+
+test("가온이 만든 worktree라도 HEAD를 떼거나 다른 가지로 바꾸면 믿지 않는다", async () => {
+  const dir = await repo();
+  const r = await root();
+  const wt = await ensureWorktree(dir, r, "own3");
+  git(wt.cwd, "checkout", "-q", "--detach");
+  expect((await ensureWorktree(dir, r, "own3")).trusted).toBe(false);
+  git(wt.cwd, "checkout", "-q", "gaon/own3");
+  expect((await ensureWorktree(dir, r, "own3")).trusted).toBe(true);
+});
+
+test("이미 있던 gaon/<이름> 가지로 만든 worktree는 믿지 않고, 꺼낼 때 훅도 돌리지 않는다", async () => {
+  const dir = await repo();
+  git(dir, "branch", "gaon/pre");
+  await mkdir(path.join(dir, "hk"));
+  const marker = path.join(dir, "ran");
+  await writeFile(path.join(dir, "hk", "post-checkout"), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
+  git(dir, "config", "core.hooksPath", path.join(dir, "hk"));
+  const r = await root();
+  expect((await ensureWorktree(dir, r, "pre")).trusted).toBe(false);
+  expect((await ensureWorktree(dir, r, "pre")).trusted).toBe(false);
+  expect(await stat(marker).then(() => true, () => false)).toBe(false);
 });

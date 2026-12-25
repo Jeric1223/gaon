@@ -149,6 +149,18 @@ export interface ImageDiff {
   after?: string;
 }
 
+/** PR의 리뷰 코멘트 하나(남이 쓴 글). id는 이번 응답 안의 번호. */
+export interface PrComment {
+  id: number;
+  kind: "line" | "review" | "comment";
+  author: string;
+  path?: string;
+  line?: number;
+  body: string;
+  /** 본문이 길어 잘랐다. */
+  clipped?: true;
+}
+
 export interface FileDiff {
   /** 저장소 루트 기준 경로. */
   path: string;
@@ -334,6 +346,8 @@ export type ClientMsg =
   | { type: "git.prCreate"; workspaceId: string; branch: string; base: string; title: string; body: string; draft?: true }
   /** 실패한 CI 체크의 로그 끝부분을 읽는다. 응답은 git.ciLog. */
   | { type: "git.ciLog"; workspaceId: string }
+  /** 현재 가지 PR의 리뷰 코멘트를 읽는다. 응답은 git.prComments. */
+  | { type: "git.prComments"; workspaceId: string }
   /** 현재 가지의 PR. 응답은 git.pr. */
   | { type: "git.pr"; workspaceId: string }
   /** 목표로 옮길 이슈를 읽는다. 응답은 git.issue. */
@@ -449,6 +463,7 @@ export type ServerMsg =
   | { type: "git.prDraft"; workspaceId: string; draft?: { branch: string; base: string; title: string; body: string; ai: boolean }; error?: string }
   | { type: "git.prCreate"; workspaceId: string; url?: string; error?: string }
   | { type: "git.ciLog"; workspaceId: string; result?: { number: number; checks: { name: string; url?: string; log?: string; note?: string }[]; more: string[] }; error?: string }
+  | { type: "git.prComments"; workspaceId: string; result?: { number: number; comments: PrComment[]; more?: true }; error?: string }
   /** git.commit 결과. error가 없으면 커밋됐다. */
   | { type: "git.commit"; workspaceId: string; error?: string }
   /** git.suggest 결과: message나 error 중 하나. */

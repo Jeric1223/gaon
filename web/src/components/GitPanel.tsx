@@ -5,6 +5,7 @@ import { useStore } from "../store";
 import { DiffView } from "./DiffView";
 import { GitPush } from "./GitPush";
 import { PrCreate } from "./PrCreate";
+import { PrComments } from "./PrComments";
 import { quoteDiff } from "../quote";
 import { ImageCompare } from "./viewers";
 import { Tip } from "./Tip";
@@ -102,6 +103,7 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
           PR #{pr.number} · {pr.state === "OPEN" ? "열림" : pr.state === "MERGED" ? "병합됨" : "닫힘"} — {pr.title}
         </a>
       )}
+      {pr && wsId && <PrComments key={wsId} workspaceId={wsId} />}
       {pr && checks && (
         <details className="pr-checks">
           <summary className={checks.level}>{checks.label}</summary>

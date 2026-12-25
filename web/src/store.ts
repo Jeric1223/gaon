@@ -1,4 +1,4 @@
-import { composeCiFix } from "./untrusted";
+import { composeCiFix, composeReviewComments } from "./untrusted";
 import { create } from "zustand";
 import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
@@ -161,6 +161,8 @@ export interface State {
   prBox: Record<string, { loading?: true; form?: { branch: string; base: string; title: string; body: string; ai: boolean }; draft?: boolean; creating?: true; error?: string; url?: string }>;
   /** 워크스페이스별 "채팅에서 고치기". chatId는 누를 때 보던 채팅. filled면 입력창에 넣었다. */
   ciBox: Record<string, { chatId: string; busy?: true; error?: string; filled?: true }>;
+  /** 워크스페이스별 리뷰 코멘트 고르기 창. chatId는 창을 연 때 보던 채팅. */
+  reviewBox: Record<string, ReviewBox>;
   /** 워크스페이스별 마지막 push. 그 가지를 보고 있을 때만 보여 준다. */
   pushBox: Record<string, { branch: string; busy?: true; done?: Extract<ServerMsg, { type: "git.push" }>["done"]; error?: string }>;
   /** 워크스페이스별, 아직 채팅에 넣지 않은 diff 줄 코멘트. */
@@ -319,6 +321,10 @@ export type LocalMsg =
   /** 코멘트를 묶어 컴포저에 채우고 목록을 비운다. 보내는 건 사용자가 한다. */
   | { type: "local.comment.toChat"; workspaceId: string }
   | { type: "local.composerFill.taken" }
+  | { type: "local.review.open"; workspaceId: string; chatId: string }
+  | { type: "local.review.close"; workspaceId: string }
+  | { type: "local.review.pick"; workspaceId: string; id: number }
+  | { type: "local.review.fill"; workspaceId: string }
   | { type: "local.git.push"; workspaceId: string; branch: string }
   | { type: "local.pr.open"; workspaceId: string }
   | { type: "local.pr.edit"; workspaceId: string; title?: string; body?: string; draft?: boolean }
@@ -388,6 +394,7 @@ export const initialState = (): State => ({
   pushBox: {},
   prBox: {},
   ciBox: {},
+  reviewBox: {},
   diffComments: {},
   tree: {},
   openFiles: {},
@@ -541,6 +548,8 @@ function withDraft(s: State, workspaceId: string, path: string, draft: { base: s
   return { ...s, drafts: { ...s.drafts, [workspaceId]: draft && !sameText(draft.base, draft.text) ? { ...rest, [path]: draft } : rest } };
 }
 
+export type ReviewBox = { chatId: string; loading?: true; error?: string; result?: NonNullable<Extract<ServerMsg, { type: "git.prComments" }>["result"]>; picked: number[] };
+
 export function reduce(s: State, m: ServerMsg | LocalMsg): State {
   switch (m.type) {
     case "local.file.saving":
@@ -584,7 +593,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], stale: true as const } : c]),
       );
       // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
-      return { ...s, connected: false, chats, rewind: null, pushBox: {}, prBox: {}, ciBox: {} };
+      return { ...s, connected: false, chats, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {} };
     }
     case "local.rewind.open":
       return { ...s, rewind: { workspaceId: m.workspaceId, chatId: m.chatId, uuid: m.uuid, ...(m.blocked ? { result: { state: "error" as const, message: m.blocked } } : {}) } };
@@ -843,6 +852,33 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       if (w?.id !== m.workspaceId || w.activeChat !== box.chatId || selectChat(s).term) return { ...s, ciBox: done({ error: "보던 채팅이 바뀌어 넣지 않았습니다. 다시 눌러 주세요" }) };
       return { ...s, ciBox: done({ filled: true }), composerFill: { text: composeCiFix(m.result), n: (s.composerFill?.n ?? 0) + 1 } };
     }
+    case "local.review.open":
+      return { ...s, reviewBox: { ...s.reviewBox, [m.workspaceId]: { chatId: m.chatId, loading: true, picked: [] } } };
+    case "local.review.close":
+      return { ...s, reviewBox: omit(s.reviewBox, m.workspaceId) };
+    case "local.review.pick": {
+      const box = s.reviewBox[m.workspaceId];
+      if (!box) return s;
+      const picked = box.picked.includes(m.id) ? box.picked.filter((id) => id !== m.id) : [...box.picked, m.id];
+      return { ...s, reviewBox: { ...s.reviewBox, [m.workspaceId]: { ...box, picked } } };
+    }
+    case "git.prComments": {
+      // 창을 닫은 뒤에 온 답은 버린다.
+      const box = s.reviewBox[m.workspaceId];
+      if (!box?.loading) return s;
+      const { loading: _, ...rest } = box;
+      return { ...s, reviewBox: { ...s.reviewBox, [m.workspaceId]: m.result ? { ...rest, result: m.result } : { ...rest, error: m.error ?? "리뷰 코멘트를 읽지 못했습니다" } } };
+    }
+    case "local.review.fill": {
+      const box = s.reviewBox[m.workspaceId];
+      const chosen = box?.result?.comments.filter((c) => box.picked.includes(c.id)) ?? [];
+      if (!box?.result || !chosen.length) return s;
+      // 창을 연 뒤 다른 곳으로 옮겼으면 엉뚱한 채팅에 넣지 않는다. 터미널 입력으로는 남이 만든 글을 보내지 않는다.
+      const w = activeWorkspaceView(s);
+      const error = selectChat(s).term ? "터미널로 보는 중에는 넣지 않습니다. 채팅으로 바꾼 뒤 눌러 주세요" : w?.id !== m.workspaceId || w.activeChat !== box.chatId ? "보던 채팅이 바뀌어 넣지 않았습니다. 창을 닫고 다시 열어 주세요" : null;
+      if (error) return { ...s, reviewBox: { ...s.reviewBox, [m.workspaceId]: { ...box, error } } };
+      return { ...s, reviewBox: omit(s.reviewBox, m.workspaceId), composerFill: { text: composeReviewComments(box.result.number, chosen), n: (s.composerFill?.n ?? 0) + 1 } };
+    }
     case "git.commit":
     case "git.suggest": {
       const draft = s.commitBox[m.workspaceId]?.draft ?? "";
@@ -997,6 +1033,11 @@ interface Actions {
   closePr(): void;
   /** 실패한 CI 로그를 지금 보는 채팅의 입력창에 채운다(보내지 않는다). */
   fixCi(): void;
+  /** PR 리뷰 코멘트를 읽어 고르는 창. 채우기만 하고 보내지 않는다. */
+  openReviews(): void;
+  pickReview(id: number): void;
+  fillReviews(): void;
+  closeReviews(): void;
   /** 활성 워크스페이스의 지금 가지를 push한다. confirmMain은 main·master 확인 창에 보인 이름. */
   push(branch: string, confirmMain?: string): void;
   /** 활성 워크스페이스의 폴더 목록을 받는다("" = 루트). fileRoot가 있으면 그 worktree 안. */
@@ -1349,6 +1390,30 @@ export const useStore = create<State & Actions>((set, get) => {
       // 터미널 입력으로는 남이 만든 글을 보내지 않는다.
       if (selectChat(get()).term) return dispatch({ type: "git.ciLog", workspaceId: w.id, error: "터미널로 보는 중에는 넣지 않습니다. 채팅으로 바꾼 뒤 눌러 주세요" });
       socket?.send({ type: "git.ciLog", workspaceId: w.id });
+    },
+    openReviews() {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      dispatch({ type: "local.review.open", workspaceId: w.id, chatId: w.activeChat });
+      socket?.send({ type: "git.prComments", workspaceId: w.id });
+    },
+    pickReview(id) {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.review.pick", workspaceId: w.id, id });
+    },
+    fillReviews() {
+      const w = activeWorkspaceView(get());
+      const chatId = w && get().reviewBox[w.id]?.chatId;
+      if (!w || !chatId) return;
+      const before = get().composerFill?.n;
+      dispatch({ type: "local.review.fill", workspaceId: w.id });
+      // 컴포저가 있는 채팅 칸을 보여 준다(파일 탭을 보고 있었으면 넣은 글이 안 보인다).
+      const layout = usePanes.getState().layouts[w.id];
+      if (get().composerFill && get().composerFill!.n !== before && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "chat", chatId });
+    },
+    closeReviews() {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.review.close", workspaceId: w.id });
     },
     suggestCommit() {
       const w = activeWorkspaceView(get());

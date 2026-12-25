@@ -81,3 +81,21 @@ test("폰에서는 초안·만들기·CI 로그를 쓸 수 없다(허용 목록�
   }
   expect(fake.calls).toEqual([]);
 });
+
+test("리뷰 코멘트를 읽어 돌려주고, 읽지 못하면 이유를 답한다", async () => {
+  const fake = fakeGh((a) => (a[0] === "api" ? "[]" : JSON.stringify({ number: 7, reviews: [], comments: [{ author: { login: "c" }, body: "안녕" }] })));
+  const { ask } = await open(fake.gh);
+  expect(await ask({ type: "git.prComments" })).toEqual([{ type: "git.prComments", workspaceId: repo.work, result: { number: 7, comments: [{ id: 0, kind: "comment", author: "c", body: "안녕" }] } }]);
+  const broken = await open(fakeGh(() => new Error("no pull requests found")).gh);
+  expect((await broken.ask({ type: "git.prComments" }))[0]).toMatchObject({ type: "git.prComments", error: expect.stringContaining("리뷰 코멘트를 읽지 못했습니다") });
+});
+
+test("폰에서는 리뷰 코멘트를 읽을 수 없다(허용 목록에도 없고 서버도 거부한다)", async () => {
+  const fake = fakeGh();
+  const { ask } = await open(fake.gh);
+  const hub = new Hub();
+  const { id } = hub.register({ snapshot: () => [], handle: async () => {} });
+  expect(await ask({ type: "git.prComments" }, "phone")).toEqual([{ type: "error", message: "폰에서는 리뷰 코멘트를 읽을 수 없습니다" }]);
+  for (const terminal of [false, true]) await expect(hub.route(id, { type: "git.prComments", workspaceId: repo.work }, { terminal })).rejects.toThrow("폰에서 쓸 수 없는 명령");
+  expect(fake.calls).toEqual([]);
+});

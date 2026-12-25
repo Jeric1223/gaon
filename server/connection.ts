@@ -10,6 +10,7 @@ import { gitIssue, gitIssues, gitPr } from "./git/pr";
 import { gitPush } from "./git/ship";
 import { ciFailure } from "./git/ciLog";
 import { ghExec, type GhRun } from "./git/gh";
+import { prComments } from "./git/prComments";
 import { prCreate, prDraft, type PrWriter } from "./git/prCreate";
 import { listPorts } from "./ports";
 import { activeRewinds, activeTurns, displayPath, fingerprint, overlaps, rewindError, touchesActive } from "./rewind";
@@ -977,6 +978,16 @@ export class Connection {
           (e: Error) => ({ error: e.message }),
         );
         this.send({ type: "git.ciLog", workspaceId: w.id, ...result });
+        return;
+      }
+      case "git.prComments": {
+        if (origin === "phone") throw new Error("폰에서는 리뷰 코멘트를 읽을 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const result = await prComments(w.ws.dir, this.deps.gh ?? ghExec()).then(
+          (r) => ({ result: r }),
+          (e: Error) => ({ error: e.message }),
+        );
+        this.send({ type: "git.prComments", workspaceId: w.id, ...result });
         return;
       }
       case "git.suggest": {

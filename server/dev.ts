@@ -9,6 +9,7 @@ import { createDevSecretStore } from "./devSecrets";
 import { startGateway } from "./gateway/gateway";
 import { listHarnesses, openSession } from "./harness/manager";
 import { listPacks } from "./packs/loader";
+import { installErrorLog } from "./log";
 import { Hub } from "./phone/hub";
 import { createPhoneService } from "./phone/service";
 import { createBotService } from "./bots/service";
@@ -22,6 +23,9 @@ import { createJudge } from "./goal/judge";
 import { AccountStore } from "./accounts";
 import { createPlanner, createSynth } from "./goal/squadJudge";
 import { GoalStore, SquadStore } from "./goal/store";
+
+// 처리되지 않은 오류를 ~/.gaon/logs/에 남긴다.
+installErrorLog("server", { roots: [path.resolve(import.meta.dirname, "..")] });
 
 // 고정 토큰이면 로컬의 어떤 프로세스든 접속해 승인까지 보낼 수 있다. 실행마다 무작위로 만들고 접속 URL로 알려 준다.
 const token = process.env.GAON_DEV_TOKEN ?? randomBytes(32).toString("hex");

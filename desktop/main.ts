@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, session, shell } from "electron";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
+import { installErrorLog } from "../server/log";
 import { closeHandler, closeWarning, quitAfter, type Unfinished } from "./closeGuard";
 import { menuTemplate } from "./menu";
 import { LOCAL_PARTITION, blocksFrameNavigation, canAttachWebview, denyAllPermissions } from "./navigation";
@@ -11,6 +12,9 @@ import { startEmbeddedServer } from "./serverProcess";
 // 이 파일은 dist/main/main.js 로 번들된다. 웹은 dist/web, 팩은 개발 중 ./packs, 패키징 후 resources/packs.
 const root = path.resolve(import.meta.dirname, "../..");
 const packsDir = app.isPackaged ? path.join(process.resourcesPath, "packs") : path.join(root, "packs");
+
+// 처리되지 않은 오류를 ~/.gaon/logs/에 남긴다(서버도 이 프로세스에서 돈다).
+installErrorLog("desktop", { roots: [root] });
 
 ipcMain.handle("gaon:pickFolder", async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);

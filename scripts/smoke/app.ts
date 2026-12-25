@@ -1,0 +1,71 @@
+// 임시 HOME에서 가짜 하네스 서버와 빌드한 화면을 띄우고 Chrome으로 연다. 다른 화면 점검도 이것을 쓴다.
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import { openChrome, type Page } from "./chrome";
+import type { Run } from "./run";
+
+const ROOT = path.resolve(import.meta.dirname, "../..");
+const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png" };
+
+/** dist를 건드리지 않고 임시 폴더에 빌드한다. */
+async function buildWeb(run: Run): Promise<string> {
+  const out = path.join(run.dir, "web");
+  const child = run.spawn(path.join(ROOT, "node_modules/.bin/vite"), ["build", "--outDir", out, "--emptyOutDir", "--logLevel", "error"], { cwd: ROOT, env: process.env });
+  let log = "";
+  child.stdout?.on("data", (d) => (log += d));
+  child.stderr?.on("data", (d) => (log += d));
+  const code = await new Promise<number | null>((r) => child.on("close", r));
+  if (code !== 0) throw new Error(`화면 빌드 실패(${code}):\n${log}`);
+  return out;
+}
+
+async function serveStatic(run: Run, root: string): Promise<number> {
+  const server = createServer((req, res) => {
+    const name = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
+    const file = path.join(root, name === "/" ? "index.html" : name);
+    if (!file.startsWith(root + path.sep)) return void res.writeHead(403).end();
+    readFile(file).then(
+      (body) => res.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" }).end(body),
+      () => res.writeHead(404).end(),
+    );
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  run.defer(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  return (server.address() as AddressInfo).port;
+}
+
+async function startFakeServer(run: Run, token: string): Promise<number> {
+  const home = path.join(run.dir, "home");
+  await mkdir(home);
+  // 사용자의 환경(API 키·CLAUDE_CONFIG_DIR 등)은 넘기지 않는다.
+  const child = run.spawn("node", ["--import", "tsx", "scripts/smoke/server.ts"], {
+    cwd: ROOT,
+    env: { PATH: process.env.PATH, HOME: home, TMPDIR: run.dir, SHELL: "/bin/sh", LANG: "ko_KR.UTF-8", GAON_SMOKE_TOKEN: token },
+  });
+  let out = "";
+  let err = "";
+  child.stderr?.on("data", (d) => (err += d));
+  return new Promise<number>((resolve, reject) => {
+    child.stdout?.on("data", (d) => {
+      out += d;
+      const port = out.match(/^ready (\d+)$/m)?.[1];
+      if (port) resolve(Number(port));
+    });
+    child.on("close", (code) => reject(new Error(`점검 서버가 끝났습니다(${code}):\n${err}`)));
+  });
+}
+
+export async function openApp(run: Run): Promise<Page> {
+  const token = randomBytes(16).toString("hex");
+  const webPort = await serveStatic(run, await buildWeb(run));
+  const port = await startFakeServer(run, token);
+  const page = await openChrome(run);
+  await page.goto(`http://127.0.0.1:${webPort}/#port=${port}&token=${token}`);
+  return page;
+}

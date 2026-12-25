@@ -8,6 +8,7 @@
     "dev": "concurrently -k -n server,web \"tsx watch server/dev.ts\" \"vite\"",
     "typecheck": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p web/tsconfig.json",
     "test": "bun test",
+    "smoke": "bun scripts/smoke.ts",
     "build:web": "vite build",
     "build:main": "bun scripts/build-main.ts",
     "build:app": "bun run build:web && bun run build:main && electron-builder",

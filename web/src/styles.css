@@ -389,12 +389,12 @@ main > .chat { flex: 1; min-height: 0; }
 .start .step { padding: 8px 0 0; }
 .step small code { font-family: var(--font-mono); }
 /* 스킬·팩 마법사: 왼쪽 위에 붙지 않게 시작 화면처럼 가운데 열에, 항목 사이는 16px. 지침(마크다운)은 고정폭. */
-.step.wizard { width: 100%; max-width: 40rem; margin: 0 auto; padding: 8vh 24px 48px; gap: 16px; }
+.step.wizard { width: 100%; max-width: 40rem; margin: 0 auto; padding: 12vh 24px 48px; gap: 16px; }
 .step.wizard textarea { font-family: var(--font-mono); font-size: var(--text-code); }
 .start-head { display: flex; gap: 14px; align-items: center; margin-bottom: 24px; }
 .start-head h2 { margin: 0; font-size: var(--text-display); font-weight: 600; letter-spacing: -0.01em; }
 .start-head p { margin: 2px 0 0; color: var(--muted-foreground); font-size: var(--text-body); }
-.start-mark { width: 44px; height: 44px; flex-shrink: 0; border-radius: var(--r-xl); display: grid; place-items: center; font-size: var(--text-heading); font-weight: 600; background: var(--gaon); color: var(--gaon-foreground); box-shadow: 0 1px 2px rgb(20 28 60 / .2), 0 6px 16px -6px color-mix(in oklab, var(--gaon) 50%, transparent); }
+.start-mark { width: 44px; height: 44px; flex-shrink: 0; border-radius: var(--r-xl); display: grid; place-items: center; font-size: var(--text-heading); font-weight: 600; background: var(--gaon); color: var(--gaon-foreground); box-shadow: 0 1px 2px rgb(20 28 60 / .2); }
 /* 단계 표시: 끝난 단계는 체크, 지금 단계만 가온 색. */
 .start-steps { display: flex; gap: 16px; list-style: none; margin: 0 0 16px; padding: 0; font-size: var(--text-caption); color: var(--muted-foreground); }
 .start-steps li { display: flex; align-items: center; gap: 6px; }

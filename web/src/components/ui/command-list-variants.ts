@@ -24,13 +24,13 @@ export const commandItemVariants = cva('', {
     selection: {
       default: '',
       palette: 'jump-palette-item',
-      menu: 'data-[selected=true]:bg-black/8 data-[selected=true]:text-popover-foreground dark:data-[selected=true]:bg-white/14'
+      menu: 'data-[selected=true]:bg-(--row-active) data-[selected=true]:text-popover-foreground'
     },
     density: {
       default: '',
       workspace: 'px-3 py-2 text-xs',
       flush: 'p-0',
-      menu: 'rounded-md px-2.5 py-[5px] text-[13px] leading-4'
+      menu: 'rounded-md px-2.5 py-1 text-sm leading-5'
     },
     // Cmd+J's workspace row box: titles share one column across row kinds.
     shape: {

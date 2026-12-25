@@ -1,4 +1,4 @@
-// Orca(stablyai/orca, MIT, Copyright (c) 2026 Lovecast Inc.)의 src/renderer/src/components/ui/button.tsx 를 복사했다. 가온에서 tooltip prop만 더했다. THIRD_PARTY_NOTICES.md 참조.
+// Orca(stablyai/orca, MIT, Copyright (c) 2026 Lovecast Inc.)의 src/renderer/src/components/ui/button.tsx 를 복사했다. 가온에서 tooltip prop을 더하고 글자 크기를 가온 단계로 바꿨다. THIRD_PARTY_NOTICES.md 참조.
 import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import * as Slot from 'radix-ui/slot'
@@ -23,7 +23,7 @@ const buttonVariants = cva(
       variant: {
         default: 'bg-primary text-primary-foreground hover:bg-primary/90',
         destructive:
-          'bg-destructive text-white hover:bg-destructive/90 focus-visible:border-destructive focus-visible:ring-destructive/40 dark:bg-destructive/60 dark:focus-visible:ring-destructive/50',
+          'bg-destructive text-(--on-destructive) hover:bg-destructive/90 focus-visible:border-destructive focus-visible:ring-destructive/40 dark:bg-destructive/60 dark:focus-visible:ring-destructive/50',
         outline: outlineButtonClasses,
         'orchestration-tab': `${outlineButtonClasses} border-(--crew-border) bg-(--crew-surface) text-card-foreground shadow-floating dark:border-(--crew-border) dark:bg-(--crew-surface) dark:hover:bg-accent dark:hover:text-accent-foreground`,
         // An outline that must read as a control on a card: its border reaches 3:1 in both themes.
@@ -65,7 +65,7 @@ const buttonVariants = cva(
         // A link-style action on an error line, e.g. "Delete anyway" under a failed row.
         'destructive-link': 'text-destructive underline-offset-4 hover:underline',
         'menu-launch':
-          'min-w-0 flex-1 justify-start rounded-l-[7px] rounded-r-none text-foreground',
+          'min-w-0 flex-1 justify-start rounded-l-md rounded-r-none text-foreground',
         'menu-segment': 'rounded-l-none border-l border-border',
         'pane-title': 'pane-title-split-trigger',
         'pane-title-close': 'pane-title-close',
@@ -83,37 +83,37 @@ const buttonVariants = cva(
       },
       size: {
         default: 'h-9 px-4 py-2 has-[>svg]:px-3',
-        xs: "h-6 gap-1 rounded-md px-2 text-xs has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3",
+        xs: "h-6 gap-1 rounded-md px-2 text-xs has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3.5",
         // `xs` trimmed to its text, for an action inside a 32px status line.
         'xs-compact':
-          "h-5 gap-1 rounded-md px-1.5 py-0.5 text-xs [&_svg:not([class*='size-'])]:size-3",
+          "h-5 gap-1 rounded-md px-1.5 py-0.5 text-xs [&_svg:not([class*='size-'])]:size-3.5",
         // A `link` inside a sentence: no box of its own, so it wraps with the text and lines up with its edge.
         inlineText:
-          "h-auto gap-1 rounded-sm p-0 align-baseline text-xs [&_svg:not([class*='size-'])]:size-3",
+          "h-auto gap-1 rounded-sm p-0 align-baseline text-xs [&_svg:not([class*='size-'])]:size-3.5",
         // `inlineText` at the surrounding sentence's own size and line height, for prose not set in text-xs.
         inlineInherit:
-          "h-auto gap-1 rounded-sm p-0 align-baseline text-[length:inherit] leading-[inherit] [&_svg:not([class*='size-'])]:size-3",
+          "h-auto gap-1 rounded-sm p-0 align-baseline text-[length:inherit] leading-[inherit] [&_svg:not([class*='size-'])]:size-3.5",
         inline: 'h-6 gap-1 px-0 has-[>svg]:px-0',
         // A ghost name inside a row label: `inline`'s height, padded so its hover fill clears the text.
         inlineChip: 'h-6 gap-1 px-1.5',
         sm: 'h-8 gap-1.5 rounded-md px-3 has-[>svg]:px-2.5',
         'responsive-sm':
           'h-8 gap-1.5 rounded-md px-3 has-[>svg]:px-2.5 @max-xs:gap-1 @max-xs:px-1.5 @max-xs:text-xs @max-xs:has-[>svg]:px-1.5',
-        pill: "h-7 gap-1.5 rounded-full px-3 text-xs [&_svg:not([class*='size-'])]:size-3",
+        pill: "h-7 gap-1.5 rounded-full px-3 text-xs [&_svg:not([class*='size-'])]:size-3.5",
         menu: 'h-8 gap-2 px-2 py-1.5 text-xs leading-5',
         // A launch-menu row's label segment, matching DropdownMenuItem's `launch` rows.
-        'menu-launch': 'h-9 gap-2 px-2 text-[13px] leading-4',
+        'menu-launch': 'h-9 gap-2 px-2 text-sm leading-4',
         lg: 'h-10 rounded-md px-6 has-[>svg]:px-4',
         icon: 'size-9',
-        'icon-xs': "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3",
+        'icon-xs': "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3.5",
         // The dictation pill's round finish button.
-        'icon-xs-round': "size-6 rounded-full [&_svg:not([class*='size-'])]:size-3",
+        'icon-xs-round': "size-6 rounded-full [&_svg:not([class*='size-'])]:size-3.5",
         'icon-sm': 'size-8',
         // The chat composer's round Send/Stop/Steer, and its compact form for one-line boxes.
         'icon-round': 'size-8 rounded-full pointer-coarse:size-10',
         'icon-round-compact': 'size-6 rounded-full pointer-coarse:size-8',
         'icon-lg': 'size-10',
-        chip: "h-4 gap-0.5 rounded px-0.5 text-[10px] leading-none has-[>svg]:px-0.5 [&_svg:not([class*='size-'])]:size-2.5"
+        chip: "h-4 gap-0.5 rounded px-0.5 text-xs leading-none has-[>svg]:px-0.5 [&_svg:not([class*='size-'])]:size-2.5"
       }
     },
     defaultVariants: {

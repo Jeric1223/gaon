@@ -55,7 +55,7 @@ export function PackMenu({ rail = false }: { rail?: boolean }) {
           <Button variant="ghost-muted" size="sm" className="shrink-0 gap-1" tooltip="팩 붙이기 · 만들기 · 저장">
             <Package className="size-3.5" />
             팩
-            <Plus className="size-3" />
+            <Plus className="size-3.5" />
           </Button>
         )}
       </DropdownMenuTrigger>

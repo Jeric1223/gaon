@@ -7,7 +7,7 @@ export function SuggestionCard({ onAcceptSkill, onAcceptPack }: { onAcceptSkill:
   if (!suggestion || (!suggestion.skill && !suggestion.pack)) return null;
   const what = suggestion.skill ? `스킬 '${suggestion.skill.name}'` : `팩 '${suggestion.pack!.name}'`;
   return (
-    <div className="perm-card" role="status" aria-label="제안">
+    <div className="perm-card suggest-card" role="status" aria-label="제안">
       <div className="perm-title">에이전트가 {what}을(를) 만들자고 제안했습니다</div>
       <div className="perm-actions">
         <Button size="sm" onClick={suggestion.skill ? onAcceptSkill : onAcceptPack}>열어 보기</Button>

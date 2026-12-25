@@ -18,7 +18,7 @@ const external = Annotation.define<boolean>();
 
 // 색은 styles.css의 .cm-* / .tok-* 가 앱의 라이트·다크 변수로 칠한다.
 const theme = EditorView.theme({
-  "&": { height: "100%", fontSize: "12.5px", backgroundColor: "var(--background)", color: "var(--foreground)" },
+  "&": { height: "100%", fontSize: "var(--text-code)", backgroundColor: "var(--background)", color: "var(--foreground)" },
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.6" },
   ".cm-gutters": { backgroundColor: "var(--background)", color: "var(--muted-foreground)", border: "none" },
   ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "color-mix(in srgb, var(--foreground) 5%, transparent)" },

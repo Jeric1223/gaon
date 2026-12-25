@@ -25,8 +25,9 @@ export function PackStart({ onCreated, onSkip }: { onCreated: () => void; onSkip
     createPack(name, text.trim());
     onCreated();
   };
+  // 첫 화면 계열(시작·마법사)과 같은 열: 40rem, 위 12vh, 옆 24px.
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-col gap-5 px-4 pt-[14vh] pb-6">
+    <div className="mx-auto flex w-full max-w-[40rem] flex-col gap-5 px-6 pt-[12vh] pb-6">
       <div className="flex flex-col gap-1.5">
         <h2 className="text-2xl font-semibold tracking-tight">무엇을 관리하고 싶으세요?</h2>
         <p className="text-sm text-muted-foreground">한 문장이면 됩니다. 에이전트가 화면을 만들고, 말로 계속 고칠 수 있습니다.</p>

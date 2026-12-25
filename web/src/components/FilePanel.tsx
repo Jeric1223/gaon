@@ -34,9 +34,9 @@ function Folder({ dir, depth, expanded, toggle }: { dir: string; depth: number; 
         return (
           <li key={name}>
             <button className={path === openPath ? "git-file on" : "git-file"} style={pad} title={path} onClick={() => (isDir ? toggle(path) : openFile(path, root))}>
-              <span className="tree-chev">{isDir && (open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />)}</span>
+              <span className="tree-chev">{isDir && (open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />)}</span>
               <span className="git-name">{isDir ? name.slice(0, -1) : name}</span>
-              {edited && <span className="ml-auto text-[8px]" role="img" aria-label="저장하지 않은 편집" title="저장하지 않은 편집">●</span>}
+              {edited && <span className="ml-auto size-1.5 shrink-0 rounded-full bg-current" role="img" aria-label="저장하지 않은 편집" title="저장하지 않은 편집" />}
             </button>
             {open && (
               <ul className="tree-sub">

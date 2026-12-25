@@ -11,7 +11,9 @@ import { useTerminals } from "../../terminal/store";
 import { RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-/** xterm은 실제 색 값을 원하므로 CSS 변수를 읽어 넘긴다. iTerm 프로필이 있으면 그 색(ANSI 16색 포함)이 앞선다. */
+const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"] as const;
+
+/** xterm은 실제 색 값을 원하므로 CSS 변수를 읽어 넘긴다. ANSI 16색도 테마별 토큰(--term-*)을 쓴다. iTerm 프로필이 있으면 그 색(ANSI 16색 포함)이 앞선다. */
 function theme(profile: TermProfile | null) {
   const css = getComputedStyle(document.documentElement);
   const token = (name: string) => css.getPropertyValue(name).trim();
@@ -21,6 +23,7 @@ function theme(profile: TermProfile | null) {
     cursor: token("--foreground"),
     cursorAccent: token("--background"),
     selectionBackground: token("--accent"),
+    ...Object.fromEntries(ANSI.map((name) => [name, token(`--term-${name}`)])),
     ...profile?.theme,
   };
 }

@@ -169,7 +169,7 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
             )}
             {editPath && (
               <Button variant="ghost" size="icon-sm" tooltip="파일 열어 고치기" aria-label={`${editPath} 열기`} onClick={() => openFile(editPath)}>
-                <FilePen className="size-3" />
+                <FilePen className="size-3.5" />
               </Button>
             )}
           </div>

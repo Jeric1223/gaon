@@ -23,7 +23,7 @@ export function BranchPicker() {
     <CommandDialog open={open} onOpenChange={setOpen} title="가지 골라 새 채팅">
       <CommandInput placeholder="가지 이름으로 찾기…" />
       <CommandList>
-        <CommandEmpty>{list ? "맞는 가지가 없습니다." : "가지 목록을 받는 중…"}</CommandEmpty>
+        <CommandEmpty>{list ? "맞는 가지가 없습니다. 검색어를 바꿔 보세요(저장소가 아니면 터미널에서 git init)." : "가지 목록을 받는 중…"}</CommandEmpty>
         {list?.map((b) => (
           <CommandItem
             key={b.name}

@@ -26,17 +26,18 @@ type SectionId = (typeof SECTIONS)[number]["id"];
 
 export function Settings({ onClose }: { onClose: () => void }) {
   const [active, setActive] = useState<SectionId>("agent");
+  // 앱 화면과 같은 짜임: 물든 틀 위에 탐색, 내용은 떠 있는 패널.
   return (
-    <div className="flex h-full w-full bg-background text-foreground">
-      <aside className="flex w-[280px] shrink-0 flex-col border-r border-border">
-        <div className="flex h-12 shrink-0 items-center border-b border-border px-3">
-          <Button variant="ghost" size="sm" className="w-full justify-start gap-2 text-[13px] text-muted-foreground" onClick={onClose}>
+    <div className="flex h-full w-full bg-(--frame) text-foreground">
+      <aside className="flex w-[280px] shrink-0 flex-col">
+        <div className="flex h-12 shrink-0 items-center px-3">
+          <Button variant="ghost" size="sm" className="w-full justify-start gap-2 text-sm text-muted-foreground" onClick={onClose}>
             <ArrowLeft className="size-4" />
             앱으로 돌아가기
           </Button>
         </div>
         <nav className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-4">
-          <p className="px-3 text-[11px] font-medium uppercase tracking-[0.18em] text-muted-foreground">설정</p>
+          <p className="px-3 text-xs font-medium text-muted-foreground">설정</p>
           <div className="space-y-1">
             {SECTIONS.map(({ id, title, icon: Icon }) => (
               <button
@@ -44,8 +45,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 data-slot="settings-nav-item"
                 onClick={() => setActive(id)}
                 className={cn(
-                  "flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[13px] outline-none transition-colors duration-150 focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                  id === active ? "bg-accent font-medium text-accent-foreground ring-1 ring-ring/25" : "text-foreground/60 hover:bg-accent/60 hover:text-foreground",
+                  "flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                  id === active ? "bg-(--row-active) font-medium text-foreground" : "text-muted-foreground hover:bg-(--row-active) hover:text-foreground",
                 )}
               >
                 <Icon className="size-4 shrink-0" />
@@ -55,7 +56,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
           </div>
         </nav>
       </aside>
-      <div className="min-w-0 flex-1 overflow-y-auto">
+      <div className="my-1.5 mr-1.5 min-w-0 flex-1 overflow-y-auto rounded-(--r-xl) bg-background shadow-(--shadow-panel)">
         <div className="mx-auto flex w-full max-w-[784px] flex-col gap-6 px-8 pt-6 pb-12">
           {active === "agent" && <AgentSection />}
           {active === "appearance" && <AppearanceSection />}
@@ -85,8 +86,8 @@ function Section({ title, description, children }: { title: string; description:
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-3">
-      <h3 className="px-1 text-base font-semibold leading-tight">{title}</h3>
-      <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card/50 px-5 shadow-xs">{children}</div>
+      <h3 className="text-base font-semibold leading-tight">{title}</h3>
+      <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card/50 px-5">{children}</div>
     </section>
   );
 }
@@ -117,7 +118,7 @@ function AgentSection() {
                 {h.installed ? <Badge variant="secondary">설치됨</Badge> : <Badge variant="outline">설치 필요</Badge>}
               </span>
             }
-            description={h.installed ? `로그인이 필요하면 ${h.loginCommand}` : h.installHint}
+            description={h.installed ? <>로그인이 필요하면 <code className="font-mono">{h.loginCommand}</code></> : <code className="font-mono">{h.installHint}</code>}
             control={
               harness === h.id ? (
                 <Badge>사용 중</Badge>
@@ -159,7 +160,7 @@ function AppearanceSection() {
                   aria-checked={pref === id}
                   onClick={() => setPref(id)}
                   className={cn(
-                    "flex h-7 items-center gap-1.5 rounded-md px-3 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                    "flex h-7 items-center gap-1.5 rounded-md px-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                     pref === id ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -229,7 +230,7 @@ function PackSecrets({ packId, pack }: { packId: string; pack: PackManifest }) {
         return (
           <Row
             key={name}
-            label={help?.label ?? <span className="font-mono text-[13px]">{name}</span>}
+            label={help?.label ?? <span className="font-mono text-sm">{name}</span>}
             description={
               <>
                 <span>{secretNames.includes(name) ? "저장됨. 새 값을 넣으면 바꿉니다." : "아직 저장하지 않았습니다."}</span>
@@ -237,7 +238,7 @@ function PackSecrets({ packId, pack }: { packId: string; pack: PackManifest }) {
                 {link && (
                   <a href={link.href} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 underline-offset-2 hover:text-foreground hover:underline">
                     키 발급받기 ({link.host})
-                    <ExternalLink className="size-3" />
+                    <ExternalLink className="size-3.5" />
                   </a>
                 )}
               </>

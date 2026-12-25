@@ -55,7 +55,8 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
 export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[720px]" scrollable>
+      {/* 읽기만 하는 창이라 처음 포커스를 닫기 버튼이 아니라 창 자체에 둔다(열자마자 X에 포커스 링이 뜨지 않게). Esc로 닫힌다. */}
+      <DialogContent className="sm:max-w-[720px]" scrollable onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).focus(); }}>
         <DialogHeader>
           <DialogTitle>단축키·명령</DialogTitle>
           <DialogDescription>버튼에 마우스를 올려도 단축키가 보입니다. 나머지 동작은 ⌘K에서 찾으세요.</DialogDescription>

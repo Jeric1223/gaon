@@ -17,8 +17,8 @@ export function WorktreeDialog() {
   };
   return (
     <>
-      <button className="inline-flex h-5 items-center gap-1 rounded-md bg-muted px-1.5 text-[11px] text-muted-foreground hover:text-foreground" onClick={show}>
-        <GitBranch className="size-3" />worktree 정리
+      <button className="inline-flex h-5 items-center gap-1 rounded-md bg-muted px-1.5 text-xs text-muted-foreground hover:text-foreground" onClick={show}>
+        <GitBranch className="size-3.5" />worktree 정리
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>

@@ -18,6 +18,7 @@ import { draftFor, recall, saveDraft } from "../promptHistory";
 import { activityLabel, elapsedLabel } from "../activity";
 import { usageView } from "../usage";
 import { UsageDialog } from "../components/UsageDialog";
+import { useTerminals } from "../terminal/store";
 import { filterCommands, goalQuery, resumable, resumeQuery, slashQuery } from "../slash";
 import { insertMention, mentionQuery } from "../mention";
 import { rankFiles } from "../quickOpen";
@@ -59,6 +60,11 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
   const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost } = selectChat(s, chatId);
   const [usageOpen, setUsageOpen] = useState(false);
+  // 이미 열려 있으면 그대로 둔다(toggle은 닫아 버린다).
+  const openTerminal = (workspaceId: string) => {
+    const t = useTerminals.getState();
+    if (!t.layouts[workspaceId] || !t.open) t.toggle(workspaceId);
+  };
   const notice = selectChat(s, chatId).notice ?? s.notice;
   // 탭마다 하네스가 다를 수 있다. 예전에 연 채팅은 기본 하네스.
   const harness = selectChat(s, chatId).harness ?? s.harness;
@@ -261,6 +267,12 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
           <div className={`notice ${notice.kind}`}>
             <b>{NOTICE_TITLE[notice.kind]}</b>
             <pre>{notice.message}</pre>
+            {/* 다음에 할 일 하나: 한도는 사용량을, 나머지(로그인·설치·실패)는 명령을 칠 터미널을 연다. 안전 검사 거절은 고칠 행동이 없다. */}
+            {notice.kind === "limit" ? (
+              <Button size="sm" variant="outline" className="notice-action" onClick={() => setUsageOpen(true)}>사용량 보기</Button>
+            ) : notice.kind !== "refused" && w ? (
+              <Button size="sm" variant="outline" className="notice-action" onClick={() => openTerminal(w.id)}>터미널 열기</Button>
+            ) : null}
           </div>
         )}
         {streaming && <Activity label={activityLabel(messages, pendingPermissions.length)} />}

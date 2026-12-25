@@ -128,7 +128,7 @@ function Row({ w }: { w: WorkspaceView }) {
         <Folder className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{nameOf(w.dir)}</span>
         {/* 접힌 행에서도 급한 것을 글자로 보여 준다(색 점만으로는 흘끗 볼 때 놓친다). */}
-        {att.waiting > 0 && <RowChip className="text-destructive"><ShieldAlert className="size-3.5" />승인 {att.waiting}</RowChip>}
+        {att.waiting > 0 && <RowChip className="text-status-warning"><ShieldAlert className="size-3.5" />승인 {att.waiting}</RowChip>}
         {att.working > 0 && <RowChip className="text-status-warning"><Activity className="size-3.5" />응답 중</RowChip>}
         {att.unread > 0 && <RowChip>새 답 {att.unread}</RowChip>}
         {goal && <span className="shrink-0 text-xs font-normal text-gaon">{goal}</span>}

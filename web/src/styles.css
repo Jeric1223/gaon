@@ -32,7 +32,8 @@
   --shadow-panel: var(--shadow-panel);
   --color-floating-surface: var(--floating-surface); --color-dialog-surface: var(--dialog-surface);
   --color-chat-foreground: var(--foreground); --color-chat-foreground-faint: var(--muted-foreground); --color-chat-user-border: var(--border);
-  --color-status-warning-text: var(--status-warning-text); --color-status-warning-foreground: var(--status-warning-foreground);
+  /* text-status-warning(5곳에서 씀)이 아무 색도 안 나던 것: 읽을 수 있는 경고 글자색에 연결한다. */
+  --color-status-warning: var(--status-warning-text); --color-status-warning-text: var(--status-warning-text); --color-status-warning-foreground: var(--status-warning-foreground);
   --color-status-warning-background: var(--status-warning-background); --color-status-warning-border: var(--status-warning-border);
 }
 
@@ -60,7 +61,7 @@
   /* 상태색은 글자로도 쓰여 흰 바탕 대비 4.5:1 이상인 단계로 둔다(ok 5.0, bad 4.8, warn 5.2). */
   --ok: #15803d; --bad: #dc2626; --warn: #c2410c;
   --shadow-panel: 0 0 0 1px var(--border), 0 1px 2px rgb(20 28 60 / .05), 0 6px 16px -8px rgb(20 28 60 / .1);
-  --bubble: color-mix(in oklab, var(--gaon) 7%, var(--secondary)); --shadow-composer: 0 1px 2px rgb(20 28 60 / .04), 0 4px 12px -6px rgb(20 28 60 / .12);
+  --bubble: color-mix(in oklab, var(--gaon) 7%, var(--secondary));
   --shadow-floating: 0 10px 24px rgb(0 0 0 / 0.18); --shadow-dialog: 0 16px 40px -8px rgb(0 0 0 / 0.28), 0 3px 8px rgb(0 0 0 / 0.12);
   /* 떠 있는 면(메뉴·팝오버·대화상자)의 테두리와 그림자. ui 부품이 직접값 대신 이것을 쓴다. */
   --edge-floating: rgb(0 0 0 / 0.1); --shadow-menu: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.08);
@@ -69,7 +70,7 @@
   /* 빨간 버튼·배지 위 글자. 다크의 --destructive-foreground(어두운 빨강)는 반투명 빨강 위에서 대비가 안 나와 두 테마 모두 흰색으로 둔다. */
   --on-destructive: #fff;
   --floating-surface: rgba(255, 255, 255, 0.82); --dialog-surface: color-mix(in srgb, var(--background) 96%, transparent);
-  --status-warning: #ca8a04; --status-warning-text: color-mix(in srgb, var(--status-warning) 70%, var(--foreground));
+  --status-warning: #ca8a04; --status-warning-text: color-mix(in srgb, var(--status-warning) 60%, var(--foreground));
   --status-warning-background: color-mix(in srgb, var(--status-warning) 10%, transparent); --status-warning-border: color-mix(in srgb, var(--status-warning) 25%, transparent);
   --status-warning-foreground: color-mix(in srgb, var(--status-warning) 70%, var(--foreground));
 }
@@ -83,7 +84,7 @@
   --row-active: color-mix(in oklab, var(--foreground) 12%, transparent); --dialog-band: color-mix(in srgb, var(--foreground) 12%, var(--background));
   --ok: #4ade80; --bad: #f87171; --warn: #fb923c;
   --shadow-panel: 0 0 0 1px rgb(255 255 255 / .06), 0 2px 10px rgb(0 0 0 / .35);
-  --bubble: color-mix(in oklab, var(--gaon) 12%, var(--secondary)); --shadow-composer: 0 4px 16px -6px rgb(0 0 0 / .5);
+  --bubble: color-mix(in oklab, var(--gaon) 12%, var(--secondary));
   --edge-floating: rgb(255 255 255 / 0.12); --shadow-menu: 0 12px 32px rgb(0 0 0 / 0.45);
   --shadow-floating: 0 20px 44px rgb(0 0 0 / 0.42); --shadow-dialog: 0 24px 72px rgb(0 0 0 / 0.55);
   --popover: var(--card); --secondary-foreground: var(--foreground); --accent-foreground: var(--foreground);
@@ -92,6 +93,8 @@
   --status-warning: #eab308; --status-warning-text: var(--status-warning);
 }
 ::selection { background: color-mix(in oklab, var(--gaon) 28%, transparent); }
+/* 라디오·체크박스·범위 같은 브라우저 기본 조작도 가온 색으로. */
+:root { accent-color: var(--gaon); }
 /* 기존 화면 규칙. base 레이어라 Tailwind 유틸리티가 우선한다.
    전역 button/input 규칙은 Orca 부품(data-slot)에 닿지 않게 :where(:not([data-slot]))로 좁혔다. */
 @layer base {
@@ -113,7 +116,7 @@ input:where(:not([data-slot])):focus-visible, textarea:where(:not([data-slot])):
 /* 상태 표시줄: 틀 위에 얹는 한 줄. 모든 열을 가로지른다. */
 .status-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 2px; padding: 0 8px; font-size: var(--text-caption); color: var(--muted-foreground); font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; white-space: nowrap; }
 .status-item { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border-radius: var(--r-xs); background: none; color: inherit; font: inherit; border: 0; text-decoration: none; }
-.status-item svg { width: 12px; height: 12px; }
+.status-item svg { width: 14px; height: 14px; }
 button.status-item, a.status-item { cursor: pointer; } button.status-item:hover, a.status-item:hover { background: var(--accent); color: var(--foreground); }
 button.status-item:focus-visible, a.status-item:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .status-dim { opacity: .75; }
@@ -184,11 +187,12 @@ input, textarea { caret-color: var(--gaon); }
 /* 입력칸 위 할 일 목록(마지막 TodoWrite). 다 끝나면 사라진다. */
 .todos { list-style: none; margin: 0; padding: 2px 4px 4px; display: flex; flex-direction: column; gap: 2px; font-size: var(--text-caption); color: var(--muted-foreground); }
 .todos li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.todos li::before { content: "○"; display: inline-block; width: 16px; }
+/* 할 일 표시: 글자(○●✓) 대신 CSS로 그린 빈 원·찬 원·체크. */
+.todos li::before { content: ""; display: inline-block; box-sizing: border-box; width: 8px; height: 8px; margin: 0 8px 1px 2px; border: 1.5px solid currentColor; border-radius: 50%; vertical-align: middle; }
 .todos li.in_progress { color: var(--foreground); }
-.todos li.in_progress::before { content: "●"; color: var(--warn); }
+.todos li.in_progress::before { border-color: var(--warn); background: var(--warn); }
 .todos li.completed { text-decoration: line-through; opacity: .6; }
-.todos li.completed::before { content: "✓"; color: var(--ok); }
+.todos li.completed::before { width: 5px; height: 9px; margin: 0 9px 3px 4px; border-width: 0 1.5px 1.5px 0; border-radius: 0; border-color: var(--ok); transform: rotate(45deg); }
 .msg.tool summary::-webkit-details-marker { display: none; }
 .msg.tool summary:hover .tool-name { color: var(--foreground); }
 .tool-name { margin-right: 8px; font-weight: 500; color: var(--foreground); }
@@ -208,11 +212,11 @@ input, textarea { caret-color: var(--gaon); }
 .diff-hunk div { padding: 0 8px; }
 .diff-hunk .add { background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .diff-hunk .del { background: color-mix(in srgb, var(--bad) 14%, transparent); }
-.composer { display: flex; flex-direction: column; gap: 4px; padding: 8px; margin: 0 auto 12px; width: calc(100% - 32px); max-width: var(--chat-max); border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--card); box-shadow: var(--shadow-composer); transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
-.composer:focus-within { border-color: color-mix(in oklab, var(--gaon) 60%, var(--input)); box-shadow: 0 0 0 3px color-mix(in oklab, var(--gaon) 16%, transparent), var(--shadow-composer); }
+.composer { display: flex; flex-direction: column; gap: 4px; padding: 8px; margin: 0 auto 12px; width: calc(100% - 32px); max-width: var(--chat-max); border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--card); transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.composer:focus-within { border-color: color-mix(in oklab, var(--gaon) 60%, var(--input)); box-shadow: 0 0 0 3px color-mix(in oklab, var(--gaon) 16%, transparent); }
 /* "전체 허용" 채팅: 도구를 묻지 않고 실행하는 동안 입력창 테두리와 권한 선택을 위험 색으로 둔다. */
 .composer.bypass, .composer.bypass:focus-within { border-color: color-mix(in oklab, var(--destructive) 55%, var(--input)); }
-.composer.bypass:focus-within { box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive) 14%, transparent), var(--shadow-composer); }
+.composer.bypass:focus-within { box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive) 14%, transparent); }
 .composer textarea { resize: none; height: 56px; border: 0; padding: 4px; }
 .queue { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .queue li { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border: 1px dashed var(--border); border-radius: var(--r-sm); font-size: var(--text-caption); color: var(--muted-foreground); }
@@ -230,7 +234,7 @@ input, textarea { caret-color: var(--gaon); }
   .composer-bar { flex-wrap: wrap; row-gap: 4px; }
   .session-controls { order: 1; flex-basis: 100%; flex-wrap: wrap; overflow: visible; }
 }
-.session-controls select:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.session-controls select:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .context-ring { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-caption); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .context-ring circle { fill: none; stroke-width: 2; }
 .context-ring .track { stroke: var(--border); }
@@ -254,6 +258,8 @@ button.usage-chip:hover { background: var(--muted); color: var(--foreground); }
 .perm-title > svg { width: 16px; height: 16px; flex-shrink: 0; margin-top: 2px; color: var(--status-warning-text); }
 .perm-card .tool-input, .perm-card .diff { background: var(--card); }
 .perm-input { max-height: 160px; overflow: auto; font-size: var(--text-caption); margin: 0; padding: 8px; border-radius: var(--r-sm); background: var(--muted); }
+/* 질문은 위험이 아니라 대화라서 경고 면 대신 내 말풍선과 같은 옅은 가온 면을 쓴다. */
+.perm-card.question-card { border-color: color-mix(in oklab, var(--gaon) 22%, transparent); background: var(--bubble); }
 .question-card fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .question-card fieldset + fieldset { border-top: 1px solid var(--border); padding-top: 10px; }
 .question-card legend { padding: 0; margin-bottom: 4px; font-weight: 500; }
@@ -350,7 +356,7 @@ main > .chat { flex: 1; min-height: 0; }
 .tool-icon.running { color: var(--muted-foreground); animation: status-spin 1s linear infinite; } .tool-icon.failed { color: var(--bad); }
 .status-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 /* 응답 중은 Orca 탭처럼 도는 링으로 그린다(깜빡임보다 덜 거슬린다). */
-.status-dot.working { width: 8px; height: 8px; border: 1.5px solid var(--warn); border-top-color: transparent; animation: status-spin .8s linear infinite; } .status-dot.waiting { background: var(--bad); border-radius: 1px; transform: rotate(45deg); }
+.status-dot.working { width: 8px; height: 8px; border: 1.5px solid var(--warn); border-top-color: transparent; animation: status-spin .8s linear infinite; } .status-dot.waiting { background: var(--warn); border-radius: 0; transform: rotate(45deg); }
 .status-dot.unread { background: var(--ok); } .status-dot.done { box-shadow: inset 0 0 0 1px var(--muted-foreground); }
 @keyframes pulse { 50% { opacity: .3; } }
 @keyframes status-spin { to { transform: rotate(360deg); } }
@@ -382,9 +388,8 @@ main > .chat { flex: 1; min-height: 0; }
 aside.side .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 2px; padding-top: 8px; border-top: 1px solid var(--border); }
 aside.side details.packs summary { cursor: pointer; height: 28px; display: flex; align-items: center; padding: 0 8px; list-style: none; }
 aside.side details.packs summary::-webkit-details-marker { display: none; }
-/* 펼침 화살표: 글자(›) 대신 선 두 개로 그린 꺾쇠. */
-aside.side details.packs summary::before { content: ""; width: 5px; height: 5px; margin: 0 8px 0 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--dur-fast) var(--ease-out); }
-aside.side details.packs[open] summary::before { transform: rotate(45deg); }
+aside.side details.packs summary::before { content: "›"; display: inline-block; width: 12px; transition: transform var(--dur-fast) var(--ease-out); }
+aside.side details.packs[open] summary::before { transform: rotate(90deg); }
 aside.side form.new-pack { display: flex; gap: 4px; padding: 4px 8px; }
 aside.side form.new-pack input { flex: 1; min-width: 0; }
 

@@ -276,8 +276,10 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
     };
     update();
     el.addEventListener("scroll", update, { passive: true });
+    // 탭 줄 크기뿐 아니라 탭마다(제목·배지가 바뀌어 넓어질 때)도 본다.
     const ro = new ResizeObserver(update);
     ro.observe(el);
+    for (const tab of el.children) ro.observe(tab);
     return () => {
       el.removeEventListener("scroll", update);
       ro.disconnect();

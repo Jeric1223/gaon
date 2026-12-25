@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, GitFork, Paperclip, Square, X } from "lucide-react";
+import { nextPinned } from "../stickToBottom";
+import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChatMarkdown } from "../components/ChatMarkdown";
 import { PermissionCard } from "../components/PermissionCard";
@@ -156,9 +157,27 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     setAttachments((a) => [...a, ...ok]);
     setAttachError(errors.length ? errors.join("\n") : null);
   };
-  const bottom = useRef<HTMLDivElement>(null);
+  // 맨 아래를 보고 있을 때만 새 글을 따라간다. 위로 올려 읽는 중이면 그대로 두고 "맨 아래로" 버튼을 보인다.
+  const list = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  const lastTop = useRef(0);
+  const [away, setAway] = useState(false);
+  const toBottom = () => {
+    pinned.current = true;
+    setAway(false);
+    const el = list.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
+  const onScroll = () => {
+    const el = list.current!;
+    pinned.current = nextPinned(pinned.current, lastTop.current, { top: el.scrollTop, height: el.scrollHeight, client: el.clientHeight });
+    lastTop.current = el.scrollTop;
+    setAway(!pinned.current);
+  };
+  // 다른 채팅으로 바뀌면(팩 chat 위젯은 다시 마운트되지 않는다) 맨 아래부터 본다.
+  useEffect(toBottom, [draftKey]);
   useEffect(() => {
-    bottom.current?.scrollIntoView?.({ block: "end" });
+    if (pinned.current) toBottom();
   }, [messages, pendingPermissions.length, notice]);
   // 접속하면 한 번, 이후에는 창으로 돌아왔을 때 5분 넘게 묵은 값만 다시 묻는다(턴이 끝날 때는 스토어가 묻는다).
   useEffect(() => {
@@ -191,6 +210,8 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     }
     const m = composeMessage(text.trim(), attachments);
     if (resume !== null || (!m.text && !m.images.length) || !chatReady) return;
+    // 내가 보낸 글은 읽던 위치와 상관없이 바로 보여 준다.
+    toBottom();
     if (streaming) queueChat(m.text, m.images, chatId);
     else sendChat(m.text, m.images, chatId);
     edit("");
@@ -217,7 +238,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     >
       {squad && <SquadBar key={`${squad.id}-${squad.status === "awaiting-approval"}`} squad={squad} goals={s.goalHistory[squad.workspaceId] ?? []} onApprove={s.approveSquad} onAction={s.squadAction} />}
       {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} history={s.goalHistory[goal.workspaceId]} squad={squadOfGoal(s.squads[goal.workspaceId], goal.id)} />}
-      <div className="messages">
+      <div className="messages" ref={list} onScroll={onScroll}>
         {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}
         {messages.length === 0 && !streaming && (
           <div className="chat-empty">
@@ -276,8 +297,15 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
           </div>
         )}
         {streaming && <Activity label={activityLabel(messages, pendingPermissions.length)} />}
-        <div ref={bottom} />
       </div>
+      {away && (
+        // 높이 0인 자리에 띄워 목록과 입력창의 배치를 밀지 않는다.
+        <div className="relative z-10 h-0">
+          <Button variant="outline" size="sm" className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-background shadow-panel" onClick={toBottom}>
+            <ArrowDown />맨 아래로
+          </Button>
+        </div>
+      )}
       <div className={settings.permissionMode === "bypassPermissions" ? "composer bypass" : "composer"}>
         {todos && (
           <ol className="todos" aria-label="할 일">

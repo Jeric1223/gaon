@@ -1,8 +1,9 @@
-// `bun run check:ui [pane outside]`: 화면 동작을 실제 Chrome에서 확인한다(Chrome 필요, 모델은 부르지 않는다).
+// `bun run check:ui [pane outside scroll]`: 화면 동작을 실제 Chrome에서 확인한다(Chrome 필요, 모델은 부르지 않는다).
 import { withRun } from "./smoke/run";
 import { outsideCheck, paneCheck } from "./ui/boundary";
+import { scrollCheck } from "./ui/scroll";
 
-const CHECKS = { pane: paneCheck, outside: outsideCheck };
+const CHECKS = { pane: paneCheck, outside: outsideCheck, scroll: scrollCheck };
 const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(CHECKS);
 let failed = 0;
 for (const name of names) {

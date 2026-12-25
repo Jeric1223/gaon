@@ -232,7 +232,9 @@ test("시간이 지나면 훅까지 끝내고 알린다", async () => {
   const { bare, work } = await setup("feat");
   const pid = path.join(tmp, "pid");
   await mkdir(path.dirname(pid), { recursive: true });
-  await hook(work, `echo $$ > '${pid}'; sleep 30`);
+  await hook(work, `[ "$1" = warm ] && exit 0\necho $$ > '${pid}'; sleep 30`);
+  // macOS는 새로 쓴 실행 파일의 첫 실행이 수백 ms(드물게 더) 걸린다. 그 시간이 제한 시간에 들어가면 훅이 시작하기도 전에 끝나 버린다.
+  execFileSync(path.join(work, ".git", "hooks", "pre-push"), ["warm"]);
   const started = Date.now();
   await expect(gitPush(work, { branch: "feat" }, { timeout: 1500 })).rejects.toThrow("시간 초과");
   expect(Date.now() - started).toBeLessThan(10_000);

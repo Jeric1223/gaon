@@ -1,6 +1,6 @@
-// Git 패널의 push와 main 확인. 원격은 임시 폴더의 bare 저장소뿐이다(실제 원격에 쓰지 않는다).
+// Git 패널의 push·PR 만들기. 원격은 임시 폴더의 bare 저장소, gh는 PATH 앞에 둔 가짜다(실제 GitHub에 닿지 않는다).
 import { execFileSync } from "node:child_process";
-import { readdir } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { openApp } from "../smoke/app";
 import type { Page } from "../smoke/chrome";
@@ -20,8 +20,43 @@ async function press(page: Page, label: string): Promise<void> {
   await page.click(dialogButton(label), label);
 }
 
+/** 부른 인자를 적고, PR은 만든 뒤에만 있다고 답한다. */
+const fakeGh = (dir: string) => `#!/bin/sh
+echo "$*" >> '${dir}/gh.log'
+case "$1 $2" in
+  "repo view") echo '{"defaultBranchRef":{"name":"main"}}' ;;
+  "pr create") cat > '${dir}/gh.body'; touch '${dir}/gh.pr'; echo 'https://github.com/a/b/pull/7' ;;
+  "pr view")
+    [ -f '${dir}/gh.pr' ] || { echo 'no pull requests found' >&2; exit 1; }
+    echo '{"number":7,"title":"고친 제목","url":"https://github.com/a/b/pull/7","state":"OPEN","statusCheckRollup":[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/a/b/actions/runs/1/job/42"}]}' ;;
+  *) exit 1 ;;
+esac
+`;
+
+async function prCheck(run: Run, page: Page): Promise<void> {
+  const log = async () => (await readFile(path.join(run.dir, "gh.log"), "utf8").catch(() => "")).split("\n");
+  const prButton = `[...(${panel}?.querySelectorAll('.git-push button') ?? [])].find((b) => b.textContent === 'PR 만들기')`;
+  await page.click(prButton, "PR 만들기");
+  await page.waitFor(`document.querySelector('[aria-label="PR 제목"]')?.value === 'local'`, "초안");
+  expect(!(await log()).some((l) => l.startsWith("pr create")), "초안을 보여 주기만 하고 아직 만들지 않음");
+  await page.waitFor(`${dialog}?.getAnimations({ subtree: true }).every((a) => a.playState === 'finished')`, "창이 다 열림");
+  await page.click(`document.querySelector('[aria-label="PR 제목"]')`, "제목 칸");
+  await page.eval(`void document.querySelector('[aria-label="PR 제목"]').select()`);
+  await page.type("고친 제목");
+  await page.click(`${dialog}.querySelector('input[type="checkbox"]')`, "draft");
+  await press(page, "만들기");
+  await page.waitFor(`${panel}.textContent.includes('PR #7')`, "만든 PR 표시");
+  const created = (await log()).filter((l) => l.startsWith("pr create"));
+  expect(created.length === 1 && created[0] === "pr create --title=고친 제목 --body-file - --head=feat --base=main --draft" && (await readFile(path.join(run.dir, "gh.body"), "utf8")).includes("- local"), "고친 제목과 draft로 한 번 만들고 본문을 넘김");
+
+}
+
 export async function shipCheck(run: Run): Promise<void> {
-  const page = await openApp(run);
+  const bin = path.join(run.dir, "bin");
+  await mkdir(bin);
+  await writeFile(path.join(bin, "gh"), fakeGh(run.dir));
+  await chmod(path.join(bin, "gh"), 0o755);
+  const page = await openApp(run, { serverEnv: { PATH: `${bin}:${process.env.PATH}` } });
   await page.waitFor(composer(0), "입력창", 20_000);
   await say(page, 0, "[[ship]] 저장소 준비");
   await page.waitFor(idle(0), "답");
@@ -55,6 +90,8 @@ export async function shipCheck(run: Run): Promise<void> {
   await page.click(pushButton, "Push");
   await page.waitFor(shown("status", "origin/feat에 push했습니다. upstream을 만들었습니다."), "push 결과");
   expect(remote("feat") === git(work, "rev-parse", "HEAD") && !(await page.eval<boolean>(`!!${dialog}`)), "작업 가지는 확인 없이 push되고 upstream이 생김");
+
+  await prCheck(run, page);
 
   git(work, "switch", "-q", "main");
   await page.waitFor(`${panel}.querySelector('.git-branch')?.textContent === 'main' && ${pushButton}`, "main으로", 15_000);

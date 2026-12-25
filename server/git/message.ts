@@ -25,12 +25,36 @@ export function cleanMessage(text: string): string {
     .trim();
 }
 
+/** 가지의 커밋과 diff로 PR 제목·본문 초안을 쓰게 하는 지시문. */
+export function prPrompt(s: { commits: string; diff: string }): string {
+  return [
+    "Write a pull request title and description for the branch below.",
+    "Match the language of the commit messages.",
+    "First line: the title only, under 72 characters. Then a blank line, then a short Markdown description of what changed and why.",
+    "Reply with the title and description only — no code fences around the reply, no commentary.",
+    "",
+    "Commits:",
+    s.commits,
+    "",
+    "Diff:",
+    s.diff,
+  ].join("\n");
+}
+
+export function splitPr(text: string): { title: string; body: string } {
+  const [title = "", ...rest] = cleanMessage(text).split("\n");
+  return { title: title.replace(/^#+\s*/, "").trim(), body: rest.join("\n").trim() };
+}
+
 let client: Yagami | undefined;
 
 /** 사용자가 로그인한 claude CLI로 한 번 묻는다(도구 없음). 가볍게 haiku를 쓴다. */
-export async function suggestCommitMessage(s: { diff: string; recent: string[] }): Promise<string> {
-  const prompt = commitPrompt(s);
+async function ask(prompt: string, maxTokens: number): Promise<string> {
   client ??= new Yagami({ providers: [new ClaudeProvider()], syncHostConfig: false });
-  const r = await client.messages.create({ model: "haiku", max_tokens: 400, messages: [{ role: "user", content: prompt }] });
-  return cleanMessage(r.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(""));
+  const r = await client.messages.create({ model: "haiku", max_tokens: maxTokens, messages: [{ role: "user", content: prompt }] });
+  return r.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
 }
+
+export const suggestCommitMessage = async (s: { diff: string; recent: string[] }): Promise<string> => cleanMessage(await ask(commitPrompt(s), 400));
+
+export const suggestPr = async (s: { commits: string; diff: string }) => splitPr(await ask(prPrompt(s), 1200));

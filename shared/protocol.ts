@@ -328,6 +328,10 @@ export type ClientMsg =
    * main·master는 확인 창에 보인 이름을 confirmMain에 담아야 한다. 응답은 git.push, 이어서 git 상태.
    */
   | { type: "git.push"; workspaceId: string; branch: string; confirmMain?: string }
+  /** PR 제목·본문 초안을 만든다(쓰지 않는다). 응답은 git.prDraft. */
+  | { type: "git.prDraft"; workspaceId: string }
+  /** 사용자가 고친 제목·본문으로 PR을 만든다. branch·base는 화면이 본 값으로, 다르면 거부한다. 응답은 git.prCreate, 이어서 git.pr. */
+  | { type: "git.prCreate"; workspaceId: string; branch: string; base: string; title: string; body: string; draft?: true }
   /** 현재 가지의 PR. 응답은 git.pr. */
   | { type: "git.pr"; workspaceId: string }
   /** 목표로 옮길 이슈를 읽는다. 응답은 git.issue. */
@@ -440,6 +444,8 @@ export type ServerMsg =
   | { type: "branches"; workspaceId: string; list: { name: string; remote: boolean; checkedOut: boolean }[] }
   /** git.push 결과. branch는 요청한 가지, done과 error 중 하나. */
   | { type: "git.push"; workspaceId: string; branch: string; done?: { remote: string; upstreamSet?: true; upstream?: string }; error?: string }
+  | { type: "git.prDraft"; workspaceId: string; draft?: { branch: string; base: string; title: string; body: string; ai: boolean }; error?: string }
+  | { type: "git.prCreate"; workspaceId: string; url?: string; error?: string }
   /** git.commit 결과. error가 없으면 커밋됐다. */
   | { type: "git.commit"; workspaceId: string; error?: string }
   /** git.suggest 결과: message나 error 중 하나. */

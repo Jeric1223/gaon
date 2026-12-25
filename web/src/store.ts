@@ -156,6 +156,8 @@ export interface State {
   allDiffs: Record<string, { diffs: FileDiff[]; truncated?: true }>;
   /** 워크스페이스별 Git 패널 커밋 칸: 쓰는 중인 메시지, 기다리는 요청, 마지막 실패 이유. */
   commitBox: Record<string, { draft: string; busy?: "commit" | "suggest"; error?: string }>;
+  /** 워크스페이스별 PR 만들기 창. url이 있으면 만든 뒤. */
+  prBox: Record<string, { loading?: true; form?: { branch: string; base: string; title: string; body: string; ai: boolean }; draft?: boolean; creating?: true; error?: string; url?: string }>;
   /** 워크스페이스별 마지막 push. 그 가지를 보고 있을 때만 보여 준다. */
   pushBox: Record<string, { branch: string; busy?: true; done?: Extract<ServerMsg, { type: "git.push" }>["done"]; error?: string }>;
   /** 워크스페이스별, 아직 채팅에 넣지 않은 diff 줄 코멘트. */
@@ -315,6 +317,10 @@ export type LocalMsg =
   | { type: "local.comment.toChat"; workspaceId: string }
   | { type: "local.composerFill.taken" }
   | { type: "local.git.push"; workspaceId: string; branch: string }
+  | { type: "local.pr.open"; workspaceId: string }
+  | { type: "local.pr.edit"; workspaceId: string; title?: string; body?: string; draft?: boolean }
+  | { type: "local.pr.creating"; workspaceId: string }
+  | { type: "local.pr.close"; workspaceId: string }
   | { type: "local.composerFill"; text: string }
   /** path null = 뷰어 닫기. */
   | { type: "local.file.close"; workspaceId: string; path: string; worktree?: string }
@@ -376,6 +382,7 @@ export const initialState = (): State => ({
   allDiffs: {},
   commitBox: {},
   pushBox: {},
+  prBox: {},
   diffComments: {},
   tree: {},
   openFiles: {},
@@ -572,7 +579,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], stale: true as const } : c]),
       );
       // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
-      return { ...s, connected: false, chats, rewind: null, pushBox: {} };
+      return { ...s, connected: false, chats, rewind: null, pushBox: {}, prBox: {} };
     }
     case "local.rewind.open":
       return { ...s, rewind: { workspaceId: m.workspaceId, chatId: m.chatId, uuid: m.uuid, ...(m.blocked ? { result: { state: "error" as const, message: m.blocked } } : {}) } };
@@ -790,6 +797,35 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, pushBox: { ...s.pushBox, [m.workspaceId]: { branch: m.branch, busy: true } } };
     case "git.push":
       return { ...s, pushBox: { ...s.pushBox, [m.workspaceId]: { branch: m.branch, ...(m.done && { done: m.done }), ...(m.error && { error: m.error }) } } };
+    case "local.pr.open":
+      return { ...s, prBox: { ...s.prBox, [m.workspaceId]: { loading: true } } };
+    case "local.pr.close": {
+      const { [m.workspaceId]: _, ...rest } = s.prBox;
+      return { ...s, prBox: rest };
+    }
+    case "local.pr.edit": {
+      const box = s.prBox[m.workspaceId];
+      if (!box?.form) return s;
+      const { title = box.form.title, body = box.form.body, draft = box.draft } = m;
+      return { ...s, prBox: { ...s.prBox, [m.workspaceId]: { ...box, draft: !!draft, form: { ...box.form, title, body } } } };
+    }
+    case "local.pr.creating": {
+      const box = s.prBox[m.workspaceId];
+      if (!box?.form) return s;
+      const { error: _, ...rest } = box;
+      return { ...s, prBox: { ...s.prBox, [m.workspaceId]: { ...rest, creating: true } } };
+    }
+    case "git.prDraft": {
+      // 창을 닫은 뒤에 온 답은 버린다.
+      if (!s.prBox[m.workspaceId]?.loading) return s;
+      return { ...s, prBox: { ...s.prBox, [m.workspaceId]: m.draft ? { form: m.draft } : { error: m.error ?? "초안을 만들지 못했습니다" } } };
+    }
+    case "git.prCreate": {
+      const box = s.prBox[m.workspaceId];
+      if (!box?.creating) return s;
+      const { creating: _, ...rest } = box;
+      return { ...s, prBox: { ...s.prBox, [m.workspaceId]: m.url ? { url: m.url } : { ...rest, error: m.error ?? "PR을 만들지 못했습니다" } } };
+    }
     case "git.commit":
     case "git.suggest": {
       const draft = s.commitBox[m.workspaceId]?.draft ?? "";
@@ -936,6 +972,12 @@ interface Actions {
   commit(): void;
   /** 올린 변경으로 AI 커밋 메시지를 받아 커밋 칸에 넣는다. */
   suggestCommit(): void;
+  /** PR 창을 열고 초안을 받는다. */
+  openPr(): void;
+  editPr(patch: { title?: string; body?: string; draft?: boolean }): void;
+  /** 창에 보이는 제목·본문으로 PR을 만든다. */
+  createPr(): void;
+  closePr(): void;
   /** 활성 워크스페이스의 지금 가지를 push한다. confirmMain은 main·master 확인 창에 보인 이름. */
   push(branch: string, confirmMain?: string): void;
   /** 활성 워크스페이스의 폴더 목록을 받는다("" = 루트). fileRoot가 있으면 그 worktree 안. */
@@ -1253,6 +1295,28 @@ export const useStore = create<State & Actions>((set, get) => {
       if (!w || get().pushBox[w.id]?.busy) return;
       dispatch({ type: "local.git.push", workspaceId: w.id, branch });
       socket?.send({ type: "git.push", workspaceId: w.id, branch, ...(confirmMain !== undefined && { confirmMain }) });
+    },
+    openPr() {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      dispatch({ type: "local.pr.open", workspaceId: w.id });
+      socket?.send({ type: "git.prDraft", workspaceId: w.id });
+    },
+    editPr(patch) {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.pr.edit", workspaceId: w.id, ...patch });
+    },
+    createPr() {
+      const w = activeWorkspaceView(get());
+      const box = w && get().prBox[w.id];
+      if (!w || !box?.form || box.creating || !box.form.title.trim()) return;
+      const { branch, base, title, body } = box.form;
+      dispatch({ type: "local.pr.creating", workspaceId: w.id });
+      socket?.send({ type: "git.prCreate", workspaceId: w.id, branch, base, title, body, ...(box.draft && { draft: true as const }) });
+    },
+    closePr() {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.pr.close", workspaceId: w.id });
     },
     suggestCommit() {
       const w = activeWorkspaceView(get());

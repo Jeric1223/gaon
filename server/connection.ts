@@ -8,6 +8,8 @@ import { writePack } from "./maker/packWriter";
 import { gitCommit, gitStage, stagedSummary } from "./git/commit";
 import { gitIssue, gitIssues, gitPr } from "./git/pr";
 import { gitPush } from "./git/ship";
+import { ghExec, type GhRun } from "./git/gh";
+import { prCreate, prDraft, type PrWriter } from "./git/prCreate";
 import { listPorts } from "./ports";
 import { activeRewinds, activeTurns, displayPath, fingerprint, overlaps, rewindError, touchesActive } from "./rewind";
 import { appStats } from "./stats";
@@ -76,6 +78,10 @@ export interface ConnectionDeps {
   sshConfig?: () => Promise<string>;
   /** 올린 변경으로 커밋 메시지를 만든다. 없으면 git.suggest에 error를 보낸다. */
   commitMessage?: (s: { diff: string; recent: string[] }) => Promise<string>;
+  /** PR 초안을 쓰는 AI. 없으면 커밋 제목과 파일 목록으로 채운다. */
+  prWriter?: PrWriter;
+  /** gh 실행. 테스트가 가짜를 넣는다. */
+  gh?: GhRun;
   /** 작업 폴더의 지난 세션 목록과 내용. strip은 첫 메시지 앞의 가온 안내문. */
   history?: {
     list(cwd: string, strip: string): Promise<SessionSummary[]>;
@@ -176,6 +182,8 @@ export class Connection {
   private workspaces = new Map<string, OpenWorkspace>();
   /** 메시지가 workspaceId를 생략했을 때 쓰는, 마지막으로 연 워크스페이스. */
   private active?: string;
+  /** PR을 만드는 중인 워크스페이스(두 번 누르기). */
+  private creatingPr = new Set<string>();
   private permissions = new Map<string, PendingPermission>();
   private terminals: Terminals;
   private trust: TrustStore;
@@ -863,7 +871,7 @@ export class Connection {
       }
       case "git.pr": {
         const w = this.requireWorkspace(msg.workspaceId);
-        this.send({ type: "git.pr", workspaceId: w.id, pr: await gitPr(w.ws.dir) });
+        this.send({ type: "git.pr", workspaceId: w.id, pr: await gitPr(w.ws.dir, this.deps.gh) });
         return;
       }
       case "git.issue": {
@@ -929,6 +937,35 @@ export class Connection {
         );
         this.send({ type: "git.push", workspaceId: w.id, branch, ...result });
         this.send({ type: "git", workspaceId: w.id, status: await gitStatus(w.ws.dir) });
+        return;
+      }
+      case "git.prDraft": {
+        if (origin === "phone") throw new Error("폰에서는 PR을 만들 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const result = await prDraft(w.ws.dir, this.deps.gh ?? ghExec(), this.deps.prWriter).then(
+          (draft) => ({ draft }),
+          (e: Error) => ({ error: e.message }),
+        );
+        this.send({ type: "git.prDraft", workspaceId: w.id, ...result });
+        return;
+      }
+      case "git.prCreate": {
+        // 원격에 쓰는 일은 맥 화면에서 직접 누를 때만 한다.
+        if (origin === "phone") throw new Error("폰에서는 PR을 만들 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const { branch, base, title, body, draft } = msg;
+        if ([branch, base, title, body].some((v) => typeof v !== "string") || (draft !== undefined && draft !== true)) throw new Error("PR 요청이 올바르지 않습니다");
+        if (this.creatingPr.has(w.id)) throw new Error("PR을 만드는 중입니다");
+        this.creatingPr.add(w.id);
+        const gh = this.deps.gh ?? ghExec();
+        const result = await prCreate(w.ws.dir, { branch, base, title, body, draft: draft === true }, gh)
+          .then(
+            (url) => ({ url }),
+            (e: Error) => ({ error: e.message }),
+          )
+          .finally(() => this.creatingPr.delete(w.id));
+        this.send({ type: "git.prCreate", workspaceId: w.id, ...result });
+        if ("url" in result) this.send({ type: "git.pr", workspaceId: w.id, pr: await gitPr(w.ws.dir, this.deps.gh) });
         return;
       }
       case "git.suggest": {

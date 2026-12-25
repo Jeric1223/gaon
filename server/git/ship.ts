@@ -42,7 +42,7 @@ export function redact(text: string, secrets: string[] = []): string {
 /** 없는 설정·ref는 실패가 아니라 빈 값. */
 const ask = (cwd: string, args: string[]) => run(cwd, args).then((o) => o.trim(), () => "");
 
-async function secretsOf(cwd: string, remote: string): Promise<string[]> {
+export async function secretsOf(cwd: string, remote: string): Promise<string[]> {
   const urls = `${await ask(cwd, ["remote", "get-url", "--all", "--", remote])}\n${await ask(cwd, ["remote", "get-url", "--push", "--all", "--", remote])}`;
   return urls.split("\n").flatMap((u) => {
     const info = /:\/\/([^/]*)@/.exec(u)?.[1];
@@ -53,7 +53,7 @@ async function secretsOf(cwd: string, remote: string): Promise<string[]> {
 }
 
 /** 지금 가지와 보낼 원격. 고를 수 없으면 이유를 던진다. */
-async function target(cwd: string): Promise<{ branch: string; remote: string; upstream?: { remote: string; branch: string } }> {
+export async function target(cwd: string): Promise<{ branch: string; remote: string; upstream?: { remote: string; branch: string } }> {
   const head = await ask(cwd, ["symbolic-ref", "-q", "HEAD"]);
   if (!head.startsWith("refs/heads/")) throw new Error("분리된 HEAD에서는 push할 수 없습니다. 가지를 만든 뒤에 push하세요 (git switch -c <이름>)");
   const branch = head.slice("refs/heads/".length);

@@ -20,6 +20,8 @@ export interface Page {
   enter(): Promise<void>;
   /** 요소 가운데에서 휠을 굴린다(음수 = 위로). */
   wheel(element: string, deltaY: number): Promise<void>;
+  /** DevTools 프로토콜을 직접 부른다(측정용). */
+  send<T = any>(method: string, params?: object): Promise<T>;
   /** 페이지에서 잡히지 않은 예외. */
   errors: string[];
 }
@@ -96,6 +98,7 @@ export async function openChrome(run: Run): Promise<Page> {
 
   return {
     errors,
+    send,
     eval: evaluate,
     waitFor,
     goto: async (url) => void (await send("Page.navigate", { url })),

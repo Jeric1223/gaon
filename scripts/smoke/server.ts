@@ -6,10 +6,13 @@ import { Connection } from "../../server/connection";
 import { startServer } from "../../server/index";
 import { TrustStore } from "../../server/packs/trust";
 import { BRAND } from "../../shared/brand";
-import { createFake } from "./fake";
+import { history } from "../perf/data";
+import { createFake, REPLY } from "./fake";
 
 async function main() {
-  const fake = createFake();
+  // GAON_SMOKE_SEED=N이면 메시지 N개짜리 지난 세션 "perf"를 준비한다.
+  const seed = Number(process.env.GAON_SMOKE_SEED) || 0;
+  const fake = createFake(REPLY, seed ? { perf: history(seed) } : {});
   const secrets = new Map<string, string>();
   const trust = new TrustStore(path.join(homedir(), BRAND.settingsDir, "trusted-packs.json"));
   const server = await startServer({

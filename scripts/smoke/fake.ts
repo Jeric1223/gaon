@@ -1,6 +1,7 @@
 // 모델을 부르지 않는 가짜 하네스와 세션 기록. 기록은 서버가 떠 있는 동안 메모리에만 둔다.
 import type { ConnectionDeps } from "../../server/connection";
 import type { TranscriptItem } from "../../shared/protocol";
+import { reply as perfReply } from "../perf/data";
 
 export const REPLY = "결과는 다음과 같습니다.\n\n| 항목 | 값 |\n| --- | ---: |\n| 점검용행 | 42 |\n";
 
@@ -9,6 +10,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** 화면 점검이 보낸 글의 표시에 따라 답을 바꾼다. 표시가 없으면 reply 하나. */
 async function* answer(prompt: string, reply: string): AsyncGenerator<string> {
+  if (prompt.includes("[[perf]]")) return yield* perfStream();
   if (prompt.includes("[[crash]]")) return yield "[[crash]] 답";
   if (prompt.includes("[[long]]")) return yield paragraphs("긴 답", 80);
   if (prompt.includes("[[stream]]")) {
@@ -23,8 +25,17 @@ async function* answer(prompt: string, reply: string): AsyncGenerator<string> {
   yield reply;
 }
 
-export function createFake(reply: string = REPLY): Pick<ConnectionDeps, "harness" | "history"> {
-  const sessions = new Map<string, TranscriptItem[]>();
+/** 성능 측정용: 앞 조각이 그려질 틈(150ms)을 두고 표·코드·긴 글을 섞어 흘린다. */
+async function* perfStream(): AsyncGenerator<string> {
+  for (let i = 0; i < 100; i++) {
+    yield `${perfReply(i)}\n\n`;
+    await sleep(150);
+  }
+}
+
+/** seed: 이어 열 수 있게 미리 넣어 두는 세션(id → 기록). */
+export function createFake(reply: string = REPLY, seed: Record<string, TranscriptItem[]> = {}): Pick<ConnectionDeps, "harness" | "history"> {
+  const sessions = new Map<string, TranscriptItem[]>(Object.entries(seed));
   let seq = 0;
   return {
     harness: {

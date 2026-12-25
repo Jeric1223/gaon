@@ -40,13 +40,13 @@ async function serveStatic(run: Run, root: string): Promise<number> {
   return (server.address() as AddressInfo).port;
 }
 
-async function startFakeServer(run: Run, token: string): Promise<number> {
+async function startFakeServer(run: Run, token: string, env: Record<string, string> = {}): Promise<number> {
   const home = path.join(run.dir, "home");
   await mkdir(home);
   // 사용자의 환경(API 키·CLAUDE_CONFIG_DIR 등)은 넘기지 않는다.
   const child = run.spawn("node", ["--import", "tsx", "scripts/smoke/server.ts"], {
     cwd: ROOT,
-    env: { PATH: process.env.PATH, HOME: home, TMPDIR: run.dir, SHELL: "/bin/sh", LANG: "ko_KR.UTF-8", GAON_SMOKE_TOKEN: token },
+    env: { PATH: process.env.PATH, HOME: home, TMPDIR: run.dir, SHELL: "/bin/sh", LANG: "ko_KR.UTF-8", GAON_SMOKE_TOKEN: token, ...env },
   });
   let out = "";
   let err = "";
@@ -62,11 +62,12 @@ async function startFakeServer(run: Run, token: string): Promise<number> {
 }
 
 /** viteConfig: 점검용으로 고쳐 빌드할 때의 설정 파일. 없으면 제품과 같은 빌드. */
-export async function openApp(run: Run, opts: { viteConfig?: string } = {}): Promise<Page> {
+export async function openApp(run: Run, opts: { viteConfig?: string; serverEnv?: Record<string, string>; initScript?: string } = {}): Promise<Page> {
   const token = randomBytes(16).toString("hex");
   const webPort = await serveStatic(run, await buildWeb(run, opts.viteConfig));
-  const port = await startFakeServer(run, token);
+  const port = await startFakeServer(run, token, opts.serverEnv);
   const page = await openChrome(run);
+  if (opts.initScript) await page.send("Page.addScriptToEvaluateOnNewDocument", { source: opts.initScript });
   await page.goto(`http://127.0.0.1:${webPort}/#port=${port}&token=${token}`);
   return page;
 }

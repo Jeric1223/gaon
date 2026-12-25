@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { nextPinned } from "../stickToBottom";
 import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ChatMarkdown } from "../components/ChatMarkdown";
+import { MessageList } from "../components/MessageList";
 import { PermissionCard } from "../components/PermissionCard";
 import { ContextRing, SessionControls } from "../components/SessionControls";
 import { QuestionCard } from "../components/QuestionCard";
@@ -12,7 +12,6 @@ import { SquadBar } from "../components/SquadBar";
 import { latestSquad, squadOfGoal } from "../squad";
 import { GoalHistory } from "../components/GoalHistory";
 import { FileMenu, SessionMenu, SlashMenu } from "../components/SlashMenu";
-import { ToolChip } from "../components/ToolChip";
 import { latestTodos, parseQuestions } from "../tools";
 import { activeWorkspaceView, chatKey, selectChat, useStore } from "../store";
 import { draftFor, recall, saveDraft } from "../promptHistory";
@@ -255,27 +254,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             </ul>
           </div>
         )}
-        {messages.map((m, i) =>
-          m.role === "tool" ? (
-            <ToolChip key={i} m={m} />
-          ) : (
-            <div key={i} className={`msg ${m.role}`}>
-              {m.images && (
-                <div className="msg-images">
-                  {m.images.map((img, j) => (
-                    <img key={j} src={`data:${img.mediaType};base64,${img.data}`} alt={`첨부 이미지 ${j + 1}`} />
-                  ))}
-                </div>
-              )}
-              {m.role === "assistant" ? <ChatMarkdown text={m.text} /> : m.text}
-              {m.at && (
-                <time className="msg-time" dateTime={new Date(m.at).toISOString()} title={new Date(m.at).toLocaleString("ko-KR")}>
-                  {new Date(m.at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}
-                </time>
-              )}
-            </div>
-          ),
-        )}
+        <MessageList messages={messages} />
         {pendingPermissions.map((p) => {
           const questions = p.tool === "AskUserQuestion" ? parseQuestions(p.input) : null;
           return questions ? (

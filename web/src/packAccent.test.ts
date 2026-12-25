@@ -15,6 +15,6 @@ test("id로 정한 색은 가온 색(파랑)·상태색(빨강·주황·초록) 
   const ids = ["finance", "fitness", "notes", "travel", "health", "music", "a", "b", "zz", "kakao", "rock-lee", "diet"];
   for (const id of ids) {
     const h = Number(packAccent({ id }).match(/^hsl\((\d+) /)![1]);
-    expect(h >= 50 && h <= 95 || h >= 165 && h <= 200 || h >= 295 && h <= 340).toBe(true);
+    expect(h >= 60 && h <= 95 || h >= 165 && h <= 200 || h >= 295 && h <= 340).toBe(true);
   }
 });

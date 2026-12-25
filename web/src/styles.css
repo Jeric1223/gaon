@@ -66,6 +66,8 @@
   --edge-floating: rgb(0 0 0 / 0.1); --shadow-menu: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.08);
   --card-foreground: var(--foreground); --popover: #fff; --popover-foreground: var(--foreground); --secondary-foreground: var(--primary); --accent-foreground: var(--primary);
   --destructive: #e40014; --destructive-foreground: #fff;
+  /* 빨간 버튼·배지 위 글자. 다크의 --destructive-foreground(어두운 빨강)는 반투명 빨강 위에서 대비가 안 나와 두 테마 모두 흰색으로 둔다. */
+  --on-destructive: #fff;
   --floating-surface: rgba(255, 255, 255, 0.82); --dialog-surface: color-mix(in srgb, var(--background) 96%, transparent);
   --status-warning: #ca8a04; --status-warning-text: color-mix(in srgb, var(--status-warning) 70%, var(--foreground));
   --status-warning-background: color-mix(in srgb, var(--status-warning) 10%, transparent); --status-warning-border: color-mix(in srgb, var(--status-warning) 25%, transparent);

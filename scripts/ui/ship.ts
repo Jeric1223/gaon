@@ -79,6 +79,46 @@ async function reviews(page: Page): Promise<void> {
   expect((await page.eval<number>(`globalThis.__sent.filter((m) => m.type === 'chat.send').length`)) === 0, "채우기만 하고 보내지 않음");
 }
 
+async function discardHunkUi(page: Page, work: string, git: (cwd: string, ...args: string[]) => string): Promise<void> {
+  const file = path.join(work, "hunks.txt");
+  const text = (changes: Record<number, string> = {}) => Array.from({ length: 30 }, (_, i) => `${changes[i + 1] ?? `줄 ${i + 1}`}\n`).join("");
+  const discards = `JSON.stringify(globalThis.__sent.filter((m) => m.type === 'git.discard'))`;
+  const buttons = `[...(${panel}?.querySelectorAll('.diff-hunk-act button') ?? [])]`;
+  await writeFile(file, text());
+  git(work, "add", "hunks.txt");
+  git(work, "commit", "-q", "-m", "hunks");
+  await writeFile(file, text({ 2: "첫 수정", 25: "둘째 수정" }));
+  await page.click(`document.querySelector('[aria-label="새로고침"]')`, "새로고침");
+  await page.waitFor(`${panel}.querySelector('.git-file[title="hunks.txt"]')`, "바뀐 파일");
+  await page.click(`${panel}.querySelector('.git-file[title="hunks.txt"]')`, "파일");
+  await page.waitFor(`${buttons}.length === 2`, "덩어리마다 버튼");
+
+  await page.eval(`void (globalThis.__sent.length = 0)`);
+  await page.eval(`void ${buttons}[0].scrollIntoView({ block: 'center' })`);
+  await page.click(`${buttons}[0]`, "이 덩어리 버리기");
+  await page.waitFor(`${dialog}?.textContent.includes('다시 살릴 수 없습니다')`, "확인 창");
+  await press(page, "취소");
+  await page.waitFor(`!${dialog}`, "창 닫힘");
+  await Bun.sleep(300);
+  expect((await page.eval<string>(discards)) === "[]" && (await readFile(file, "utf8")) === text({ 2: "첫 수정", 25: "둘째 수정" }), "확인 창에서 취소하면 아무 요청도 보내지 않음");
+
+  // 확인 창을 띄운 사이 파일이 바뀌면 거부하고 이유가 보인다.
+  await page.click(`${buttons}[0]`, "이 덩어리 버리기");
+  await page.waitFor(dialog, "확인 창");
+  await writeFile(file, text({ 2: "첫 수정", 25: "둘째 수정", 29: "그사이 수정" }));
+  await press(page, "버리기");
+  await page.waitFor(`[...${panel}.querySelectorAll('[role="alert"]')].some((e) => e.textContent.includes('파일이 바뀌어'))`, "거부 이유");
+  expect((await readFile(file, "utf8")) === text({ 2: "첫 수정", 25: "둘째 수정", 29: "그사이 수정" }), "본 뒤에 바뀐 파일은 그대로 두고 이유를 보여 줌");
+
+  await page.waitFor(`${panel}.querySelector('.git-diff')?.textContent.includes('그사이 수정')`, "새 diff", 15_000);
+  await page.eval(`void ${buttons}[0].scrollIntoView({ block: 'center' })`);
+  await page.click(`${buttons}[0]`, "이 덩어리 버리기");
+  await press(page, "버리기");
+  await page.waitFor(`${buttons}.length === 1 && !${panel}.textContent.includes('첫 수정')`, "덩어리 하나만 남음");
+  expect((await readFile(file, "utf8")) === text({ 25: "둘째 수정", 29: "그사이 수정" }), "고른 덩어리만 되돌림");
+  git(work, "checkout", "-q", "--", "hunks.txt");
+}
+
 export async function shipCheck(run: Run): Promise<void> {
   const bin = path.join(run.dir, "bin");
   await mkdir(bin);
@@ -121,6 +161,7 @@ export async function shipCheck(run: Run): Promise<void> {
 
   await prAndCi(run, page);
   await reviews(page);
+  await discardHunkUi(page, work, git);
 
   git(work, "switch", "-q", "main");
   await page.waitFor(`${panel}.querySelector('.git-branch')?.textContent === 'main' && ${pushButton}`, "main으로", 15_000);

@@ -348,6 +348,8 @@ export type ClientMsg =
   | { type: "git.ciLog"; workspaceId: string }
   /** 현재 가지 PR의 리뷰 코멘트를 읽는다. 응답은 git.prComments. */
   | { type: "git.prComments"; workspaceId: string }
+  /** 작업 파일의 덩어리 하나를 HEAD 내용으로 되돌린다. rev는 git.diff가 준 값. 응답은 git.discard, 이어서 git 상태. */
+  | { type: "git.discard"; workspaceId: string; path: string; hunk: number; rev: string }
   /** 현재 가지의 PR. 응답은 git.pr. */
   | { type: "git.pr"; workspaceId: string }
   /** 목표로 옮길 이슈를 읽는다. 응답은 git.issue. */
@@ -445,7 +447,7 @@ export type ServerMsg =
   | { type: "git"; workspaceId: string; status: GitStatus | null }
   | { type: "ports"; workspaceId: string; ports: number[] }
   /** diff null = 바뀐 게 없거나 바이너리. */
-  | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null; image?: ImageDiff }
+  | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null; image?: ImageDiff; discard?: { rev: string; kind: "hunk" | "newFile" | "deleted"; staged?: number[] } | { reason: string } }
   | { type: "git.diffAll"; workspaceId: string; diffs: FileDiff[]; truncated?: true }
   /** pr null = PR이 없거나 gh를 쓸 수 없음. */
   /** checks: CI 체크(GitHub Actions 등). url은 https일 때만. */
@@ -464,6 +466,7 @@ export type ServerMsg =
   | { type: "git.prCreate"; workspaceId: string; url?: string; error?: string }
   | { type: "git.ciLog"; workspaceId: string; result?: { number: number; checks: { name: string; url?: string; log?: string; note?: string }[]; more: string[] }; error?: string }
   | { type: "git.prComments"; workspaceId: string; result?: { number: number; comments: PrComment[]; more?: true }; error?: string }
+  | { type: "git.discard"; workspaceId: string; path: string; error?: string }
   /** git.commit 결과. error가 없으면 커밋됐다. */
   | { type: "git.commit"; workspaceId: string; error?: string }
   /** git.suggest 결과: message나 error 중 하나. */

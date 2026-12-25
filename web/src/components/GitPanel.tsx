@@ -1,8 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { CircleCheck, CircleMinus, CircleX, FileDiff, FilePen, GitBranch, LoaderCircle, MessageSquarePlus, Minus, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStore } from "../store";
 import { DiffView } from "./DiffView";
+import { DiscardConfirm, DISCARD_LABEL, type DiscardAsk } from "./DiscardConfirm";
 import { GitPush } from "./GitPush";
 import { PrCreate } from "./PrCreate";
 import { PrComments } from "./PrComments";
@@ -44,6 +45,10 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
   const fixCi = useStore((s) => s.fixCi);
   const ci = useStore((s) => (wsId ? s.ciBox[wsId] : undefined));
   const quoteToChat = useStore((s) => s.quoteToChat);
+  const discardHunk = useStore((s) => s.discardHunk);
+  const discardError = useStore((s) => (wsId ? s.discardError[wsId] : undefined));
+  const [asking, setAsking] = useState<DiscardAsk | null>(null);
+  const discard = open?.discard;
 
   useEffect(() => {
     loadGit();
@@ -130,6 +135,7 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
           {ci?.error && <p className="git-commit-error" role="alert">{ci.error}</p>}
         </div>
       )}
+      {discardError && <p className="git-commit-error px-3 py-1" role="alert">{discardError.path}: {discardError.error}</p>}
       {status === undefined && <p className="git-empty">불러오는 중…</p>}
       {status === null && <p className="git-empty">이 폴더는 git 저장소가 아닙니다. 터미널(⌃`)에서 <code>git init</code>을 실행하면 바뀐 파일을 여기서 봅니다.</p>}
       {status && status.files.length === 0 && <p className="git-empty">바뀐 파일이 없습니다.</p>}
@@ -192,11 +198,20 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
               </Button>
             )}
           </div>
+          {discard && "reason" in discard && <p className="git-empty">버릴 수 없음: {discard.reason}</p>}
           {open.image && (open.image.before || open.image.after) ? (
             <ImageCompare image={open.image} path={open.path} />
           ) : open.diff ? (
             <DiffView
               diff={open.diff}
+              {...(discard && "rev" in discard && {
+                discard: {
+                  label: DISCARD_LABEL[discard.kind],
+                  ...(discard.staged && { staged: discard.staged }),
+                  // 창을 연 때의 값을 잡아 둔다. 그 뒤에 바뀌면 서버가 거부한다.
+                  onPick: (hunk: number) => wsId && setAsking({ workspaceId: wsId, path: open.path, hunk, rev: discard.rev, kind: discard.kind }),
+                },
+              })}
               comments={comments.filter((c) => c.path === open.path)}
               onAdd={(spot) => addComment({ ...spot, path: open.path })}
               onRemove={removeComment}
@@ -250,6 +265,16 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
             코멘트 {comments.length}개 채팅에 넣기
           </button>
         </footer>
+      )}
+      {asking && asking.workspaceId === wsId && (
+        <DiscardConfirm
+          ask={asking}
+          onCancel={() => setAsking(null)}
+          onConfirm={() => {
+            discardHunk(asking.path, asking.hunk, asking.rev);
+            setAsking(null);
+          }}
+        />
       )}
     </aside>
   );

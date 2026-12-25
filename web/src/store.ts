@@ -152,7 +152,9 @@ export interface State {
   /** 워크스페이스별 git 상태. null = 저장소 아님, 키 없음 = 아직 모름. */
   git: Record<string, GitStatus | null>;
   /** 워크스페이스별 Git 패널에서 열어 본 파일 diff. diff null = 바뀐 게 없거나 바이너리. */
-  gitDiff: Record<string, { path: string; diff: FileDiff | null; image?: ImageDiff }>;
+  gitDiff: Record<string, { path: string; diff: FileDiff | null; image?: ImageDiff; discard?: Extract<ServerMsg, { type: "git.diff" }>["discard"] }>;
+  /** 워크스페이스별 마지막 덩어리 버리기가 거부된 이유. */
+  discardError: Record<string, { path: string; error: string }>;
   /** 한 화면 diff 탭에 보일 바뀐 파일 전부의 diff. */
   allDiffs: Record<string, { diffs: FileDiff[]; truncated?: true }>;
   /** 워크스페이스별 Git 패널 커밋 칸: 쓰는 중인 메시지, 기다리는 요청, 마지막 실패 이유. */
@@ -321,6 +323,7 @@ export type LocalMsg =
   /** 코멘트를 묶어 컴포저에 채우고 목록을 비운다. 보내는 건 사용자가 한다. */
   | { type: "local.comment.toChat"; workspaceId: string }
   | { type: "local.composerFill.taken" }
+  | { type: "local.discard"; workspaceId: string }
   | { type: "local.review.open"; workspaceId: string; chatId: string }
   | { type: "local.review.close"; workspaceId: string }
   | { type: "local.review.pick"; workspaceId: string; id: number }
@@ -389,6 +392,7 @@ export const initialState = (): State => ({
   commands: {},
   git: {},
   gitDiff: {},
+  discardError: {},
   allDiffs: {},
   commitBox: {},
   pushBox: {},
@@ -800,7 +804,11 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "ports":
       return { ...s, ports: { ...s.ports, [m.workspaceId]: m.ports } };
     case "git.diff":
-      return { ...s, gitDiff: { ...s.gitDiff, [m.workspaceId]: { path: m.path, diff: m.diff, ...(m.image && { image: m.image }) } } };
+      return { ...s, gitDiff: { ...s.gitDiff, [m.workspaceId]: { path: m.path, diff: m.diff, ...(m.image && { image: m.image }), ...(m.discard && { discard: m.discard }) } } };
+    case "local.discard":
+      return { ...s, discardError: omit(s.discardError, m.workspaceId) };
+    case "git.discard":
+      return { ...s, discardError: m.error ? { ...s.discardError, [m.workspaceId]: { path: m.path, error: m.error } } : omit(s.discardError, m.workspaceId) };
     case "git.diffAll":
       return { ...s, allDiffs: { ...s.allDiffs, [m.workspaceId]: { diffs: m.diffs, ...(m.truncated && { truncated: m.truncated }) } } };
     case "local.git.draft":
@@ -1033,6 +1041,8 @@ interface Actions {
   closePr(): void;
   /** 실패한 CI 로그를 지금 보는 채팅의 입력창에 채운다(보내지 않는다). */
   fixCi(): void;
+  /** 확인 창에서 누른 뒤에만 부른다. rev는 창을 열 때 화면이 보던 값. */
+  discardHunk(path: string, hunk: number, rev: string): void;
   /** PR 리뷰 코멘트를 읽어 고르는 창. 채우기만 하고 보내지 않는다. */
   openReviews(): void;
   pickReview(id: number): void;
@@ -1414,6 +1424,12 @@ export const useStore = create<State & Actions>((set, get) => {
     closeReviews() {
       const w = activeWorkspaceView(get());
       if (w) dispatch({ type: "local.review.close", workspaceId: w.id });
+    },
+    discardHunk(path, hunk, rev) {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      dispatch({ type: "local.discard", workspaceId: w.id });
+      socket?.send({ type: "git.discard", workspaceId: w.id, path, hunk, rev });
     },
     suggestCommit() {
       const w = activeWorkspaceView(get());

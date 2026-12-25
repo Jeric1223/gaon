@@ -10,12 +10,13 @@ import { gitIssue, gitIssues, gitPr } from "./git/pr";
 import { gitPush } from "./git/ship";
 import { ciFailure } from "./git/ciLog";
 import { ghExec, type GhRun } from "./git/gh";
+import { discardable, discardHunk } from "./git/hunk";
 import { prComments } from "./git/prComments";
 import { prCreate, prDraft, type PrWriter } from "./git/prCreate";
 import { listPorts } from "./ports";
 import { activeRewinds, activeTurns, displayPath, fingerprint, overlaps, rewindError, touchesActive } from "./rewind";
 import { appStats } from "./stats";
-import { gitDiff, gitDiffAll, gitImageDiff, gitStatus } from "./git/status";
+import { gitDiff, gitDiffAll, gitImageDiff, gitStatus, root as gitRoot } from "./git/status";
 import { changeSummary } from "./goal/changes";
 import type { Judge } from "./goal/judge";
 import { GoalRunner, type TurnResult } from "./goal/runner";
@@ -903,7 +904,9 @@ export class Connection {
       case "git.diff": {
         const w = this.requireWorkspace(msg.workspaceId);
         const image = await gitImageDiff(w.ws.dir, msg.path);
-        this.send({ type: "git.diff", workspaceId: w.id, path: msg.path, diff: await gitDiff(w.ws.dir, msg.path), ...(image && { image }) });
+        // diff보다 먼저 읽는다. 사이에 파일이 바뀌면 버리기가 거부된다.
+        const discard = await discardable(w.ws.dir, msg.path);
+        this.send({ type: "git.diff", workspaceId: w.id, path: msg.path, diff: await gitDiff(w.ws.dir, msg.path), ...(image && { image }), discard });
         return;
       }
       case "git.diffAll": {
@@ -988,6 +991,20 @@ export class Connection {
           (e: Error) => ({ error: e.message }),
         );
         this.send({ type: "git.prComments", workspaceId: w.id, ...result });
+        return;
+      }
+      case "git.discard": {
+        // 파일의 수정을 지우는 일은 맥 화면에서 직접 누를 때만 한다.
+        if (origin === "phone") throw new Error("폰에서는 변경을 버릴 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const { path: file, hunk, rev } = msg;
+        if (typeof file !== "string" || typeof rev !== "string" || !Number.isInteger(hunk) || hunk < 0) throw new Error("버리기 요청이 올바르지 않습니다");
+        const error = await this.discard(w, { path: file, hunk, rev }).then(
+          () => undefined,
+          (e: Error) => e.message,
+        );
+        this.send({ type: "git.discard", workspaceId: w.id, path: file, ...(error && { error }) });
+        this.send({ type: "git", workspaceId: w.id, status: await gitStatus(w.ws.dir) });
         return;
       }
       case "git.suggest": {
@@ -1240,6 +1257,31 @@ export class Connection {
   }
 
   /** 파일 되돌리기. 하는 동안 이 채팅과 같은 폴더의 전송을 막는다. 거절 사유는 던진다. */
+  /** 이 폴더에서 목표가 진행 중인가. 목표는 턴 사이(비서가 판단 중)에도 곧 파일을 고친다. */
+  private async goalIn(w: { id: string } & OpenWorkspace, dir: string): Promise<boolean> {
+    for (const g of (await this.goals?.list(w.id)) ?? []) {
+      if (!["running", "deciding", "waiting-user"].includes(g.status)) continue;
+      const cwd = w.chats.get(g.chatId)?.cwd;
+      if (cwd === undefined || overlaps(new Set([{ cwd }]), dir)) return true;
+    }
+    return false;
+  }
+
+  /** 되돌리기와 같은 조건: 같은 폴더에서 누가 파일을 고치는 동안에는 버리지 않고, 버리는 동안에는 전송을 막는다. */
+  private async discard(w: { id: string } & OpenWorkspace, want: { path: string; hunk: number; rev: string }): Promise<void> {
+    const top = await gitRoot(w.ws.dir);
+    if (overlaps(activeTurns, top)) throw new Error("이 폴더의 채팅이 응답 중입니다. 끝난 뒤에 버려 주세요");
+    if (overlaps(activeRewinds, top)) throw new Error("이 폴더의 파일을 바꾸는 중입니다. 잠시 뒤에 다시 눌러 주세요");
+    const lock = { cwd: top };
+    activeRewinds.add(lock);
+    try {
+      if (await this.goalIn(w, top)) throw new Error("이 폴더에서 목표가 진행 중입니다. 목표를 멈춘 뒤에 버려 주세요");
+      await discardHunk(w.ws.dir, want);
+    } finally {
+      activeRewinds.delete(lock);
+    }
+  }
+
   private async rewind(w: { id: string } & OpenWorkspace, chatId: string, uuid: string, apply: boolean): Promise<RewindView> {
     const chat = w.chats.get(chatId);
     // 터미널로 보는 동안에는 서버에 채팅이 없다.
@@ -1254,12 +1296,7 @@ export class Connection {
     const lock = { cwd: chat.cwd };
     activeRewinds.add(lock);
     try {
-      // 목표는 턴 사이(비서가 판단 중)에도 곧 파일을 고친다.
-      for (const g of (await this.goals?.list(w.id)) ?? []) {
-        if (!["running", "deciding", "waiting-user"].includes(g.status)) continue;
-        const cwd = w.chats.get(g.chatId)?.cwd;
-        if (cwd === undefined || overlaps(new Set([{ cwd }]), chat.cwd)) throw new Error("이 폴더에서 목표가 진행 중입니다. 목표를 멈춘 뒤에 되돌려 주세요");
-      }
+      if (await this.goalIn(w, chat.cwd)) throw new Error("이 폴더에서 목표가 진행 중입니다. 목표를 멈춘 뒤에 되돌려 주세요");
       const preview = await chat.session.rewind(uuid, true);
       if (!preview.canRewind) return { state: "error", message: rewindError(preview.error) };
       const files = preview.filesChanged ?? [];

@@ -530,6 +530,9 @@ aside.side[hidden] { display: none; }
 .diff-line.add .diff-sign { color: var(--ok); } .diff-line.del .diff-sign { color: var(--bad); }
 .diff-text { flex: 1; min-width: 0; padding-right: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .diff-more { padding: 4px 12px; color: var(--muted-foreground); border-top: 1px solid var(--border); }
+.diff-hunk .diff-hunk-act { display: flex; justify-content: flex-end; align-items: center; gap: 8px; font-family: var(--font-sans); font-size: 11px; color: var(--muted-foreground); }
+.diff-hunk-act button { height: auto; padding: 1px 4px; border: 0; background: none; color: var(--muted-foreground); font-size: 11px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.diff-hunk-act button:where(:not([data-slot])):hover { color: var(--bad); }
 .diff-n:where(button) { height: auto; border: 0; border-radius: 0; background: none; padding: 0 6px 0 0; font: inherit; color: var(--muted-foreground); cursor: pointer; }
 .diff-n:where(button):hover { color: var(--foreground); text-decoration: underline; opacity: 1; }
 .diff-comment { display: flex; align-items: flex-start; gap: 6px; margin: 2px 8px 4px 50px; padding: 4px 8px; border-left: 2px solid var(--primary); background: var(--muted); font-family: var(--font-sans); white-space: pre-wrap; overflow-wrap: anywhere; }

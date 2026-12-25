@@ -316,7 +316,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
       >
         <PackChips ctx={ctx} onPick={(t) => reveal(workspaceId, paneId, t)} />
         {/* 탭이 아닌 빈 자리 위에서는 맨 끝에 놓는다. 탭 위에서는 탭의 onDragOver가 자리를 정한다. */}
-        <div className="flex min-w-0 flex-1 self-stretch overflow-x-auto" role="tablist" onDragOver={() => dragging && setInsertAt(pane.tabs.length)}>
+        <div className="tab-strip flex min-w-0 flex-1 self-stretch overflow-x-auto" role="tablist" onDragOver={() => dragging && setInsertAt(pane.tabs.length)} onWheel={(e) => { if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }}>
         {pane.tabs.map((t, i) => {
           const on = i === pane.active;
           const c = t.kind === "chat" ? chats[chatKey(workspaceId, t.chatId)] : undefined;

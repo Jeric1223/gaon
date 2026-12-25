@@ -1,3 +1,4 @@
+import { ShieldAlert } from "lucide-react";
 import type { Permission } from "../store";
 import { toolSummary } from "../tools";
 import { ToolInput } from "./ToolChip";
@@ -9,9 +10,12 @@ export function PermissionCard({ p, onAnswer }: { p: Permission; onAnswer: (allo
   return (
     <div className="perm-card" role="alertdialog" aria-label="권한 요청">
       <div className="perm-title">
-        에이전트가 <b>{p.tool}</b>
-        {p.server ? ` (${p.server})` : ""} 실행을 요청했습니다
-        {summary && <code className="perm-summary">{summary}</code>}
+        <ShieldAlert aria-hidden />
+        <div>
+          에이전트가 <b>{p.tool}</b>
+          {p.server ? ` (${p.server})` : ""} 실행을 요청했습니다
+          {summary && <code className="perm-summary">{summary}</code>}
+        </div>
       </div>
       {p.input !== undefined && <ToolInput name={p.tool} input={p.input} />}
       <div className="perm-actions">

@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { Check, ChevronRight, LoaderCircle, X } from "lucide-react";
 import { type ChatMessage, activeWorkspaceView, chatKey, useStore } from "../store";
 import { diffExtras, lineDiff, toolDiff, toolLabel, toolSummary, workspacePath, type ToolDiff } from "../tools";
 
@@ -49,11 +49,17 @@ export function ToolInput({ name, input }: { name: string; input: unknown }) {
   );
 }
 
+/** 도구 상태 아이콘: 끝남 ✓, 실패 ✕, 실행 중은 도는 원. 색과 모양을 같이 쓴다. */
+function ToolStatus({ status }: { status: NonNullable<ChatMessage["status"]> }) {
+  const Icon = status === "running" ? LoaderCircle : status === "failed" ? X : Check;
+  return <Icon className={`tool-icon ${status}`} aria-label={status === "running" ? "실행 중" : status === "failed" ? "실패" : "끝남"} />;
+}
+
 /** 채팅 안의 도구 호출 한 줄. 입력이 있으면 펼쳐서 볼 수 있다. */
 export function ToolChip({ m }: { m: ChatMessage }) {
   const head = (
     <>
-      <span className={`tool-dot ${m.status ?? "done"}`} />
+      <ToolStatus status={m.status ?? "done"} />
       <span className="tool-name">{toolLabel(m.text)}</span>
       <span className="tool-summary">{toolSummary(m.text, m.input)}</span>
       {m.input !== undefined && <ChevronRight className="tool-chev" aria-hidden />}

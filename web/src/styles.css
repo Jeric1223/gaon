@@ -124,7 +124,7 @@ input:where(:not([data-slot])):focus-visible, textarea:where(:not([data-slot])):
 .status-item svg { width: 14px; height: 14px; }
 button.status-item, a.status-item { cursor: pointer; } button.status-item:hover, a.status-item:hover { background: var(--accent); color: var(--foreground); }
 button.status-item:focus-visible, a.status-item:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.status-dim { opacity: .75; }
+.status-dim { color: var(--muted-foreground); }
 .status-end { margin-left: auto; }
 /* ⌃Tab 최근 탭 목록: 작업 칸 위 가운데에 뜬다. */
 .recent-tabs { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 30; width: min(420px, calc(100% - 32px)); max-height: 60%; overflow-y: auto; padding: 4px; border-radius: var(--r-lg); border: 1px solid var(--border); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-dialog); }
@@ -189,7 +189,7 @@ input, textarea { caret-color: var(--gaon); }
 .activity { display: flex; align-items: center; font-size: var(--text-caption); color: var(--muted-foreground); }
 .activity-time { margin-left: 8px; font-variant-numeric: tabular-nums; }
 /* 서브에이전트 칩 아래 한 줄: 그 안에서 부른 도구 수와 마지막 호출. */
-.tool-sub { margin: 2px 0 0 14px; opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-sub { margin: 2px 0 0 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 입력칸 위 할 일 목록(마지막 TodoWrite). 다 끝나면 사라진다. */
 .todos { list-style: none; margin: 0; padding: 2px 4px 4px; display: flex; flex-direction: column; gap: 2px; font-size: var(--text-caption); color: var(--muted-foreground); }
 .todos li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -581,7 +581,7 @@ aside.side[hidden] { display: none; }
 :root[data-theme="dark"] .code-editor .tok-tagName { color: #7ee2a8; }
 .pane-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted-foreground); font-size: var(--text-body); text-align: center; padding: 24px; }
 .pane-empty p { margin: 0; }
-.pane-empty small { font-size: var(--text-caption); opacity: .8; }
+.pane-empty small { font-size: var(--text-caption); color: var(--muted-foreground); }
 .pane-drop { position: absolute; inset: 0; z-index: 5; background: transparent; }
 .pane-drop-hint { position: absolute; background: color-mix(in srgb, var(--ring) 22%, transparent); border: 2px solid var(--ring); border-radius: var(--r-xs); pointer-events: none; }
 .pane-drop-hint.center { inset: 0; }

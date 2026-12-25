@@ -177,3 +177,40 @@ test("목표 루프는 사용 한도로 실패한 턴을 받으면 멈춘다", a
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+/** replay-user-messages가 되돌려 주는 내 메시지. */
+const replay = (uuid: string, content: unknown, extra: Record<string, unknown> = {}) => ({ type: "user", uuid, isReplay: true, parent_tool_use_id: null, message: { content }, ...extra });
+
+test("되돌려 받은 내 메시지의 uuid를 턴마다 한 번 checkpoint로 알린다", async () => {
+  turns = [[init, replay("u-1", "hi"), replay("u-later", "나중에 끼어든 글"), say("답"), ok], [replay("u-2", [{ type: "image" }, { type: "text", text: "" }]), ok]];
+  const s = open();
+  expect(await turn(s)).toEqual([{ type: "checkpoint", uuid: "u-1" }, { type: "text", text: "답" }, expect.objectContaining({ type: "done" })]);
+  expect(await turn(s)).toEqual([{ type: "checkpoint", uuid: "u-2" }, expect.objectContaining({ type: "done" })]);
+});
+
+test("도구 결과·서브에이전트·압축 요약·로컬 명령 출력·중단 표시의 uuid는 checkpoint가 아니다", async () => {
+  turns = [[
+    init,
+    { type: "user", uuid: "no-replay", parent_tool_use_id: null, message: { content: "hi" } },
+    replay("result", [{ type: "tool_result", tool_use_id: "t1" }]),
+    replay("sub", "서브에이전트 지시", { parent_tool_use_id: "t1" }),
+    replay("summary", "지난 대화 요약", { isSynthetic: true }),
+    replay("local", "<local-command-stdout>Compacted </local-command-stdout>"),
+    replay("stopped", [{ type: "text", text: "[Request interrupted by user]" }]),
+    ok,
+  ]];
+  expect((await turn(open()) as ChatEvent[]).filter((e) => e.type === "checkpoint")).toEqual([]);
+});
+
+test("파일 체크포인트는 파일을 고치는 채팅에서만 켠다", () => {
+  const ask = async () => ({ allow: false });
+  const base = { harness: "claude", cwd: "/tmp", mcp: undefined, askPermission: ask };
+  const options = (extra: object) => {
+    openSession({ ...base, ...extra });
+    return made.at(-1)!.opts.options as Record<string, unknown>;
+  };
+  for (const on of [{}, { resume: "old" }, { resume: "old", fork: true }, { untrusted: true }]) {
+    expect(options(on)).toMatchObject({ enableFileCheckpointing: true, extraArgs: { "replay-user-messages": null } });
+  }
+  for (const off of [{ chatOnly: true }, { judge: { tools: {} } }]) expect(options(off).enableFileCheckpointing).toBeUndefined();
+});

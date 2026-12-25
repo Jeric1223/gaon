@@ -3,7 +3,7 @@ import { open, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { SessionHit, SessionSummary, TranscriptItem } from "../../shared/protocol";
-import { claudeEvents } from "../harness/manager";
+import { claudeEvents, isPrompt } from "../harness/manager";
 
 /** Claude Code가 작업 폴더별 기록 폴더 이름을 만드는 방식. */
 export const projectDirName = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, "-");
@@ -12,6 +12,9 @@ type Line = {
   type?: string;
   isMeta?: boolean;
   isSidechain?: boolean;
+  /** 압축(/compact) 뒤 CLI가 넣은 요약. 사용자가 보낸 글이 아니다. */
+  isCompactSummary?: boolean;
+  uuid?: string;
   aiTitle?: string;
   customTitle?: string;
   parent_tool_use_id?: string | null;
@@ -44,7 +47,9 @@ export function parseTranscript(text: string, strip = ""): { title: string; item
       let t = userText(l.message?.content);
       // 팩 워크스페이스는 안내문 뒤에 팩 안내(빈 줄로 끝나는 한 덩어리)가 더 붙는다.
       if (strip && t.startsWith(strip)) t = t.slice(strip.length).replace(/^\[팩 안내\][\s\S]*?\n\n/, "");
-      if (t.trim()) items.push({ type: "user", text: t });
+      // 되돌리기 기준이 되는 uuid는 사용자가 보낸 글에만 싣는다.
+      const uuid = l.uuid && !l.isCompactSummary && isPrompt(l.message?.content) ? l.uuid : undefined;
+      if (t.trim()) items.push({ type: "user", text: t, ...(uuid ? { uuid } : {}) });
     }
     items.push(...claudeEvents({ ...l, type: l.type }));
   }

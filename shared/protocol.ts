@@ -76,6 +76,8 @@ export interface TermProfile {
 
 export type ChatEvent =
   | { type: "text"; text: string }
+  /** 이번 턴에 보낸 내 메시지의 uuid. 파일을 이 메시지 전으로 되돌릴 때 쓴다(Claude). */
+  | { type: "checkpoint"; uuid: string }
   /** id가 있으면 같은 id의 started와 completed/failed가 짝이다. 완료 이벤트의 name은 비어 있을 수 있다. */
   | { type: "tool"; id?: string; name: string; status: "started" | "completed" | "failed"; input?: unknown }
   /** 서브에이전트(Task/Agent 도구) 안에서 부른 도구. parent는 그 Task 도구의 id. */
@@ -88,7 +90,7 @@ export type ChatEvent =
   | { type: "error"; kind: "needs-login" | "not-installed" | "limit" | "refused" | "failed"; message: string; sessionId?: string; costUsd?: number };
 
 /** 지난 대화 기록 한 줄. 사용자 글이거나 채팅 이벤트. */
-export type TranscriptItem = { type: "user"; text: string } | ChatEvent;
+export type TranscriptItem = { type: "user"; text: string; uuid?: string } | ChatEvent;
 /** 이어 열 수 있는 지난 세션. updatedAt은 epoch ms. */
 export interface SessionSummary {
   id: string;

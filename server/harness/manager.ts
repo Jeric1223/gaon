@@ -43,6 +43,26 @@ export interface OpenSessionOptions {
   judge?: { tools: McpSdkServerConfigWithInstance; fallbackModel?: string };
 }
 
+/** 파일 체크포인트를 켜고, 내 메시지를 uuid가 붙은 채로 되돌려 받는다(replay-user-messages가 없으면 uuid를 알 수 없다). */
+export const CHECKPOINT = { enableFileCheckpointing: true, extraArgs: { "replay-user-messages": null } };
+
+/** user 자리에 있지만 내가 보낸 글이 아닌 것: 중단 표시, /compact 같은 로컬 명령의 출력. */
+const NOT_PROMPT = /^(\[Request interrupted by user|<local-command-std(out|err)>)/;
+
+/** user 메시지의 내용이 내가 보낸 글인가. 도구 결과도 user 메시지로 오지만 체크포인트가 아니다. */
+export function isPrompt(content: unknown): boolean {
+  if (typeof content === "string") return !!content.trim() && !NOT_PROMPT.test(content);
+  if (!Array.isArray(content) || content.length === 0) return false;
+  return !(content as Block[]).some((b) => b.type === "tool_result" || (b.type === "text" && NOT_PROMPT.test(b.text ?? "")));
+}
+
+type StreamMessage = { type: string; uuid?: string; isReplay?: boolean; isSynthetic?: boolean; parent_tool_use_id?: string | null; message?: { content?: unknown } };
+
+/** SDK가 되돌려 준 내 메시지면 그 uuid. */
+export function promptUuid(m: StreamMessage): string | undefined {
+  return m.type === "user" && m.isReplay && !m.isSynthetic && !m.parent_tool_use_id && isPrompt(m.message?.content) ? m.uuid : undefined;
+}
+
 /** 목표 비서의 Claude 세션 설정. */
 export const JUDGE = {
   parity: "isolated" as const,
@@ -212,6 +232,8 @@ function openClaude(o: OpenSessionOptions): ChatSession {
         allowedTools: gatewayList(o).flatMap((g) => g.allowedTools.map((t) => `mcp__${g.name}__${t}`)),
         // 대화 중에 bypass로 바꿀 수 있으려면 시작할 때 허용해 둬야 한다. 시작 모드는 permissionMode가 정한다.
         allowDangerouslySkipPermissions: true,
+        // 판단·일반 채팅은 파일을 고치지 않는다.
+        ...(o.judge || o.chatOnly ? {} : CHECKPOINT),
         ...(s.permissionMode ? { permissionMode: s.permissionMode } : {}),
         ...(s.effort ? { effort: s.effort as "low" | "medium" | "high" | "xhigh" | "max" } : {}),
         ...(resume ? { resume } : {}),
@@ -265,6 +287,7 @@ function openClaude(o: OpenSessionOptions): ChatSession {
         session.send(text, images?.length ? { images } : undefined);
         let usage: Usage | undefined;
         let apiError: string | undefined;
+        let marked = false;
         for (;;) {
           const { value, done } = await it.next();
           if (done) {
@@ -272,7 +295,13 @@ function openClaude(o: OpenSessionOptions): ChatSession {
             if (closed) return;
             throw new Error("Claude 세션이 종료됐습니다. 다시 보내면 새 세션에서 이어 갑니다.");
           }
-          const m = value as unknown as { type: string; parent_tool_use_id?: string | null; error?: string; message?: { content?: unknown; usage?: Usage } };
+          const m = value as unknown as StreamMessage & { error?: string; message?: { content?: unknown; usage?: Usage } };
+          // 턴의 첫 번째가 내가 보낸 글이다.
+          const uuid = marked ? undefined : promptUuid(m);
+          if (uuid) {
+            marked = true;
+            yield { type: "checkpoint", uuid };
+          }
           if (m.type === "assistant" && !m.parent_tool_use_id) {
             // 서브에이전트 응답은 주 대화의 컨텍스트가 아니다.
             if (m.message?.usage) usage = m.message.usage;

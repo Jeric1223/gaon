@@ -858,3 +858,8 @@ test("새 채팅은 기본 설정으로 시작하고, 이미 설정이 있는 �
   const kept = inW([{ type: "local.chat.configure", workspaceId: "/w", chatId: "main", settings: { permissionMode: "default" } }, { type: "local.chatRequested", settings }]);
   expect(selectChat(kept).settings).toEqual({ permissionMode: "default" });
 });
+
+test("checkpoint 이벤트는 응답 중 상태와 메시지를 건드리지 않는다", () => {
+  const before = inW([ev(text("답"))]);
+  expect(reduce(before, ev({ type: "checkpoint", uuid: "u-1" })).chats).toEqual(before.chats);
+});

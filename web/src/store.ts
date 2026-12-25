@@ -430,6 +430,8 @@ function onChatEvent(c: ChatState, e: ChatEvent, at?: number): ChatState {
     messages[i] = { ...m, sub: { count: (m.sub?.count ?? 0) + 1, last: e.input === undefined ? { name: e.name } : { name: e.name, input: e.input } } };
     return { ...c, messages };
   }
+  // 되돌리기 화면이 생기기 전에는 쓰지 않는다. 아래의 done·error 처리로 흘러가면 안 된다.
+  if (e.type === "checkpoint") return c;
   if (e.type === "context") return { ...c, context: e.window ? { tokens: e.tokens, window: e.window } : { tokens: e.tokens } };
   const cost = e.costUsd ? { cost: (c.cost ?? 0) + e.costUsd } : {};
   if (e.type === "done") return { ...c, streaming: false, ...cost, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };

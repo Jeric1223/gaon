@@ -81,3 +81,29 @@ test("팩 워크스페이스의 첫 메시지에서는 팩 안내도 떼고 사�
   expect(r.items).toEqual([{ type: "user", text: "월세 표 만들어\n\n빈 줄 뒤도 남긴다" }]);
   expect(r.title).toStartWith("월세 표 만들어");
 });
+
+test("parseTranscript: 사용자가 보낸 글에만 uuid를 싣는다(도구 결과·압축 요약·중단 표시·로컬 명령 출력 제외)", () => {
+  const user = (uuid: string, content: unknown, extra: object = {}) => line({ type: "user", uuid, message: { role: "user", content }, ...extra });
+  const t = parseTranscript(
+    [
+      user("u-1", "[안내]\n첫 질문"),
+      user("result", [{ type: "tool_result", tool_use_id: "t1" }]),
+      user("mixed", [{ type: "tool_result", tool_use_id: "t2" }, { type: "text", text: "도구에 붙은 글" }]),
+      user("meta", "메타", { isMeta: true }),
+      user("sub", "서브", { isSidechain: true }),
+      user("summary", "지난 대화 요약", { isCompactSummary: true }),
+      user("stopped", [{ type: "text", text: "[Request interrupted by user for tool use]" }]),
+      user("local", "<local-command-stdout>Compacted </local-command-stdout>"),
+      user("u-2", [{ type: "image" }, { type: "text", text: "그림 설명" }]),
+    ].join("\n"),
+    "[안내]\n",
+  );
+  expect(t.items.filter((i) => i.type === "user")).toEqual([
+    { type: "user", text: "첫 질문", uuid: "u-1" },
+    { type: "user", text: "도구에 붙은 글" },
+    { type: "user", text: "지난 대화 요약" },
+    { type: "user", text: "[Request interrupted by user for tool use]" },
+    { type: "user", text: "<local-command-stdout>Compacted </local-command-stdout>" },
+    { type: "user", text: "그림 설명", uuid: "u-2" },
+  ]);
+});

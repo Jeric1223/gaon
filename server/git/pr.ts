@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import type { IssueCard } from "../../shared/protocol";
 
 export interface PrCheck {
   name: string;
@@ -61,6 +62,27 @@ export async function gitIssue(cwd: string, number: number, run: Gh = gh): Promi
   try {
     const { title, body, url } = JSON.parse(await run(["issue", "view", String(number), "--json", "number,title,body,url"], cwd)) as Issue;
     return { number, title, body: (body ?? "").slice(0, MAX_BODY), url };
+  } catch {
+    return null;
+  }
+}
+
+type RawIssue = { number: number; title: string; state: string; labels?: { name: string }[]; assignees?: { login: string }[]; url: string };
+
+/** 이슈 칸반용 목록(열림·닫힘 최근 100개, 읽기만 한다). https 주소가 아닌 건 뺀다. 못 읽으면 null. */
+export async function gitIssues(cwd: string, run: Gh = gh): Promise<IssueCard[] | null> {
+  try {
+    const raw = JSON.parse(await run(["issue", "list", "--state", "all", "--limit", "100", "--json", "number,title,state,labels,assignees,url"], cwd)) as RawIssue[];
+    return raw
+      .filter((i) => i.url.startsWith("https://"))
+      .map((i) => ({
+        number: i.number,
+        title: i.title,
+        state: i.state === "OPEN" ? "open" : "closed",
+        labels: (i.labels ?? []).map((l) => l.name),
+        assignees: (i.assignees ?? []).map((a) => a.login),
+        url: i.url,
+      }));
   } catch {
     return null;
   }

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useShellUi } from "../shellUi";
 import { useQuickCommands } from "../quickCommands";
 import { useTerminals } from "../terminal/store";
-import { Columns2, FileDiff, FolderOpen, GitFork, Globe, Zap, Keyboard, FolderTree, GitBranch, GitBranchPlus, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
+import { Columns2, FileDiff, FolderOpen, GitFork, Globe, KanbanSquare, Zap, Keyboard, FolderTree, GitBranch, GitBranchPlus, History, Inbox, TextSearch, LayoutPanelTop, MessageSquare, MessageSquarePlus, Package, PanelLeft, Rows2, Settings, SquareTerminal, SunMoon } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { usePanes } from "../panes/store";
 import { activePacks, activeWorkspaceView, chatKey, forkOpen, useStore } from "../store";
@@ -105,6 +105,11 @@ export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggle
           {activeWorkspace && (
             <CommandItem value="새 채팅 worktree 격리 git branch" onSelect={run(() => newChat({ worktree: true }))}>
               <GitBranch />새 채팅 (worktree)
+            </CommandItem>
+          )}
+          {activeWorkspace && (
+            <CommandItem value="이슈 칸반 보드 issues github goal" onSelect={run(() => useStore.getState().openIssues())}>
+              <KanbanSquare />이슈 칸반 열기
             </CommandItem>
           )}
           {ports.map((p) => (

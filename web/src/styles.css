@@ -258,6 +258,26 @@ button.usage-chip:hover { background: var(--muted); color: var(--foreground); }
 .w-terminals .term-wrap { border: 1px solid var(--border); border-radius: 6px; padding: 4px 0 0 8px; min-width: 0; min-height: 0; }
 .w-browser webview { flex: 1; min-height: 0; }
 .web-pane { height: 100%; }
+.issue-board { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.issue-board-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+.issue-board-head small { flex: 1; color: var(--muted-foreground); }
+.issue-board-state { padding: 24px; color: var(--muted-foreground); }
+.issue-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 8px; overflow: auto; }
+.issue-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.issue-col h3 { margin: 0; padding: 2px 4px; font-size: 12px; font-weight: 600; color: var(--muted-foreground); }
+.issue-col h3 span { font-variant-numeric: tabular-nums; font-weight: 400; }
+.issue-empty { margin: 0; padding: 4px; font-size: 12px; color: var(--muted-foreground); }
+.issue-card { position: relative; border: 1px solid var(--border); border-radius: 6px; background: var(--card); }
+.issue-card[data-state="closed"] { opacity: .65; }
+.issue-card-main { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 8px 28px 8px 10px; text-align: left; background: none; border: 0; color: inherit; cursor: pointer; border-radius: 6px; }
+.issue-card-main:hover { background: var(--muted); }
+.issue-card-main:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.issue-num { font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.issue-title { font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+.issue-meta { display: flex; flex-wrap: wrap; gap: 4px; }
+.issue-label, .issue-assignee { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); }
+.issue-actions { position: absolute; top: 8px; right: 8px; display: flex; flex-direction: column; gap: 6px; color: var(--muted-foreground); }
+.issue-actions a { color: inherit; } .issue-actions a:hover { color: var(--foreground); }
 .web-pane iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: white; }
 .w-custom { width: 100%; flex: 1; min-height: 240px; border: 0; }
 .dialog-backdrop { position: fixed; inset: 0; background: var(--overlay); display: grid; place-items: center; z-index: 10; }

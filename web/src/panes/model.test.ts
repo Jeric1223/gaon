@@ -168,3 +168,10 @@ test("브라우저 칸 탭은 주소로 구분되고 reconcile이 지우지 않�
   const l = openTab(initialLayout(["c1"]), "p1", web);
   expect(reconcile(l, ["c1"], [])).toBe(l);
 });
+
+test("이슈 칸반 탭은 하나뿐이고 reconcile이 지우지 않는다", () => {
+  const board: PaneTab = { kind: "issues" };
+  expect(tabKey(board)).toBe("i");
+  const l = openTab(initialLayout(["c1"]), "p1", board);
+  expect(reconcile(l, ["c1"], [])).toBe(l);
+});

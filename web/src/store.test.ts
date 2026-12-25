@@ -812,3 +812,9 @@ test("branches 응답을 워크스페이스별로 둔다", () => {
   const s = apply([open("/w"), { type: "branches", workspaceId: "/w", list }]);
   expect(s.branches["/w"]).toEqual(list);
 });
+
+test("git.issues 응답은 워크스페이스별로 담는다(null이면 못 읽음)", () => {
+  const card = { number: 1, title: "t", state: "open" as const, labels: [], assignees: [], url: "https://github.com/a/b/issues/1" };
+  const s = inW([{ type: "git.issues", workspaceId: "/w", issues: [card] }, { type: "git.issues", workspaceId: "/x", issues: null }]);
+  expect(s.gitIssues).toEqual({ "/w": [card], "/x": null });
+});

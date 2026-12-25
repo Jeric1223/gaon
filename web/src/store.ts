@@ -3,7 +3,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { type PaneLayout, tabKey } from "./panes/model";
@@ -121,6 +121,8 @@ export interface State {
   /** 워크스페이스 폴더에서 열린 포트(ports 응답). */
   ports: Record<string, number[]>;
   gitIssue: Record<string, { number: number; issue: Extract<ServerMsg, { type: "git.issue" }>["issue"] }>;
+  /** 워크스페이스별 이슈 칸반 목록(git.issues 응답). null이면 못 읽었다. */
+  gitIssues: Record<string, IssueCard[] | null>;
   /** 워크스페이스별 가온 worktree 목록(worktrees 응답). error는 마지막 삭제가 거부된 이유. */
   worktrees: Record<string, { list: Extract<ServerMsg, { type: "worktrees" }>["list"]; error?: string }>;
   /** 워크스페이스별 지난 세션 내용 검색. hits가 없으면 찾는 중. */
@@ -334,6 +336,7 @@ export const initialState = (): State => ({
   gitPr: {},
   branches: {},
   gitIssue: {},
+  gitIssues: {},
   ports: {},
   historySearch: {},
   commands: {},
@@ -743,6 +746,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, gitPr: { ...s.gitPr, [m.workspaceId]: m.pr } };
     case "branches":
       return { ...s, branches: { ...s.branches, [m.workspaceId]: m.list } };
+    case "git.issues":
+      return { ...s, gitIssues: { ...s.gitIssues, [m.workspaceId]: m.issues } };
     case "git.issue":
       return { ...s, gitIssue: { ...s.gitIssue, [m.workspaceId]: { number: m.number, issue: m.issue } } };
     case "worktrees":
@@ -811,6 +816,9 @@ interface Actions {
   loadHistory(): void;
   loadGitPr(): void;
   loadGitIssue(number: number): void;
+  loadIssues(): void;
+  /** 지금 칸에 이슈 칸반 탭을 연다. */
+  openIssues(): void;
   /** workspaceId를 생략하면 지금 워크스페이스. */
   loadWorktrees(workspaceId?: string): void;
   loadBranches(): void;
@@ -1159,6 +1167,15 @@ export const useStore = create<State & Actions>((set, get) => {
     loadGitIssue(number) {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "git.issue", workspaceId: w.id, number });
+    },
+    loadIssues() {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "git.issues", workspaceId: w.id });
+    },
+    openIssues() {
+      const w = activeWorkspaceView(get());
+      const layout = w && usePanes.getState().layouts[w.id];
+      if (w && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "issues" });
     },
     loadBranches() {
       const id = activeWorkspaceView(get())?.id;

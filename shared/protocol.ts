@@ -6,6 +6,16 @@ import type { PackManifest } from "./pack";
 /** 승인이 필요한 항목별 이전 값과 새 값(비밀값은 이름만 있다). widgets는 tool.read 위젯의 도구 목록이다. */
 export type PackDiff = Partial<Record<"id" | "mcp" | "guard" | "secrets" | "network" | "widgets" | "records", { before: unknown; after: unknown }>>;
 
+/** 이슈 칸반의 카드(gh issue list). 제목·라벨은 남이 쓴 글이라 글자로만 보인다. */
+export interface IssueCard {
+  number: number;
+  title: string;
+  state: "open" | "closed";
+  labels: string[];
+  assignees: string[];
+  url: string;
+}
+
 export interface HarnessInfo {
   id: string;
   label: string;
@@ -271,6 +281,8 @@ export type ClientMsg =
   | { type: "git.pr"; workspaceId: string }
   /** 목표로 옮길 이슈를 읽는다. 응답은 git.issue. */
   | { type: "git.issue"; workspaceId: string; number: number }
+  /** 이슈 칸반용 목록(읽기만). 응답은 git.issues. */
+  | { type: "git.issues"; workspaceId: string }
   /** 가온이 만든 worktree 목록. 응답은 worktrees. */
   | { type: "worktree.list"; workspaceId: string }
   /** worktree로 꺼낼 수 있는 가지 목록. 응답은 branches. */
@@ -365,6 +377,8 @@ export type ServerMsg =
   /** checks: CI 체크(GitHub Actions 등). url은 https일 때만. */
   | { type: "git.pr"; workspaceId: string; pr: { number: number; title: string; url: string; state: string; checks: { name: string; state: "pass" | "fail" | "pending" | "skip"; url?: string }[] } | null }
   | { type: "git.issue"; workspaceId: string; number: number; issue: { number: number; title: string; body: string; url: string } | null }
+  /** null이면 못 읽었다(gh 없음·로그인 전·GitHub 저장소 아님). */
+  | { type: "git.issues"; workspaceId: string; issues: IssueCard[] | null }
   | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean }[]; error?: string }
   /** checkedOut: 이미 어느 worktree에 체크아웃돼 새로 꺼낼 수 없다. remote면 name이 "origin/이름". */
   | { type: "branches"; workspaceId: string; list: { name: string; remote: boolean; checkedOut: boolean }[] }

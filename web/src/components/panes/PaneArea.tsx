@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, Columns2, FileDiff, FileText, GitBranch, Globe, GitBranchPlus, History, LayoutPanelTop, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
+import { Bot, ChevronDown, Columns2, FileDiff, FileText, GitBranch, Globe, KanbanSquare, GitBranchPlus, History, LayoutPanelTop, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
 import { useShellUi } from "../../shellUi";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { create } from "zustand";
@@ -22,6 +22,7 @@ import { PackTabView } from "./PackTabView";
 import { FileTab } from "../FileTab";
 import { AllDiffs } from "../AllDiffs";
 import { WebPane } from "../WebPane";
+import { IssueBoard } from "../IssueBoard";
 import { packAccent } from "../../packAccent";
 import { ago } from "../../ago";
 import { chatHarnesses, harnessBadge } from "../../harness";
@@ -135,11 +136,12 @@ function tabLabel(t: PaneTab, ctx: Ctx, chats: ReturnType<typeof useStore.getSta
   if (t.kind === "file") return t.path.slice(t.path.lastIndexOf("/") + 1);
   if (t.kind === "diff") return "모든 변경";
   if (t.kind === "web") return new URL(t.url).host;
+  if (t.kind === "issues") return "이슈";
   const hit = ctx.tabs.find((x) => x.pack.id === t.packId && x.tab.id === t.tabId);
   return hit ? `${hit.pack.manifest.name} · ${hit.tab.title}` : t.tabId;
 }
 
-const TAB_ICON = { chat: MessageSquare, term: SquareTerminal, file: FileText, diff: FileDiff, web: Globe, pack: LayoutPanelTop } as const;
+const TAB_ICON = { chat: MessageSquare, term: SquareTerminal, file: FileText, diff: FileDiff, web: Globe, issues: KanbanSquare, pack: LayoutPanelTop } as const;
 
 /**
  * ⌃Tab 최근 탭 전환. ⌃를 누른 채 Tab(⇧Tab은 거꾸로)으로 고르고, ⌃를 떼면 그 탭으로 간다. Esc는 취소.
@@ -365,7 +367,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                     <SquareTerminal className="size-3.5 shrink-0" />
                     <StatusDot status={termActivity[t.termId] ?? "idle"} />
                   </>
-                ) : t.kind === "file" ? <FileText className="size-3.5 shrink-0" /> : t.kind === "diff" ? <FileDiff className="size-3.5 shrink-0" /> : t.kind === "web" ? <Globe className="size-3.5 shrink-0" /> : accent && <Dot color={accent} />}
+                ) : t.kind === "file" ? <FileText className="size-3.5 shrink-0" /> : t.kind === "diff" ? <FileDiff className="size-3.5 shrink-0" /> : t.kind === "web" ? <Globe className="size-3.5 shrink-0" /> : t.kind === "issues" ? <KanbanSquare className="size-3.5 shrink-0" /> : accent && <Dot color={accent} />}
                 <span className="truncate" title={t.kind === "file" ? (t.worktree ? `${t.worktree}: ${t.path}` : t.path) : undefined}>{labelOf(t)}</span>
                 {t.kind === "chat" && harnessBadge(c?.harness) && <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">{harnessBadge(c?.harness)}</span>}
                 {c?.settings.permissionMode === "bypassPermissions" && <ShieldOff className="size-3 shrink-0 text-destructive" role="img" aria-label="전체 허용: 도구를 묻지 않고 실행" />}
@@ -420,6 +422,8 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
           <AllDiffs workspaceId={workspaceId} />
         ) : current.kind === "web" ? (
           <WebPane key={current.url} url={current.url} />
+        ) : current.kind === "issues" ? (
+          <IssueBoard workspaceId={workspaceId} />
         ) : current.kind === "term" ? (
           <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} agent={current.session ? { session: current.session } : {}} onClose={() => closePaneTab(workspaceId, paneId, current)} />
         ) : (

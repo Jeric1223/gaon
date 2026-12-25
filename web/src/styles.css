@@ -181,7 +181,7 @@ input, textarea { caret-color: var(--gaon); }
 .msg.tool summary { cursor: pointer; list-style: none; }
 /* 응답 중 표시(Chat의 Activity). 도구 칩과 같은 크기로 맨 아래에 붙는다. */
 .activity { display: flex; align-items: center; font-size: var(--text-caption); color: var(--muted-foreground); }
-.activity-time { margin-left: 6px; font-variant-numeric: tabular-nums; opacity: .7; }
+.activity-time { margin-left: 8px; font-variant-numeric: tabular-nums; }
 /* 서브에이전트 칩 아래 한 줄: 그 안에서 부른 도구 수와 마지막 호출. */
 .tool-sub { margin: 2px 0 0 14px; opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 입력칸 위 할 일 목록(마지막 TodoWrite). 다 끝나면 사라진다. */

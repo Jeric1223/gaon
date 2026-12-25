@@ -1,7 +1,7 @@
 // 파일·diff에서 고른 코드를 채팅 입력창에 넣을 글로 만든다(⌘L).
 
 /** 코드 안에 ```가 있어도 블록이 깨지지 않게, 안에 나온 가장 긴 ` 줄보다 하나 긴 울타리를 쓴다. */
-function fence(text: string): string {
+export function fence(text: string): string {
   const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((m) => m.length));
   return "`".repeat(longest + 1);
 }

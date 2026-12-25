@@ -332,6 +332,8 @@ export type ClientMsg =
   | { type: "git.prDraft"; workspaceId: string }
   /** 사용자가 고친 제목·본문으로 PR을 만든다. branch·base는 화면이 본 값으로, 다르면 거부한다. 응답은 git.prCreate, 이어서 git.pr. */
   | { type: "git.prCreate"; workspaceId: string; branch: string; base: string; title: string; body: string; draft?: true }
+  /** 실패한 CI 체크의 로그 끝부분을 읽는다. 응답은 git.ciLog. */
+  | { type: "git.ciLog"; workspaceId: string }
   /** 현재 가지의 PR. 응답은 git.pr. */
   | { type: "git.pr"; workspaceId: string }
   /** 목표로 옮길 이슈를 읽는다. 응답은 git.issue. */
@@ -446,6 +448,7 @@ export type ServerMsg =
   | { type: "git.push"; workspaceId: string; branch: string; done?: { remote: string; upstreamSet?: true; upstream?: string }; error?: string }
   | { type: "git.prDraft"; workspaceId: string; draft?: { branch: string; base: string; title: string; body: string; ai: boolean }; error?: string }
   | { type: "git.prCreate"; workspaceId: string; url?: string; error?: string }
+  | { type: "git.ciLog"; workspaceId: string; result?: { number: number; checks: { name: string; url?: string; log?: string; note?: string }[]; more: string[] }; error?: string }
   /** git.commit 결과. error가 없으면 커밋됐다. */
   | { type: "git.commit"; workspaceId: string; error?: string }
   /** git.suggest 결과: message나 error 중 하나. */

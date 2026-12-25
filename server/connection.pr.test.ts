@@ -1,4 +1,4 @@
-// git.prDraft·git.prCreate의 서버 조건. gh는 가짜다.
+// git.prDraft·git.prCreate·git.ciLog의 서버 조건. gh는 가짜다.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import type { ClientMsg, ServerMsg } from "../shared/protocol";
@@ -70,12 +70,12 @@ test("만드는 중에 또 누르면 두 번 만들지 않는다", async () => {
   expect(fake.creates()).toHaveLength(1);
 });
 
-test("폰에서는 초안·만들기를 쓸 수 없다(허용 목록에도 없고 서버도 거부한다)", async () => {
+test("폰에서는 초안·만들기·CI 로그를 쓸 수 없다(허용 목록에도 없고 서버도 거부한다)", async () => {
   const fake = fakeGh();
   const { ask } = await open(fake.gh);
   const hub = new Hub();
   const { id } = hub.register({ snapshot: () => [], handle: async () => {} });
-  for (const msg of [{ type: "git.prDraft" }, create]) {
+  for (const msg of [{ type: "git.prDraft" }, create, { type: "git.ciLog" }]) {
     expect(await ask(msg, "phone")).toEqual([{ type: "error", message: expect.stringContaining("폰에서는") }]);
     for (const terminal of [false, true]) await expect(hub.route(id, { workspaceId: repo.work, ...msg } as ClientMsg, { terminal })).rejects.toThrow("폰에서 쓸 수 없는 명령");
   }

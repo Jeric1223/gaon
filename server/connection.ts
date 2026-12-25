@@ -8,6 +8,7 @@ import { writePack } from "./maker/packWriter";
 import { gitCommit, gitStage, stagedSummary } from "./git/commit";
 import { gitIssue, gitIssues, gitPr } from "./git/pr";
 import { gitPush } from "./git/ship";
+import { ciFailure } from "./git/ciLog";
 import { ghExec, type GhRun } from "./git/gh";
 import { prCreate, prDraft, type PrWriter } from "./git/prCreate";
 import { listPorts } from "./ports";
@@ -966,6 +967,16 @@ export class Connection {
           .finally(() => this.creatingPr.delete(w.id));
         this.send({ type: "git.prCreate", workspaceId: w.id, ...result });
         if ("url" in result) this.send({ type: "git.pr", workspaceId: w.id, pr: await gitPr(w.ws.dir, this.deps.gh) });
+        return;
+      }
+      case "git.ciLog": {
+        if (origin === "phone") throw new Error("폰에서는 CI 로그를 읽을 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const result = await ciFailure(w.ws.dir, this.deps.gh ?? ghExec()).then(
+          (r) => ({ result: r }),
+          (e: Error) => ({ error: e.message }),
+        );
+        this.send({ type: "git.ciLog", workspaceId: w.id, ...result });
         return;
       }
       case "git.suggest": {

@@ -1,3 +1,4 @@
+import { composeCiFix } from "./untrusted";
 import { create } from "zustand";
 import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
@@ -158,6 +159,8 @@ export interface State {
   commitBox: Record<string, { draft: string; busy?: "commit" | "suggest"; error?: string }>;
   /** 워크스페이스별 PR 만들기 창. url이 있으면 만든 뒤. */
   prBox: Record<string, { loading?: true; form?: { branch: string; base: string; title: string; body: string; ai: boolean }; draft?: boolean; creating?: true; error?: string; url?: string }>;
+  /** 워크스페이스별 "채팅에서 고치기". chatId는 누를 때 보던 채팅. filled면 입력창에 넣었다. */
+  ciBox: Record<string, { chatId: string; busy?: true; error?: string; filled?: true }>;
   /** 워크스페이스별 마지막 push. 그 가지를 보고 있을 때만 보여 준다. */
   pushBox: Record<string, { branch: string; busy?: true; done?: Extract<ServerMsg, { type: "git.push" }>["done"]; error?: string }>;
   /** 워크스페이스별, 아직 채팅에 넣지 않은 diff 줄 코멘트. */
@@ -321,6 +324,7 @@ export type LocalMsg =
   | { type: "local.pr.edit"; workspaceId: string; title?: string; body?: string; draft?: boolean }
   | { type: "local.pr.creating"; workspaceId: string }
   | { type: "local.pr.close"; workspaceId: string }
+  | { type: "local.ci.request"; workspaceId: string; chatId: string }
   | { type: "local.composerFill"; text: string }
   /** path null = 뷰어 닫기. */
   | { type: "local.file.close"; workspaceId: string; path: string; worktree?: string }
@@ -383,6 +387,7 @@ export const initialState = (): State => ({
   commitBox: {},
   pushBox: {},
   prBox: {},
+  ciBox: {},
   diffComments: {},
   tree: {},
   openFiles: {},
@@ -579,7 +584,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], stale: true as const } : c]),
       );
       // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
-      return { ...s, connected: false, chats, rewind: null, pushBox: {}, prBox: {} };
+      return { ...s, connected: false, chats, rewind: null, pushBox: {}, prBox: {}, ciBox: {} };
     }
     case "local.rewind.open":
       return { ...s, rewind: { workspaceId: m.workspaceId, chatId: m.chatId, uuid: m.uuid, ...(m.blocked ? { result: { state: "error" as const, message: m.blocked } } : {}) } };
@@ -826,6 +831,18 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const { creating: _, ...rest } = box;
       return { ...s, prBox: { ...s.prBox, [m.workspaceId]: m.url ? { url: m.url } : { ...rest, error: m.error ?? "PR을 만들지 못했습니다" } } };
     }
+    case "local.ci.request":
+      return { ...s, ciBox: { ...s.ciBox, [m.workspaceId]: { chatId: m.chatId, busy: true } } };
+    case "git.ciLog": {
+      const box = s.ciBox[m.workspaceId];
+      if (!box?.busy) return s;
+      const done = (next: { error?: string; filled?: true }) => ({ ...s.ciBox, [m.workspaceId]: { chatId: box.chatId, ...next } });
+      if (!m.result) return { ...s, ciBox: done({ error: m.error ?? "로그를 읽지 못했습니다" }) };
+      // 로그를 읽는 동안 다른 곳으로 옮겼으면 엉뚱한 채팅에 넣지 않는다.
+      const w = activeWorkspaceView(s);
+      if (w?.id !== m.workspaceId || w.activeChat !== box.chatId || selectChat(s).term) return { ...s, ciBox: done({ error: "보던 채팅이 바뀌어 넣지 않았습니다. 다시 눌러 주세요" }) };
+      return { ...s, ciBox: done({ filled: true }), composerFill: { text: composeCiFix(m.result), n: (s.composerFill?.n ?? 0) + 1 } };
+    }
     case "git.commit":
     case "git.suggest": {
       const draft = s.commitBox[m.workspaceId]?.draft ?? "";
@@ -978,6 +995,8 @@ interface Actions {
   /** 창에 보이는 제목·본문으로 PR을 만든다. */
   createPr(): void;
   closePr(): void;
+  /** 실패한 CI 로그를 지금 보는 채팅의 입력창에 채운다(보내지 않는다). */
+  fixCi(): void;
   /** 활성 워크스페이스의 지금 가지를 push한다. confirmMain은 main·master 확인 창에 보인 이름. */
   push(branch: string, confirmMain?: string): void;
   /** 활성 워크스페이스의 폴더 목록을 받는다("" = 루트). fileRoot가 있으면 그 worktree 안. */
@@ -1116,6 +1135,11 @@ export const useStore = create<State & Actions>((set, get) => {
         if (get().activeWorkspace !== note.workspaceId) dispatch({ type: "local.workspace.select", id: note.workspaceId });
         dispatch({ type: "local.chat.select", workspaceId: note.workspaceId, chatId: note.chatId });
       });
+    }
+    // 입력창이 보이게 그 채팅 탭을 앞으로 가져온다.
+    if (m.type === "git.ciLog" && get().ciBox[m.workspaceId]?.filled) {
+      const layout = usePanes.getState().layouts[m.workspaceId];
+      if (layout) usePanes.getState().reveal(m.workspaceId, layout.focused, { kind: "chat", chatId: get().ciBox[m.workspaceId]!.chatId });
     }
     if (m.type === "chat.rewind" && m.result.state === "done") {
       for (const msg of rewindRefreshMsgs(get(), usePanes.getState().layouts)) socket?.send(msg);
@@ -1317,6 +1341,14 @@ export const useStore = create<State & Actions>((set, get) => {
     closePr() {
       const w = activeWorkspaceView(get());
       if (w) dispatch({ type: "local.pr.close", workspaceId: w.id });
+    },
+    fixCi() {
+      const w = activeWorkspaceView(get());
+      if (!w || get().ciBox[w.id]?.busy) return;
+      dispatch({ type: "local.ci.request", workspaceId: w.id, chatId: w.activeChat });
+      // 터미널 입력으로는 남이 만든 글을 보내지 않는다.
+      if (selectChat(get()).term) return dispatch({ type: "git.ciLog", workspaceId: w.id, error: "터미널로 보는 중에는 넣지 않습니다. 채팅으로 바꾼 뒤 눌러 주세요" });
+      socket?.send({ type: "git.ciLog", workspaceId: w.id });
     },
     suggestCommit() {
       const w = activeWorkspaceView(get());

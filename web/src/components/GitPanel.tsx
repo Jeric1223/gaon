@@ -40,6 +40,8 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
   const commit = useStore((s) => s.commit);
   const suggestCommit = useStore((s) => s.suggestCommit);
   const openAllDiffs = useStore((s) => s.openAllDiffs);
+  const fixCi = useStore((s) => s.fixCi);
+  const ci = useStore((s) => (wsId ? s.ciBox[wsId] : undefined));
   const quoteToChat = useStore((s) => s.quoteToChat);
 
   useEffect(() => {
@@ -115,6 +117,16 @@ export function GitPanel({ onClose }: { onClose: () => void }) {
             })}
           </ul>
         </details>
+      )}
+      {pr && checks?.level === "bad" && (
+        <div className="git-push">
+          <Button size="sm" variant="outline" disabled={!!ci?.busy} onClick={fixCi}>
+            {ci?.busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <MessageSquarePlus className="size-3.5" />}
+            {ci?.busy ? "로그 읽는 중…" : "채팅에서 고치기"}
+          </Button>
+          {ci?.filled && <p role="status">입력창에 로그를 채웠습니다. 확인한 뒤 직접 보내세요.</p>}
+          {ci?.error && <p className="git-commit-error" role="alert">{ci.error}</p>}
+        </div>
       )}
       {status === undefined && <p className="git-empty">불러오는 중…</p>}
       {status === null && <p className="git-empty">이 폴더는 git 저장소가 아닙니다. 터미널(⌃`)에서 <code>git init</code>을 실행하면 바뀐 파일을 여기서 봅니다.</p>}

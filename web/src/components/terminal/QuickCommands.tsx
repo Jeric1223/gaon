@@ -39,7 +39,7 @@ export function QuickCommandsMenu({ workspaceId }: { workspaceId: string }) {
                 useQuickCommands.getState().remove(workspaceId, q.id);
               }}
             >
-              <X className="size-3" />
+              <X className="size-3.5" />
             </button>
           </DropdownMenuItem>
         ))}

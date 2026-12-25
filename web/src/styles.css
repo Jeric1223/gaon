@@ -46,7 +46,7 @@
   /* 글자 단계: 본문 13 위로 16·20·24(비율 1.2 이상). 11은 보조 글자, 12는 고정폭 코드 전용(글꼴이 커 보여 따로 둔다). */
   --text-caption: 11px; --text-code: 12px; --text-body: 13px; --text-title: 16px; --text-heading: 20px; --text-display: 24px;
   /* 둥글기: 직접값 대신 이 다섯 단계와 원(999px·50%)만 쓴다. */
-  --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: var(--radius); --r-xl: 14px;
+  --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: var(--radius); --r-xl: 14px; --r-full: 999px;
   /* 움직임: 짧고 끝이 부드럽게. 줄이기 설정이면 아래 미디어 쿼리가 끈다. */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1); --dur-fast: 150ms; --dur: 200ms;
   --radius: 0.625rem; --app-header-height: 36px; --tab-row-height: 32px; --chat-max: 46rem;
@@ -324,7 +324,7 @@ button.usage-chip:hover { background: var(--muted); color: var(--foreground); }
 .issue-num { font-size: var(--text-caption); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .issue-title { font-size: var(--text-body); line-height: 1.35; overflow-wrap: anywhere; }
 .issue-meta { display: flex; flex-wrap: wrap; gap: 4px; }
-.issue-label, .issue-assignee { font-size: var(--text-caption); padding: 0 6px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); }
+.issue-label, .issue-assignee { font-size: var(--text-caption); padding: 0 6px; border-radius: var(--r-full); background: var(--muted); color: var(--muted-foreground); }
 .issue-actions { position: absolute; top: 8px; right: 8px; display: flex; flex-direction: column; gap: 6px; color: var(--muted-foreground); }
 .issue-actions a { color: inherit; } .issue-actions a:hover { color: var(--foreground); }
 .web-pane iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: white; }
@@ -398,7 +398,7 @@ main > .chat { flex: 1; min-height: 0; }
 /* 단계 표시: 끝난 단계는 체크, 지금 단계만 가온 색. */
 .start-steps { display: flex; gap: 16px; list-style: none; margin: 0 0 16px; padding: 0; font-size: var(--text-caption); color: var(--muted-foreground); }
 .start-steps li { display: flex; align-items: center; gap: 6px; }
-.start-steps .num { width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center; font-size: var(--text-caption); font-weight: 600; background: var(--muted); }
+.start-steps .num { width: 18px; height: 18px; border-radius: var(--r-full); display: grid; place-items: center; font-size: var(--text-caption); font-weight: 600; background: var(--muted); }
 .start-steps li.on { color: var(--foreground); font-weight: 500; }
 .start-steps li.on .num { background: var(--gaon); color: var(--gaon-foreground); }
 .start-steps li.done .num { background: color-mix(in oklab, var(--gaon) 18%, transparent); color: var(--gaon); }
@@ -547,7 +547,7 @@ aside.side[hidden] { display: none; }
 /* 파일 탭: 머리줄(경로·상태·저장) 아래 편집기가 칸을 채운다. */
 .pane-body > .file-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .file-tab-head { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
-.file-tab-wt { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 999px; font-size: var(--text-caption); color: var(--muted-foreground); background: var(--muted); white-space: nowrap; }
+.file-tab-wt { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: var(--r-full); font-size: var(--text-caption); color: var(--muted-foreground); background: var(--muted); white-space: nowrap; }
 .file-root { max-width: 9.5rem; height: 24px; padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); color: var(--foreground); font-size: var(--text-caption); }
 .file-tab-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: var(--font-mono); font-size: var(--text-caption); color: var(--muted-foreground); }
 .file-tab-state { font-size: var(--text-caption); color: var(--muted-foreground); white-space: nowrap; }

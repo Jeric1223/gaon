@@ -64,7 +64,7 @@ export function FileTab({ workspaceId, path, worktree }: { workspaceId: string; 
     <section className="file-tab" aria-label={`${path} 파일`}>
       <header className="file-tab-head">
         {worktree && (
-          <span className="file-tab-wt" title={`worktree ${worktree}의 파일`}><GitBranch className="size-3" aria-hidden />{worktree}</span>
+          <span className="file-tab-wt" title={`worktree ${worktree}의 파일`}><GitBranch className="size-3.5" aria-hidden />{worktree}</span>
         )}
         <span className="file-tab-path" title={path}><bdi>{path}</bdi></span>
         {file?.saving ? <span className="file-tab-state">저장 중…</span> : draft ? <span className="file-tab-state dirty">저장 안 됨</span> : null}

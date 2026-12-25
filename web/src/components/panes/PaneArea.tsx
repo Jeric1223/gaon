@@ -410,7 +410,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                   aria-label={`${labelOf(t)} 닫기`}
                   onClick={() => closeAny(t)}
                 >
-                  <X className="size-3" />
+                  <X className="size-3.5" />
                 </button>
               )}
             </div>

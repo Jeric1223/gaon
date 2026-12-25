@@ -96,7 +96,7 @@ export function DiffView({ diff, comments, onAdd, onRemove, onQuote }: { diff: F
                       {onRemove && (
                         <Tip label="코멘트 지우기">
                           <button className="diff-comment-x" aria-label="코멘트 지우기" onClick={() => onRemove(c.id)}>
-                            <X className="size-3" />
+                            <X className="size-3.5" />
                           </button>
                         </Tip>
                       )}

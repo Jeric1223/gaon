@@ -84,7 +84,7 @@ export function Onboarding({ pack, packId, step, onSkip }: { pack: PackManifest 
                   className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                 >
                   키 발급받기 ({link.host})
-                  <ExternalLink className="size-3" />
+                  <ExternalLink className="size-3.5" />
                 </a>
               )}
             </div>

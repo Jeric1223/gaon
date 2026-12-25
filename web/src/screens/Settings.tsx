@@ -238,7 +238,7 @@ function PackSecrets({ packId, pack }: { packId: string; pack: PackManifest }) {
                 {link && (
                   <a href={link.href} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 underline-offset-2 hover:text-foreground hover:underline">
                     키 발급받기 ({link.host})
-                    <ExternalLink className="size-3" />
+                    <ExternalLink className="size-3.5" />
                   </a>
                 )}
               </>

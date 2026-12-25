@@ -29,7 +29,7 @@ export function Start() {
           <ol className="start-steps">
             {steps.map((x, i) => (
               <li key={x.title} className={cn(x.done && "done", i === current && "on")} aria-current={i === current ? "step" : undefined}>
-                <span className="num">{x.done ? <Check className="size-3" /> : i + 1}</span>
+                <span className="num">{x.done ? <Check className="size-3.5" /> : i + 1}</span>
                 {x.title}
               </li>
             ))}

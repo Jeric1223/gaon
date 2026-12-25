@@ -118,7 +118,7 @@ function AgentSection() {
                 {h.installed ? <Badge variant="secondary">설치됨</Badge> : <Badge variant="outline">설치 필요</Badge>}
               </span>
             }
-            description={h.installed ? `로그인이 필요하면 ${h.loginCommand}` : h.installHint}
+            description={h.installed ? <>로그인이 필요하면 <code className="font-mono">{h.loginCommand}</code></> : <code className="font-mono">{h.installHint}</code>}
             control={
               harness === h.id ? (
                 <Badge>사용 중</Badge>

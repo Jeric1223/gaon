@@ -35,8 +35,8 @@ export function Onboarding({ pack, packId, step, onSkip }: { pack: PackManifest 
           <label key={h.id} className="row">
             <input type="radio" name="harness" disabled={!h.installed} checked={s.harness === h.id} onChange={() => s.chooseHarness(h.id)} />
             <span>{h.label}</span>
-            {!h.installed && <small>설치 필요: {h.installHint}</small>}
-            {h.installed && <small>설치됨 (로그인이 필요하면 `{h.loginCommand}`)</small>}
+            {!h.installed && <small>설치 필요: <code>{h.installHint}</code></small>}
+            {h.installed && <small>설치됨 (로그인이 필요하면 <code>{h.loginCommand}</code>)</small>}
           </label>
         ))}
       </div>

@@ -385,6 +385,12 @@ main > .chat { flex: 1; min-height: 0; }
 .md-codeblock pre { margin: 0; padding: 6px 12px 12px; overflow-x: auto; font-size: var(--text-code); line-height: 1.5; }
 .start { max-width: 40rem; width: 100%; margin: 0 auto; padding: 12vh 24px 48px; }
 .start h2 { margin: 0 0 16px; }
+/* 시작 화면 안의 단계는 위 제목·단계 표시와 왼쪽 선을 맞춘다(따로 뜰 때의 24px 안쪽 여백을 뺀다). */
+.start .step { padding: 8px 0 0; }
+.step small code { font-family: var(--font-mono); }
+/* 스킬·팩 마법사: 왼쪽 위에 붙지 않게 시작 화면처럼 가운데 열에, 항목 사이는 16px. 지침(마크다운)은 고정폭. */
+.step.wizard { width: 100%; max-width: 40rem; margin: 0 auto; padding: 8vh 24px 48px; gap: 16px; }
+.step.wizard textarea { font-family: var(--font-mono); font-size: var(--text-code); }
 .start-head { display: flex; gap: 14px; align-items: center; margin-bottom: 24px; }
 .start-head h2 { margin: 0; font-size: var(--text-display); font-weight: 600; letter-spacing: -0.01em; }
 .start-head p { margin: 2px 0 0; color: var(--muted-foreground); font-size: var(--text-body); }

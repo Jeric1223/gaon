@@ -697,3 +697,17 @@ aside.side[hidden] { display: none; }
 .tab-strip[data-more="right"] { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
 .tab-strip[data-more="left"] { mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
 .tab-strip[data-more="both"] { mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
+
+/* 총괄 비서: 작업 칸 위에 덮는다(아래 칸과 터미널은 그대로 남는다). */
+main { position: relative; }
+.chief { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; min-height: 0; background: var(--background); }
+.chief-head { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
+.chief-head small { color: var(--muted-foreground); }
+.chief-log { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 16px; }
+.chief-log > * { margin: 0; width: 100%; max-width: 720px; align-self: center; overflow-wrap: anywhere; }
+.chief-log .chief-user { width: fit-content; max-width: min(560px, 90%); align-self: flex-end; margin-right: max(0px, calc((100% - 720px) / 2)); padding: 8px 12px; border-radius: var(--r-xl); background: var(--muted); white-space: pre-wrap; }
+.chief-tool, .chief-empty { color: var(--muted-foreground); font-size: var(--text-caption); }
+.chief-notice { padding: 8px 12px; border-radius: var(--r-sm); border: 1px solid var(--border); font-size: var(--text-body); white-space: pre-wrap; }
+.chief-input { display: flex; align-items: flex-end; gap: 8px; width: 100%; max-width: 752px; align-self: center; padding: 8px 16px 12px; }
+.chief-input textarea { flex: 1; min-width: 0; resize: none; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--background); color: var(--foreground); font: inherit; }
+aside.side .chief-link { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }

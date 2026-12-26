@@ -83,8 +83,8 @@ export function PaneArea(actions: Actions) {
     const onKey = (e: KeyboardEvent) => {
       if (!isCloseTabKey(e)) return;
       e.preventDefault();
-      // 대화상자가 떠 있으면 뒤의 탭을 닫지 않는다. 하단 터미널 패널의 ⌘W는 패널 몫이다.
-      if (document.querySelector('[role="dialog"]') || (e.target as Element | null)?.closest?.(".term-panel")) return;
+      // 대화상자나 비서 화면이 떠 있으면 뒤의 탭을 닫지 않는다. 하단 터미널 패널의 ⌘W는 패널 몫이다.
+      if (useStore.getState().chiefOpen || document.querySelector('[role="dialog"]') || (e.target as Element | null)?.closest?.(".term-panel")) return;
       const l = usePanes.getState().layouts[w.id];
       const { workspaces, chats } = useStore.getState();
       const hit = l && closeTarget(l, workspaces.find((x) => x.id === w.id)?.chats.length ?? 0);
@@ -115,7 +115,8 @@ export function PaneArea(actions: Actions) {
         return target ? s.selectWorkspace(target.id) : undefined;
       }
       const l = usePanes.getState().layouts[w.id];
-      if (l) usePanes.getState().split(w.id, l.focused, hit.direction);
+      // 보이지 않는 칸은 나누지 않는다.
+      if (l && !s.chiefOpen) usePanes.getState().split(w.id, l.focused, hit.direction);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

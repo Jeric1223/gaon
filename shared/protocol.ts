@@ -239,6 +239,20 @@ export interface PhoneWorkspace {
   chats: PhoneChat[];
 }
 
+/** 비서 대화의 한 줄. tool은 읽은 것, notice는 가온이 알리는 말. */
+export interface ChiefItem {
+  type: "user" | "assistant" | "tool" | "notice";
+  text: string;
+}
+export const CHIEF_MODELS = ["sonnet", "opus", "haiku"] as const;
+export type ChiefModel = (typeof CHIEF_MODELS)[number];
+export const CHIEF_TEXT_MAX = 8000;
+export interface ChiefState {
+  items: ChiefItem[];
+  busy: boolean;
+  model: ChiefModel;
+}
+
 export type ClientMsg =
   | { type: "ping" }
   /** 폰 연결용 일회용 링크를 만든다(서버가 폰 접속 포트를 연다). terminal이면 이 링크로 붙는 폰이 셸을 쓸 수 있다. 응답은 phone.pair. */
@@ -319,6 +333,11 @@ export type ClientMsg =
   /** 워크스페이스 폴더의 지난 Claude 세션 목록. */
   | { type: "history.list"; workspaceId: string }
   | ({ type: "goal.start"; workspaceId: string; chatId: string } & GoalStart)
+  /** 비서 대화를 보고, 이후의 변화를 받는다. 응답은 chief.state. */
+  | { type: "chief.open" }
+  | { type: "chief.send"; text: string }
+  | { type: "chief.stop" }
+  | { type: "chief.model"; model: ChiefModel }
   | { type: "limits.get" }
   | ({ type: "limits.set" } & GoalLimitSettings)
   | { type: "project.list" }
@@ -451,6 +470,7 @@ export type ServerMsg =
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "goal.update"; goal: Goal }
   | ({ type: "limits"; spentUsd?: number; error?: string } & GoalLimitSettings)
+  | ({ type: "chief.state" } & ChiefState)
   | { type: "projects"; list: Project[] }
   | { type: "goal.list"; workspaceId: string; goals: Goal[] }
   | { type: "squad.compare"; workspaceId: string; squadId: string; taskId: string; view?: SquadCompare; error?: string; notice?: string }

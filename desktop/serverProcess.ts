@@ -23,6 +23,7 @@ import { createPlanner, createSynth } from "../server/goal/squadJudge";
 import { GoalStore, SquadStore } from "../server/goal/store";
 import { TrustStore } from "../server/packs/trust";
 import { GoalLimits } from "../server/chief/limits";
+import { ChiefService } from "../server/chief/service";
 import { ProjectStore } from "../server/chief/projects";
 import { SetupStore } from "../server/worktreeSetup";
 
@@ -41,6 +42,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   const accounts = new AccountStore(settingsDir);
   const limits = new GoalLimits(path.join(settingsDir, "chief"));
   const projects = new ProjectStore(path.join(settingsDir, "chief", "projects.json"));
+  const chief = new ChiefService({ dir: path.join(settingsDir, "chief"), open: openSession, projects, goals, hub, limits, hasSession: claudeHistory.has });
   const bots = createBotService({ hub, secrets: opts.secrets });
   const phone = createPhoneService({
     hub,
@@ -70,6 +72,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
         goals,
         limits,
         projects,
+        chief,
         accounts,
         judge: createJudge(openSession),
         squads,
@@ -87,5 +90,5 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     },
   });
   const busyTerminals = () => connections.reduce((n, c) => n + c.busyTerminals(), 0);
-  return { port: s.port, token, busyTerminals, close: () => Promise.all([...connections.map((c) => c.close()), s.close(), phone.close()]).then(() => bots.close()) };
+  return { port: s.port, token, busyTerminals, close: () => Promise.all([...connections.map((c) => c.close()), s.close(), phone.close(), chief.close()]).then(() => bots.close()) };
 }

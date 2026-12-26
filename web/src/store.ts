@@ -4,7 +4,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
+import type { ChiefModel, ChiefState, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
@@ -230,6 +230,10 @@ export interface State {
   /** 마지막으로 받은 Claude 요금제 사용량과 받은 시각(ms). 조회할 수 없으면 null. */
   usage: { claude: UsageLimits; at: number } | null;
   limits: Extract<ServerMsg, { type: "limits" }> | null;
+  /** 총괄 비서 대화(서버가 주인)와 그 화면을 보고 있는지, 쓰던 글. */
+  chief: ChiefState | null;
+  chiefOpen: boolean;
+  chiefDraft: string;
   projects: Project[] | null;
   /** 앱 전체 CPU(%)·메모리(MB). 상태 표시줄이 주기적으로 묻는다. */
   stats: { cpu: number; memMb: number } | null;
@@ -305,6 +309,8 @@ function markSeen(s: State): State {
 export type LocalMsg =
   | { type: "local.connected"; connected: boolean }
   | { type: "local.permission.answered"; id: string }
+  | { type: "local.chief"; open: boolean }
+  | { type: "local.chiefDraft"; text: string }
   /** 되돌리기 창. blocked면 서버에 묻지 않고 이유만 보인다. */
   | { type: "local.rewind.open"; workspaceId: string; chatId: string; uuid: string; blocked?: string }
   | { type: "local.rewind.apply" }
@@ -397,6 +403,9 @@ export const initialState = (): State => ({
   workspaceDir: null,
   secretNames: {},
   workspaces: [],
+  chief: null,
+  chiefOpen: false,
+  chiefDraft: "",
   activeWorkspace: null,
   chats: {},
   notice: null,
@@ -654,7 +663,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], setup: undefined, stale: true as const } : c]),
       );
       // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
-      return { ...s, connected: false, chats, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {}, squadCompare: {} };
+      return { ...s, connected: false, chats, chief: s.chief && { ...s.chief, busy: false }, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {}, squadCompare: {} };
     }
     case "local.rewind.open":
       return { ...s, rewind: { workspaceId: m.workspaceId, chatId: m.chatId, uuid: m.uuid, ...(m.blocked ? { result: { state: "error" as const, message: m.blocked } } : {}) } };
@@ -865,6 +874,17 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, notice: { kind: "failed", message: m.message } };
     case "limits":
       return { ...s, limits: m };
+    case "chief.state": {
+      const { type: _, ...chief } = m;
+      // 보낸 글이 대화에 실린 것을 확인한 뒤에 입력창을 비운다(거절되면 글이 남는다).
+      const last = [...chief.items].reverse().find((i) => i.type === "user")?.text;
+      const sent = chief.busy && !s.chief?.busy && last === s.chiefDraft;
+      return { ...s, chief, ...(sent ? { chiefDraft: "" } : {}) };
+    }
+    case "local.chief":
+      return { ...s, chiefOpen: m.open };
+    case "local.chiefDraft":
+      return { ...s, chiefDraft: m.text };
     case "projects":
       return { ...s, projects: m.list };
     case "usage":
@@ -1226,6 +1246,12 @@ interface Actions {
   /** 사용량을 다시 묻는다. 서버가 간격을 제한하므로 자주 불러도 된다. */
   refreshUsage(): void;
   loadChiefSettings(): void;
+  /** 비서 화면을 열거나 닫는다. */
+  showChief(open: boolean): void;
+  setChiefDraft(text: string): void;
+  sendChief(text: string): void;
+  stopChief(): void;
+  setChiefModel(model: ChiefModel): void;
   setLimits(limits: GoalLimitSettings): void;
   describeProject(id: string, description: string): void;
   removeProject(id: string): void;
@@ -1327,6 +1353,7 @@ export const useStore = create<State & Actions>((set, get) => {
       socket = connectSocket(dispatch, (connected) => {
         dispatch({ type: "local.connected", connected });
         if (connected) socket?.send({ type: "term.profile.get" });
+        if (connected && get().chiefOpen) socket?.send({ type: "chief.open" });
         // 다시 붙은 서버는 아무것도 열려 있지 않다. 열어 두었던 워크스페이스를 다시 열고, 채팅은 workspace.ready를 받으면 잇는다.
         if (connected && get().workspaces.length) restoreMsgs(pickLayout(get())).forEach((o) => socket?.send(o));
       });
@@ -1364,16 +1391,26 @@ export const useStore = create<State & Actions>((set, get) => {
       if (workspaceId) dispatch({ type: "local.pack.confirm.dismiss", workspaceId, packId });
     },
     chooseHarness: (id) => dispatch({ type: "local.harness", id }),
-    openWorkspace: (dir, packId) => socket?.send(packId ? { type: "workspace.create", dir, packId } : { type: "workspace.open", dir }),
-    openChatSpace: () => socket?.send({ type: "workspace.open", chat: true }),
+    openWorkspace: (dir, packId) => {
+      dispatch({ type: "local.chief", open: false });
+      socket?.send(packId ? { type: "workspace.create", dir, packId } : { type: "workspace.open", dir });
+    },
+    openChatSpace: () => {
+      dispatch({ type: "local.chief", open: false });
+      socket?.send({ type: "workspace.open", chat: true });
+    },
     restoreWorkspaces() {
       const saved = loadLayout();
       for (const [dir, chats] of Object.entries(saved?.chats ?? {})) savedChats.set(dir, chats);
       restoreMsgs(saved).forEach((m) => socket?.send(m));
     },
     closeWorkspace: (id) => socket?.send({ type: "workspace.close", workspaceId: id }),
-    selectWorkspace: (id) => dispatch({ type: "local.workspace.select", id }),
+    selectWorkspace: (id) => {
+      dispatch({ type: "local.chief", open: false });
+      dispatch({ type: "local.workspace.select", id });
+    },
     newChat(opts) {
+      dispatch({ type: "local.chief", open: false });
       const harness = opts?.harness ?? get().harness;
       const w = activeWorkspaceView(get());
       if (!harness || !w) return;
@@ -1443,11 +1480,13 @@ export const useStore = create<State & Actions>((set, get) => {
       if (w) socket?.send({ type: "git.diffAll", workspaceId: w.id });
     },
     openAllDiffs() {
+      dispatch({ type: "local.chief", open: false });
       const w = activeWorkspaceView(get());
       const layout = w && usePanes.getState().layouts[w.id];
       if (w && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "diff" });
     },
     openWeb(input) {
+      dispatch({ type: "local.chief", open: false });
       const w = activeWorkspaceView(get());
       const layout = w && usePanes.getState().layouts[w.id];
       const url = localUrl(input, ownPorts());
@@ -1548,6 +1587,7 @@ export const useStore = create<State & Actions>((set, get) => {
       if (w) socket?.send({ type: "tree.list", workspaceId: w.id, dir, ...(worktree ? { worktree } : {}) });
     },
     openFile(path, worktree) {
+      dispatch({ type: "local.chief", open: false });
       const w = activeWorkspaceView(get());
       const layout = w && usePanes.getState().layouts[w.id];
       if (!w || !layout) return;
@@ -1606,6 +1646,7 @@ export const useStore = create<State & Actions>((set, get) => {
       if (w) socket?.send({ type: "git.issues", workspaceId: w.id });
     },
     openIssues() {
+      dispatch({ type: "local.chief", open: false });
       const w = activeWorkspaceView(get());
       const layout = w && usePanes.getState().layouts[w.id];
       if (w && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "issues" });
@@ -1639,6 +1680,7 @@ export const useStore = create<State & Actions>((set, get) => {
       if (query.trim()) socket?.send({ type: "history.search", workspaceId: w.id, query });
     },
     resumeSession(sessionId) {
+      dispatch({ type: "local.chief", open: false });
       const { harness } = get();
       const w = activeWorkspaceView(get());
       if (!harness || !w) return;
@@ -1651,6 +1693,7 @@ export const useStore = create<State & Actions>((set, get) => {
       if (w) dispatch({ type: "local.chat.rename", workspaceId: w.id, chatId, title });
     },
     selectChat(chatId) {
+      dispatch({ type: "local.chief", open: false });
       const w = activeWorkspaceView(get());
       if (w) dispatch({ type: "local.chat.select", workspaceId: w.id, chatId });
     },
@@ -1804,7 +1847,16 @@ export const useStore = create<State & Actions>((set, get) => {
     listBrowse: (dir) => socket?.send({ type: "fs.list", path: dir }),
     clearBrowse: () => dispatch({ type: "local.browse.clear" }),
     refreshUsage: () => socket?.send({ type: "usage.get" }),
+    showChief(open) {
+      dispatch({ type: "local.chief", open });
+      if (open) socket?.send({ type: "chief.open" });
+    },
+    setChiefDraft: (text) => dispatch({ type: "local.chiefDraft", text }),
+    sendChief: (text) => socket?.send({ type: "chief.send", text }),
+    stopChief: () => socket?.send({ type: "chief.stop" }),
+    setChiefModel: (model) => socket?.send({ type: "chief.model", model }),
     loadChiefSettings() {
+      socket?.send({ type: "chief.open" });
       socket?.send({ type: "limits.get" });
       socket?.send({ type: "project.list" });
     },

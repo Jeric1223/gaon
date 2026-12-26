@@ -9,6 +9,7 @@ import { GoalStore, SquadStore } from "../goal/store";
 import { Hub } from "../phone/hub";
 import { GoalLimits } from "./limits";
 import { ProjectStore } from "./projects";
+import { ChiefService } from "./service";
 
 let tmp: string;
 let repo: string;
@@ -160,4 +161,48 @@ test("금액 없이 끝난 작업 턴은 0이 아니라 모르는 비용으로 �
   await until(() => t.last("goal.update")?.goal.status === "done");
   expect(t.last("goal.update")!.goal).toMatchObject({ costUnknown: true, costUsd: 0 });
   expect(await t.limits.spentToday()).toBe(4);
+});
+
+test("창마다 연결이 달라도 비서 대화는 하나이고, 폰은 쓰지 못한다", async () => {
+  const opened: unknown[] = [];
+  const chief = new ChiefService({
+    dir: path.join(tmp, "chief"),
+    projects: new ProjectStore(),
+    goals: new GoalStore(),
+    limits: new GoalLimits(),
+    open: (o) => (
+      opened.push(o),
+      {
+        async *send() {
+          yield { type: "text" as const, text: "답" };
+          yield { type: "done" as const, sessionId: "s", costUsd: 0 };
+        },
+        interrupt: async () => {},
+        close: async () => {},
+      }
+    ),
+  });
+  const hub = new Hub();
+  const phone: ServerMsg[] = [];
+  hub.subscribe((e) => phone.push(e.msg));
+  const a = setup({ chief, hub });
+  const b = setup({ chief, hub });
+  await a.c.handle({ type: "chief.open" });
+  await b.c.handle({ type: "chief.open" });
+  await a.c.handle({ type: "chief.send", text: "안녕" });
+  await until(() => b.last("chief.state")?.items.length === 2 && !b.last("chief.state")!.busy);
+  expect(a.last("chief.state")).toEqual(b.last("chief.state")!);
+  expect(opened).toHaveLength(1);
+  expect(phone.filter((m) => m.type === "chief.state")).toEqual([]);
+  for (const type of ["chief.open", "chief.send", "chief.stop", "chief.model"]) {
+    await expect(hub.route("x", { type } as ClientMsg)).rejects.toThrow("폰에서 쓸 수 없는 명령");
+    await a.c.handle({ type, text: "폰에서" } as unknown as ClientMsg, "phone");
+    expect(a.last("error")!.message).toContain("폰에서 쓸 수 없는");
+  }
+  // 닫은 창에는 더 보내지 않는다.
+  const count = a.sent.length;
+  await a.c.close();
+  await b.c.handle({ type: "chief.send", text: "또" });
+  await until(() => b.last("chief.state")?.items.length === 4 && !b.last("chief.state")!.busy);
+  expect(a.sent.length).toBe(count);
 });

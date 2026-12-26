@@ -1,3 +1,4 @@
+import { CHIEF_MODELS, type ChiefModel } from "../../../shared/protocol";
 import { useState, type ReactNode, useEffect } from "react";
 import { ArrowLeft, Bot, Briefcase, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -241,7 +242,7 @@ function PacksSection() {
 
 /** 데스크톱 앱에서만 보인다(브라우저로 열면 폴더를 열 수 없다). */
 function ChiefSection() {
-  const { limits, projects, loadChiefSettings, setLimits, describeProject, removeProject } = useStore();
+  const { limits, projects, chief, loadChiefSettings, setLimits, setChiefModel, describeProject, removeProject } = useStore();
   // 설정 화면에는 오류 알림 자리가 없다. 이 화면을 연 뒤에 온 오류만 보인다.
   const notice = useStore((s) => s.notice);
   const [before] = useState(notice);
@@ -254,6 +255,17 @@ function ChiefSection() {
   );
   return (
     <Section title="비서" description="목표의 상한과, 서버가 연 적 있는 프로젝트를 관리합니다.">
+      <Group title="비서 대화">
+        <Row
+          label="비서 모델"
+          description="다음 답부터 적용합니다. 비서의 비용도 하루 비용에 더합니다."
+          control={
+            <select aria-label="비서 모델" className="h-8 rounded-md border bg-background px-2" value={chief?.model ?? "sonnet"} disabled={!chief} onChange={(e) => setChiefModel(e.target.value as ChiefModel)}>
+              {CHIEF_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          }
+        />
+      </Group>
       <Group title="목표 상한">
         <Row label="동시에 도는 목표" description="넘으면 시작·재개·예약 실행을 하지 않고 이유를 알립니다." control={number("동시에 도는 목표", "maxConcurrent")} />
         <Row label="하루 비용($)" description={limits?.error ?? `이 컴퓨터의 날짜 기준. 오늘 $${(limits?.spentUsd ?? 0).toFixed(2)} 썼습니다. 넘으면 도는 목표는 턴이 끝난 뒤 일시정지합니다. 금액을 알려 주지 않는 실행(Codex 등)은 그 목표의 비용 상한(없으면 하루 상한 ÷ 동시 목표 수)을 그날 쓴 것으로 칩니다.`} control={number("하루 비용 상한", "dailyUsd")} />

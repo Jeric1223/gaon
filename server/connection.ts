@@ -6,6 +6,7 @@ import { MAKER_INSTRUCTION, packInstruction } from "./maker/instruction";
 import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
 import { ranWithoutCost } from "./goal/cost";
+import type { ChiefService } from "./chief/service";
 import { gitCommit, gitStage, stagedSummary } from "./git/commit";
 import { gitIssue, gitIssues, lookupPr } from "./git/pr";
 import { gitPush } from "./git/ship";
@@ -126,6 +127,8 @@ export interface ConnectionDeps {
   limits?: GoalLimits;
   /** 연 적 있는 폴더 목록. 없으면 기억하지 않는다. */
   projects?: ProjectStore;
+  /** 총괄 비서(서버에 하나). */
+  chief?: ChiefService;
   /** 분업(목표를 하위 작업으로 나눠 동시에 돌리기). judge와 셋 다 있을 때만 쓴다. */
   squads?: SquadStore;
   planner?: Planner;
@@ -278,6 +281,7 @@ export class Connection {
   }
 
   private unregister?: () => void;
+  private unchief?: () => void;
   /** 목표 모드 루프. judge가 있을 때만 있다. */
   private goals?: GoalRunner;
   /** 분업. goals와 planner·synth가 있을 때만 있다. */
@@ -529,6 +533,22 @@ export class Connection {
     switch (msg.type) {
       case "ping":
         return;
+      case "chief.open":
+      case "chief.send":
+      case "chief.stop":
+      case "chief.model": {
+        // 폰·봇은 비서를 쓰지 않는다(hub의 허용 목록에도 없다).
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        const chief = this.deps.chief;
+        if (!chief) throw new Error("비서를 쓸 수 없습니다");
+        this.unchief ??= chief.subscribe((state) => this.send({ type: "chief.state", ...state }));
+        // 답은 오래 걸리고 구독으로 온다. 기다리면 같은 연결의 다음 메시지(중단)가 밀린다.
+        if (msg.type === "chief.send") void chief.send(msg.text).catch((e) => this.send({ type: "error", message: e instanceof Error ? e.message : String(e) }));
+        else if (msg.type === "chief.stop") await chief.stop();
+        else if (msg.type === "chief.model") await chief.setModel(msg.model);
+        else this.send({ type: "chief.state", ...(await chief.state()) });
+        return;
+      }
       case "phone.pair": {
         if (!this.deps.phone) throw new Error("폰 연결을 쓸 수 없습니다");
         const { link, expiresAt } = await this.deps.phone.pair({ terminal: !!msg.terminal });
@@ -1778,6 +1798,7 @@ export class Connection {
   private async shutdown(): Promise<void> {
     clearInterval(this.scheduleTimer);
     this.unregister?.();
+    this.unchief?.();
     this.cancelOpening("");
     const terminals = this.terminals.closeAll();
     await this.goals?.closeAll("연결 끊김");

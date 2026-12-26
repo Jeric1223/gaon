@@ -25,6 +25,7 @@ import { AccountStore } from "./accounts";
 import { createPlanner, createSynth } from "./goal/squadJudge";
 import { GoalStore, SquadStore } from "./goal/store";
 import { GoalLimits } from "./chief/limits";
+import { ChiefService } from "./chief/service";
 import { ProjectStore } from "./chief/projects";
 
 // 처리되지 않은 오류를 ~/.gaon/logs/에 남긴다.
@@ -53,6 +54,7 @@ const squads = new SquadStore(path.join(settingsDir, "squads.json"));
 const accounts = new AccountStore(settingsDir);
 const limits = new GoalLimits(path.join(settingsDir, "chief"));
 const projects = new ProjectStore(path.join(settingsDir, "chief", "projects.json"));
+const chief = new ChiefService({ dir: path.join(settingsDir, "chief"), open: openSession, projects, goals, hub, limits, hasSession: claudeHistory.has });
 // 봇 시험용: GAON_BOT_BASE_TELEGRAM 등으로 가짜 서버 주소를 줄 수 있다.
 const bots = createBotService({
   hub,
@@ -73,7 +75,7 @@ const s = await startServer({
   port: Number(process.env.GAON_SERVER_PORT ?? BRAND.serverPort),
   localToken: token,
   makeConnection: (send) =>
-    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, prWriter: suggestPr, history: claudeHistory, goals, limits, projects, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, setups, hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") } satisfies AppDeps),
+    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, prWriter: suggestPr, history: claudeHistory, goals, limits, projects, chief, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, setups, hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") } satisfies AppDeps),
 });
 console.log(`server on 127.0.0.1:${s.port} (packs: ${packs.map((p) => p.manifest.id).join(", ") || "없음"})`);
 console.log(`웹 접속: http://127.0.0.1:${process.env.GAON_WEB_PORT ?? BRAND.webPort}/#port=${s.port}&token=${token}`);

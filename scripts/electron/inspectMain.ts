@@ -22,7 +22,7 @@ const page = (port: number) => `<!doctype html><meta charset="utf-8"><body style
 <input type="password" value="CANARY-password-attr">
 <input type="password" id="typed">
 <script>window.inline = "CANARY-script";</script>
-<style>.secret, input { display: block; width: 200px; height: 20px; border: 0; background: rgb(0,255,0); visibility: visible !important; transition: visibility 5s; }</style>
+<style>.secret, input { display: block; width: 200px; height: 20px; border: 0; background: rgb(0,255,0); visibility: visible !important; transition: visibility 5s; } #wrap input, #wrap iframe { visibility: visible !important; }</style>
 <input type="text" autocomplete="current-password" value="CANARY-shown">
 <input type="text" name="user_password" value="CANARY-shown">
 <iframe srcdoc="<body style='margin:0;background:rgb(0,255,0)'><input type=password value=CANARY-frame>" style="display:block;border:0;width:200px;height:30px"></iframe>
@@ -43,6 +43,8 @@ console.warn("WARN-not-counted");
 console.error("화면 오류 하나");
 console.error("token=CANARY-console");
 console.error("load http://127.0.0.1/x?k=CANARY-consoleurl");
+console.error("access_key=CANARY-accesskey");
+console.error("got ghp_CANARYCANARY1234");
 setTimeout(() => { throw new Error("터진 오류"); });
 fetch("/missing?k=CANARY-failquery").catch(() => {});
 fetch("/broken", { method: "POST", body: "CANARY-body" }).catch(() => {});

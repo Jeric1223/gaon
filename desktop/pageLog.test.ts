@@ -70,7 +70,7 @@ test("수는 모두 세고 내용은 최근 50개만 둔다", () => {
 });
 
 test("비밀로 보이는 콘솔 글은 통째로 빼고, 섞인 주소는 가리고, 긴 글은 자른다", () => {
-  for (const m of ["password=CANARY", "Authorization: Basic CANARY", 'body {"accessToken":"CANARY"}', "Set-Cookie: a=CANARY", "api_key = CANARY", "sessionId: CANARY", "client_secret:\nCANARY", "Bearer CANARYCANARY", "eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.CANARY"]) expect(cleanMessage(m)).toBe(DROPPED);
+  for (const m of ["password=CANARY", "Authorization: Basic CANARY", 'body {"accessToken":"CANARY"}', "Set-Cookie: a=CANARY", "api_key = CANARY", "sessionId: CANARY", "client_secret:\nCANARY", "Bearer CANARYCANARY", "access_key=CANARY", "credential: CANARY", "private key = CANARY", "passphrase=CANARY", "got ghp_CANARYCANARY1234", "using sk-ant-CANARYCANARY", "AKIAIOSFODNN7CANARY0", "xoxb-CANARYCANARY", "eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.CANARY"]) expect(cleanMessage(m)).toBe(DROPPED);
   expect(cleanMessage("fetch http://u:CANARY@h/p?q=CANARY#CANARY failed\n  at data:text/plain,CANARY")).not.toContain("CANARY");
   expect(cleanMessage("Unexpected token < in JSON")).toBe("Unexpected token < in JSON");
   expect(cleanMessage("x".repeat(400))).toHaveLength(301);
@@ -111,4 +111,20 @@ test("붙는 webview를 보고, 세션의 요청 결과를 받고, 읽기 요청
   completed({ webContentsId: 7, method: "POST", url: "http://localhost:3000/a", statusCode: 404 });
   failed({ webContentsId: 7, method: "GET", url: "http://localhost:3000/b", error: "net::ERR_EMPTY_RESPONSE" });
   expect(ipc.get("gaon:pagelog:read")!({ sender: host }, 7)).toMatchObject({ failures: 2 });
+});
+
+test("경로에 든 알려진 꼴의 토큰은 지운다", () => {
+  const s = setup();
+  s.open(1);
+  s.logs.request({ webContentsId: 1, method: "GET", url: "http://localhost:3000/t/ghp_CANARYCANARY1234/x", statusCode: 404 });
+  expect(s.logs.read(host, 1)!.failureLines).toEqual(["GET http://localhost:3000/t/…/x → 404"]);
+});
+
+test("브라우저 칸 세션이 아닌 webview는 듣지도 알리지도 않는다", async () => {
+  const s = setup();
+  const g = s.open(2, { session: {} });
+  say(g, "boom");
+  s.logs.request({ webContentsId: 2, method: "GET", url: "http://localhost:3000/x", statusCode: 500 });
+  await settle();
+  expect([g.listenerCount("console-message"), s.sent]).toEqual([0, []]);
 });

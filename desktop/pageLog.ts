@@ -7,11 +7,15 @@ import { checkTarget, type InspectDeps } from "./inspect";
 const KEEP = 50;
 const LINE_MAX = 300;
 export const DROPPED = "(비밀로 보이는 내용이 있어 뺌)";
-const SECRET = /(password|passwd|pwd|token|secret|cookie|authorization|api[-_ ]?key|session)[\w-]*["']?\s*[:=]|\bBearer\s+[\w.~+/-]{8,}|\beyJ[\w-]{8,}\.[\w-]{8,}\./i;
+// 이름 없이도 꼴로 알 수 있는 토큰(GitHub·GitLab·sk-·AWS·Slack).
+const TOKENS = /\b(gh[pousr]_|github_pat_|glpat-|sk-|xox[abprs]-)[\w-]{8,}|\bAKIA[0-9A-Z]{16}/g;
+const SECRET = /(password|passwd|passphrase|pwd|token|secret|cookie|credential|authorization|(api|access|private)[-_ ]?key|session)[\w-]*["']?\s*[:=]|\bBearer\s+[\w.~+/-]{8,}|\beyJ[\w-]{8,}\.[\w-]{8,}\./i;
 
+/** 주소를 가리고, 경로에 든 알려진 꼴의 토큰도 지운다. */
+const cleanUrl = (url: string) => cut(maskUrl(url).replace(TOKENS, "…"));
 const cut = (s: string) => (s.length > LINE_MAX ? `${s.slice(0, LINE_MAX)}…` : s);
 /** 콘솔 글 하나를 담을 모양으로. 비밀로 보이면 일부만 지우지 않고 통째로 뺀다. */
-export const cleanMessage = (message: string) => (SECRET.test(message) ? DROPPED : cut(maskText(message).replace(/\s*\n\s*/g, " ⏎ ")));
+export const cleanMessage = (message: string) => (SECRET.test(message) || message.search(TOKENS) >= 0 ? DROPPED : cut(maskText(message).replace(/\s*\n\s*/g, " ⏎ ")));
 
 type Listener = (...args: any[]) => void;
 export interface LoggedGuest {
@@ -63,7 +67,7 @@ export function createPageLogs(deps: PageLogDeps) {
       logs.set(id, empty());
       const onConsole: Listener = (e) => {
         if (e.level !== "error") return;
-        add(id, "errors", `${cleanMessage(String(e.message))}${e.sourceId ? ` (${cut(maskUrl(String(e.sourceId)))}:${Number(e.lineNumber) || 0})` : ""}`);
+        add(id, "errors", `${cleanMessage(String(e.message))}${e.sourceId ? ` (${cleanUrl(String(e.sourceId))}:${Number(e.lineNumber) || 0})` : ""}`);
       };
       const onNavigate: Listener = (details) => {
         if (!details.isMainFrame || details.isSameDocument) return;
@@ -85,7 +89,7 @@ export function createPageLogs(deps: PageLogDeps) {
     /** 끝난 요청. 400 이상의 응답과 연결 실패를 센다. 화면이 스스로 그만둔 요청(이동·취소)은 세지 않는다. */
     request({ webContentsId, method, url, statusCode, error }: Request): void {
       const failed = error !== undefined ? error !== "net::ERR_ABORTED" : (statusCode ?? 0) >= 400;
-      if (failed && webContentsId !== undefined) add(webContentsId, "failures", `${method} ${cut(maskUrl(url))} → ${error ?? statusCode}`);
+      if (failed && webContentsId !== undefined) add(webContentsId, "failures", `${method} ${cleanUrl(url)} → ${error ?? statusCode}`);
     },
     read(sender: unknown, id: unknown): PageLog | null {
       const guest = checkTarget(deps, sender, id);

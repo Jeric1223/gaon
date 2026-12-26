@@ -9,7 +9,7 @@ function fake(more: { exposed?: boolean[]; text?: string[]; width?: number; fail
   let measured = 0;
   let read = 0;
   const guest = {
-    insertCSS: async (css: string, o: { cssOrigin: "user" }) => (calls.push(`insert ${css === HIDE_CSS} ${o.cssOrigin}`), "k"),
+    insertCSS: async (css: string, o: { cssOrigin: "user" }) => (more.fail === "insertCSS" && (await Promise.reject(new Error("x"))), calls.push(`insert ${css === HIDE_CSS} ${o.cssOrigin}`), "k"),
     removeInsertedCSS: async (key: string) => void calls.push(`remove ${key}`),
     isDestroyed: () => !!more.destroyed,
   };
@@ -66,4 +66,10 @@ test("shadow 안에서 숨길 것을 가려낸다", () => {
   // 브라우저가 만든 shadow root와 shadow 밖(스타일시트가 숨긴다)은 세지 않는다.
   expect(inside(field, "user-agent")).toBe(false);
   expect(shadowHides({ nodeName: "BODY", children: [field] })).toBe(false);
+});
+
+test("숨김 스타일을 넣지 못하면 찍지 않는다", async () => {
+  const f = fake({ fail: "insertCSS" });
+  expect(await f.run()).toEqual({ note: "이미지를 찍지 못했습니다" });
+  expect(f.calls).toEqual([]);
 });

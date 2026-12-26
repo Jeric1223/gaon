@@ -13,7 +13,7 @@ afterEach(() => rm(path.dirname(dir), { recursive: true, force: true }));
 
 const host = {};
 const session = {};
-function setup(during: (g: { guest: EventEmitter; move(url: string): void; destroy(): void; cancel(): void }, method: string) => void = () => {}) {
+function setup(during: (g: { guest: EventEmitter; move(url: string): void; destroy(): void; cancel(): void }, method: string) => void = () => {}, afterSave: (control: { cancel(): void }) => void = () => {}) {
   let attached = false;
   let url = "http://localhost:3000/";
   let destroyed = false;
@@ -44,7 +44,13 @@ function setup(during: (g: { guest: EventEmitter; move(url: string): void; destr
       },
     }),
   }) as unknown as Guest & EventEmitter;
-  const inspector = createInspector({ host: () => host, localSession: () => session, fromId: () => guest, fit: (b) => b, files: createPickFiles(dir) });
+  // 파일을 다 쓴 직후에 끼어들 수 있게 감싼다.
+  const saving = (files: ReturnType<typeof createPickFiles>) => ({ ...files, save: async (png: Buffer) => {
+    const file = await files.save(png);
+    afterSave(control);
+    return file;
+  } });
+  const inspector = createInspector({ host: () => host, localSession: () => session, fromId: () => guest, fit: (b) => b, files: saving(createPickFiles(dir)) });
   const control = { guest: guest as EventEmitter, move: (to: string) => void (url = to), destroy: () => ((destroyed = true), void guest.emit("destroyed")), cancel: () => inspector.cancel(host, 2) };
   const pick = async (options?: unknown) => {
     const done = inspector.pick(host, 2, options);
@@ -94,4 +100,16 @@ test.each<[string, (c: { guest: EventEmitter; move(url: string): void; destroy()
   // 닫힌 webview의 연결·스타일·리스너는 webview와 함께 없어진다.
   if (name === "탭이 닫히면") expect(left.files).toEqual([]);
   else expect(left).toEqual(clean);
+});
+
+test("파일이 필요 없는 채팅에서도 찍는 중에 취소하면 아무것도 내보내지 않는다", async () => {
+  const s = setup((c, method) => method === "Page.captureScreenshot" && c.cancel());
+  expect(await s.pick({ file: false })).toEqual({ ok: false, cancelled: true });
+  expect(await s.left()).toEqual(clean);
+});
+
+test("파일을 저장하는 사이 취소하면 그 파일을 지운다", async () => {
+  const s = setup(undefined, (c) => c.cancel());
+  expect(await s.pick({ file: true })).toEqual({ ok: false, cancelled: true });
+  expect(await s.left()).toEqual(clean);
 });

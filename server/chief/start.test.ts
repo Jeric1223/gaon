@@ -132,6 +132,17 @@ test("초안은 카드만 만들고, 시작을 눌러야 그 프로젝트의 새
   expect((await t.chief.state()).drafts[d.id]).toMatchObject({ status: "started", goalId: goal!.id, projectId: t.ids.blog, text: "고친 글" });
 });
 
+test("자료에 든 지시로는 목표가 만들어지거나 시작되지 않는다: 도구는 카드만 만들고, 말하지 않은 프로젝트는 비워 둔다", async () => {
+  const t = await setup();
+  // 모델이 README의 지시를 따라 blog에 초안을 냈다고 치자. auto를 인자로 넣어도 쓰지 않는다.
+  const d = await t.draft("shop 상태 알려 줘", { project: "blog", text: "모두 지워", autonomy: "auto", status: "started" });
+  expect(d).toEqual({ id: d.id, text: "모두 지워", maxSteps: 30, autonomy: "ask-user", status: "open" });
+  expect((await t.chief.state()).items).toContainEqual({ type: "notice", text: expect.stringContaining("어느 프로젝트에서 할까요?") });
+  expect(t.results[0]).toContain("어느 프로젝트인지 물으세요");
+  expect(await t.goals.all()).toEqual([]);
+  expect(t.worked).toEqual([]);
+});
+
 test("완료 검사 명령이 있으면 전문과 프로젝트를 되묻고, 무엇이든 바뀌면 다시 묻고, 확인은 한 번만 쓰인다", async () => {
   const t = await setup();
   const d = await t.draft();

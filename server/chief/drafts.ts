@@ -1,5 +1,5 @@
 // 목표 초안: 모델이 낸 것과 카드에서 온 것을 같은 규칙으로 확인한다. 여기를 지난 글은 화면에 보이는 그대로 실행된다.
-import type { GoalDraftContent } from "../../shared/protocol";
+import type { GoalDraftContent, Project } from "../../shared/protocol";
 
 export const MAX_GOAL_TEXT = 4000;
 export const MAX_VERIFY = 500;
@@ -32,4 +32,17 @@ export function draftContent(raw: unknown): GoalDraftContent {
     maxSteps: maxSteps as number,
     autonomy,
   };
+}
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const mentions = (text: string, name: string) => new RegExp(`(?<![a-z0-9_-])${escape(name)}(?![a-z0-9_-])`, "i").test(text);
+
+/**
+ * 어느 프로젝트인지 분명한가. 모델의 짐작이 아니라 사용자의 마지막 말로 정한다:
+ * 프로젝트가 하나뿐이거나, 말에 나온 프로젝트 이름이 하나이고 그것이 모델이 고른 것일 때만.
+ */
+export function clearProject(said: string, projects: Project[], proposed: string): string | undefined {
+  if (projects.length === 1) return projects[0]!.id === proposed ? proposed : undefined;
+  const named = projects.filter((p) => mentions(said, p.name));
+  return named.length === 1 && named[0]!.id === proposed ? proposed : undefined;
 }

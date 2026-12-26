@@ -95,36 +95,43 @@ async function drafts(run: Run, url: string, page: Page): Promise<void> {
   // 지난 대화가 온 뒤에 묻는다(그 전이면 지난 답을 새 답으로 센다).
   await page.waitFor(`${answers} === 2`, "지난 대화");
 
-  await ask(page, `gaon 작업 ${draft({ project: "gaon", text: "점검 초안 [[more]]", verify: "true", max_usd: 5 })}`);
+  await ask(page, draft({ project: "gaon", other: "blog", text: "글 정리" }));
   await page.waitFor(`!!${card(0)}`, "초안 카드");
-  expect((await page.eval<string>(`${card(0)}.querySelector('select').selectedOptions[0].textContent`)).startsWith("gaon — /"), "프로젝트 이름과 경로가 보임");
-  expect((await page.eval<string>(`${inCard(0, "완료 검사 명령")}.value`)) === "true", "완료 검사 명령이 보임");
+  expect((await page.eval<string>(`${inCard(0, "프로젝트")}.value`)) === "" && (await page.eval<boolean>(`${cardButton(0, "시작")}.disabled`)), "어느 프로젝트인지 분명하지 않으면 비워 두고 시작할 수 없음");
+  expect((await page.eval<string>(lines)).includes("어느 프로젝트에서 할까요?"), "어느 프로젝트인지 물음");
+  await page.click(cardButton(0, "버리기"), "버리기");
+  await page.waitFor(`!${card(0)}.querySelector('button')`, "버림");
+
+  await ask(page, `gaon 작업 ${draft({ project: "gaon", text: "점검 초안 [[more]]", verify: "true", max_usd: 5 })}`);
+  await page.waitFor(`!!${card(1)}`, "두 번째 카드");
+  expect((await page.eval<string>(`${card(1)}.querySelector('select').selectedOptions[0].textContent`)).startsWith("gaon — /"), "프로젝트 이름과 경로가 보임");
+  expect((await page.eval<string>(`${inCard(1, "완료 검사 명령")}.value`)) === "true", "완료 검사 명령이 보임");
   expect(!(await page.eval<boolean>(`!!document.querySelector('.goal-bar')`)), "초안만으로는 아무것도 시작하지 않음");
 
   const second = await openChrome(run);
   await second.goto(url);
   await second.waitFor(chiefLink, "두 번째 창", 20_000);
   await second.click(chiefLink, "비서");
-  await second.waitFor(`!!${card(0)}`, "두 번째 창의 카드");
+  await second.waitFor(`!!${card(1)}`, "두 번째 창의 카드");
 
-  await page.click(cardButton(0, "시작"), "시작");
-  await page.waitFor(`!!${card(0)}.querySelector('.chief-confirm')`, "명령 확인");
-  expect((await page.eval<string>(`${card(0)}.querySelector('.chief-confirm pre').textContent`)) === "true", "실행할 명령 전문을 보여 주고 되물음");
-  await fill(page, inCard(0, "완료 검사 명령"), "test -d .");
-  expect(!(await page.eval<boolean>(`!!${card(0)}.querySelector('.chief-confirm')`)), "고치면 앞의 확인은 사라짐");
-  await page.click(cardButton(0, "시작"), "다시 시작");
-  await page.waitFor(`${card(0)}.querySelector('.chief-confirm pre')?.textContent === 'test -d .'`, "다시 확인");
-  await page.click(cardButton(0, "이대로 시작"), "이대로 시작");
-  await page.waitFor(`${card(0)}.querySelector('.attach-error')?.textContent.includes('설정 → 비서')`, "상한에 막힘");
+  await page.click(cardButton(1, "시작"), "시작");
+  await page.waitFor(`!!${card(1)}.querySelector('.chief-confirm')`, "명령 확인");
+  expect((await page.eval<string>(`${card(1)}.querySelector('.chief-confirm pre').textContent`)) === "true", "실행할 명령 전문을 보여 주고 되물음");
+  await fill(page, inCard(1, "완료 검사 명령"), "test -d .");
+  expect(!(await page.eval<boolean>(`!!${card(1)}.querySelector('.chief-confirm')`)), "고치면 앞의 확인은 사라짐");
+  await page.click(cardButton(1, "시작"), "다시 시작");
+  await page.waitFor(`${card(1)}.querySelector('.chief-confirm pre')?.textContent === 'test -d .'`, "다시 확인");
+  await page.click(cardButton(1, "이대로 시작"), "이대로 시작");
+  await page.waitFor(`${card(1)}.querySelector('.attach-error')?.textContent.includes('설정 → 비서')`, "상한에 막힘");
   expect(true, "하루 상한($1)을 넘는 비용 상한은 비서를 거쳐도 막히고 이유와 바꾸는 곳이 카드에 보임");
 
-  await fill(page, inCard(0, "비용 상한"), "1");
-  await page.click(cardButton(0, "시작"), "시작");
-  await page.waitFor(`!!${card(0)}.querySelector('.chief-confirm')`, "명령 확인");
-  await page.click(cardButton(0, "이대로 시작"), "이대로 시작");
-  await page.waitFor(`${card(0)}.textContent.includes('일시정지') && ${card(0)}.querySelector('.warn')?.textContent.includes('설정 → 비서')`, "카드의 멈춘 이유", 20_000);
-  expect((await page.eval<string>(`${card(0)}.querySelector('.warn').textContent`)).includes("금액을 알 수 없는 실행"), "금액을 몰라 멈춘 이유가 비서 카드에 보임");
-  await second.waitFor(`!${card(0)}.querySelector('button')`, "두 번째 창의 시작 단추가 사라짐");
+  await fill(page, inCard(1, "비용 상한"), "1");
+  await page.click(cardButton(1, "시작"), "시작");
+  await page.waitFor(`!!${card(1)}.querySelector('.chief-confirm')`, "명령 확인");
+  await page.click(cardButton(1, "이대로 시작"), "이대로 시작");
+  await page.waitFor(`${card(1)}.textContent.includes('일시정지') && ${card(1)}.querySelector('.warn')?.textContent.includes('설정 → 비서')`, "카드의 멈춘 이유", 20_000);
+  expect((await page.eval<string>(`${card(1)}.querySelector('.warn').textContent`)).includes("금액을 알 수 없는 실행"), "금액을 몰라 멈춘 이유가 비서 카드에 보임");
+  await second.waitFor(`!${card(1)}.querySelector('button')`, "두 번째 창의 시작 단추가 사라짐");
   expect(true, "한 창에서 시작하면 다른 창에서는 다시 시작할 수 없음");
 
   await page.click(`document.querySelector('aside.side [data-slot="chat-row"]:last-of-type')`, "채팅");

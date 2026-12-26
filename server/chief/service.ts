@@ -5,7 +5,7 @@ import path from "node:path";
 import { CHIEF_MODELS, CHIEF_TEXT_MAX, type ChiefDraft, type ChiefItem, type ChiefModel, type ChiefState, type Goal, type GoalDraftContent, type ServerMsg } from "../../shared/protocol";
 import { ranWithoutCost } from "../goal/cost";
 import type { ChatSession, OpenSessionOptions } from "../harness/manager";
-import { draftContent } from "./drafts";
+import { clearProject, draftContent } from "./drafts";
 import { readJson, serial, writeJson } from "./jsonFile";
 import type { GoalLimits } from "./limits";
 import { CHIEF_PROMPT, CHIEF_TOOLS, createChiefTools, type ChiefSources } from "./tools";
@@ -163,12 +163,17 @@ export class ChiefService {
     const content = draftContent({ ...raw, autonomy: "ask-user" });
     const project = await this.deps.projects.resolve(content.projectId);
     this.proposed++;
+    const said = [...chat.items].reverse().find((i) => i.type === "user")?.text ?? "";
+    const chosen = clearProject(said, await this.deps.projects.list(), project.id);
     const { projectId: _, ...rest } = content;
     const id = randomUUID();
-    chat.drafts[id] = { ...rest, id, status: "open", projectId: project.id };
+    chat.drafts[id] = { ...rest, id, status: "open", ...(chosen ? { projectId: chosen } : {}) };
+    if (!chosen) await this.add(chat, "notice", "어느 프로젝트에서 할까요? 말씀만으로는 분명하지 않아 카드의 프로젝트를 비워 뒀습니다.");
     await this.add(chat, "draft", "", id);
     await this.save(chat);
-    return "초안 카드를 보여 줬습니다. 사용자가 '시작'을 눌러야 실행됩니다.";
+    return chosen
+      ? "초안 카드를 보여 줬습니다. 사용자가 '시작'을 눌러야 실행됩니다."
+      : "초안 카드를 보여 줬지만 어느 프로젝트인지 분명하지 않아 프로젝트를 비워 뒀습니다. 사용자에게 어느 프로젝트인지 물으세요.";
   }
 
   private openDraft(chat: Saved, id: unknown): ChiefDraft {

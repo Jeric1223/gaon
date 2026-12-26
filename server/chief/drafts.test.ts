@@ -1,6 +1,7 @@
-// 초안의 값 확인.
+// 초안의 값 확인과, 어느 프로젝트인지 분명한지의 판단.
 import { expect, test } from "bun:test";
-import { draftContent } from "./drafts";
+import type { Project } from "../../shared/protocol";
+import { clearProject, draftContent } from "./drafts";
 
 const base = { projectId: "a", text: " 고쳐 ", maxSteps: 5, autonomy: "ask-user" };
 
@@ -29,4 +30,20 @@ test("범위를 벗어난 값과 보이지 않는 글자는 거부한다", () =>
     [{ autonomy: "bypass" }, "권한 방식"],
   ];
   for (const [over, message] of bad) expect(() => draftContent({ ...base, ...over })).toThrow(message);
+});
+
+const p = (id: string, name: string) => ({ id, name }) as Project;
+const two = [p("a", "shop"), p("b", "blog")];
+
+test("프로젝트는 사용자가 하나만 이름을 말했고 모델의 것과 같을 때, 또는 하나뿐일 때만 분명하다", () => {
+  expect(clearProject("Shop에 결제를 넣어 줘", two, "a")).toBe("a");
+  expect(clearProject("결제를 넣어 줘", two, "a")).toBeUndefined();
+  expect(clearProject("shop과 blog 중에 결제를 넣어 줘", two, "a")).toBeUndefined();
+  expect(clearProject("blog에 넣어 줘", two, "a")).toBeUndefined();
+  expect(clearProject("workshop 정리", two, "a")).toBeUndefined();
+  expect(clearProject("shop-admin 정리", two, "a")).toBeUndefined();
+  expect(clearProject("결제를 넣어 줘", [two[0]!], "a")).toBe("a");
+  expect(clearProject("결제를 넣어 줘", [two[0]!], "b")).toBeUndefined();
+  // 이름이 같은 폴더가 둘이면 말만으로는 고를 수 없다.
+  expect(clearProject("shop 고쳐", [p("a", "shop"), p("c", "shop")], "a")).toBeUndefined();
 });

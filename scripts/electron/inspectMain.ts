@@ -105,6 +105,9 @@ async function check(): Promise<void> {
   expect(first === "" && text.includes("선택자: #wrap"), "실제 webview에서 고른 요소가 대상 채팅의 입력창에만 채워짐");
   expect(text.includes("보이는 글") && text.includes('type="password"') && text.includes("color: rgb(255, 0, 0)") && text.includes(`주소: ${site}?token=…#…`) && text.includes("<자료>"), "선택자·HTML·스타일·주소가 자료 구역에 담김");
   expect(!`${first}${text}`.includes("CANARY"), "비밀번호·쿠키·저장소·인라인 스크립트·data-*·쿼리·해시·계정의 표식이 하나도 없음");
+  // 안내 문장에도 태그 이름이 있으므로, 구역을 여닫는 줄과 페이지의 것이 그 안에 있는지를 따로 본다.
+  const open = text.indexOf("\n<자료>\n");
+  expect(open > 0 && text.endsWith("\n</자료>") && text.slice(open).includes("선택자: #wrap") && !text.slice(0, open).includes("#wrap"), "페이지에서 온 것은 자료 구역 안에만 있음");
   expect((await guest.executeJavaScript("document.title")) !== "clicked", "고르는 누름은 페이지에 가지 않음");
   await sleep(300);
   expect(!(await js<boolean>(`!!document.querySelector('.msg.user')`)), "자동으로 보내지 않음");

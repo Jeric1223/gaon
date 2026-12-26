@@ -15,6 +15,10 @@ final class GaonModel {
     private(set) var link: Link = .offline
     /// 이 기기가 맥의 셸(터미널)을 쓸 수 있는지. 맥에서 링크를 만들 때 "터미널 허용"을 켠 기기만 true.
     private(set) var terminalAllowed = false
+    /// 맥이 이 기기의 키를 거부했다(맥에서 연결을 해제했다). 다시 연결하기 전까지 화면이 알린다.
+    private(set) var revoked = false
+    /// gaon:// 주소로 앱이 열렸을 때. 사용자가 확인하기 전에는 연결하지 않는다.
+    var incoming: IncomingLink?
     /// 응답 중에 입력해 둔 말. 응답이 끝나면 차례로 보낸다.
     private(set) var queue = SendQueue()
     /// 폰에서 연 터미널 화면(termId → 화면).
@@ -37,12 +41,13 @@ final class GaonModel {
 
     // MARK: 페어링
 
-    func pair(with text: String) async throws {
-        guard let link = PairLink(text) else { throw PairError.badLink }
+    /// 이미 다른 맥에 연결돼 있으면, 새 연결이 성공한 뒤에만 바꾼다.
+    func pair(with link: PairLink) async throws {
         let got = try await PairClient.redeem(link, deviceName: UIDevice.current.name)
         try Keychain.save(got.key, account: Self.keyAccount)
         // 응답한 주소를 먼저 시도하도록 앞으로 보낸다.
         let hosts = [got.host] + link.hosts.filter { $0 != got.host }
+        reset()
         let saved = Pairing(hosts: hosts, port: link.port)
         UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: Self.pairingDefaults)
         pairing = saved
@@ -50,10 +55,16 @@ final class GaonModel {
     }
 
     func unpair() {
-        disconnect()
+        reset()
         Keychain.delete(account: Self.keyAccount)
         UserDefaults.standard.removeObject(forKey: Self.pairingDefaults)
         pairing = nil
+    }
+
+    /// 지금 맥에서 받은 것을 모두 비운다.
+    private func reset() {
+        disconnect()
+        revoked = false
         workspaces = []
         terminalAllowed = false
         queue.clear()
@@ -86,6 +97,7 @@ final class GaonModel {
 
     /// 주소를 차례로 시도해 한 번 연결해 끊길 때까지 읽는다. 스냅샷을 한 번이라도 받았으면 true.
     private func session(pairing: Pairing, key: String) async -> Bool {
+        var refused = false
         for host in pairing.hosts {
             guard !Task.isCancelled,
                   let url = URL(string: "ws://\(host.contains(":") ? "[\(host)]" : host):\(pairing.port)/phone") else { continue }
@@ -102,12 +114,18 @@ final class GaonModel {
                 if !reached {
                     reached = true
                     link = .online
+                    revoked = false
                     sendPushToken()
                 }
                 handle(m)
             }
             task.cancel(with: .goingAway, reason: nil)
             if reached { return true }
+            if (task.response as? HTTPURLResponse)?.statusCode == 401 { refused = true }
+        }
+        if refused, !Task.isCancelled {
+            revoked = true
+            workspaces = []
         }
         return false
     }

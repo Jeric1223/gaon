@@ -1,12 +1,12 @@
 import { CHIEF_MODELS, type ChiefModel } from "../../../shared/protocol";
 import { useState, type ReactNode, useEffect } from "react";
-import { ArrowLeft, Bot, Briefcase, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
+import { ArrowLeft, Bot, Briefcase, CircleCheck, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/class-names";
 import type { PackManifest } from "../../../shared/pack";
-import type { BotPlatform, BotStatus, PermissionMode } from "../../../shared/protocol";
+import type { BotPlatform, BotStatus, PermissionMode, PhoneDevice } from "../../../shared/protocol";
 import { safeHttpsUrl } from "../safeUrl";
 import { type ThemePref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
@@ -14,6 +14,7 @@ import { useShellUi } from "../shellUi";
 import { useChatDefaults } from "../chatDefaults";
 import { chatHarnesses } from "../harness";
 import { PERMISSION_LABEL, SessionControls } from "../components/SessionControls";
+import { QrCode } from "../components/QrCode";
 import { Switch } from "@/components/ui/switch";
 
 // 화면 구성(280px 내비, h2 머리말, 카드 그룹)은 Orca의 settings/navigation·section-layout을 따랐다.
@@ -501,42 +502,135 @@ function AccountSection() {
   );
 }
 
+/** 남은 시간을 "14:05"로. */
+const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+
 function PhoneSection() {
-  const { phonePair, requestPhonePair } = useStore();
-  const [copied, setCopied] = useState(false);
+  const { phonePair, phones, requestPhonePair, clearPhonePair, loadPhones } = useStore();
   const [terminal, setTerminal] = useState(false);
-  const minutes = phonePair ? Math.max(0, Math.round((phonePair.expiresAt - Date.now()) / 60_000)) : 0;
+  // 설정 화면에는 오류 알림 자리가 없다. 이 화면을 연 뒤에 온 오류(포트 사용 중·해제 실패)만 보인다.
+  const notice = useStore((s) => s.notice);
+  const [before] = useState(notice);
+  // 서버에 다시 붙으면 구독도 새로 한다.
+  const connected = useStore((s) => s.connected);
+  useEffect(() => {
+    if (connected) loadPhones();
+  }, [connected, loadPhones]);
+  useEffect(() => clearPhonePair, [clearPhonePair]); // 떠난 화면에 연결용 비밀을 남기지 않는다.
+  const connect = (allow = terminal) => {
+    clearPhonePair();
+    requestPhonePair(allow);
+  };
   return (
     <Section title="폰" description="가온 iOS 앱에서 이 컴퓨터의 채팅을 보고 메시지를 보냅니다. 같은 Wi-Fi 또는 Tailscale로 연결됩니다. 파일·승인은 폰에서 열 수 없고, 터미널은 아래에서 허용한 기기만 쓸 수 있습니다.">
+      {notice && notice !== before && <p role="alert" className="px-1 text-sm text-destructive">{notice.message}</p>}
       <Group title="폰 연결">
         <Row
           label="터미널 허용"
-          description="켜면 이 링크로 연결한 폰이 이 컴퓨터의 셸을 직접 실행할 수 있습니다. 폰 분실 시 셸이 열리는 것과 같으니 꼭 필요할 때만 켜세요."
-          control={<input type="checkbox" className="size-4" checked={terminal} onChange={(e) => setTerminal(e.target.checked)} aria-label="터미널 허용" />}
+          description="켜면 이 QR로 연결한 폰이 이 컴퓨터의 셸을 직접 실행할 수 있습니다. 폰 분실 시 셸이 열리는 것과 같으니 꼭 필요할 때만 켜세요."
+          control={
+            <input
+              type="checkbox"
+              className="size-4"
+              checked={terminal}
+              onChange={(e) => {
+                setTerminal(e.target.checked);
+                // 보이는 QR의 권한이 체크와 어긋나지 않게 새로 만든다.
+                if (phonePair && !phonePair.paired) connect(e.target.checked);
+              }}
+              aria-label="터미널 허용"
+            />
+          }
         />
-        <Row
-          label="연결 링크"
-          description="앱의 '연결' 화면에 붙여 넣으세요. 한 번만 쓸 수 있고 15분 뒤 만료됩니다."
-          control={<Button size="sm" onClick={() => { setCopied(false); requestPhonePair(terminal); }}>{phonePair ? "새 링크 만들기" : "링크 만들기"}</Button>}
-        />
-        {phonePair && (
+        {phonePair ? (
+          <PhonePairing key={phonePair.link} pair={phonePair} onRenew={() => connect()} />
+        ) : (
           <Row
-            label={<span className="text-xs font-normal text-muted-foreground">약 {minutes}분 뒤 만료</span>}
-            control={
-              <div className="flex items-center gap-2">
-                <Input readOnly className="h-8 w-72 font-mono text-xs" value={phonePair.link} onFocus={(e) => e.currentTarget.select()} />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void navigator.clipboard.writeText(phonePair.link).then(() => setCopied(true), () => setCopied(false))}
-                >
-                  {copied ? "복사됨" : "복사"}
-                </Button>
-              </div>
-            }
+            label="새 폰 연결"
+            description="아이폰의 가온 앱이나 기본 카메라로 찍을 QR을 만듭니다. 한 번만 쓸 수 있고 15분 뒤 만료됩니다."
+            control={<Button size="sm" onClick={() => connect()}>연결하기</Button>}
           />
         )}
       </Group>
+      <Group title="연결된 폰">
+        {!phones ? (
+          <Row label={<span className="font-normal text-muted-foreground">불러오는 중…</span>} />
+        ) : phones.length === 0 ? (
+          <Row label={<span className="font-normal text-muted-foreground">아직 연결된 폰이 없습니다</span>} />
+        ) : (
+          phones.map((p) => <PhoneRow key={p.id} phone={p} />)
+        )}
+      </Group>
     </Section>
+  );
+}
+
+function PhonePairing({ pair, onRenew }: { pair: { link: string; expiresAt: number; paired?: string }; onRenew: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const left = pair.expiresAt - now;
+  const waiting = !pair.paired && left > 0;
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [waiting]);
+  if (pair.paired) {
+    return (
+      <Row
+        label={<span role="status" className="flex items-center gap-2"><CircleCheck className="size-4 text-(--ok)" />{pair.paired} 연결됨</span>}
+        description="이제 폰에서 이 컴퓨터의 채팅을 볼 수 있습니다."
+        control={<Button size="sm" variant="outline" onClick={onRenew}>다른 폰 연결</Button>}
+      />
+    );
+  }
+  if (!waiting) {
+    return (
+      <Row
+        label={<span role="status">QR이 만료됐습니다</span>}
+        description="새로 만들어 다시 찍어 주세요."
+        control={<Button size="sm" onClick={onRenew}>새로 만들기</Button>}
+      />
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-6 py-5">
+      <QrCode text={pair.link} label="폰 연결 QR" />
+      <div className="min-w-0 grow basis-56 space-y-4">
+        <ol className="list-decimal space-y-1 pl-4 text-sm">
+          <li>아이폰을 이 컴퓨터와 같은 Wi-Fi 또는 Tailscale에 둡니다</li>
+          <li>가온 앱에서 “QR 스캔”을 누릅니다</li>
+          <li>이 QR을 비춥니다</li>
+        </ol>
+        <p className="text-xs text-muted-foreground"><span className="tabular-nums">{clock(left)}</span> 뒤 만료 · 한 번만 쓸 수 있습니다</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(pair.link).then(() => setCopied(true), () => setCopied(false))}>
+            {copied ? "복사됨" : "링크 복사"}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onRenew}>새로 만들기</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PhoneRow({ phone }: { phone: PhoneDevice }) {
+  const revokePhone = useStore((s) => s.revokePhone);
+  const [asking, setAsking] = useState(false);
+  return (
+    <Row
+      label={phone.name}
+      description={asking ? "이 폰의 연결을 끊습니다. 다시 쓰려면 QR을 새로 찍어야 합니다." : [phone.online ? "접속 중" : "접속 안 함", ...(phone.terminal ? ["터미널 허용"] : [])].join(" · ")}
+      control={
+        asking ? (
+          <div className="flex gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>취소</Button>
+            <Button size="sm" variant="destructive" onClick={() => revokePhone(phone.id)}>해제</Button>
+          </div>
+        ) : (
+          <Button size="sm" variant="outline" aria-label={`${phone.name} 연결 해제`} onClick={() => setAsking(true)}>연결 해제</Button>
+        )
+      }
+    />
   );
 }

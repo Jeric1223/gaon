@@ -54,6 +54,7 @@ import { getGuard, type CommitRequest, type Read } from "./guards";
 import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
 import type { Hub } from "./phone/hub";
+import type { PhoneService } from "./phone/service";
 import type { BotService } from "./bots/service";
 import { agentCommand, type Command, type SpawnPty, Terminals } from "./terminal/terminals";
 import { attachPack, createBlankPack, createWorkspace, exportPack, listPackIds, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
@@ -110,8 +111,8 @@ export interface ConnectionDeps {
   recordClock?: RecordClock;
   /** 폰 미러링용 등록부. 있으면 이 연결의 채팅 이벤트를 폰에도 알리고, 폰의 채팅 명령을 받는다. */
   hub?: Hub;
-  /** 폰 연결(페어링 링크 발급). 없으면 phone.pair를 거부한다. */
-  phone?: { pair(opts?: { terminal?: boolean }): Promise<{ link: string; expiresAt: number }> };
+  /** 폰 연결(페어링 링크 발급, 연결된 폰 목록·해제). 없으면 phone.*을 거부한다. */
+  phone?: { pair(opts?: { terminal?: boolean }): Promise<{ link: string; expiresAt: number; pairId?: string }> } & Partial<Pick<PhoneService, "devices" | "revoke" | "subscribe">>;
   /** 봇(Slack·Discord·Telegram) 연결. 없으면 bot.*을 거부한다. */
   bots?: BotService;
   /** 폴더별 worktree 준비 설정. 없으면 메모리에만 둔다. */
@@ -298,6 +299,7 @@ export class Connection {
 
   private unregister?: () => void;
   private unchief?: () => void;
+  private unphone?: () => void;
   private screen?: Screen;
   private detach?: () => void;
   /** 목표 모드 루프. judge가 있을 때만 있다. */
@@ -588,10 +590,27 @@ export class Connection {
         else this.send({ type: "chief.state", ...(await chief.state()) });
         return;
       }
+      case "phone.list":
+      case "phone.revoke": {
+        // 폰이 다른 폰을 보거나 끊지 못한다(hub의 허용 목록에도 없다).
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        const phone = this.deps.phone;
+        if (!phone?.devices || !phone.revoke || !phone.subscribe) throw new Error("폰 연결을 쓸 수 없습니다");
+        if (msg.type === "phone.revoke") {
+          if (typeof msg.id !== "string" || !msg.id) throw new Error("해제할 폰이 올바르지 않습니다");
+          await phone.revoke(msg.id);
+          return;
+        }
+        const { devices } = phone;
+        this.unphone ??= phone.subscribe((paired) => this.send({ type: "phone.devices", list: devices(), ...(paired ? { paired } : {}) }));
+        this.send({ type: "phone.devices", list: devices() });
+        return;
+      }
       case "phone.pair": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
         if (!this.deps.phone) throw new Error("폰 연결을 쓸 수 없습니다");
-        const { link, expiresAt } = await this.deps.phone.pair({ terminal: !!msg.terminal });
-        this.send({ type: "phone.pair", link, expiresAt });
+        const { link, expiresAt, pairId } = await this.deps.phone.pair({ terminal: msg.terminal === true });
+        this.send({ type: "phone.pair", link, expiresAt, ...(pairId ? { pairId } : {}) });
         return;
       }
       case "pack.attach": {
@@ -1921,6 +1940,7 @@ export class Connection {
     clearInterval(this.scheduleTimer);
     this.unregister?.();
     this.unchief?.();
+    this.unphone?.();
     this.detach?.();
     this.cancelOpening("");
     const terminals = this.terminals.closeAll();

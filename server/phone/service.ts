@@ -1,13 +1,21 @@
+import { createHash } from "node:crypto";
 import { networkInterfaces } from "node:os";
+import type { PhoneDevice, PhonePaired } from "../../shared/protocol";
 import type { DeviceStore } from "../devices/store";
 import type { Hub } from "./hub";
 import { Pairing } from "./pairing";
 import type { Push } from "./push";
-import { startPhoneServer } from "./server";
+import { startPhoneServer, type PhoneServer } from "./server";
 
 export interface PhoneService {
   /** 일회용 페어링 링크를 만든다. 폰 리스너가 닫혀 있으면 연다. */
-  pair(opts?: { terminal?: boolean }): Promise<{ link: string; expiresAt: number }>;
+  pair(opts?: { terminal?: boolean }): Promise<{ link: string; expiresAt: number; pairId: string }>;
+  /** 연결된 폰(다른 용도의 기기 키는 빼고). */
+  devices(): PhoneDevice[];
+  /** 폰 연결을 해제한다: 키를 지우고, 열린 소켓을 끊고, 알림 토큰을 지운다. 폰이 아닌 기기 id면 throw. */
+  revoke(id: string): Promise<void>;
+  /** 목록이나 접속 상태가 바뀔 때마다 부른다. paired는 방금 링크를 쓴 폰. */
+  subscribe(fn: (paired?: PhonePaired) => void): () => void;
   /** 이미 페어링된 폰이 있으면 리스너를 연다(재시작 후에도 붙을 수 있게). */
   start(): Promise<void>;
   /** 리스너가 열려 있으면 포트, 아니면 null. */
@@ -22,6 +30,10 @@ export const localAddresses = (): string[] =>
     .filter((a): a is NonNullable<typeof a> => !!a && a.family === "IPv4" && !a.internal)
     .map((a) => a.address);
 
+const isPhone = (scope: string) => scope === "phone" || scope === "phone-term";
+/** 티켓에서 되돌릴 수 없는 짧은 이름을 만든다. 어느 링크가 쓰였는지 화면에 알릴 때 티켓을 다시 싣지 않으려고 쓴다. */
+const pairIdOf = (ticket: string) => createHash("sha256").update(ticket).digest("hex").slice(0, 16);
+
 export function createPhoneService(opts: {
   hub: Hub;
   devices: DeviceStore;
@@ -32,13 +44,19 @@ export function createPhoneService(opts: {
   push?: Push;
 }): PhoneService {
   const pairing = new Pairing();
-  let server: Promise<{ port: number; close(): Promise<void> }> | null = null;
+  let server: Promise<PhoneServer> | null = null;
+  let running: PhoneServer | null = null;
+  const listeners = new Set<(paired?: PhonePaired) => void>();
+  const changed = (paired?: PhonePaired) => {
+    for (const fn of [...listeners]) fn(paired);
+  };
   let port: number | null = null;
 
   const listen = () =>
-    (server ??= startPhoneServer({ port: opts.port, host: opts.host ?? "0.0.0.0", hub: opts.hub, devices: opts.devices, pairing, push: opts.push }).then(
+    (server ??= startPhoneServer({ port: opts.port, host: opts.host ?? "0.0.0.0", hub: opts.hub, devices: opts.devices, pairing, push: opts.push, onPaired: (ticket, name) => changed({ pairId: pairIdOf(ticket), name }), onPresence: () => changed() }).then(
       (s) => {
         port = s.port;
+        running = s;
         return s;
       },
       (e) => {
@@ -53,15 +71,34 @@ export function createPhoneService(opts: {
       const { port: p } = await listen();
       const { ticket, expiresAt } = pairing.issue({ terminal: o?.terminal });
       const hosts = (opts.addresses ?? localAddresses)().join(",");
-      return { link: `gaon://pair?host=${hosts}&port=${p}&ticket=${ticket}`, expiresAt };
+      return { link: `gaon://pair?host=${hosts}&port=${p}&ticket=${ticket}`, expiresAt, pairId: pairIdOf(ticket) };
+    },
+    devices: () =>
+      opts.devices
+        .list()
+        .filter((d) => isPhone(d.scope))
+        .map((d) => ({ id: d.id, name: d.name, terminal: d.scope === "phone-term", online: running?.online(d.id) ?? false })),
+    async revoke(id) {
+      if (!opts.devices.list().some((d) => d.id === id && isPhone(d.scope))) throw new Error("연결된 폰을 찾을 수 없습니다");
+      opts.devices.revoke(id);
+      running?.disconnect(id);
+      changed();
+      // 파일에 못 남기면 앱을 다시 켤 때 되살아나므로 실패를 알린다.
+      const [saved] = await Promise.allSettled([opts.devices.flush(), opts.push?.forget(id)]);
+      if (saved.status === "rejected") throw new Error("연결은 끊었지만 저장하지 못했습니다. 앱을 다시 켜면 되살아날 수 있습니다");
+    },
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
     },
     async start() {
-      if (opts.devices.list().some((d) => d.scope === "phone" || d.scope === "phone-term")) await listen();
+      if (opts.devices.list().some((d) => isPhone(d.scope))) await listen();
     },
     port: () => port,
     async close() {
       const s = await server?.catch(() => null);
       server = null;
+      running = null;
       port = null;
       await s?.close();
     },

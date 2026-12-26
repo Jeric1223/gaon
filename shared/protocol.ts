@@ -226,6 +226,19 @@ export type SourceData =
   | { kind: "csv"; rows: Record<string, string>[] }
   | { kind: "json"; value: unknown };
 
+/** 맥 설정에 보이는 연결된 폰. 기기 키는 싣지 않는다. */
+export interface PhoneDevice {
+  id: string;
+  name: string;
+  terminal: boolean;
+  /** 지금 소켓이 열려 있는지. */
+  online: boolean;
+}
+export interface PhonePaired {
+  pairId: string;
+  name: string;
+}
+
 /** 폰이 받는 채팅 하나의 지금 상태. items = 지난 대화(사용자 글과 채팅 이벤트), pending = 답을 기다리는 권한 요청. */
 export interface PhoneChat {
   chatId: string;
@@ -319,6 +332,10 @@ export type ClientMsg =
   | { type: "ping" }
   /** 폰 연결용 일회용 링크를 만든다(서버가 폰 접속 포트를 연다). terminal이면 이 링크로 붙는 폰이 셸을 쓸 수 있다. 응답은 phone.pair. */
   | { type: "phone.pair"; terminal?: boolean }
+  /** 연결된 폰 목록을 보고, 이후의 변화(연결·접속·해제)를 받는다. 응답은 phone.devices. */
+  | { type: "phone.list" }
+  /** 폰 연결을 해제한다. 기기 키를 지우고 열려 있는 소켓도 바로 끊는다. */
+  | { type: "phone.revoke"; id: string }
   | { type: "data.get"; source: string; workspaceId?: string }
   | { type: "files.list"; dir: string; workspaceId?: string }
   /** 폴더 선택창용. path 생략 = 홈. 워크스페이스와 무관한 절대 경로를 탐색한다. */
@@ -491,8 +508,10 @@ export type ClientMsg =
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }
-  /** phone.pair 응답. link는 폰 앱에 붙여 넣는 주소, expiresAt은 epoch ms. */
-  | { type: "phone.pair"; link: string; expiresAt: number }
+  /** phone.pair 응답. link는 폰 앱에 붙여 넣거나 QR로 보여 줄 주소, expiresAt은 epoch ms, pairId는 이 링크로 붙은 폰을 알아보는 값(비밀이 아니다). */
+  | { type: "phone.pair"; link: string; expiresAt: number; pairId?: string }
+  /** 연결된 폰 목록. paired는 방금 링크를 쓴 폰이 있을 때만(어느 링크인지는 pairId). */
+  | { type: "phone.devices"; list: PhoneDevice[]; paired?: PhonePaired }
   /** 채팅에 사용자 글이 들어왔다. from = "phone"이면 폰에서 보낸 것(이 화면은 모르는 글). */
   | { type: "chat.user"; workspaceId: string; chatId: string; text: string; from?: "phone" }
   | { type: "packs"; list: PackSummary[] }

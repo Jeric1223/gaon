@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ChatEvent, ServerMsg } from "../shared/protocol";
 import { Connection, type ConnectionDeps } from "./connection";
 import type { PermissionReply } from "./harness/manager";
+import type { PhoneService } from "./phone/service";
 import { Hub, type HubEvent } from "./phone/hub";
 import { BotRelay } from "./bots/relay";
 
@@ -203,4 +204,61 @@ test("bot.* 메시지: 서비스가 없으면 거부, 있으면 처리 뒤 상�
   expect(calls).toEqual(["token telegram T", "start telegram 42 7", "stop slack"]);
   expect(sent.filter((m) => m.type === "bots")).toHaveLength(4);
   expect(sent.at(-1)).toEqual({ type: "bots", list });
+});
+
+const phoneStub = () => {
+  const revoked: string[] = [];
+  const subs = new Set<Parameters<PhoneService["subscribe"]>[0]>();
+  const list = [{ id: "d1", name: "내 폰", terminal: false, online: true }];
+  const phone = {
+    pair: async () => ({ link: "gaon://pair?x", expiresAt: 5, pairId: "p1" }),
+    devices: () => list,
+    revoke: async (id: string) => void revoked.push(id),
+    subscribe: (fn: Parameters<PhoneService["subscribe"]>[0]) => (subs.add(fn), () => void subs.delete(fn)),
+  };
+  return { phone, revoked, subs, list };
+};
+
+test("phone.list는 목록을 답하고 이후 변화를 한 번씩만 알리며, 창을 닫으면 구독을 끊는다", async () => {
+  const { c, sent } = setup();
+  const { phone, subs, list } = phoneStub();
+  (c as unknown as { deps: ConnectionDeps }).deps.phone = phone;
+  await c.handle({ type: "phone.list" });
+  await c.handle({ type: "phone.list" });
+  expect(subs.size).toBe(1);
+  for (const fn of subs) fn({ pairId: "p1", name: "내 폰" });
+  expect(sent.filter((m) => m.type === "phone.devices")).toEqual([
+    { type: "phone.devices", list },
+    { type: "phone.devices", list },
+    { type: "phone.devices", list, paired: { pairId: "p1", name: "내 폰" } },
+  ]);
+  await c.close();
+  expect(subs.size).toBe(0);
+});
+
+test("phone.revoke는 맥에서만, 문자열 id만 받는다", async () => {
+  const { c, sent, hub } = setup();
+  const { phone, revoked, subs } = phoneStub();
+  (c as unknown as { deps: ConnectionDeps }).deps.phone = phone;
+  await c.handle({ type: "phone.revoke", id: "d1" });
+  expect(revoked).toEqual(["d1"]);
+  for (const id of [undefined, "", 3, { a: 1 }]) await c.handle({ type: "phone.revoke", id } as never);
+  expect(sent.filter((m) => m.type === "error")).toHaveLength(4);
+  // hub를 거치든 직접 오든 폰의 요청은 막는다.
+  const connId = hub.snapshot()[0]!.connId;
+  for (const msg of [{ type: "phone.revoke", id: "d1" }, { type: "phone.list" }, { type: "phone.pair", terminal: true }] as const) {
+    await expect(hub.route(connId, msg)).rejects.toThrow("폰에서 쓸 수 없는 명령");
+    await c.handle(msg, "phone");
+  }
+  expect(revoked).toEqual(["d1"]);
+  expect(subs.size).toBe(0);
+  expect(sent.some((m) => m.type === "phone.pair" || m.type === "phone.devices")).toBe(false);
+});
+
+test("phone.pair의 terminal은 true일 때만 켜진다", async () => {
+  const { c } = setup();
+  const got: unknown[] = [];
+  (c as unknown as { deps: ConnectionDeps }).deps.phone = { pair: async (o) => (got.push(o), { link: "gaon://pair?x", expiresAt: 5 }) };
+  await c.handle({ type: "phone.pair", terminal: "false" } as never);
+  expect(got).toEqual([{ terminal: false }]);
 });

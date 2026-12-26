@@ -875,3 +875,19 @@ test("checkpoint 이벤트는 응답 중 상태와 메시지를 건드리지 않
   const before = inW([ev(text("답"))]);
   expect(reduce(before, ev({ type: "checkpoint", uuid: "u-1" })).chats).toEqual(before.chats);
 });
+
+test("phone.devices는 목록을 바꾸고, 이 창의 링크로 붙었을 때만 연결됨으로 표시한다", () => {
+  const list = [{ id: "d", name: "내 폰", terminal: false, online: true }];
+  const pair = { type: "phone.pair", link: "gaon://pair?x", expiresAt: 9, pairId: "p1" } as const;
+  let s = apply([pair, { type: "phone.devices", list, paired: { pairId: "다른 창", name: "남의 폰" } }]);
+  expect(s.phones).toEqual(list);
+  expect(s.phonePair?.paired).toBeUndefined();
+  s = reduce(s, { type: "phone.devices", list, paired: { pairId: "p1", name: "내 폰" } });
+  expect(s.phonePair?.paired).toBe("내 폰");
+  // 이어지는 접속 알림이 연결됨 표시를 지우지 않는다.
+  s = reduce(s, { type: "phone.devices", list });
+  expect(s.phonePair?.paired).toBe("내 폰");
+  // 새 링크는 다시 기다리는 상태다.
+  expect(reduce(s, { ...pair, pairId: "p2" }).phonePair?.paired).toBeUndefined();
+  expect(reduce(s, { type: "local.phonePair.clear" }).phonePair).toBeNull();
+});

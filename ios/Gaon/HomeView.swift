@@ -25,7 +25,15 @@ struct HomeView: View {
                 }
             }
             .overlay {
-                if model.workspaces.isEmpty {
+                if model.revoked {
+                    ContentUnavailableView {
+                        Label("맥에서 연결을 해제했습니다", systemImage: "iphone.slash")
+                    } description: {
+                        Text("다시 쓰려면 맥의 가온 설정 → 폰에서 QR을 새로 만들어 찍어 주세요.")
+                    } actions: {
+                        Button("다시 연결하기") { model.unpair() }.buttonStyle(.borderedProminent)
+                    }
+                } else if model.workspaces.isEmpty {
                     ContentUnavailableView(
                         model.link == .online ? "열린 워크스페이스가 없습니다" : "맥에 연결하는 중",
                         systemImage: model.link == .online ? "folder" : "wifi.slash",
@@ -48,7 +56,7 @@ struct HomeView: View {
             .refreshable { model.sync() }
             .confirmationDialog("이 맥과의 연결을 끊을까요?", isPresented: $confirmUnpair, titleVisibility: .visible) {
                 Button("연결 끊기", role: .destructive) { model.unpair() }
-            } message: { Text("다시 쓰려면 맥에서 새 링크를 만들어야 합니다.") }
+            } message: { Text("다시 쓰려면 맥에서 QR을 새로 만들어 찍어야 합니다.") }
         }
     }
 }

@@ -124,3 +124,27 @@ test("목표는 상태가 바뀔 때 한 번만 알리고, 목표가 도는 채�
   await tick();
   expect(sent.map((s) => s.title)).toEqual(["목표 확인 필요", "목표 완료", "응답 완료"]);
 });
+
+test("forget한 기기에는 더 보내지 않고, 다시 켜도 되살아나지 않는다", async () => {
+  const a = setup();
+  await a.push.register("d1", "one");
+  await a.push.register("d2", "two");
+  await a.push.forget("d1");
+  await a.push.forget("없는 기기");
+  a.hub.emit("c", done);
+  await tick();
+  expect(a.sent.map((s) => s.token)).toEqual(["two"]);
+  const b = setup();
+  b.hub.emit("c", done);
+  await tick();
+  expect(b.sent.map((s) => s.token)).toEqual(["two"]);
+});
+
+test("전송이 꺼져 있어도 forget은 저장된 토큰을 지운다", async () => {
+  await setup().push.register("d1", "one");
+  await setup({ enabled: false }).push.forget("d1");
+  const b = setup();
+  b.hub.emit("c", done);
+  await tick();
+  expect(b.sent).toEqual([]);
+});

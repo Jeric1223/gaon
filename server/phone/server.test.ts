@@ -165,6 +165,7 @@ test("phone.push는 올바른 모양의 토큰만 그 기기 id로 등록하고,
   const push = {
     enabled: true,
     register: async (id: string, t: string) => void registered.push([id, t]),
+    forget: async () => {},
     opened: () => (open++, () => void open--),
   };
   const s = await startPhoneServer({ port: 0, host: "127.0.0.1", hub, devices, pairing: new Pairing(), push });

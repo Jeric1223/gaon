@@ -18,6 +18,8 @@
 		93576A375DE9F165F2103C48 /* PushDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A84B114D9D8F8FF8388285E3 /* PushDelegate.swift */; };
 		AC811F070AEC77107A796A10 /* GaonApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B037B3ABBAD4DA41B82DA5F /* GaonApp.swift */; };
 		C703AB6A336AA7D6FE896089 /* TerminalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F34359337661EBD6DAF2448E /* TerminalView.swift */; };
+		A10000000000000000000001 /* PairConfirmView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* PairConfirmView.swift */; };
+		A10000000000000000000003 /* ScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* ScanView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -34,6 +36,8 @@
 		CDC8514D297D5ABBCAD12CF4 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		DF0DB1DB497F14E2BF009567 /* GaonModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GaonModel.swift; sourceTree = "<group>"; };
 		F34359337661EBD6DAF2448E /* TerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalView.swift; sourceTree = "<group>"; };
+		A10000000000000000000002 /* PairConfirmView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairConfirmView.swift; sourceTree = "<group>"; };
+		A10000000000000000000004 /* ScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -48,8 +52,10 @@
 				9581B16ED419A52CF635A3F0 /* Keychain.swift */,
 				4EB8B962E861B123433B4864 /* Models.swift */,
 				9C95DE84345C9D44C7617C8E /* PairLink.swift */,
+				A10000000000000000000002 /* PairConfirmView.swift */,
 				B96BC6D04103AD34C579EB3D /* PairView.swift */,
 				A84B114D9D8F8FF8388285E3 /* PushDelegate.swift */,
+				A10000000000000000000004 /* ScanView.swift */,
 				0C5AE9142019A02D9EB644A9 /* TerminalScreen.swift */,
 				F34359337661EBD6DAF2448E /* TerminalView.swift */,
 			);
@@ -132,8 +138,10 @@
 				4CF41462E67A337C3275D7EF /* Keychain.swift in Sources */,
 				7960D2AF2272CE2A95767A86 /* Models.swift in Sources */,
 				81B103AC901B67EB1E2FB7E4 /* PairLink.swift in Sources */,
+				A10000000000000000000001 /* PairConfirmView.swift in Sources */,
 				26B06AE5BBCA0644236CA372 /* PairView.swift in Sources */,
 				93576A375DE9F165F2103C48 /* PushDelegate.swift in Sources */,
+				A10000000000000000000003 /* ScanView.swift in Sources */,
 				0945A25B643553436C2D113C /* TerminalScreen.swift in Sources */,
 				C703AB6A336AA7D6FE896089 /* TerminalView.swift in Sources */,
 			);

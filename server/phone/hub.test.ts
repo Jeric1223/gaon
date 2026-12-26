@@ -71,6 +71,8 @@ test("터미널·팩·파일·워크스페이스 명령은 폰에서 거부한�
     { type: "approval.approve", id: "a", nonce: "n" },
     { type: "secret.set", name: "k", value: "v" },
     { type: "phone.pair" },
+    { type: "phone.list" },
+    { type: "phone.revoke", id: "d" },
   ];
   for (const msg of blocked) await expect(hub.route(id, msg)).rejects.toThrow("폰에서 쓸 수 없는 명령");
   expect(handled).toEqual([]);
@@ -111,4 +113,14 @@ test("터미널 출력(term.data/exit)은 터미널을 허용한 구독자에게
   hub.emit(id, { type: "chat.ready", workspaceId: "/w", chatId: "main" });
   expect(plain.map((m) => m.type)).toEqual(["chat.ready"]);
   expect(term.map((m) => m.type)).toEqual(["term.data", "term.exit", "chat.ready"]);
+});
+
+test("연결된 폰 목록(phone.devices)과 링크(phone.pair)는 폰으로 보내지 않는다", () => {
+  const hub = new Hub();
+  const got: ServerMsg[] = [];
+  hub.subscribe((e) => got.push(e.msg), { terminal: true });
+  const { id } = hub.register(member().m);
+  hub.emit(id, { type: "phone.devices", list: [{ id: "d", name: "폰", terminal: false, online: true }] });
+  hub.emit(id, { type: "phone.pair", link: "gaon://pair?x", expiresAt: 1 });
+  expect(got).toEqual([]);
 });

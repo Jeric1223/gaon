@@ -17,6 +17,21 @@ expect(PairLink("gaon://pair?host=h&port=99999&ticket=t") == nil, "포트 범위
 expect(PairLink("gaon://pair?host=&port=1&ticket=t") == nil, "호스트 없음")
 expect(PairLink("gaon://pair?host=h&port=1") == nil, "티켓 없음")
 
+for bad in ["evil.com/x", "a@evil.com", "h%23", "h%3Fq", "h%20h", "192.168.0.5,evil.com%2Fpair"] {
+    expect(PairLink("gaon://pair?host=\(bad)&port=1&ticket=t") == nil, "주소가 아닌 글자: \(bad)")
+}
+expect(PairLink("gaon://pair?host=fd7a:115c::1,my-mac.local&port=1&ticket=t")?.hosts == ["fd7a:115c::1", "my-mac.local"], "IPv6와 이름 주소")
+
+// 앱을 연 주소: 형식이 틀려도 조용히 넘기지 않고 이유를 보인다
+let opened = IncomingLink(url: URL(string: "gaon://pair?host=192.168.0.5,100.64.0.2&port=7778&ticket=t")!)
+expect(opened.link?.hosts.count == 2, "열린 주소에서 링크를 읽음")
+expect(IncomingLink(url: URL(string: "gaon://pair?host=h")!).link == nil, "틀린 주소는 링크 없음")
+expect(opened.id != IncomingLink(url: URL(string: "gaon://pair?host=192.168.0.5,100.64.0.2&port=7778&ticket=t")!).id, "같은 주소로 다시 열어도 새로 확인")
+
+// 실패 안내는 원인마다 다르다
+let reasons = [PairError.badLink, .badCode, .rejected, .unreachable].compactMap(\.errorDescription)
+expect(reasons.count == 4 && Set(reasons).count == 4, "잘못된 링크·잘못된 QR·만료·닿지 않음을 따로 안내")
+
 // 대화: text 조각은 한 말풍선으로, tool은 id로 짝을 맞춘다
 var c = ChatState(connId: "c", workspaceId: "/w", chatId: "main")
 c.apply(item(#"{"type":"user","text":"q"}"#))

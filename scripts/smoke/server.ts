@@ -1,4 +1,4 @@
-// 점검용 서버: 실제 서버·Connection에 가짜 하네스를 꽂는다. 팩·키체인·폰·봇·사용량 조회는 붙이지 않는다.
+// 점검용 서버: 실제 서버·Connection에 가짜 하네스를 꽂는다. 팩·키체인·봇·사용량 조회는 붙이지 않는다.
 // node(tsx)로 띄운다(Connection이 node-pty를 읽는다). HOME은 부르는 쪽이 임시 폴더로 준다.
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -17,7 +17,9 @@ import { ChiefHost } from "../../server/chief/host";
 import { ChiefService } from "../../server/chief/service";
 import { chiefReader } from "../../server/chief/tools";
 import type { ChatSession, OpenSessionOptions } from "../../server/harness/manager";
+import { DeviceStore } from "../../server/devices/store";
 import { Hub } from "../../server/phone/hub";
+import { createPhoneService } from "../../server/phone/service";
 import { BRAND } from "../../shared/brand";
 import { history } from "../perf/data";
 import { createFake, REPLY } from "./fake";
@@ -46,6 +48,8 @@ async function main() {
   const limits = new GoalLimits(path.join(homedir(), BRAND.settingsDir, "chief"));
   const projects = new ProjectStore(path.join(homedir(), BRAND.settingsDir, "chief", "projects.json"));
   const hub = new Hub();
+  // 폰 연결은 이 컴퓨터 안에서만, 빈 포트로 연다(실행 중인 가온의 7778과 겹치지 않게).
+  const phone = createPhoneService({ hub, devices: new DeviceStore(path.join(homedir(), BRAND.settingsDir)), port: 0, host: "127.0.0.1", addresses: () => ["127.0.0.1"] });
   // 비서 점검용 가짜 모델: 실제 읽기 도구를 부르고 읽은 것을 그대로 옮겨 답한다.
   const source = { projects, goals, hub };
   // 답 카드 점검: "[[reply]]" 앞의 말이 답이라고 보고, 답을 기다리는 첫 목표에 reply_to_goal을 부른다.
@@ -149,7 +153,7 @@ async function main() {
   const server = await startServer({
     port: 0,
     localToken: process.env.GAON_SMOKE_TOKEN!,
-    makeConnection: (send) => new Connection(send, { ...shared, chief, host, hub }),
+    makeConnection: (send) => new Connection(send, { ...shared, chief, host, hub, phone }),
   });
   console.log(`ready ${server.port}`);
 }

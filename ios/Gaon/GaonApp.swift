@@ -9,8 +9,12 @@ struct GaonApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if model.isPaired { HomeView() } else { PairView() }
+                // 시트로 띄우면 스캔 화면이 열려 있을 때 뜨지 않으므로 화면째 바꾼다.
+                if let incoming = model.incoming { PairConfirmView(incoming: incoming).id(incoming.id) }
+                else if model.isPaired { HomeView() }
+                else { PairView() }
             }
+            .onOpenURL { model.incoming = IncomingLink(url: $0) }
             .environment(model)
             .onAppear {
                 PushDelegate.onToken = { [model] in model.pushToken = $0 }

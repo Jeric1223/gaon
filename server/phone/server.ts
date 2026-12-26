@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { WebSocketServer } from "ws";
+import { WebSocketServer, type WebSocket } from "ws";
 import type { ClientMsg } from "../../shared/protocol";
 import type { DeviceStore } from "../devices/store";
 import type { Hub } from "./hub";
@@ -38,6 +38,14 @@ const phoneAuth = (req: IncomingMessage, devices: DeviceStore): { id: string; te
   return d && (d.scope === "phone" || d.scope === "phone-term") ? { id: d.id, terminal: d.scope === "phone-term" } : null;
 };
 
+export interface PhoneServer {
+  port: number;
+  online(deviceId: string): boolean;
+  /** 그 기기의 열린 소켓을 바로 끊는다. */
+  disconnect(deviceId: string): void;
+  close(): Promise<void>;
+}
+
 /**
  * 폰 전용 서버. 맥 화면용 서버(터미널 = 셸)와 포트를 분리해, 폰이 열 수 있는 것을 채팅 미러링으로 제한한다.
  * POST /pair {ticket, name} → 기기 키, WS /phone(Bearer 기기 키) → 스냅샷·이벤트 수신, phone.cmd 송신.
@@ -49,8 +57,14 @@ export async function startPhoneServer(opts: {
   devices: DeviceStore;
   pairing: Pairing;
   push?: Push;
-}): Promise<{ port: number; close(): Promise<void> }> {
+  /** 폰이 티켓을 써서 기기 키를 받았다. */
+  onPaired?: (ticket: string, name: string) => void;
+  /** 폰 소켓이 열리거나 닫혔다. */
+  onPresence?: () => void;
+}): Promise<PhoneServer> {
   const { hub, devices, pairing, push } = opts;
+  /** 기기 id → 열린 소켓의 뒷정리. 여기서 빠진 소켓이 보낸 글은 처리하지 않는다. */
+  const live = new Map<string, Map<WebSocket, () => void>>();
 
   const http = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
@@ -62,7 +76,9 @@ export async function startPhoneServer(opts: {
         if (typeof ticket !== "string" || typeof name !== "string" || !name.trim()) return void res.writeHead(400).end();
         const grant = pairing.redeem(ticket);
         if (!grant) return void res.writeHead(401).end();
-        const { key } = await devices.create(name.trim().slice(0, 64), grant.terminal ? "phone-term" : "phone");
+        const label = name.trim().slice(0, 64);
+        const { key } = await devices.create(label, grant.terminal ? "phone-term" : "phone");
+        opts.onPaired?.(ticket, label);
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ key }));
       },
       () => void res.writeHead(400).end(),
@@ -83,11 +99,21 @@ export async function startPhoneServer(opts: {
       const snapshot = () => send({ type: "phone.snapshot", conns: hub.snapshot(), terminal: auth.terminal });
       const off = hub.subscribe(({ connId, msg }) => send({ type: "phone.event", connId, msg }), { terminal: auth.terminal });
       const closed = push?.opened();
-      ws.on("close", () => {
+      const mine = live.get(auth.id) ?? new Map<WebSocket, () => void>();
+      live.set(auth.id, mine);
+      const drop = () => {
+        if (!mine.delete(ws)) return;
+        if (!mine.size && live.get(auth.id) === mine) live.delete(auth.id);
         off();
         closed?.();
-      });
+        opts.onPresence?.();
+      };
+      mine.set(ws, drop);
+      opts.onPresence?.();
+      ws.on("close", drop);
       ws.on("message", (data) => {
+        // 해제한 뒤에 도착한, 이미 받아 둔 글은 버린다.
+        if (!mine.has(ws)) return;
         let m: { type?: unknown; connId?: unknown; msg?: unknown };
         try {
           m = JSON.parse(String(data));
@@ -119,6 +145,13 @@ export async function startPhoneServer(opts: {
   });
   return {
     port: (http.address() as AddressInfo).port,
+    online: (id) => live.has(id),
+    disconnect(id) {
+      for (const [ws, drop] of [...(live.get(id) ?? [])]) {
+        drop();
+        ws.terminate();
+      }
+    },
     close: () =>
       new Promise<void>((resolve) => {
         for (const c of wss.clients) c.terminate();

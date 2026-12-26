@@ -17,6 +17,8 @@ export interface Push {
   /** 전송 설정(APNs 키)이 있어 실제로 보낼 수 있는지. */
   readonly enabled: boolean;
   register(deviceId: string, token: string): Promise<void>;
+  /** 연결을 해제한 폰의 토큰을 지운다. 지우지 않으면 해제한 뒤에도 알림이 간다. */
+  forget(deviceId: string): Promise<void>;
   /** 폰 WS가 열렸음을 알린다. 돌려받은 함수로 닫힘을 알린다. 열려 있는 동안은 푸시하지 않는다(앱이 이미 화면에 있다). */
   opened(): () => void;
 }
@@ -88,6 +90,17 @@ export function createPush(opts: { dir: string; hub: Hub; send: PushSend | null 
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.error("push-tokens.json을 읽지 못했습니다:", e);
   }
   let open = 0;
+  let pending: Promise<void> = Promise.resolve();
+  /** 등록과 삭제가 겹쳐도 마지막 상태가 파일에 남게 차례로 쓴다. */
+  const save = () => {
+    const run = async () => {
+      mkdirSync(opts.dir, { recursive: true });
+      const tmp = `${file}.tmp`;
+      writeFileSync(tmp, JSON.stringify(tokens), { mode: 0o600 });
+      await rename(tmp, file);
+    };
+    return (pending = pending.then(run, run));
+  };
 
   const notify = (n: Notice) => {
     if (!opts.send || open > 0) return;
@@ -122,10 +135,13 @@ export function createPush(opts: { dir: string; hub: Hub; send: PushSend | null 
     async register(deviceId, token) {
       if (!opts.send) return;
       tokens[deviceId] = token;
-      mkdirSync(opts.dir, { recursive: true });
-      const tmp = `${file}.tmp`;
-      writeFileSync(tmp, JSON.stringify(tokens), { mode: 0o600 });
-      await rename(tmp, file);
+      await save();
+    },
+    // 전송이 꺼져 있어도 지운다. 예전에 저장한 토큰이 나중에 켰을 때 살아나지 않게.
+    async forget(deviceId) {
+      if (!Object.hasOwn(tokens, deviceId)) return;
+      delete tokens[deviceId];
+      await save();
     },
     opened() {
       open++;

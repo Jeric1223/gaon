@@ -4,7 +4,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
+import type { ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
@@ -119,8 +119,10 @@ export interface State {
   approvals: ApprovalView[];
   /** 열린 승인 대화상자. nonce는 열 때마다 서버가 새로 발급한다. */
   dialog: { id: string; nonce: string; weekSpentKrw: number } | null;
-  /** 폰 연결용 일회용 링크(서버가 발급). 대화상자를 닫으면 null. */
-  phonePair: { link: string; expiresAt: number } | null;
+  /** 폰 연결용 일회용 링크(서버가 발급). 폰 설정을 떠나면 null. paired는 이 링크로 연결된 폰의 이름. */
+  phonePair: { link: string; expiresAt: number; pairId?: string; paired?: string } | null;
+  /** 연결된 폰. 받기 전에는 null. */
+  phones: PhoneDevice[] | null;
   /** entryKey(워크스페이스, entry) → 위젯 HTML */
   entries: Record<string, { html?: string; error?: string }>;
   /** chatKey → 그 채팅의 가장 최근 목표. */
@@ -343,6 +345,7 @@ export type LocalMsg =
   | { type: "local.approval.close" }
   | { type: "local.suggestion.dismiss" }
   | { type: "local.browse.clear" }
+  | { type: "local.phonePair.clear" }
   | { type: "local.comment.add"; workspaceId: string; comment: DiffComment }
   | { type: "local.comment.remove"; workspaceId: string; id: string }
   /** 코멘트를 묶어 컴포저에 채우고 목록을 비운다. 보내는 건 사용자가 한다. */
@@ -454,6 +457,7 @@ export const initialState = (): State => ({
   approvals: [],
   dialog: null,
   phonePair: null,
+  phones: null,
   suggestion: null,
   saved: null,
 });
@@ -1069,7 +1073,14 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "chat.user":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, streaming: true, notice: null, messages: [...c.messages, userMsg(m.text)] }));
     case "phone.pair":
-      return { ...s, phonePair: { link: m.link, expiresAt: m.expiresAt } };
+      return { ...s, phonePair: { link: m.link, expiresAt: m.expiresAt, ...(m.pairId ? { pairId: m.pairId } : {}) } };
+    case "phone.devices": {
+      // 다른 창이 만든 링크로 붙은 폰은 목록에만 보인다.
+      const mine = m.paired && s.phonePair?.pairId === m.paired.pairId;
+      return { ...s, phones: m.list, ...(mine ? { phonePair: { ...s.phonePair!, paired: m.paired!.name } } : {}) };
+    }
+    case "local.phonePair.clear":
+      return { ...s, phonePair: null };
     // 터미널은 terminal/store가 따로 다룬다(dispatch가 넘겨준다).
     case "term.data":
     case "term.exit":
@@ -1276,6 +1287,10 @@ interface Actions {
   loadStats(): void;
   /** 폰 연결용 일회용 링크를 서버에 요청한다. 응답은 state.phonePair. */
   requestPhonePair(terminal?: boolean): void;
+  clearPhonePair(): void;
+  /** 연결된 폰 목록을 요청하고 이후의 변화를 받는다. */
+  loadPhones(): void;
+  revokePhone(id: string): void;
 }
 
 let socket: { send(m: ClientMsg): void } | undefined;
@@ -1888,6 +1903,9 @@ export const useStore = create<State & Actions>((set, get) => {
     removeProject: (id) => socket?.send({ type: "project.remove", id }),
     loadStats: () => socket?.send({ type: "stats.get" }),
     requestPhonePair: (terminal) => socket?.send({ type: "phone.pair", terminal: !!terminal }),
+    clearPhonePair: () => dispatch({ type: "local.phonePair.clear" }),
+    loadPhones: () => socket?.send({ type: "phone.list" }),
+    revokePhone: (id) => socket?.send({ type: "phone.revoke", id }),
     answerPermission(id, allow, answers) {
       socket?.send({ type: "permission.answer", id, allow, ...(answers ? { answers } : {}) });
       dispatch({ type: "local.permission.answered", id });

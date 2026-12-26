@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import WebSocket from "ws";
+import type { PhonePaired } from "../../shared/protocol";
 import { DeviceStore } from "../devices/store";
 import { Hub } from "./hub";
 import { createPhoneService, type PhoneService } from "./service";
@@ -92,4 +95,110 @@ test("pair({terminal:true})로 붙은 기기는 터미널 허용(phone-term) sco
   };
   expect(devices.verify(await redeem())?.scope).toBe("phone");
   expect(devices.verify(await redeem({ terminal: true }))?.scope).toBe("phone-term");
+});
+
+const redeem = async (link: string, name = "폰") => {
+  const u = new URL(link);
+  const res = await fetch(`http://127.0.0.1:${u.searchParams.get("port")}/pair`, { method: "POST", body: JSON.stringify({ ticket: u.searchParams.get("ticket"), name }) });
+  return ((await res.json()) as { key: string }).key;
+};
+const attach = async (port: number, key: string) => {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/phone`, { headers: { authorization: `Bearer ${key}` } });
+  await new Promise((r, j) => (ws.once("open", r), ws.once("error", j)));
+  return ws;
+};
+const status = (port: number, key: string) => {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/phone`, { headers: { authorization: `Bearer ${key}` } });
+  return new Promise((r) => (ws.once("open", () => (ws.close(), r(101))), ws.once("unexpected-response", (_q, res) => r(res.statusCode))));
+};
+
+test("링크를 쓴 폰을 pairId로 알리고, 알림에 티켓을 싣지 않는다", async () => {
+  const s = make();
+  const got: (PhonePaired | undefined)[] = [];
+  const off = s.subscribe((p) => got.push(p));
+  const a = await s.pair();
+  const b = await s.pair();
+  expect(a.pairId).not.toBe(b.pairId);
+  await redeem(b.link, "내 아이폰");
+  expect(got).toEqual([{ pairId: b.pairId, name: "내 아이폰" }]);
+  expect(b.link).not.toContain(b.pairId);
+  expect(s.devices()).toMatchObject([{ name: "내 아이폰", terminal: false, online: false }]);
+  off();
+  await redeem(a.link);
+  expect(got).toHaveLength(1);
+});
+
+test("devices는 폰만 보이고 접속 상태를 따라가며, 바뀔 때마다 알린다", async () => {
+  const devices = new DeviceStore(tmp);
+  await devices.create("상태 막대", "status");
+  const s = make(devices);
+  const key = await redeem((await s.pair({ terminal: true })).link);
+  let changes = 0;
+  s.subscribe(() => changes++);
+  const ws = await attach(s.port()!, key);
+  expect(s.devices()).toMatchObject([{ name: "폰", terminal: true, online: true }]);
+  expect(JSON.stringify(s.devices())).not.toContain(key);
+  ws.close();
+  await Bun.sleep(50);
+  expect(s.devices()).toMatchObject([{ online: false }]);
+  expect(changes).toBe(2);
+});
+
+test("revoke하면 그 폰의 열린 소켓이 모두 바로 끊기고 다시 못 붙으며, 다른 폰은 그대로다", async () => {
+  const devices = new DeviceStore(tmp);
+  const forgot: string[] = [];
+  const s = (svc = createPhoneService({
+    hub: new Hub(), devices, port: 0, host: "127.0.0.1", addresses: () => ["127.0.0.1"],
+    push: { enabled: true, register: async () => {}, forget: async (id) => void forgot.push(id), opened: () => () => {} },
+  }));
+  const key = await redeem((await s.pair()).link, "잃어버린 폰");
+  const other = await redeem((await s.pair()).link, "새 폰");
+  const port = s.port()!;
+  const sockets = [await attach(port, key), await attach(port, key)];
+  const kept = await attach(port, other);
+  const closed = Promise.all(sockets.map((ws) => new Promise((r) => ws.once("close", r))));
+  const id = s.devices().find((d) => d.name === "잃어버린 폰")!.id;
+  await s.revoke(id);
+  await closed;
+  expect(kept.readyState).toBe(WebSocket.OPEN);
+  expect(await status(port, key)).toBe(401);
+  expect(s.devices().map((d) => d.name)).toEqual(["새 폰"]);
+  expect(forgot).toEqual([id]);
+  // 다시 켜도 되살아나지 않는다.
+  expect(new DeviceStore(tmp).verify(key)).toBeNull();
+  kept.close();
+});
+
+test("revoke는 폰이 아닌 기기와 없는 id를 거부한다", async () => {
+  const devices = new DeviceStore(tmp);
+  const { id, key } = await devices.create("상태 막대", "status");
+  const s = make(devices);
+  await expect(s.revoke(id)).rejects.toThrow("연결된 폰을 찾을 수 없습니다");
+  await expect(s.revoke("nope")).rejects.toThrow("연결된 폰을 찾을 수 없습니다");
+  expect(devices.verify(key)).not.toBeNull();
+});
+
+test("이 기능 전에 저장된 devices.json의 폰이 그대로 붙고, 목록에 보이고, 해제해도 다른 기록은 남는다", async () => {
+  const hash = (k: string) => createHash("sha256").update(k).digest("hex");
+  // 예전 앱이 쓰던 모양 그대로.
+  const old = [
+    { id: "a", name: "예전 폰", scope: "phone", hash: hash("ka") },
+    { id: "b", name: "터미널 폰", scope: "phone-term", hash: hash("kb") },
+    { id: "c", name: "상태", scope: "status", hash: hash("kc") },
+  ];
+  await writeFile(path.join(tmp, "devices.json"), JSON.stringify(old));
+  const s = make();
+  await s.start();
+  const ws = await attach(s.port()!, "ka");
+  expect(s.devices()).toEqual([
+    { id: "a", name: "예전 폰", terminal: false, online: true },
+    { id: "b", name: "터미널 폰", terminal: true, online: false },
+  ]);
+  expect(await status(s.port()!, "kb")).toBe(101);
+  // 읽고 붙는 것만으로 파일을 바꾸지 않는다.
+  expect(JSON.parse(await readFile(path.join(tmp, "devices.json"), "utf8"))).toEqual(old);
+  await s.revoke("b");
+  expect(JSON.parse(await readFile(path.join(tmp, "devices.json"), "utf8"))).toEqual([old[0], old[2]]);
+  expect(ws.readyState).toBe(WebSocket.OPEN);
+  ws.close();
 });

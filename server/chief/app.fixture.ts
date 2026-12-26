@@ -43,6 +43,13 @@ export function app() {
   const worked: { cwd: string; text: string; resume?: string }[] = [];
   const judged: { text: string; notes: string[] }[] = [];
   const answers: boolean[] = [];
+  /** 중단 요청을 받은 작업 채팅의 폴더와, 중단 신호를 받은 판단의 목표. */
+  const interrupted: string[] = [];
+  const aborted: string[] = [];
+  /** 끝나지 않는 판단에 들어간 목표. */
+  const thinking: string[] = [];
+  /** 도는 작업 턴([[work]])을 끝낸다. */
+  const release: (() => void)[] = [];
   const results: string[] = [];
   const modelSaw: string[] = [];
   /** 비서 세션을 연 옵션. */
@@ -52,18 +59,21 @@ export function app() {
     secrets: { get: async () => undefined, set: async () => {} },
     harness: {
       list: () => [{ id: "claude", label: "Claude", installed: true, loginCommand: "", installHint: "" }],
-      open: (o) => ({
+      open: (o) => {
+        let stop: (() => void) | undefined;
+        return {
         async *send(text): AsyncGenerator<ChatEvent> {
           worked.push({ cwd: o.cwd, text, ...(o.resume ? { resume: o.resume } : {}) });
           if (text.includes("권한")) answers.push((await o.askPermission({ tool: "Bash", input: { command: "ls" } })).allow);
-          if (text.includes("멈춰 있기")) await new Promise(() => {});
+          if (text.includes("멈춰 있기")) await new Promise<void>((r) => release.push((stop = r)));
           if (text.includes("실패하기")) return void (yield { type: "error", kind: "failed", message: "x" });
           yield { type: "text", text: "작업함" };
           yield { type: "done", sessionId: `s-${path.basename(o.cwd)}`, costUsd: 0.01 };
         },
-        interrupt: async () => {},
+        interrupt: async () => (interrupted.push(o.cwd), stop?.()),
         close: async () => {},
-      }),
+        };
+      },
     },
     history: { list: async () => [], read: async (_cwd, id) => ({ items: [{ type: "user", text: `지난 기록 ${id}` }] }) },
     startGateway: async () => {
@@ -71,7 +81,9 @@ export function app() {
     },
     goals,
     squads: new SquadStore(),
-    judge: async ({ goal, userNotes }) => {
+    judge: async ({ goal, userNotes }, signal) => {
+      // [[think]]: 판단이 중단될 때까지 끝나지 않는다.
+      if (goal.text.includes("[[think]]")) await new Promise<void>((r) => (thinking.push(goal.text), signal!.addEventListener("abort", () => (aborted.push(goal.text), r()))));
       judged.push({ text: goal.text, notes: [...userNotes] });
       const done: Decision = { action: "done", evidence: "e", note: "모두 확인" };
       const instruct = (t: string): Decision => ({ action: "instruct", text: t, note: "n" });
@@ -118,7 +130,7 @@ export function app() {
       interrupt: async () => {},
       close: async () => {},
     });
-    const chief = new ChiefService({ dir: path.join(tmp, "chief"), open, projects, goals, limits, start: (d, c) => host.start(d, c), reply: (g, t) => host.reply(g, t) });
+    const chief = new ChiefService({ dir: path.join(tmp, "chief"), open, projects, goals, limits, start: (d, c) => host.start(d, c), reply: (g, t) => host.reply(g, t), control: (g, a) => host.control(g, a) });
     host.onGoal = (goal) => void chief.observe(goal);
     await chief.restore();
 
@@ -146,5 +158,5 @@ export function app() {
     };
     return { projects, ids, goals, limits, host, chief, window, start, items, lastNotice, goal, reported, stop };
   }
-  return { boot, worked, judged, answers, results, modelSaw, opened };
+  return { boot, worked, judged, answers, results, modelSaw, opened, interrupted, aborted, thinking, release };
 }

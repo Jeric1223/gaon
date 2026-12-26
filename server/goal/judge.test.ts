@@ -102,3 +102,25 @@ test("실패한 판단·플래너가 이미 쓴 비용을 오류에 실어 보�
   await expect(createJudge(open)(input)).rejects.toMatchObject({ costUsd: 0.4 });
   await expect(createPlanner(open)({ text: "t", cwd: "/w" })).rejects.toMatchObject({ costUsd: 0.4 });
 });
+
+test("중단 신호가 오면 판단 세션을 끊고 다시 열지 않는다", async () => {
+  const control = new AbortController();
+  let opened = 0;
+  let interrupted = 0;
+  const judge = createJudge(() => {
+    opened++;
+    let end!: () => void;
+    const hung = new Promise<void>((r) => (end = r));
+    return {
+      async *send() {
+        control.abort();
+        await hung;
+        yield { type: "done", costUsd: 0 };
+      },
+      interrupt: async () => void (interrupted++, end()),
+      close: async () => {},
+    } satisfies ChatSession;
+  });
+  expect((await judge(input, control.signal)).decision).toBeUndefined();
+  expect([opened, interrupted]).toEqual([1, 1]);
+});

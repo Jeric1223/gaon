@@ -1,14 +1,33 @@
 import { useEffect, useRef } from "react";
 import { Briefcase } from "lucide-react";
-import { CHIEF_TEXT_MAX } from "../../../shared/protocol";
+import { CHIEF_TEXT_MAX, type ChiefControl } from "../../../shared/protocol";
 import { Button } from "@/components/ui/button";
 import { ChiefDraftCard } from "../components/ChiefDraftCard";
 import { ChatMarkdown } from "../components/ChatMarkdown";
 import { useStore } from "../store";
 
+const ACTION = { pause: "일시정지", resume: "재개", stop: "중단" } as const;
+
+/** 비서가 고른 일시정지·재개·중단. 눌러야 실행된다. */
+function ControlCard({ card, disabled, onSend }: { card: ChiefControl; disabled: boolean; onSend(id: string): void }) {
+  return (
+    <div className="chief-draft" role="group" aria-label="목표 제어">
+      <b>{card.target}을(를) {ACTION[card.action]}할까요?</b>
+      {card.error && <p className="attach-error" role="alert">{card.error}</p>}
+      {card.status === "done" ? (
+        <p className="chief-tool">실행했습니다.</p>
+      ) : card.open ? (
+        <div className="chief-draft-row"><Button size="sm" disabled={disabled} onClick={() => onSend(card.id)}>{ACTION[card.action]}</Button></div>
+      ) : (
+        <p className="chief-tool">지금은 할 수 없습니다.</p>
+      )}
+    </div>
+  );
+}
+
 /** 총괄 비서와의 대화. 어느 프로젝트를 보고 있든 같은 대화다. */
 export function Chief() {
-  const { chief, chiefDraft, connected, sendChief, stopChief, setChiefDraft, sendReply, openGoalChat } = useStore();
+  const { chief, chiefDraft, connected, sendChief, stopChief, setChiefDraft, sendReply, sendControl, openGoalChat } = useStore();
   // 이 화면을 연 뒤에 온 오류만 보인다.
   const notice = useStore((s) => s.notice);
   const before = useRef(notice);
@@ -68,6 +87,8 @@ export function Chief() {
                 )}
               </div>
             )
+          ) : item.type === "control" ? (
+            chief?.controls[item.controlId!] && <ControlCard key={item.controlId} card={chief.controls[item.controlId!]!} disabled={!connected} onSend={sendControl} />
           ) : item.type === "assistant" ? (
             <div key={i} className="chief-answer"><ChatMarkdown text={item.text} /></div>
           ) : (

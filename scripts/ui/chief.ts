@@ -210,6 +210,28 @@ async function followUp(run: Run, url: string, page: Page): Promise<void> {
   await page.click(`${reply}.querySelector('button')`, "보내기");
   await page.waitFor(`${reply}.textContent.includes('보냈습니다') && ${lastReport}.textContent.includes('끝났습니다')`, "보낸 뒤");
   expect(true, "보내기를 누르면 한 번 전달되고 단추가 사라짐");
+
+  // 모델이 고른 일시정지는 카드만 올라오고, 사용자가 쓴 "#번호 중단"은 바로 한다.
+  await begin("gaon", "[[ask]] 세 번째");
+  await page.waitFor(`${lastReport}?.textContent.includes('세 번째') && ${lastReport}.textContent.includes('답을 기다립니다')`, "질문 소식");
+  const control = `document.querySelector('[aria-label="목표 제어"]')`;
+  await page.click(reportButton("답하기"), "답하기");
+  const prefix3 = await page.eval<string>(`${chiefInput}.value`);
+  const say = async (text: string) => {
+    await fill(page, chiefInput, text);
+    await page.waitFor(enabledSend, "보낼 수 있음");
+    await page.enter();
+  };
+  await say("gaon 것 잠깐 멈춰 [[pause]]");
+  await page.waitFor(`!!${control}`, "제어 카드");
+  const before = await page.eval<string>(`${control}.textContent`);
+  expect(before.includes("세 번째") && before.includes("일시정지할까요?") && !(await page.eval<boolean>(`${lines}.includes('일시정지했습니다. 지금')`)), "어느 목표를 일시정지할지 보여 주고, 누르기 전에는 하지 않음");
+  await page.click(`${control}.querySelector('button')`, "일시정지");
+  await page.waitFor(`${control}.textContent.includes('실행했습니다') && !${control}.querySelector('button')`, "실행됨");
+  expect(true, "카드를 누르면 일시정지하고 단추가 사라짐");
+  await say(`${prefix3}중단`);
+  await page.waitFor(`${lines}.includes("세 번째': 중단했습니다.")`, "중단");
+  expect(true, "\"#번호 중단\"은 바로 중단함");
   expect(page.errors.length === 0, `페이지 예외 없음 ${page.errors.join()}`);
 }
 

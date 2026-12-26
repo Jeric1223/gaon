@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rename } from "node:fs/promises";
 import path from "node:path";
-import { CHIEF_MODELS, CHIEF_TEXT_MAX, type ChiefDraft, type ChiefItem, type ChiefModel, type ChiefReply, type ChiefState, type Goal, type GoalDraftContent, type ServerMsg } from "../../shared/protocol";
+import { CHIEF_MODELS, CHIEF_TEXT_MAX, type ChiefControl, type ChiefDraft, type ChiefItem, type ChiefModel, type ChiefReply, type ChiefState, type Goal, type GoalAction, type GoalDraftContent, type ServerMsg } from "../../shared/protocol";
 import { ranWithoutCost } from "../goal/cost";
 import type { ChatSession, OpenSessionOptions } from "../harness/manager";
 import { clearProject, draftContent, mentions } from "./drafts";
@@ -18,6 +18,9 @@ const READ: Record<string, string> = {
   mcp__chief__read_goal: "목표 기록을 읽음",
   mcp__chief__propose_goal: "목표 초안을 만듦",
   mcp__chief__reply_to_goal: "답 전달 카드를 만듦",
+  mcp__chief__pause_goal: "일시정지 카드를 만듦",
+  mcp__chief__resume_goal: "재개 카드를 만듦",
+  mcp__chief__stop_goal: "중단 카드를 만듦",
 };
 const MAX_DRAFTS_PER_TURN = 3;
 const MAX_REPORTS = 200;
@@ -27,6 +30,20 @@ const MOVING = /^(running|deciding|waiting)/;
 const STATE: Record<Goal["status"], string> = { scheduled: "예약", running: "작업 중", deciding: "판단 중", "waiting-user": "답을 기다림", paused: "일시정지", done: "완료", stopped: "중단", failed: "실패" };
 /** "#3 답" — 번호를 붙인 말은 모델을 거치지 않고 서버가 처리한다. */
 const ADDRESSED = /^#(\d{1,6})(?:\s+|$)([\s\S]*)$/;
+
+/** "#3 중단" — 번호 뒤에 이 말만 있으면 명령이다. 다른 말이 붙으면 답으로 본다. */
+const COMMAND = /^(일시\s?정지|재개|중단)(?:\s?해(?:\s?줘|\s?주세요)?)?[.!]?$/;
+const ACTION: Record<GoalAction, string> = { pause: "일시정지", resume: "재개", stop: "중단" };
+const DONE: Record<GoalAction, string> = { pause: "일시정지했습니다. 지금 도는 작업 턴은 끝까지 가고 새 턴은 시작하지 않습니다.", resume: "재개했습니다.", stop: "중단했습니다." };
+const FINISHED = new Set<Goal["status"]>(["done", "stopped", "failed"]);
+
+/** 지금 그 동작을 할 수 없는 이유. 할 수 있으면 undefined. */
+function cannot(goal: Goal, action: GoalAction): string | undefined {
+  if (FINISHED.has(goal.status)) return `이미 ${STATE[goal.status]}한 목표라 아무것도 하지 않았습니다`;
+  if (action === "pause" && goal.status === "paused") return "이미 일시정지한 목표라 아무것도 하지 않았습니다";
+  if (action === "resume" && goal.status !== "paused") return `일시정지한 목표가 아니라(${STATE[goal.status]}) 재개하지 않았습니다`;
+  return undefined;
+}
 
 const signature = (g: Goal) => (g.status === "waiting-user" ? `waiting:${g.step}:${g.question ?? ""}` : g.status === "paused" ? `paused:${g.pauseReason ?? ""}` : g.status);
 
@@ -41,6 +58,8 @@ export interface ChiefDeps extends ChiefSources {
   start?: (dir: string, content: GoalDraftContent) => Promise<Goal>;
   /** 답을 기다리는 목표에 글을 전한다(host.ts). */
   reply?: (goalId: string, text: string) => Promise<void>;
+  /** 비서가 돌린 목표의 일시정지·재개·중단(host.ts). 못 하면 던진다. */
+  control?: (goalId: string, action: GoalAction) => Promise<void>;
 }
 
 /** 비서가 돌린 목표의 마지막으로 본 모습. pending은 지금 답을 기다리는 소식의 번호. */
@@ -60,10 +79,11 @@ interface Saved {
   watched: Record<string, Watched>;
   reports: Record<string, { goalId: string }>;
   replies: Record<string, ChiefReply>;
+  controls: Record<string, ChiefControl>;
   seq: number;
 }
 
-const EMPTY = () => ({ drafts: {}, watched: {}, reports: {}, replies: {}, seq: 0 });
+const EMPTY = () => ({ drafts: {}, watched: {}, reports: {}, replies: {}, controls: {}, seq: 0 });
 const record = <T>(v: unknown): Record<string, T> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, T>) : {});
 
 const isModel = (v: unknown): v is ChiefModel => CHIEF_MODELS.includes(v as ChiefModel);
@@ -95,8 +115,8 @@ export class ChiefService {
       try {
         const v = (await readJson(this.file)) as Saved | undefined;
         if (v === undefined) return { model: "sonnet", items: [], ...EMPTY() };
-        if (!Array.isArray(v.items) || !v.items.every((i) => typeof i?.text === "string" && ["user", "assistant", "tool", "notice", "draft", "report", "reply"].includes(i.type))) throw new Error("형식이 다릅니다");
-        return { items: v.items, drafts: record(v.drafts), watched: record(v.watched), reports: record(v.reports), replies: record(v.replies), seq: Number.isSafeInteger(v.seq) ? v.seq : 0, model: isModel(v.model) ? v.model : "sonnet", ...(typeof v.sessionId === "string" ? { sessionId: v.sessionId } : {}) };
+        if (!Array.isArray(v.items) || !v.items.every((i) => typeof i?.text === "string" && ["user", "assistant", "tool", "notice", "draft", "report", "reply", "control"].includes(i.type))) throw new Error("형식이 다릅니다");
+        return { items: v.items, drafts: record(v.drafts), watched: record(v.watched), reports: record(v.reports), replies: record(v.replies), controls: record(v.controls), seq: Number.isSafeInteger(v.seq) ? v.seq : 0, model: isModel(v.model) ? v.model : "sonnet", ...(typeof v.sessionId === "string" ? { sessionId: v.sessionId } : {}) };
       } catch (e) {
         console.error("비서 대화를 읽지 못해 .bad로 옮깁니다:", e);
         await rename(this.file, `${this.file}.bad`).catch(() => {});
@@ -132,7 +152,13 @@ export class ChiefService {
     const replies = Object.fromEntries(
       Object.entries(chat.replies).map(([id, r]) => [id, { ...r, open: r.status === "open" && chat.watched[r.goalId]?.pending === r.report && !!asking(r.goalId) }]),
     );
-    return { items: [...chat.items], model: chat.model, busy: this.busy, drafts, reports, replies, projects };
+    const controls = Object.fromEntries(
+      Object.entries(chat.controls).map(([id, c]) => {
+        const goal = goals.find((g) => g.id === c.goalId);
+        return [id, { ...c, open: c.status === "open" && !!goal && !cannot(goal, c.action) }];
+      }),
+    );
+    return { items: [...chat.items], model: chat.model, busy: this.busy, drafts, reports, replies, controls, projects };
   }
 
   subscribe(fn: (s: ChiefState) => void): () => void {
@@ -146,11 +172,12 @@ export class ChiefService {
     for (const fn of this.listeners) fn(state);
   }
 
-  private async add(chat: Saved, type: ChiefItem["type"], text: string, ref: Pick<ChiefItem, "draftId" | "report" | "replyId"> = {}): Promise<void> {
+  private async add(chat: Saved, type: ChiefItem["type"], text: string, ref: Pick<ChiefItem, "draftId" | "report" | "replyId" | "controlId"> = {}): Promise<void> {
     chat.items.push({ type, text, ...ref });
     for (const gone of chat.items.splice(0, chat.items.length - MAX_ITEMS)) {
       if (gone.draftId) delete chat.drafts[gone.draftId];
       if (gone.replyId) delete chat.replies[gone.replyId];
+      if (gone.controlId) delete chat.controls[gone.controlId];
     }
     for (const n of Object.keys(chat.reports).slice(0, -MAX_REPORTS)) delete chat.reports[n];
     await this.publish();
@@ -176,7 +203,7 @@ export class ChiefService {
       harness: "claude",
       cwd,
       mcp: undefined,
-      chief: { tools: () => createChiefTools(this.deps, (draft) => this.propose(chat, draft), (goalId) => this.replyTo(chat, goalId)), allowed: CHIEF_TOOLS, systemPrompt: CHIEF_PROMPT },
+      chief: { tools: () => createChiefTools(this.deps, (draft) => this.propose(chat, draft), (goalId) => this.replyTo(chat, goalId), (goalId, action) => this.controlCard(chat, goalId, action)), allowed: CHIEF_TOOLS, systemPrompt: CHIEF_PROMPT },
       costs: this.deps.limits.sessions,
       askPermission: async () => ({ allow: false }),
       ...(resume ? { resume } : {}),
@@ -196,7 +223,9 @@ export class ChiefService {
       await this.add(chat, "user", text);
       await this.save(chat);
       const addressed = ADDRESSED.exec(text);
-      if (addressed) await this.answer(chat, Number(addressed[1]), addressed[2]!.trim());
+      const command = addressed && COMMAND.exec(addressed[2]!.trim());
+      if (command) await this.command(chat, Number(addressed[1]), command[1] === "재개" ? "resume" : command[1] === "중단" ? "stop" : "pause");
+      else if (addressed) await this.answer(chat, Number(addressed[1]), addressed[2]!.trim());
       else await this.turn(chat, text);
     } finally {
       this.busy = false;
@@ -356,13 +385,102 @@ export class ChiefService {
       if (!text) return await tell(`#${n} 뒤에 답할 말을 적어 주세요.`);
       if (goal.status === "done" || goal.status === "failed") return await this.followUp(chat, goal, project.id, text);
       if (goal.status === "stopped") return await tell(`${label}은(는) 중단한 목표라 아무것도 하지 않았습니다.`);
-      if (goal.status !== "waiting-user") return await tell(`${label}은(는) 답을 기다리지 않아(${STATE[goal.status]}${goal.pauseReason ? `: ${goal.pauseReason}` : ""}) 전달하지 않았습니다.`);
+      if (goal.status !== "waiting-user") return await tell(`${label}은(는) 답을 기다리지 않아(${STATE[goal.status]}${goal.pauseReason ? `: ${goal.pauseReason}` : ""}) 전달하지 않았습니다. 명령은 "#${n} 일시정지·재개·중단"처럼 그 말만 적어 주세요.`);
       if (!goal.question) return await tell(`${label}은(는) 권한 승인을 기다립니다. 비서는 권한에 답하지 않으니 채팅을 열어 답해 주세요.`);
       if (chat.watched[goal.id]?.pending !== n) return await tell(`#${n}은 지난 질문입니다. 아무것도 전달하지 않았습니다.`);
       await this.deliver(chat, goal, text);
     } catch (e) {
       await tell(e instanceof Error ? e.message : String(e));
     }
+  }
+
+  /** 사용자가 직접 쓴 "#번호 일시정지·재개·중단". 대상과 동작이 분명해 바로 한다. */
+  private async command(chat: Saved, n: number, action: GoalAction): Promise<void> {
+    try {
+      const report = chat.reports[n];
+      if (!report) return await this.add(chat, "notice", `#${n} 소식이 없습니다. 아무것도 하지 않았습니다.`);
+      await this.perform(chat, report.goalId, action);
+    } catch (e) {
+      await this.add(chat, "notice", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** 비서가 시작했고 목록의 프로젝트에 있는 목표. */
+  private async controllable(chat: Saved, goalId: string): Promise<Goal> {
+    const goal = (await this.deps.goals.all()).find((g) => g.id === goalId);
+    if (!goal) throw new Error("없는 목표입니다. 아무것도 하지 않았습니다");
+    if (!chat.watched[goal.id]) throw new Error("비서가 시작한 목표가 아닙니다. 아무것도 하지 않았습니다");
+    await this.projectOf(goal);
+    return goal;
+  }
+
+  private async perform(chat: Saved, goalId: string, action: GoalAction): Promise<void> {
+    const goal = await this.controllable(chat, goalId);
+    const label = await this.label(goal);
+    const why = cannot(goal, action);
+    if (why) throw new Error(`${label}: ${why}`);
+    if (!this.deps.control) throw new Error("목표를 제어할 수 없는 서버입니다");
+    await this.deps.control(goal.id, action);
+    await this.add(chat, "notice", `${label}: ${DONE[action]}`);
+  }
+
+  /** 그 목표를 가리키는 번호. 소식이 없었으면 새로 매긴다. */
+  private numberOf(chat: Saved, goalId: string): number {
+    const last = Object.keys(chat.reports).map(Number).filter((n) => chat.reports[n]!.goalId === goalId).at(-1);
+    if (last !== undefined) return last;
+    const n = ++chat.seq;
+    chat.reports[n] = { goalId };
+    return n;
+  }
+
+  /** 모델이 고른 일시정지·재개·중단은 카드만 올린다. */
+  private async controlCard(chat: Saved, goalId: string, action: GoalAction): Promise<string> {
+    if (!this.busy) throw new Error("사용자의 말에 답하는 중에만 카드를 만듭니다");
+    const once = `${action}:${goalId}`;
+    if (this.replied.has(once)) throw new Error("이 카드는 이미 올렸습니다");
+    const goal = await this.controllable(chat, goalId);
+    const why = cannot(goal, action);
+    if (why) throw new Error(why);
+    const listed = new Set((await this.deps.projects.list()).map((p) => p.path));
+    const able = (await this.deps.goals.all()).filter((g) => chat.watched[g.id] && listed.has(g.workspaceId) && !cannot(g, action));
+    const said = [...chat.items].reverse().find((i) => i.type === "user")?.text ?? "";
+    const names = await Promise.all(able.map((g) => this.nameOf(g)));
+    const named = able.filter((_, i) => mentions(said, names[i]!));
+    const candidates = named.length ? named : able;
+    if (candidates.length !== 1 || candidates[0]!.id !== goal.id) {
+      const list = await Promise.all(able.map(async (g) => `#${this.numberOf(chat, g.id)} ${await this.label(g)} (${STATE[g.status]})`));
+      await this.add(chat, "notice", `어느 목표를 ${ACTION[action]}할까요? ${list.join(", ")}\n"#번호 ${ACTION[action]}"처럼 적어 주세요.`);
+      await this.save(chat);
+      throw new Error("어느 목표인지 분명하지 않습니다. 사용자에게 물으세요");
+    }
+    this.replied.add(once);
+    const id = randomUUID();
+    chat.controls[id] = { id, goalId, action, target: await this.label(goal), status: "open" };
+    await this.add(chat, "control", "", { controlId: id });
+    await this.save(chat);
+    return `${ACTION[action]} 카드를 보여 줬습니다. 사용자가 눌러야 실행됩니다.`;
+  }
+
+  /** 사용자가 카드에서 눌렀다. 한 번만 실행한다. */
+  sendControl(controlId: unknown): Promise<void> {
+    return this.deciding(async () => {
+      const chat = await this.load();
+      const card = typeof controlId === "string" && Object.hasOwn(chat.controls, controlId) ? chat.controls[controlId] : undefined;
+      if (!card) throw new Error("없는 카드입니다");
+      if (card.status !== "open") throw new Error("이미 실행한 카드입니다");
+      card.status = "done";
+      delete card.error;
+      // 실행하기 전에 적는다: 다시 켜도 같은 카드로 두 번 실행하지 않는다.
+      await this.writing(() => writeJson(this.file, chat));
+      try {
+        await this.perform(chat, card.goalId, card.action);
+      } catch (e) {
+        card.status = "open";
+        card.error = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+      }
+      await this.save(chat);
+      await this.publish();
+    });
   }
 
   private async deliver(chat: Saved, goal: Goal, text: string): Promise<void> {

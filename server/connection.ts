@@ -561,6 +561,7 @@ export class Connection {
       case "chief.draft.start":
       case "chief.draft.cancel":
       case "chief.reply.send":
+      case "chief.control.send":
       case "chief.goal.chat":
       case "chief.open":
       case "chief.send":
@@ -577,6 +578,7 @@ export class Connection {
         else if (msg.type === "chief.model") await chief.setModel(msg.model);
         else if (msg.type === "chief.draft.cancel") await chief.cancel(msg.draftId);
         else if (msg.type === "chief.reply.send") await chief.sendReply(msg.replyId);
+        else if (msg.type === "chief.control.send") await chief.sendControl(msg.controlId);
         else if (msg.type === "chief.goal.chat") await this.showGoalChat(msg.goalId);
         else if (msg.type === "chief.draft.start") {
           // 되묻는 것은 누른 창에만 보낸다.
@@ -838,24 +840,11 @@ export class Connection {
         return;
       }
       case "goal.pause":
-        await this.goals?.pause(msg.goalId, "일시정지");
-        return;
-      case "goal.stop": {
-        if (!this.goals) return;
-        const goal = await this.goals.find(msg.goalId);
-        const running = goal.status === "running" || goal.status === "waiting-user";
-        await this.goals.stop(goal.id);
-        if (running) await this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId)?.session.interrupt();
-        return;
-      }
-      case "goal.resume": {
-        if (!this.goals) return;
-        const goal = await this.goals.find(msg.goalId);
-        const chat = this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
-        if (!chat) throw new Error("목표의 채팅을 먼저 열어 주세요");
-        if (chat.busy) throw new Error("응답이 끝난 뒤에 재개해 주세요");
-        return this.goals.resume(goal.id, this.lastReply(goal.workspaceId, goal.chatId));
-      }
+        return this.controlGoal(msg.goalId, "pause");
+      case "goal.stop":
+        return this.controlGoal(msg.goalId, "stop");
+      case "goal.resume":
+        return this.controlGoal(msg.goalId, "resume");
       case "goal.reply":
         await this.goals?.reply(msg.goalId, msg.text);
         return;
@@ -1745,6 +1734,31 @@ export class Connection {
     else host.show(dir, this.screen);
     const workspaceId = this.screen.idFor(dir);
     if (workspaceId !== undefined) this.send({ type: "chief.chat", workspaceId, chatId });
+  }
+
+  /** 목표의 일시정지·재개·중단. 화면의 단추와 비서의 명령이 같은 길을 쓴다. 못 하면 던진다. */
+  async controlGoal(goalId: string, action: "pause" | "resume" | "stop"): Promise<void> {
+    if (!this.goals) return;
+    if (action === "pause") return this.goals.pause(goalId, "일시정지");
+    const goal = await this.goals.find(goalId);
+    const chat = () => this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
+    if (action === "resume") {
+      const open = chat();
+      if (!open) throw new Error("목표의 채팅을 먼저 열어 주세요");
+      if (open.busy) throw new Error("응답이 끝난 뒤에 재개해 주세요");
+      return this.goals.resume(goal.id, this.lastReply(goal.workspaceId, goal.chatId));
+    }
+    // 일시정지한 뒤에도 이 목표가 시킨 턴은 돌고 있을 수 있다.
+    const running = goal.status === "running" || goal.status === "waiting-user" || this.goals.inTurn(goal.id);
+    await this.goals.stop(goal.id);
+    if (!running) return;
+    // 멈춘 턴이 기다리던 권한은 거절한다.
+    for (const [id, p] of this.permissions) {
+      if (p.workspaceId !== goal.workspaceId || p.chatId !== goal.chatId) continue;
+      p.resolve({ allow: false });
+      this.permissions.delete(id);
+    }
+    await chat()?.session.interrupt();
   }
 
   /** 호스트: 폴더의 새 Claude 채팅을 열고 목표를 시작한다. 상한에 막히면 채팅도 남기지 않고 던진다. */

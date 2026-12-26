@@ -92,6 +92,16 @@ export class ChiefHost {
     return { dir: chat.workspaceId, chatId: chat.chatId };
   }
 
+  /** 비서의 일시정지·재개·중단. 비서가 돌린 채팅의 목표만. */
+  async control(goalId: string, action: "pause" | "resume" | "stop"): Promise<void> {
+    await this.ready;
+    const goal = await this.conn.findGoal(goalId);
+    const chat = goal && this.chats.get(key(goal.workspaceId, goal.chatId));
+    if (!chat) throw new Error("비서가 돌린 목표의 채팅이 없습니다");
+    if (action === "resume") await this.wake(chat);
+    await this.conn.controlGoal(goalId, action);
+  }
+
   /** 답을 기다리는 목표에 사용자의 말을 전한다. */
   async reply(goalId: string, text: string): Promise<void> {
     await this.openGoal(goalId);

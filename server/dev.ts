@@ -78,6 +78,7 @@ const chief = new ChiefService({
   hub: { snapshot: () => [...hub.snapshot(), { workspaces: host.snapshot() }] },
   start: (dir, content) => host.start(dir, content),
     reply: (goalId, text) => host.reply(goalId, text),
+    control: (goalId, action) => host.control(goalId, action),
 });
 host.onGoal = (goal) => void chief.observe(goal);
 void chief.restore();

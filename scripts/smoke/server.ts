@@ -57,6 +57,15 @@ async function main() {
     await client.callTool({ name: "reply_to_goal", arguments: { goal_id: (await goals.all()).find((g) => g.status === "waiting-user")!.id } });
     await client.close();
   }
+  // 제어 카드 점검: "[[pause]]"면 답을 기다리는 첫 목표에 pause_goal을 부른다.
+  async function pauseTool(o: OpenSessionOptions): Promise<void> {
+    const [near, far] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "smoke", version: "1" });
+    await o.chief!.tools().instance.connect(far);
+    await client.connect(near);
+    await client.callTool({ name: "pause_goal", arguments: { goal_id: (await goals.all()).find((g) => g.status === "waiting-user")!.id } });
+    await client.close();
+  }
   // 초안 점검: 실제 propose_goal 도구를 MCP로 부른다. "[[draft]]{…}"의 project는 이름이다.
   async function propose(o: OpenSessionOptions, spec: string): Promise<void> {
     const { project, other, ...args } = JSON.parse(spec) as { project: string; other?: string } & Record<string, unknown>;
@@ -79,10 +88,16 @@ async function main() {
     hub: { snapshot: () => [...hub.snapshot(), { workspaces: host?.snapshot() ?? [] }] },
     start: (dir, content) => host!.start(dir, content),
     reply: (goalId, text) => host!.reply(goalId, text),
+    control: (goalId, action) => host!.control(goalId, action),
     open: (o): ChatSession => ({
       async *send(text) {
         if (text.endsWith("[[reply]]")) {
           await replyTool(o);
+          yield { type: "done", sessionId: "fake-chief", costUsd: 0 };
+          return;
+        }
+        if (text.endsWith("[[pause]]")) {
+          await pauseTool(o);
           yield { type: "done", sessionId: "fake-chief", costUsd: 0 };
           return;
         }

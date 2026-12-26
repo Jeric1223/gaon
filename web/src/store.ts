@@ -1268,6 +1268,7 @@ interface Actions {
   startDraft(draftId: string, content: GoalDraftContent, token?: string): void;
   cancelDraft(draftId: string): void;
   sendReply(replyId: string): void;
+  sendControl(controlId: string): void;
   openGoalChat(goalId: string): void;
   setLimits(limits: GoalLimitSettings): void;
   describeProject(id: string, description: string): void;
@@ -1875,6 +1876,7 @@ export const useStore = create<State & Actions>((set, get) => {
     startDraft: (draftId, content, token) => socket?.send({ type: "chief.draft.start", draftId, content, ...(token ? { token } : {}) }),
     cancelDraft: (draftId) => socket?.send({ type: "chief.draft.cancel", draftId }),
     sendReply: (replyId) => socket?.send({ type: "chief.reply.send", replyId }),
+    sendControl: (controlId) => socket?.send({ type: "chief.control.send", controlId }),
     openGoalChat: (goalId) => socket?.send({ type: "chief.goal.chat", goalId }),
     loadChiefSettings() {
       socket?.send({ type: "chief.open" });

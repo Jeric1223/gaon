@@ -20,7 +20,8 @@ export interface JudgeInput {
   userNotes: string[];
 }
 
-export type Judge = (i: JudgeInput) => Promise<{ decision?: Decision; costUsd: number; costUnknown?: boolean }>;
+/** signal: 목표를 중단하면 판단 세션도 끊는다. */
+export type Judge = (i: JudgeInput, signal?: AbortSignal) => Promise<{ decision?: Decision; costUsd: number; costUnknown?: boolean }>;
 
 const MAX_REPLY_BYTES = 8192;
 const MAX_INPUT_CHARS = 4000;
@@ -80,11 +81,11 @@ export function parseDecision(args: unknown): Decision | undefined {
 }
 
 export function createJudge(open: (o: OpenSessionOptions) => ChatSession): Judge {
-  return async (input) => {
+  return async (input, signal) => {
     let costUsd = 0;
     let costUnknown = false;
     let decision: Decision | undefined;
-    for (let attempt = 0; attempt < 2 && !decision; attempt++) {
+    for (let attempt = 0; attempt < 2 && !decision && !signal?.aborted; attempt++) {
       const server = createSdkMcpServer({
         name: "goal",
         tools: [
@@ -97,6 +98,8 @@ export function createJudge(open: (o: OpenSessionOptions) => ChatSession): Judge
         ],
       });
       const session = open({ harness: "claude", cwd: input.goal.cwd, mcp: undefined, judge: { tools: server, fallbackModel: input.goal.model === "haiku" || input.goal.model === "opus" ? "sonnet" : "haiku" }, askPermission: async () => ({ allow: false }) });
+      const stop = () => void session.interrupt().catch(() => {});
+      signal?.addEventListener("abort", stop, { once: true });
       try {
         session.configure?.({ model: input.goal.model });
         for await (const e of session.send(judgePrompt(input))) {
@@ -107,6 +110,7 @@ export function createJudge(open: (o: OpenSessionOptions) => ChatSession): Judge
           if (e.type === "error") throw Object.assign(new Error(e.kind === "needs-login" ? "로그인 필요" : e.kind === "limit" ? "사용량 한도" : e.message.includes("maximum number of turns") ? "비서가 턴 상한 안에 판단을 끝내지 못했습니다" : e.message), { costUsd, costUnknown });
         }
       } finally {
+        signal?.removeEventListener("abort", stop);
         await session.close();
       }
     }

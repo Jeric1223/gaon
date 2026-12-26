@@ -241,12 +241,13 @@ export interface PhoneWorkspace {
 
 /** 비서 대화의 한 줄. tool은 읽은 것, notice는 가온이 알리는 말, draft는 목표 초안 카드(drafts[draftId]). */
 export interface ChiefItem {
-  type: "user" | "assistant" | "tool" | "notice" | "draft" | "report" | "reply";
+  type: "user" | "assistant" | "tool" | "notice" | "draft" | "report" | "reply" | "control";
   text: string;
   draftId?: string;
   /** report: 목표 소식의 번호. "#번호 답"으로 답한다. */
   report?: number;
   replyId?: string;
+  controlId?: string;
 }
 /** 초안 카드에서 사용자가 고치고 "시작"으로 보내는 내용. 서버는 받은 그대로 실행한다. */
 export interface GoalDraftContent {
@@ -287,6 +288,18 @@ export interface ChiefReply {
   /** 아직 그 질문에 답할 수 있다. */
   open?: boolean;
 }
+export type GoalAction = "pause" | "resume" | "stop";
+/** 비서 모델이 고른 일시정지·재개·중단. 사용자가 눌러야 실행된다. */
+export interface ChiefControl {
+  id: string;
+  goalId: string;
+  action: GoalAction;
+  target: string;
+  status: "open" | "done";
+  error?: string;
+  /** 지금 이 동작을 할 수 있다. */
+  open?: boolean;
+}
 export const CHIEF_MODELS = ["sonnet", "opus", "haiku"] as const;
 export type ChiefModel = (typeof CHIEF_MODELS)[number];
 export const CHIEF_TEXT_MAX = 8000;
@@ -296,6 +309,7 @@ export interface ChiefState {
   model: ChiefModel;
   reports: Record<string, ChiefReport>;
   replies: Record<string, ChiefReply>;
+  controls: Record<string, ChiefControl>;
   drafts: Record<string, ChiefDraft>;
   /** 초안 카드에서 고를 수 있는 프로젝트. */
   projects: { id: string; name: string; path: string }[];
@@ -390,6 +404,7 @@ export type ClientMsg =
   | { type: "chief.draft.start"; draftId: string; content: GoalDraftContent; token?: string }
   | { type: "chief.draft.cancel"; draftId: string }
   | { type: "chief.reply.send"; replyId: string }
+  | { type: "chief.control.send"; controlId: string }
   /** 그 목표의 채팅을 이 창에 연다. */
   | { type: "chief.goal.chat"; goalId: string }
   | { type: "limits.get" }

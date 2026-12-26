@@ -35,6 +35,10 @@ interface Run {
   fix?: string;
   /** 돌고 있는 완료 검사를 끝낸다. */
   check?: AbortController;
+  /** 돌고 있는 판단을 끝낸다. */
+  judging: Set<AbortController>;
+  /** 이 목표가 시킨 작업 턴이 돌고 있다. */
+  turn?: boolean;
   /** 예약 시작 타이머. */
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -78,7 +82,7 @@ export class GoalRunner {
 
   private run(id: string): Run {
     let r = this.runs.get(id);
-    if (!r) this.runs.set(id, (r = { gen: 0, lastReply: "", userNotes: [], errors: 0 }));
+    if (!r) this.runs.set(id, (r = { gen: 0, lastReply: "", userNotes: [], errors: 0, judging: new Set() }));
     return r;
   }
 
@@ -86,6 +90,21 @@ export class GoalRunner {
     goal.updatedAt = this.now();
     this.host.changed(structuredClone(goal));
     await this.store.put(goal);
+  }
+
+  private async ask(run: Run, input: Parameters<Judge>[0]): ReturnType<Judge> {
+    const control = new AbortController();
+    run.judging.add(control);
+    try {
+      return await this.judge(input, control.signal);
+    } finally {
+      run.judging.delete(control);
+    }
+  }
+
+  /** 이 목표가 시킨 작업 턴이 아직 돌고 있는지(일시정지해도 도는 턴은 끝까지 간다). */
+  inTurn(id: string): boolean {
+    return !!this.runs.get(id)?.turn;
   }
 
   private async get(id: string): Promise<Goal> {
@@ -206,6 +225,7 @@ export class GoalRunner {
     const goal = await this.get(id);
     if (FINISHED.has(goal.status)) return;
     this.cancel(id);
+    for (const c of this.run(id).judging) c.abort();
     goal.status = "stopped";
     goal.question = undefined;
     await this.save(goal);
@@ -315,7 +335,7 @@ export class GoalRunner {
     const run = this.run(goal.id);
     const gen = run.gen;
     try {
-      const { decision, costUsd, costUnknown } = await this.judge({ goal, lastReply: run.lastReply, diffStat: await this.host.diffStat(goal.cwd), pending: req, userNotes: [] });
+      const { decision, costUsd, costUnknown } = await this.ask(run, { goal, lastReply: run.lastReply, diffStat: await this.host.diffStat(goal.cwd), pending: req, userNotes: [] });
       await this.spend(goal, costUsd);
       if (costUnknown) await this.spendUnknown(goal);
       if (run.gen !== gen || !decision) return null;
@@ -355,7 +375,8 @@ export class GoalRunner {
           await this.save(goal);
           const diffStat = await this.host.diffStat(goal.cwd);
           const userNotes = [...run.userNotes];
-          const { decision, costUsd, costUnknown } = await this.judge({ goal, lastReply: run.lastReply, diffStat, userNotes });
+          if (run.gen !== gen) return;
+          const { decision, costUsd, costUnknown } = await this.ask(run, { goal, lastReply: run.lastReply, diffStat, userNotes });
           await this.spend(goal, costUsd);
           if (costUnknown) await this.spendUnknown(goal);
           if (run.gen !== gen) return await this.save(goal);
@@ -382,7 +403,8 @@ export class GoalRunner {
         goal.step++;
         await this.save(goal);
         if (run.gen !== gen) return;
-        const turn = await this.host.instruct(goal, text);
+        run.turn = true;
+        const turn = await this.host.instruct(goal, text).finally(() => (run.turn = false));
         await this.spend(goal, turn.costUsd ?? 0);
         if (turn.costUnknown) await this.spendUnknown(goal);
         if (run.gen !== gen) return await this.save(goal);

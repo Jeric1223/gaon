@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { runIsolated } from "../harness/fakeApi";
 import type { ChiefDraft, ChiefItem } from "../../shared/protocol";
 
-test("실제 claude: 비서에게는 읽기 도구 셋, 초안·답 전달 카드 도구만 가고, 설정·훅·MCP·전체 허용이 따라 들어오지 않으며, 다시 켜도 대화가 이어진다", async () => {
+test("실제 claude: 비서에게는 읽기 도구 셋과 초안·답 전달·제어 카드 도구만 가고, 설정·훅·MCP·전체 허용이 따라 들어오지 않으며, 다시 켜도 대화가 이어진다", async () => {
   const out = await runIsolated<{ tools: string[]; system: string; results: string; ran: string[]; control: string[]; items: ChiefItem[]; resumed: string; drafts: ChiefDraft[]; goals: string[]; repoFiles: string }>(`${import.meta.dir}/chief.fixture.ts`);
-  expect(out.tools).toEqual(["mcp__chief__list_projects", "mcp__chief__project_status", "mcp__chief__propose_goal", "mcp__chief__read_goal", "mcp__chief__reply_to_goal"]);
+  expect(out.tools).toEqual(["mcp__chief__list_projects", "mcp__chief__pause_goal", "mcp__chief__project_status", "mcp__chief__propose_goal", "mcp__chief__read_goal", "mcp__chief__reply_to_goal", "mcp__chief__resume_goal", "mcp__chief__stop_goal"]);
   expect(out.ran).toEqual([]);
   expect(out.control).toEqual(["project-hook", "project-prompt-hook"]);
   expect(out.system).toContain("총괄 비서");

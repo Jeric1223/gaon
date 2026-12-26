@@ -324,8 +324,9 @@ async function check(): Promise<void> {
     await choose(name);
     await until(name, async () => (await media()) === expected);
     expect(true, `${name}: innerWidth·미디어 쿼리 ${expected}`);
-    const scroll = await js<{ all: number; seen: number; end: number }>(`(() => { const s = ${stage}; s.scrollLeft = s.scrollWidth; const v = s.querySelector('webview').getBoundingClientRect(), r = s.getBoundingClientRect(); const out = { all: s.scrollWidth, seen: s.clientWidth, end: v.right - r.right }; s.scrollLeft = 0; return out; })()`);
-    expect(width > scroll.seen ? scroll.all >= width && scroll.end <= 1 : scroll.all === scroll.seen, `${name}: 칸(${scroll.seen}px)보다 넓으면 끝까지 스크롤해 볼 수 있음`);
+    const scroll = await js<{ all: number; seen: number; end: number; overflow: string }>(`(() => { const s = ${stage}; s.scrollLeft = s.scrollWidth; const v = s.querySelector('webview').getBoundingClientRect(), r = s.getBoundingClientRect(); const out = { all: s.scrollWidth, seen: s.clientWidth, end: v.right - r.right, overflow: getComputedStyle(s).overflowX }; s.scrollLeft = 0; return out; })()`);
+    // hidden이어도 코드로는 스크롤돼, 사용자가 스크롤할 수 있는 값인지 따로 본다.
+    expect(width > scroll.seen ? scroll.all >= width && scroll.end <= 1 && ["auto", "scroll"].includes(scroll.overflow) : scroll.all === scroll.seen, `${name}: 칸(${scroll.seen}px)보다 넓으면 끝까지 스크롤해 볼 수 있음`);
 
     await guest.executeJavaScript(`document.getElementById("shown").value = "CANARY-aaaaaaa"`);
     const box = await guest.executeJavaScript(`(() => { const r = document.getElementById("far").getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; })()`);

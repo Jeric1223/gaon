@@ -239,10 +239,32 @@ export interface PhoneWorkspace {
   chats: PhoneChat[];
 }
 
-/** 비서 대화의 한 줄. tool은 읽은 것, notice는 가온이 알리는 말. */
+/** 비서 대화의 한 줄. tool은 읽은 것, notice는 가온이 알리는 말, draft는 목표 초안 카드(drafts[draftId]). */
 export interface ChiefItem {
-  type: "user" | "assistant" | "tool" | "notice";
+  type: "user" | "assistant" | "tool" | "notice" | "draft";
   text: string;
+  draftId?: string;
+}
+/** 초안 카드에서 사용자가 고치고 "시작"으로 보내는 내용. 서버는 받은 그대로 실행한다. */
+export interface GoalDraftContent {
+  projectId: string;
+  text: string;
+  verify?: string;
+  maxUsd?: number;
+  maxSteps: number;
+  autonomy: "ask-user" | "auto";
+}
+export interface ChiefDraft extends Omit<GoalDraftContent, "projectId"> {
+  id: string;
+  /** 없으면 어느 프로젝트인지 분명하지 않아 사용자가 골라야 한다. */
+  projectId?: string;
+  /** starting은 시작하는 중이거나, 시작하다 앱이 꺼진 것. 어느 쪽이든 다시 시작하지 않는다. */
+  status: "open" | "starting" | "started" | "cancelled";
+  error?: string;
+  goalId?: string;
+  goalStatus?: GoalStatus;
+  /** 목표가 멈춘 이유(바꾸는 곳 포함). */
+  goalReason?: string;
 }
 export const CHIEF_MODELS = ["sonnet", "opus", "haiku"] as const;
 export type ChiefModel = (typeof CHIEF_MODELS)[number];
@@ -251,6 +273,9 @@ export interface ChiefState {
   items: ChiefItem[];
   busy: boolean;
   model: ChiefModel;
+  drafts: Record<string, ChiefDraft>;
+  /** 초안 카드에서 고를 수 있는 프로젝트. */
+  projects: { id: string; name: string; path: string }[];
 }
 
 export type ClientMsg =
@@ -338,6 +363,9 @@ export type ClientMsg =
   | { type: "chief.send"; text: string }
   | { type: "chief.stop" }
   | { type: "chief.model"; model: ChiefModel }
+  /** 카드의 "시작". 완료 검사 명령이 있으면 chief.draft.confirm으로 되묻고, 그 token을 같은 내용과 함께 다시 보내야 시작한다. */
+  | { type: "chief.draft.start"; draftId: string; content: GoalDraftContent; token?: string }
+  | { type: "chief.draft.cancel"; draftId: string }
   | { type: "limits.get" }
   | ({ type: "limits.set" } & GoalLimitSettings)
   | { type: "project.list" }
@@ -462,7 +490,7 @@ export type ServerMsg =
   | { type: "pack.written"; id: string }
   /** worktree: worktree에서 연 채팅이면 그 폴더와 가지. */
   /** fresh: 이어 열려던 터미널 세션에 대화가 없어 새 세션으로 열었다(가지고 있던 세션 id는 버린다). */
-  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string }; fresh?: true }
+  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string }; fresh?: true; /** 비서가 돌리는 채팅에 붙었다. busy면 응답 중. */ hosted?: true; busy?: true }
   | { type: "chat.event"; workspaceId: string; chatId: string; event: ChatEvent }
   /** chat.rewind 결과. */
   | { type: "chat.rewind"; workspaceId: string; chatId: string; uuid: string; result: RewindView }
@@ -471,6 +499,7 @@ export type ServerMsg =
   | { type: "goal.update"; goal: Goal }
   | ({ type: "limits"; spentUsd?: number; error?: string } & GoalLimitSettings)
   | ({ type: "chief.state" } & ChiefState)
+  | { type: "chief.draft.confirm"; draftId: string; token: string; content: GoalDraftContent; project: { name: string; path: string } }
   | { type: "projects"; list: Project[] }
   | { type: "goal.list"; workspaceId: string; goals: Goal[] }
   | { type: "squad.compare"; workspaceId: string; squadId: string; taskId: string; view?: SquadCompare; error?: string; notice?: string }

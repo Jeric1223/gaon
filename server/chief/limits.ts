@@ -163,7 +163,9 @@ export class GoalLimits {
   async stopReason(goals: Goal[], goal: Goal): Promise<string | undefined> {
     const { maxConcurrent, dailyUsd } = await this.settings();
     try {
-      if ((await this.spentToday()) >= dailyUsd) return `하루 비용 상한(${usd(dailyUsd)})에 닿았습니다. ${WHERE}`;
+      // 왜 벌써 닿았는지 알 수 있게, 금액을 몰라 통째로 친 목표에는 그 규칙을 함께 적는다.
+      const why = goal.costUnknown ? " 금액을 알 수 없는 실행은 이 목표의 비용 상한(없으면 하루 상한 ÷ 동시 목표 수)만큼 칩니다." : "";
+      if ((await this.spentToday()) >= dailyUsd) return `하루 비용 상한(${usd(dailyUsd)})에 닿았습니다.${why} ${WHERE}`;
     } catch (e) {
       if (e instanceof LimitError) return e.message;
       throw e;

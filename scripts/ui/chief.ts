@@ -81,6 +81,62 @@ async function conversation(run: Run, url: string, page: Page): Promise<void> {
   expect(second.errors.length === 0, `두 번째 창 예외 없음 ${second.errors.join()}`);
 }
 
+const card = (n: number) => `document.querySelectorAll('.chief-draft')[${n}]`;
+const inCard = (n: number, label: string) => `${card(n)}.querySelector('[aria-label="${label}"]')`;
+const cardButton = (n: number, label: string) => `[...${card(n)}.querySelectorAll('button')].find((b) => b.textContent === ${JSON.stringify(label)})`;
+const draft = (v: Record<string, unknown>) => `[[draft]]${JSON.stringify(v)}`;
+
+/** 초안 카드: 되묻기 → 상한에 막힘 → 확인 → 새 채팅에서 실행 → 비용을 몰라 멈춘 이유가 보임. */
+async function drafts(run: Run, url: string, page: Page): Promise<void> {
+  await page.reload();
+  await page.waitFor(composer(0), "입력창", 20_000);
+  await page.click(chiefLink, "비서");
+  await page.waitFor(chiefInput, "비서 화면");
+  // 지난 대화가 온 뒤에 묻는다(그 전이면 지난 답을 새 답으로 센다).
+  await page.waitFor(`${answers} === 2`, "지난 대화");
+
+  await ask(page, `gaon 작업 ${draft({ project: "gaon", text: "점검 초안 [[more]]", verify: "true", max_usd: 5 })}`);
+  await page.waitFor(`!!${card(0)}`, "초안 카드");
+  expect((await page.eval<string>(`${card(0)}.querySelector('select').selectedOptions[0].textContent`)).startsWith("gaon — /"), "프로젝트 이름과 경로가 보임");
+  expect((await page.eval<string>(`${inCard(0, "완료 검사 명령")}.value`)) === "true", "완료 검사 명령이 보임");
+  expect(!(await page.eval<boolean>(`!!document.querySelector('.goal-bar')`)), "초안만으로는 아무것도 시작하지 않음");
+
+  const second = await openChrome(run);
+  await second.goto(url);
+  await second.waitFor(chiefLink, "두 번째 창", 20_000);
+  await second.click(chiefLink, "비서");
+  await second.waitFor(`!!${card(0)}`, "두 번째 창의 카드");
+
+  await page.click(cardButton(0, "시작"), "시작");
+  await page.waitFor(`!!${card(0)}.querySelector('.chief-confirm')`, "명령 확인");
+  expect((await page.eval<string>(`${card(0)}.querySelector('.chief-confirm pre').textContent`)) === "true", "실행할 명령 전문을 보여 주고 되물음");
+  await fill(page, inCard(0, "완료 검사 명령"), "test -d .");
+  expect(!(await page.eval<boolean>(`!!${card(0)}.querySelector('.chief-confirm')`)), "고치면 앞의 확인은 사라짐");
+  await page.click(cardButton(0, "시작"), "다시 시작");
+  await page.waitFor(`${card(0)}.querySelector('.chief-confirm pre')?.textContent === 'test -d .'`, "다시 확인");
+  await page.click(cardButton(0, "이대로 시작"), "이대로 시작");
+  await page.waitFor(`${card(0)}.querySelector('.attach-error')?.textContent.includes('설정 → 비서')`, "상한에 막힘");
+  expect(true, "하루 상한($1)을 넘는 비용 상한은 비서를 거쳐도 막히고 이유와 바꾸는 곳이 카드에 보임");
+
+  await fill(page, inCard(0, "비용 상한"), "1");
+  await page.click(cardButton(0, "시작"), "시작");
+  await page.waitFor(`!!${card(0)}.querySelector('.chief-confirm')`, "명령 확인");
+  await page.click(cardButton(0, "이대로 시작"), "이대로 시작");
+  await page.waitFor(`${card(0)}.textContent.includes('일시정지') && ${card(0)}.querySelector('.warn')?.textContent.includes('설정 → 비서')`, "카드의 멈춘 이유", 20_000);
+  expect((await page.eval<string>(`${card(0)}.querySelector('.warn').textContent`)).includes("금액을 알 수 없는 실행"), "금액을 몰라 멈춘 이유가 비서 카드에 보임");
+  await second.waitFor(`!${card(0)}.querySelector('button')`, "두 번째 창의 시작 단추가 사라짐");
+  expect(true, "한 창에서 시작하면 다른 창에서는 다시 시작할 수 없음");
+
+  await page.click(`document.querySelector('aside.side [data-slot="chat-row"]:last-of-type')`, "채팅");
+  const rows = `[...document.querySelectorAll('aside.side [data-slot="chat-row"]')]`;
+  await page.click(`${rows}.find((r) => r.textContent.includes('점검 초안')) ?? ${rows}.at(-1)`, "비서가 시작한 채팅");
+  const bar = `[...document.querySelectorAll('.goal-bar')].find((b) => b.checkVisibility())`;
+  await page.waitFor(`${bar}?.textContent.includes('점검 초안')`, "새 채팅의 목표 막대");
+  const shown = await page.eval<string>(`${bar}.textContent`);
+  expect(shown.includes("일시정지") && shown.includes("금액을 알 수 없는 실행") && shown.includes("설정 → 비서"), "일시정지한 채팅에서 이유와 바꾸는 곳이 보임");
+  expect(second.errors.length === 0, `두 번째 창 예외 없음 ${second.errors.join()}`);
+}
+
 export async function chiefCheck(run: Run): Promise<void> {
   const url = await serveApp(run);
   const page = await openChrome(run);
@@ -120,5 +176,8 @@ export async function chiefCheck(run: Run): Promise<void> {
   await page.click(field("gaon 빼기"), "빼기");
   await page.waitFor(`!${field("gaon 설명")}`, "목록에서 빠짐");
   expect((await saved("projects.json")).length === 0, "뺀 프로젝트는 파일에서도 빠짐");
+
+  await page.click(back, "돌아가기");
+  await drafts(run, url, page);
   expect(page.errors.length === 0, `페이지 예외 없음 ${page.errors.join()}`);
 }

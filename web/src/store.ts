@@ -4,7 +4,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ChiefModel, ChiefState, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
+import type { ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
@@ -234,6 +234,8 @@ export interface State {
   chief: ChiefState | null;
   chiefOpen: boolean;
   chiefDraft: string;
+  /** 초안 → 시작하기 전에 서버가 되물은 것(완료 검사 명령 확인). */
+  chiefConfirm: Record<string, Extract<ServerMsg, { type: "chief.draft.confirm" }>>;
   projects: Project[] | null;
   /** 앱 전체 CPU(%)·메모리(MB). 상태 표시줄이 주기적으로 묻는다. */
   stats: { cpu: number; memMb: number } | null;
@@ -406,6 +408,7 @@ export const initialState = (): State => ({
   chief: null,
   chiefOpen: false,
   chiefDraft: "",
+  chiefConfirm: {},
   activeWorkspace: null,
   chats: {},
   notice: null,
@@ -861,6 +864,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         ...(setup?.state === "skipped" ? { setup } : {}),
         ...c,
         ...(sessionId && !m.fresh ? { sessionId } : {}),
+        // 비서가 돌리는 채팅에 붙었다: 늘 Claude이고, 응답 중일 수 있다.
+        ...(m.hosted ? { harness: "claude", streaming: !!m.busy, pendingPermissions: [] } : {}),
         ready: true,
         notice: null,
         // 서버가 직접 연 worktree 채팅(분업)은 화면이 이름을 모르므로 가지 이름(gaon/<이름>)에서 꺼내 기억한다.
@@ -881,6 +886,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const sent = chief.busy && !s.chief?.busy && last === s.chiefDraft;
       return { ...s, chief, ...(sent ? { chiefDraft: "" } : {}) };
     }
+    case "chief.draft.confirm":
+      return { ...s, chiefConfirm: { ...s.chiefConfirm, [m.draftId]: m } };
     case "local.chief":
       return { ...s, chiefOpen: m.open };
     case "local.chiefDraft":
@@ -1252,6 +1259,8 @@ interface Actions {
   sendChief(text: string): void;
   stopChief(): void;
   setChiefModel(model: ChiefModel): void;
+  startDraft(draftId: string, content: GoalDraftContent, token?: string): void;
+  cancelDraft(draftId: string): void;
   setLimits(limits: GoalLimitSettings): void;
   describeProject(id: string, description: string): void;
   removeProject(id: string): void;
@@ -1855,6 +1864,8 @@ export const useStore = create<State & Actions>((set, get) => {
     sendChief: (text) => socket?.send({ type: "chief.send", text }),
     stopChief: () => socket?.send({ type: "chief.stop" }),
     setChiefModel: (model) => socket?.send({ type: "chief.model", model }),
+    startDraft: (draftId, content, token) => socket?.send({ type: "chief.draft.start", draftId, content, ...(token ? { token } : {}) }),
+    cancelDraft: (draftId) => socket?.send({ type: "chief.draft.cancel", draftId }),
     loadChiefSettings() {
       socket?.send({ type: "chief.open" });
       socket?.send({ type: "limits.get" });

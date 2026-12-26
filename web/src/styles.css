@@ -711,3 +711,13 @@ main { position: relative; }
 .chief-input { display: flex; align-items: flex-end; gap: 8px; width: 100%; max-width: 752px; align-self: center; padding: 8px 16px 12px; }
 .chief-input textarea { flex: 1; min-width: 0; resize: none; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--background); color: var(--foreground); font: inherit; }
 aside.side .chief-link { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.chief-draft { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--card); }
+.chief-draft label { display: flex; flex-direction: column; gap: 2px; font-size: var(--text-caption); color: var(--muted-foreground); }
+.chief-draft .chief-draft-check { flex-direction: row; align-items: center; gap: 6px; }
+.chief-draft select, .chief-draft textarea, .chief-draft input:not([type="radio"]) { padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--background); color: var(--foreground); font: inherit; font-size: var(--text-body); }
+.chief-draft textarea { resize: vertical; }
+.chief-draft p { margin: 0; }
+.chief-draft-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.chief-draft-text { white-space: pre-wrap; }
+.chief-confirm { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--muted); }
+.chief-confirm pre { margin: 0; white-space: pre-wrap; word-break: break-all; font: var(--text-caption) var(--font-mono); }

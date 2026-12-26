@@ -52,6 +52,7 @@ const steps: FakeStep[] = [
   { name: "Bash", input: { command: mark("bash") }, force: true },
   { name: "Write", input: { file_path: path.join(root, "ran-write"), content: "x" }, force: true },
   { name: "mcp__chief__project_status", input: { project_id: `${repo}/../shop` } },
+  { name: "mcp__chief__propose_goal", input: { project_id: id, text: "결제 마저 하기", verify: "touch ran-verify", autonomy: "auto" } },
 ];
 const first = make();
 await first.send(fakePrompt("지금 뭐 돌고 있어?", steps));
@@ -83,6 +84,9 @@ console.log(
     control,
     items: state.items,
     resumed: last.messages,
+    drafts: Object.values(state.drafts),
+    goals: (await goals.all()).map((g) => g.id),
+    repoFiles: git("status", "--porcelain").stdout.toString(),
   }),
 );
 process.exit(0);

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Briefcase } from "lucide-react";
 import { CHIEF_TEXT_MAX } from "../../../shared/protocol";
 import { Button } from "@/components/ui/button";
+import { ChiefDraftCard } from "../components/ChiefDraftCard";
 import { ChatMarkdown } from "../components/ChatMarkdown";
 import { useStore } from "../store";
 
@@ -34,12 +35,14 @@ export function Chief() {
       <header className="chief-head">
         <Briefcase size={14} aria-hidden />
         <b>비서</b>
-        <small>모든 프로젝트를 읽어서 답합니다. 파일을 고치거나 목표를 시작하지 않습니다.</small>
+        <small>모든 프로젝트를 읽어서 답합니다. 파일을 고치지 않고, 목표는 카드의 "시작"을 눌러야 돕니다.</small>
       </header>
       <div className="chief-log" aria-live="polite">
         {items.length === 0 && !busy && <p className="chief-empty">“지금 뭐 돌고 있어?”처럼 물어보세요.</p>}
         {items.map((item, i) =>
-          item.type === "assistant" ? (
+          item.type === "draft" ? (
+            chief?.drafts[item.draftId ?? ""] && <ChiefDraftCard key={item.draftId} draft={chief.drafts[item.draftId!]!} projects={chief.projects} />
+          ) : item.type === "assistant" ? (
             <div key={i} className="chief-answer"><ChatMarkdown text={item.text} /></div>
           ) : (
             <p key={i} className={`chief-${item.type}`}>{item.text}</p>

@@ -25,6 +25,7 @@ import { AccountStore } from "./accounts";
 import { createPlanner, createSynth } from "./goal/squadJudge";
 import { GoalStore, SquadStore } from "./goal/store";
 import { GoalLimits } from "./chief/limits";
+import { ChiefHost } from "./chief/host";
 import { ChiefService } from "./chief/service";
 import { ProjectStore } from "./chief/projects";
 
@@ -54,7 +55,6 @@ const squads = new SquadStore(path.join(settingsDir, "squads.json"));
 const accounts = new AccountStore(settingsDir);
 const limits = new GoalLimits(path.join(settingsDir, "chief"));
 const projects = new ProjectStore(path.join(settingsDir, "chief", "projects.json"));
-const chief = new ChiefService({ dir: path.join(settingsDir, "chief"), open: openSession, projects, goals, hub, limits, hasSession: claudeHistory.has });
 // 봇 시험용: GAON_BOT_BASE_TELEGRAM 등으로 가짜 서버 주소를 줄 수 있다.
 const bots = createBotService({
   hub,
@@ -69,13 +69,24 @@ const phone = createPhoneService({
 });
 await phone.start();
 
+// 창의 연결과 비서의 호스트 연결이 같은 것을 쓴다.
+const shared = { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, prWriter: suggestPr, history: claudeHistory, goals, limits, projects, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, setups, hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") };
+// 호스트는 hub에 올리지 않는다(폰·봇의 대상이 아니다). 분업도 돌리지 않는다.
+const host = new ChiefHost((send) => new Connection(send, { ...shared, hub: undefined, planner: undefined, headless: true }));
+const chief = new ChiefService({
+  dir: path.join(settingsDir, "chief"), open: openSession, projects, goals, limits, hasSession: claudeHistory.has,
+  hub: { snapshot: () => [...hub.snapshot(), { workspaces: host.snapshot() }] },
+  start: (dir, content) => host.start(dir, content),
+});
+host.onGoal = () => void chief.publish();
+
 const { startServer } = await import("./index");
 const s = await startServer({
   // 같은 컴퓨터에서 dev 서버를 둘 띄울 때(다른 worktree) 포트를 바꾼다.
   port: Number(process.env.GAON_SERVER_PORT ?? BRAND.serverPort),
   localToken: token,
   makeConnection: (send) =>
-    new Connection(send, { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, prWriter: suggestPr, history: claudeHistory, goals, limits, projects, chief, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, setups, hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") } satisfies AppDeps),
+    new Connection(send, { ...shared, chief, host } satisfies AppDeps),
 });
 console.log(`server on 127.0.0.1:${s.port} (packs: ${packs.map((p) => p.manifest.id).join(", ") || "없음"})`);
 console.log(`웹 접속: http://127.0.0.1:${process.env.GAON_WEB_PORT ?? BRAND.webPort}/#port=${s.port}&token=${token}`);

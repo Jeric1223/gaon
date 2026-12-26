@@ -23,6 +23,7 @@ import { createPlanner, createSynth } from "../server/goal/squadJudge";
 import { GoalStore, SquadStore } from "../server/goal/store";
 import { TrustStore } from "../server/packs/trust";
 import { GoalLimits } from "../server/chief/limits";
+import { ChiefHost } from "../server/chief/host";
 import { ChiefService } from "../server/chief/service";
 import { ProjectStore } from "../server/chief/projects";
 import { SetupStore } from "../server/worktreeSetup";
@@ -42,7 +43,6 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   const accounts = new AccountStore(settingsDir);
   const limits = new GoalLimits(path.join(settingsDir, "chief"));
   const projects = new ProjectStore(path.join(settingsDir, "chief", "projects.json"));
-  const chief = new ChiefService({ dir: path.join(settingsDir, "chief"), open: openSession, projects, goals, hub, limits, hasSession: claudeHistory.has });
   const bots = createBotService({ hub, secrets: opts.secrets });
   const phone = createPhoneService({
     hub,
@@ -52,43 +52,52 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   });
   // 이미 페어링된 폰이 있으면 바로 연다. 포트가 막혀 있어도 앱은 떠야 하므로 실패는 기록만 한다.
   phone.start().catch((e) => console.error("폰 연결을 시작하지 못했습니다:", e));
+  // 창의 연결과 비서의 호스트 연결이 같은 것을 쓴다.
+  const shared = {
+    packs,
+    userPacksDir: opts.userPacksDir,
+    secrets: opts.secrets,
+    harness: { list: listHarnesses, open: openSession },
+    startGateway,
+    usage: fetchClaudeUsage,
+    termProfile: readItermProfile,
+    commitMessage: suggestCommitMessage,
+    prWriter: suggestPr,
+    history: claudeHistory,
+    goals,
+    limits,
+    projects,
+    accounts,
+    judge: createJudge(openSession),
+    squads,
+    planner: createPlanner(openSession),
+    synth: createSynth(openSession),
+    trust,
+    setups,
+    hub,
+    phone,
+    bots,
+    worktreeRoot: path.join(settingsDir, "worktrees"),
+  };
+  // 호스트는 hub에 올리지 않는다(폰·봇의 대상이 아니다). 분업도 돌리지 않는다.
+  const host = new ChiefHost((send) => new Connection(send, { ...shared, hub: undefined, planner: undefined, headless: true }));
+  const chief = new ChiefService({
+    dir: path.join(settingsDir, "chief"), open: openSession, projects, goals, limits, hasSession: claudeHistory.has,
+    hub: { snapshot: () => [...hub.snapshot(), { workspaces: host.snapshot() }] },
+    start: (dir, content) => host.start(dir, content),
+  });
+  host.onGoal = () => void chief.publish();
   // 닫힌 연결은 터미널을 모두 끝냈으므로 0으로 센다.
   const connections: Connection[] = [];
   const s = await startServer({
     port: 0,
     localToken: token,
     makeConnection: (send) => {
-      const connection = new Connection(send, {
-        packs,
-        userPacksDir: opts.userPacksDir,
-        secrets: opts.secrets,
-        harness: { list: listHarnesses, open: openSession },
-        startGateway,
-        usage: fetchClaudeUsage,
-        termProfile: readItermProfile,
-        commitMessage: suggestCommitMessage,
-        prWriter: suggestPr,
-        history: claudeHistory,
-        goals,
-        limits,
-        projects,
-        chief,
-        accounts,
-        judge: createJudge(openSession),
-        squads,
-        planner: createPlanner(openSession),
-        synth: createSynth(openSession),
-        trust,
-        setups,
-        hub,
-        phone,
-        bots,
-        worktreeRoot: path.join(settingsDir, "worktrees"),
-      } satisfies AppDeps);
+      const connection = new Connection(send, { ...shared, chief, host } satisfies AppDeps);
       connections.push(connection);
       return connection;
     },
   });
   const busyTerminals = () => connections.reduce((n, c) => n + c.busyTerminals(), 0);
-  return { port: s.port, token, busyTerminals, close: () => Promise.all([...connections.map((c) => c.close()), s.close(), phone.close(), chief.close()]).then(() => bots.close()) };
+  return { port: s.port, token, busyTerminals, close: () => Promise.all([...connections.map((c) => c.close()), s.close(), phone.close(), chief.close(), host.close()]).then(() => bots.close()) };
 }

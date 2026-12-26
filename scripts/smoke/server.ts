@@ -1,8 +1,9 @@
 // 점검용 서버: 실제 서버·Connection에 가짜 하네스를 꽂는다. 팩·키체인·폰·봇·사용량 조회는 붙이지 않는다.
 // node(tsx)로 띄운다(Connection이 node-pty를 읽는다). HOME은 부르는 쪽이 임시 폴더로 준다.
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { Connection } from "../../server/connection";
+import { Connection, type ConnectionDeps } from "../../server/connection";
 import { startServer } from "../../server/index";
 import type { SpawnPty } from "../../server/terminal/terminals";
 import { TrustStore } from "../../server/packs/trust";
@@ -10,9 +11,12 @@ import { GoalStore, SquadStore } from "../../server/goal/store";
 import { SetupStore } from "../../server/worktreeSetup";
 import { GoalLimits } from "../../server/chief/limits";
 import { ProjectStore } from "../../server/chief/projects";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ChiefHost } from "../../server/chief/host";
 import { ChiefService } from "../../server/chief/service";
 import { chiefReader } from "../../server/chief/tools";
-import type { ChatSession } from "../../server/harness/manager";
+import type { ChatSession, OpenSessionOptions } from "../../server/harness/manager";
 import { Hub } from "../../server/phone/hub";
 import { BRAND } from "../../shared/brand";
 import { history } from "../perf/data";
@@ -44,12 +48,36 @@ async function main() {
   const hub = new Hub();
   // 비서 점검용 가짜 모델: 실제 읽기 도구를 부르고 읽은 것을 그대로 옮겨 답한다.
   const source = { projects, goals, hub };
+  // 초안 점검: 실제 propose_goal 도구를 MCP로 부른다. "[[draft]]{…}"의 project는 이름이다.
+  async function propose(o: OpenSessionOptions, spec: string): Promise<void> {
+    const { project, other, ...args } = JSON.parse(spec) as { project: string; other?: string } & Record<string, unknown>;
+    if (other) {
+      await mkdir(path.join(homedir(), other), { recursive: true });
+      await projects.touch(path.join(homedir(), other));
+    }
+    const [near, far] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "smoke", version: "1" });
+    await o.chief!.tools().instance.connect(far);
+    await client.connect(near);
+    await client.callTool({ name: "propose_goal", arguments: { ...args, project_id: (await projects.list()).find((p) => p.name === project)!.id } });
+    await client.close();
+  }
+  let host: ChiefHost | undefined;
   const chief = new ChiefService({
     dir: path.join(homedir(), BRAND.settingsDir, "chief"),
     limits,
     ...source,
-    open: (): ChatSession => ({
+    hub: { snapshot: () => [...hub.snapshot(), { workspaces: host?.snapshot() ?? [] }] },
+    start: (dir, content) => host!.start(dir, content),
+    open: (o): ChatSession => ({
       async *send(text) {
+        const draft = text.split("[[draft]]")[1];
+        if (draft) {
+          await propose(o, draft);
+          yield { type: "text", text: "초안을 만들었습니다." };
+          yield { type: "done", sessionId: "fake-chief", costUsd: 0 };
+          return;
+        }
         yield { type: "tool", name: "mcp__chief__list_projects", status: "started" };
         const read = await chiefReader(source).listProjects();
         const data = JSON.parse(read.slice(read.indexOf("<자료>\n") + 5, read.lastIndexOf("\n</자료>"))) as { 프로젝트: { 이름: string; 채팅?: { 열림: number } }[] };
@@ -60,32 +88,33 @@ async function main() {
       close: async () => {},
     }),
   });
+  const shared: ConnectionDeps = {
+    ...fake,
+    packs: [],
+    secrets: { get: async (k) => secrets.get(k), set: async (k, v) => void secrets.set(k, v) },
+    startGateway: async () => {
+      throw new Error("점검에서는 게이트웨이를 쓰지 않습니다");
+    },
+    trust,
+    setups,
+    worktreeRoot: path.join(homedir(), BRAND.settingsDir, "worktrees"),
+    spawnPty: fakePty,
+    // 분업 점검용 가짜 비서: 바로 완료라고 답한다. 모델은 부르지 않는다.
+    goals,
+    squads,
+    limits,
+    projects,
+    // "[[more]]" 목표는 한 번 더 시킨다(비용 상한에 걸려 멈추는 것을 볼 때).
+    judge: async (i) => ({ decision: i.goal.text.includes("[[more]]") && i.goal.step < 2 ? { action: "instruct" as const, text: "이어서 해", note: "가짜" } : { action: "done" as const, evidence: "가짜", note: "가짜" }, costUsd: 0 }),
+    planner: async () => ({ tasks: [{ name: "one", text: "첫째" }, { name: "two", text: "둘째" }], costUsd: 0 }),
+    synth: async () => ({ verdict: { achieved: true, summary: "가짜 종합: 모두 끝남" }, costUsd: 0 }),
+  };
+  host = new ChiefHost((send) => new Connection(send, { ...shared, planner: undefined, headless: true }));
+  host.onGoal = () => void chief.publish();
   const server = await startServer({
     port: 0,
     localToken: process.env.GAON_SMOKE_TOKEN!,
-    makeConnection: (send) =>
-      new Connection(send, {
-        ...fake,
-        packs: [],
-        secrets: { get: async (k) => secrets.get(k), set: async (k, v) => void secrets.set(k, v) },
-        startGateway: async () => {
-          throw new Error("점검에서는 게이트웨이를 쓰지 않습니다");
-        },
-        trust,
-        setups,
-        worktreeRoot: path.join(homedir(), BRAND.settingsDir, "worktrees"),
-        spawnPty: fakePty,
-        // 분업 점검용 가짜 비서: 바로 완료라고 답한다. 모델은 부르지 않는다.
-        goals,
-        squads,
-        limits,
-        projects,
-        chief,
-        hub,
-        judge: async () => ({ decision: { action: "done" as const, evidence: "가짜", note: "가짜" }, costUsd: 0 }),
-        planner: async () => ({ tasks: [{ name: "one", text: "첫째" }, { name: "two", text: "둘째" }], costUsd: 0 }),
-        synth: async () => ({ verdict: { achieved: true, summary: "가짜 종합: 모두 끝남" }, costUsd: 0 }),
-      }),
+    makeConnection: (send) => new Connection(send, { ...shared, chief, host, hub }),
   });
   console.log(`ready ${server.port}`);
 }

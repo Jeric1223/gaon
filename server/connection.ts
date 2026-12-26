@@ -7,6 +7,7 @@ import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
 import { ranWithoutCost } from "./goal/cost";
 import type { ChiefService } from "./chief/service";
+import type { ChiefHost, Screen } from "./chief/host";
 import { gitCommit, gitStage, stagedSummary } from "./git/commit";
 import { gitIssue, gitIssues, lookupPr } from "./git/pr";
 import { gitPush } from "./git/ship";
@@ -38,13 +39,13 @@ import { watchPack } from "./packs/watch";
 import { cronMatches } from "./skills/cron";
 import { listSkills, saveSkill, skillFingerprint, skillPrompt } from "./skills/store";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { readSshConfig, sshCommand, sshHosts } from "./terminal/ssh";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack, PackManifest } from "../shared/pack";
-import type { ChatImage, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SetupAsk, SquadSeen, SquadTask, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView } from "../shared/protocol";
+import type { GoalStart, Goal, PhoneChat, ChatImage, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SetupAsk, SquadSeen, SquadTask, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
@@ -129,6 +130,10 @@ export interface ConnectionDeps {
   projects?: ProjectStore;
   /** 총괄 비서(서버에 하나). */
   chief?: ChiefService;
+  /** 비서가 시작한 목표의 채팅을 가진 곳(서버에 하나). 창의 연결이 그 채팅의 메시지를 넘긴다. */
+  host?: ChiefHost;
+  /** 호스트의 연결: 창이 없다. 팩을 붙이지 않고(승인·commit 도구 없음) 예약 스킬을 돌리지 않는다. */
+  headless?: true;
   /** 분업(목표를 하위 작업으로 나눠 동시에 돌리기). judge와 셋 다 있을 때만 쓴다. */
   squads?: SquadStore;
   planner?: Planner;
@@ -139,7 +144,7 @@ export interface ConnectionDeps {
  * 앱(데스크톱·개발 서버)이 반드시 넘겨야 하는 의존성. 빠지면 typecheck가 실패한다 — 선택 항목이라 조용히 꺼지는 일이 없게.
  * 여기서 빼는 것은 Connection의 기본값을 그대로 쓰거나 테스트만 바꿔 끼우는 것뿐이다. ConnectionDeps에 새로 더한 것은 저절로 필수가 된다.
  */
-export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "recordClock" | "setupTimeoutMs">>;
+export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "recordClock" | "setupTimeoutMs" | "headless">>;
 
 /** 폰이 붙을 때 보내는 지난 대화의 채팅당 상한(오래된 것부터 버린다). */
 const MAX_TRANSCRIPT_ITEMS = 500;
@@ -212,6 +217,8 @@ class PhoneRefusal extends Error {}
 export class Connection {
   /** 열린 워크스페이스. 키 = workspace.dir(= 프로토콜의 workspaceId). */
   private workspaces = new Map<string, OpenWorkspace>();
+  /** 연 폴더 id → 실제 경로. 링크를 거쳐 연 창도 비서가 돌리는 채팅(실제 경로)을 알아본다. */
+  private realDirs = new Map<string, string>();
   /** 메시지가 workspaceId를 생략했을 때 쓰는, 마지막으로 연 워크스페이스. */
   private active?: string;
   /** PR을 만드는 중인 워크스페이스(두 번 누르기). */
@@ -270,6 +277,15 @@ export class Connection {
     // 30초마다 보고 분 단위로 중복을 거른다(타이머가 밀려도 분을 건너뛰지 않게).
     this.scheduleTimer = setInterval(() => void this.scheduleTick(new Date()), 30_000);
     this.scheduleTimer.unref?.();
+    if (deps.headless) clearInterval(this.scheduleTimer);
+    if (deps.host) {
+      this.screen = {
+        idFor: (dir) => (this.workspaces.has(dir) ? dir : [...this.realDirs].find(([id, real]) => real === dir && this.workspaces.has(id))?.[0]),
+        dirOf: (id) => this.realDirs.get(id) ?? id,
+        send: (m) => this.send(m),
+      };
+      this.detach = deps.host.attach(this.screen);
+    }
     this.terminals = new Terminals(
       {
         onData: (termId, data) => this.send({ type: "term.data", termId, data }),
@@ -282,6 +298,8 @@ export class Connection {
 
   private unregister?: () => void;
   private unchief?: () => void;
+  private screen?: Screen;
+  private detach?: () => void;
   /** 목표 모드 루프. judge가 있을 때만 있다. */
   private goals?: GoalRunner;
   /** 분업. goals와 planner·synth가 있을 때만 있다. */
@@ -361,6 +379,7 @@ export class Connection {
 
   async handle(msg: ClientMsg, origin?: "phone"): Promise<void> {
     try {
+      if (this.screen && (await this.deps.host!.relay(msg, this.screen, origin))) return;
       await this.dispatch(msg, origin);
     } catch (e) {
       if (origin === "phone" && e instanceof PhoneRefusal) throw e;
@@ -417,6 +436,7 @@ export class Connection {
   }
 
   private async addWorkspace(ws: Workspace): Promise<void> {
+    this.realDirs.set(ws.dir, await realpath(ws.dir).catch(() => ws.dir));
     const known = this.workspaces.get(ws.dir);
     const w: OpenWorkspace = known ?? { ws, chats: new Map(), packs: new Map() };
     if (!known) this.workspaces.set(ws.dir, w);
@@ -428,6 +448,11 @@ export class Connection {
     if (!known) w.loading = new Promise((r) => (loaded = r));
     this.send({ type: "workspace.ready", dir: ws.dir, workspaceId: ws.dir, ...(ws.dir === this.chatDir() ? { chat: true as const } : {}) });
     if (known) return this.sendPack(ws.dir, w);
+    // 호스트의 연결은 팩을 붙이지 않는다.
+    if (this.deps.headless) {
+      w.loading = undefined;
+      return loaded();
+    }
     try {
       const ids = await listPackIds(ws);
       // 화면이 "아직 모름"과 "팩 없음"을 구분하게 처음 확인한 결과를 알린다.
@@ -533,6 +558,8 @@ export class Connection {
     switch (msg.type) {
       case "ping":
         return;
+      case "chief.draft.start":
+      case "chief.draft.cancel":
       case "chief.open":
       case "chief.send":
       case "chief.stop":
@@ -546,6 +573,12 @@ export class Connection {
         if (msg.type === "chief.send") void chief.send(msg.text).catch((e) => this.send({ type: "error", message: e instanceof Error ? e.message : String(e) }));
         else if (msg.type === "chief.stop") await chief.stop();
         else if (msg.type === "chief.model") await chief.setModel(msg.model);
+        else if (msg.type === "chief.draft.cancel") await chief.cancel(msg.draftId);
+        else if (msg.type === "chief.draft.start") {
+          // 되묻는 것은 누른 창에만 보낸다.
+          const ask = await chief.start(msg.draftId, msg.content, msg.token);
+          if (ask) this.send(ask);
+        }
         else this.send({ type: "chief.state", ...(await chief.state()) });
         return;
       }
@@ -615,7 +648,10 @@ export class Connection {
       }
       case "workspace.open": {
         if (msg.chat) await mkdir(this.chatDir(), { recursive: true });
-        return this.addWorkspace(await openWorkspace(msg.chat ? this.chatDir() : msg.dir ?? (await this.defaultDir())));
+        const ws = await openWorkspace(msg.chat ? this.chatDir() : msg.dir ?? (await this.defaultDir()));
+        await this.addWorkspace(ws);
+        if (this.screen) this.deps.host!.show(ws.dir, this.screen);
+        return;
       }
       case "workspace.create": {
         const pack = this.findPack(msg.packId);
@@ -821,7 +857,9 @@ export class Connection {
         return;
       case "goal.list": {
         const w = this.requireWorkspace(msg.workspaceId);
-        this.send({ type: "goal.list", workspaceId: w.id, goals: (await this.goals?.list(w.id)) ?? [] });
+        const real = this.realDirs.get(w.id) ?? w.id;
+        const hosted = real === w.id || !this.screen ? [] : ((await this.goals?.list(real)) ?? []).map((g) => ({ ...g, workspaceId: w.id }));
+        this.send({ type: "goal.list", workspaceId: w.id, goals: [...((await this.goals?.list(w.id)) ?? []), ...hosted] });
         return;
       }
       case "squad.plan": {
@@ -1693,6 +1731,40 @@ export class Connection {
     };
   }
 
+  /** 호스트: 폴더의 새 Claude 채팅을 열고 목표를 시작한다. 상한에 막히면 채팅도 남기지 않고 던진다. */
+  async hostStart(dir: string, chatId: string, start: GoalStart): Promise<Goal> {
+    if (!this.goals) throw new Error("목표 모드를 쓸 수 없는 서버입니다");
+    const ws = await openWorkspace(dir);
+    if (ws.dir !== dir || ws.dir === this.chatDir()) throw new Error("이 폴더에서는 목표를 시작할 수 없습니다");
+    await this.addWorkspace(ws);
+    await this.openChat("claude", ws.dir, chatId);
+    const chat = this.workspaces.get(ws.dir)?.chats.get(chatId);
+    if (!chat) throw new Error("채팅을 열지 못했습니다");
+    try {
+      return await this.goals.start({ ...start, workspaceId: ws.dir, chatId, cwd: chat.cwd, lastReply: "" });
+    } catch (e) {
+      await this.closeChat(ws.dir, chatId);
+      throw e;
+    }
+  }
+
+  /** 호스트 채팅의 지금 상태. 없으면 undefined. */
+  hostChat(workspaceId: string, chatId: string): PhoneChat | undefined {
+    return this.phoneSnapshot().find((w) => w.workspaceId === workspaceId)?.chats.find((c) => c.chatId === chatId);
+  }
+
+  hostSnapshot(): PhoneWorkspace[] {
+    return this.phoneSnapshot();
+  }
+
+  hasPermission(id: string): boolean {
+    return this.permissions.has(id);
+  }
+
+  findGoal(id: string): Promise<Goal | undefined> {
+    return this.goals?.find(id).catch(() => undefined) ?? Promise.resolve(undefined);
+  }
+
   private async sendLimits(): Promise<void> {
     const limits = this.deps.limits;
     if (!limits) return;
@@ -1799,6 +1871,7 @@ export class Connection {
     clearInterval(this.scheduleTimer);
     this.unregister?.();
     this.unchief?.();
+    this.detach?.();
     this.cancelOpening("");
     const terminals = this.terminals.closeAll();
     await this.goals?.closeAll("연결 끊김");

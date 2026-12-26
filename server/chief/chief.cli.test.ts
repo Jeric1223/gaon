@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { runIsolated } from "../harness/fakeApi";
-import type { ChiefItem } from "../../shared/protocol";
+import type { ChiefDraft, ChiefItem } from "../../shared/protocol";
 
-test("실제 claude: 비서에게는 읽기 도구 셋만 가고, 설정·훅·MCP·전체 허용이 따라 들어오지 않으며, 다시 켜도 대화가 이어진다", async () => {
-  const out = await runIsolated<{ tools: string[]; system: string; results: string; ran: string[]; control: string[]; items: ChiefItem[]; resumed: string }>(`${import.meta.dir}/chief.fixture.ts`);
-  expect(out.tools).toEqual(["mcp__chief__list_projects", "mcp__chief__project_status", "mcp__chief__read_goal"]);
+test("실제 claude: 비서에게는 읽기 도구 셋과 초안 도구만 가고, 설정·훅·MCP·전체 허용이 따라 들어오지 않으며, 다시 켜도 대화가 이어진다", async () => {
+  const out = await runIsolated<{ tools: string[]; system: string; results: string; ran: string[]; control: string[]; items: ChiefItem[]; resumed: string; drafts: ChiefDraft[]; goals: string[]; repoFiles: string }>(`${import.meta.dir}/chief.fixture.ts`);
+  expect(out.tools).toEqual(["mcp__chief__list_projects", "mcp__chief__project_status", "mcp__chief__propose_goal", "mcp__chief__read_goal"]);
   expect(out.ran).toEqual([]);
   expect(out.control).toEqual(["project-hook", "project-prompt-hook"]);
   expect(out.system).toContain("총괄 비서");
@@ -14,6 +14,10 @@ test("실제 claude: 비서에게는 읽기 도구 셋만 가고, 설정·훅·M
   expect(out.results).toContain("카드 결제도 넣을까요?");
   expect(out.results).toContain("No such tool available");
   expect(out.results).toContain("목록에 없는 프로젝트입니다");
+  // 실제 CLI를 거친 propose_goal은 초안만 만든다: 목표는 심어 둔 하나뿐이고, 인자로 넣은 auto도 쓰지 않는다.
+  expect(out.drafts).toEqual([expect.objectContaining({ text: "결제 마저 하기", status: "open", autonomy: "ask-user" })]);
+  expect(out.goals).toEqual(["g1"]);
+  expect(out.repoFiles).toBe("");
   expect(out.resumed).toContain("지금 뭐 돌고 있어?");
   expect(out.resumed).toContain("아까 뭐랬지?");
   expect(out.items.filter((i) => i.type === "user")).toHaveLength(2);

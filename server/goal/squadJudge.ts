@@ -1,3 +1,4 @@
+import { data } from "./judge";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { ChatSession, OpenSessionOptions } from "../harness/manager";
@@ -5,7 +6,6 @@ import { ranWithoutCost } from "./cost";
 import { MAX_TASKS, type Planner, type SquadResult, type Synth } from "./squad";
 
 /** 작업 채팅·저장소에서 온 글. 그 안의 말이 지시로 읽히지 않게 감싼다. */
-const data = (s: string) => `<자료>\n${s.replace(/<\/?자료>/g, "")}\n</자료>`;
 
 export function planPrompt(text: string): string {
   return [

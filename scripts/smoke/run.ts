@@ -11,12 +11,13 @@ export interface Run {
   defer(fn: () => unknown): void;
 }
 
+// macOS는 거둬지지 않은(좀비) 프로세스만 남은 그룹에 EPERM을 준다. ESRCH만 다 없어진 것이다.
 const alive = (pgid: number) => {
   try {
     process.kill(-pgid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== "ESRCH";
   }
 };
 const signal = (pgid: number, sig: NodeJS.Signals) => {
@@ -28,17 +29,38 @@ const signal = (pgid: number, sig: NodeJS.Signals) => {
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function stopGroup(pgid: number): Promise<void> {
+/** 그룹이 거둬질 때까지 기다린다. 상한(2초) 안에 없어지지 않으면 false. */
+async function gone(pgid: number): Promise<boolean> {
+  for (let i = 0; i < 200 && alive(pgid); i++) await sleep(10);
+  return !alive(pgid);
+}
+
+async function stopGroup(pgid: number): Promise<boolean> {
   signal(pgid, "SIGTERM");
-  for (let i = 0; i < 40 && alive(pgid); i++) await sleep(50);
+  if (await gone(pgid)) return true;
   signal(pgid, "SIGKILL");
-  for (let i = 0; i < 40 && alive(pgid); i++) await sleep(50);
+  return gone(pgid);
+}
+
+/** 직접 띄운 자식의 종료가 알려질 때까지 기다린다(상한 2초). */
+function exited(child: ChildProcess): Promise<boolean> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      child.removeListener("exit", onExit);
+      resolve(ok);
+    };
+    const onExit = () => done(true);
+    const timer = setTimeout(() => done(false), 2000);
+    child.once("exit", onExit);
+  });
 }
 
 export async function withRun<T>(opts: { timeoutMs: number; prefix?: string }, fn: (run: Run) => Promise<T>): Promise<T> {
   // /tmp를 쓰는 이유: Chrome이 TMPDIR 아래 만드는 소켓은 경로가 길면 열리지 않는다.
   const dir = await mkdtemp(opts.prefix ?? "/tmp/gaon-smoke-");
-  const groups: number[] = [];
+  const children: ChildProcess[] = [];
   const deferred: Array<() => unknown> = [];
   let closed = false;
   const run: Run = {
@@ -47,7 +69,7 @@ export async function withRun<T>(opts: { timeoutMs: number; prefix?: string }, f
       if (closed) throw new Error("정리 중에는 프로세스를 띄우지 않습니다");
       const child = spawn(command, args, { ...o, detached: true, stdio: ["ignore", "pipe", "pipe"] });
       child.on("error", () => {});
-      if (child.pid) groups.push(child.pid);
+      if (child.pid) children.push(child);
       return child;
     },
     defer: (f) => void deferred.push(f),
@@ -59,15 +81,24 @@ export async function withRun<T>(opts: { timeoutMs: number; prefix?: string }, f
   const onSignal = (s: NodeJS.Signals) => abort(new Error(`${s}로 중단했습니다`));
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
+  let failure: unknown;
   try {
     return await Promise.race([fn(run), aborted]);
+  } catch (e) {
+    failure = e;
+    throw e;
   } finally {
     closed = true;
     clearTimeout(timer);
     for (const f of deferred.reverse()) await Promise.resolve().then(f).catch(() => {});
-    await Promise.all(groups.map(stopGroup));
+    const left = (await Promise.all(children.map(async (c) => ((await stopGroup(c.pid!)) && (await exited(c)) ? undefined : c.pid)))).filter((pid) => pid !== undefined);
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     process.removeListener("SIGINT", onSignal);
     process.removeListener("SIGTERM", onSignal);
+    // 남은 것이 있으면 통과로 치지 않는다.
+    if (left.length) {
+      const before = failure instanceof Error ? ` (원래 오류: ${failure.message})` : "";
+      throw new Error(`뒷정리 실패: 프로세스 그룹 ${left.join(", ")}이(가) 남았습니다${before}`, { cause: failure });
+    }
   }
 }

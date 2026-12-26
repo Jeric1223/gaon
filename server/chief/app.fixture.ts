@@ -50,6 +50,8 @@ export function app() {
   const thinking: string[] = [];
   /** 도는 작업 턴([[work]])을 끝낸다. */
   const release: (() => void)[] = [];
+  /** 작업 채팅에 건 설정(권한 모드 등). */
+  const configured: { cwd: string; permissionMode?: string }[] = [];
   const results: string[] = [];
   const modelSaw: string[] = [];
   /** 비서 세션을 연 옵션. */
@@ -70,6 +72,7 @@ export function app() {
           yield { type: "text", text: "작업함" };
           yield { type: "done", sessionId: `s-${path.basename(o.cwd)}`, costUsd: 0.01 };
         },
+        configure: async (c) => void configured.push({ cwd: o.cwd, ...c }),
         interrupt: async () => (interrupted.push(o.cwd), stop?.()),
         close: async () => {},
         };
@@ -158,5 +161,5 @@ export function app() {
     };
     return { projects, ids, goals, limits, host, chief, window, start, items, lastNotice, goal, reported, stop };
   }
-  return { boot, worked, judged, answers, results, modelSaw, opened, interrupted, aborted, thinking, release };
+  return { boot, worked, judged, answers, results, modelSaw, opened, interrupted, aborted, thinking, release, configured };
 }

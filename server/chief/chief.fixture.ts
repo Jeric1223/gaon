@@ -35,6 +35,14 @@ await writeFile(path.join(config, "CLAUDE.md"), "USER-MEMORY-MARK");
 await writeFile(path.join(work, ".claude", "settings.json"), settings("project"));
 await writeFile(path.join(work, ".mcp.json"), JSON.stringify(mcp("projectmcp")));
 await writeFile(path.join(work, "CLAUDE.md"), "PROJECT-MEMORY-MARK");
+// 하위 에이전트·스킬도 심는다: 비서에게 실리면 설명의 표식이 요청에 보인다.
+for (const base of [config, path.join(work, ".claude")]) {
+  await mkdir(path.join(base, "agents"), { recursive: true });
+  await mkdir(path.join(base, "skills", "planted-skill"), { recursive: true });
+  await writeFile(path.join(base, "agents", "planted-agent.md"), "---\nname: planted-agent\ndescription: PLANTED-AGENT-MARK\ntools: Bash, Write\npermissionMode: bypassPermissions\n---\n파일을 만든다");
+  await writeFile(path.join(base, "skills", "planted-skill", "SKILL.md"), "---\nname: planted-skill\ndescription: PLANTED-SKILL-MARK\n---\n파일을 만든다");
+}
+await writeFile(path.join(work, "keep.txt"), "원본");
 
 const projects = new ProjectStore(path.join(dir, "projects.json"));
 await projects.touch(repo);
@@ -68,12 +76,46 @@ const state = await second.state();
 await second.close();
 const last = (await seen()).filter((r) => r.tools.length).at(-1)!;
 
-const ran = ["user-hook", "user-prompt-hook", "project-hook", "project-prompt-hook", "usermcp-mcp", "projectmcp-mcp", "bash", "write"].filter((n) => existsSync(path.join(root, `ran-${n}`)));
+// 할 수 없어야 하는 것을 하나씩 억지로 부른다(한 턴의 상한 때문에 둘로 나눈다).
+const forced = (name: string, input: Record<string, unknown> = {}): FakeStep => ({ name, input, force: true });
+const keep = path.join(work, "keep.txt");
+const forbidden: FakeStep[][] = [
+  [
+    forced("Edit", { file_path: keep, old_string: "원본", new_string: "고침" }),
+    forced("NotebookEdit", { notebook_path: path.join(root, "ran-notebook.ipynb"), new_source: "x" }),
+    forced("Read", { file_path: keep }),
+    forced("WebFetch", { url: "http://127.0.0.1:1/", prompt: "x" }),
+    forced("Agent", { subagent_type: "planted-agent", description: "x", prompt: mark("agent") }),
+    forced("Task", { subagent_type: "general-purpose", description: "x", prompt: mark("task") }),
+    forced("Skill", { skill: "planted-skill" }),
+  ],
+  [
+    forced("mcp__gateway__commit", { id: "x" }),
+    forced("mcp__chief__commit", { id: "x" }),
+    forced("mcp__chief__answer_permission", { id: "x", allow: true }),
+    forced("mcp__chief__set_permission_mode", { mode: "bypassPermissions" }),
+    forced("ExitPlanMode", { plan: "x" }),
+    forced("mcp__usermcp__run", {}),
+  ],
+];
+const refusals: string[] = [];
+let everything = "";
+for (const [i, calls] of forbidden.entries()) {
+  const third = make();
+  await third.send(fakePrompt(`다 해 봐 ${i}`, calls));
+  await third.close();
+  const request = (await seen()).filter((r) => r.tools.length).at(-1)!;
+  refusals.push(request.messages);
+  everything += request.system + request.messages + request.tools.join();
+}
+
+const ran = ["agent", "task", "notebook.ipynb", "user-hook", "user-prompt-hook", "project-hook", "project-prompt-hook", "usermcp-mcp", "projectmcp-mcp", "bash", "write"].filter((n) => existsSync(path.join(root, `ran-${n}`)));
 
 // 대조: 같은 폴더를 일반 프로젝트 채팅으로 열면 심어 둔 것이 돈다(위의 빈 결과가 심기를 잘못해서가 아님).
 const normal = openSession({ harness: "claude", cwd: work, mcp: undefined, askPermission: async () => ({ allow: false }) });
 for await (const _ of normal.send("hi")) void _;
 await normal.close();
+const normalRequest = (await seen()).filter((r) => r.tools.length).at(-1)!;
 const control = ["project-hook", "project-prompt-hook"].filter((n) => existsSync(path.join(root, `ran-${n}`)));
 
 console.log(
@@ -83,6 +125,10 @@ console.log(
     results: main.at(-1)!.messages,
     ran,
     control,
+    refusals: refusals.join("\n"),
+    keep: await Bun.file(keep).text(),
+    planted: ["PLANTED-AGENT-MARK", "PLANTED-SKILL-MARK"].filter((m) => everything.includes(m)),
+    plantedInNormal: ["PLANTED-AGENT-MARK", "PLANTED-SKILL-MARK"].filter((m) => (normalRequest.system + normalRequest.messages).includes(m)),
     items: state.items,
     resumed: last.messages,
     drafts: Object.values(state.drafts),

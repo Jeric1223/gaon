@@ -1770,6 +1770,7 @@ export class Connection {
     await this.openChat("claude", ws.dir, chatId);
     const chat = this.workspaces.get(ws.dir)?.chats.get(chatId);
     if (!chat) throw new Error("채팅을 열지 못했습니다");
+    this.askFirst(chat);
     try {
       return await this.goals.start({ ...start, workspaceId: ws.dir, chatId, cwd: chat.cwd, lastReply: "" });
     } catch (e) {
@@ -1788,6 +1789,13 @@ export class Connection {
     await this.addWorkspace(ws);
     const lost = !!sessionId && !!this.deps.history?.has && !(await this.deps.history.has(ws.dir, sessionId));
     await this.openChat("claude", ws.dir, chatId, lost ? undefined : sessionId);
+    const chat = this.workspaces.get(ws.dir)?.chats.get(chatId);
+    if (chat) this.askFirst(chat);
+  }
+
+  /** 시작 권한 모드를 비워 두지 않는다(설정의 defaultMode에 맡기지 않는다). 바꾸는 것은 사용자가 그 채팅에서 한다. */
+  private askFirst(chat: Chat): void {
+    chat.session.configure?.({ permissionMode: "default" });
   }
 
   /** 호스트 채팅의 지금 상태. 없으면 undefined. */

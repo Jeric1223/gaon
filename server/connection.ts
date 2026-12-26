@@ -56,6 +56,7 @@ import { agentCommand, type Command, type SpawnPty, Terminals } from "./terminal
 import { attachPack, createBlankPack, createWorkspace, exportPack, listPackIds, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
 
 import type { AccountStore } from "./accounts";
+import type { GoalLimits } from "./chief/limits";
 
 export interface ConnectionDeps {
   /** Claude 계정 전환. 없으면 account.*를 무시한다. */
@@ -119,6 +120,8 @@ export interface ConnectionDeps {
   goals?: GoalStore;
   /** 목표 비서. 없으면 goal.start를 거부한다. */
   judge?: Judge;
+  /** 동시 목표 수·하루 비용 상한. 모든 연결이 하나를 같이 쓴다. 없으면 상한이 없다(테스트). */
+  limits?: GoalLimits;
   /** 분업(목표를 하위 작업으로 나눠 동시에 돌리기). judge와 셋 다 있을 때만 쓴다. */
   squads?: SquadStore;
   planner?: Planner;
@@ -254,7 +257,7 @@ export class Connection {
           this.send({ type: "goal.update", goal });
           void this.squads?.goalChanged(goal).catch((e) => console.error("분업 갱신 실패:", e));
         },
-      });
+      }, undefined, deps.limits);
       if (deps.planner && deps.synth) this.squads = new SquadRunner(deps.squads ?? new SquadStore(), deps.planner, deps.synth, this.squadHost());
     }
     // 30초마다 보고 분 단위로 중복을 거른다(타이머가 밀려도 분을 건너뛰지 않게).
@@ -753,6 +756,11 @@ export class Connection {
         await this.goals.start({ ...start, workspaceId: w.id, cwd: chat.cwd, lastReply: this.lastReply(w.id, msg.chatId) });
         return;
       }
+      case "limits.get":
+        return this.sendLimits();
+      case "limits.set":
+        await this.deps.limits?.setSettings(msg);
+        return this.sendLimits();
       case "goal.pause":
         await this.goals?.pause(msg.goalId, "일시정지");
         return;
@@ -1255,6 +1263,7 @@ export class Connection {
       ...(chatOnly ? { chatOnly } : {}),
       // 고른 가지로 만든 worktree는 남의 가지일 수 있어 그 안의 .claude 훅·설정을 읽지 않는다. 만들 때 남긴 표시로 정하므로 다시 열 때도 같다.
       ...(wt && !wt.trusted ? { untrusted: true as const } : {}),
+      ...(this.deps.limits ? { costs: this.deps.limits.sessions } : {}),
     });
     // 이어 연 세션은 처음 열 때 이미 안내문을 받았다.
     w.chats.set(chatId, { session, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly });
@@ -1642,7 +1651,19 @@ export class Connection {
       },
       diffStat: changeSummary,
       changed: (squad) => this.send({ type: "squad.update", squad }),
+      spent: (usd) => void this.deps.limits?.spend(usd),
     };
+  }
+
+  private async sendLimits(): Promise<void> {
+    const limits = this.deps.limits;
+    if (!limits) return;
+    const settings = await limits.settings();
+    const spent = await limits.spentToday().then(
+      (spentUsd) => ({ spentUsd }),
+      (e: Error) => ({ error: e.message }),
+    );
+    this.send({ type: "limits", ...settings, ...spent });
   }
 
   private lastReply(workspaceId: string, chatId: string): string {

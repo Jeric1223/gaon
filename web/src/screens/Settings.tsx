@@ -1,5 +1,5 @@
 import { useState, type ReactNode, useEffect } from "react";
-import { ArrowLeft, Bot, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
+import { ArrowLeft, Bot, Briefcase, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +21,7 @@ const SECTIONS = [
   { id: "appearance", title: "화면", icon: Palette },
   { id: "packs", title: "팩", icon: Package },
   { id: "secrets", title: "비밀값", icon: KeyRound },
+  { id: "chief", title: "비서", icon: Briefcase },
   { id: "account", title: "계정", icon: UserRound },
   { id: "phone", title: "폰", icon: Smartphone },
   { id: "bots", title: "봇", icon: MessagesSquare },
@@ -66,6 +67,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
           {active === "appearance" && <AppearanceSection />}
           {active === "packs" && <PacksSection />}
           {active === "secrets" && <SecretsSection />}
+          {active === "chief" && <ChiefSection />}
           {active === "account" && <AccountSection />}
           {active === "phone" && <PhoneSection />}
           {active === "bots" && <BotsSection />}
@@ -238,6 +240,30 @@ function PacksSection() {
 }
 
 /** 데스크톱 앱에서만 보인다(브라우저로 열면 폴더를 열 수 없다). */
+function ChiefSection() {
+  const { limits, loadChiefSettings, setLimits } = useStore();
+  // 설정 화면에는 오류 알림 자리가 없다. 이 화면을 연 뒤에 온 오류만 보인다.
+  const notice = useStore((s) => s.notice);
+  const [before] = useState(notice);
+  const [draft, setDraft] = useState<{ maxConcurrent: string; dailyUsd: string } | null>(null);
+  useEffect(() => loadChiefSettings(), [loadChiefSettings]);
+  useEffect(() => setDraft(null), [limits]);
+  const value = draft ?? (limits && { maxConcurrent: String(limits.maxConcurrent), dailyUsd: String(limits.dailyUsd) });
+  const number = (label: string, key: "maxConcurrent" | "dailyUsd") => (
+    <Input type="number" min={1} step={1} aria-label={label} className="h-8 w-28" value={value?.[key] ?? ""} onChange={(e) => value && setDraft({ ...value, [key]: e.target.value })} />
+  );
+  return (
+    <Section title="비서" description="목표의 상한을 정합니다.">
+      <Group title="목표 상한">
+        <Row label="동시에 도는 목표" description="넘으면 시작·재개·예약 실행을 하지 않고 이유를 알립니다." control={number("동시에 도는 목표", "maxConcurrent")} />
+        <Row label="하루 비용($)" description={limits?.error ?? `이 컴퓨터의 날짜 기준. 오늘 $${(limits?.spentUsd ?? 0).toFixed(2)} 썼습니다. 넘으면 도는 목표는 턴이 끝난 뒤 일시정지합니다.`} control={number("하루 비용 상한", "dailyUsd")} />
+        <Row label="" control={<Button size="sm" disabled={!draft} onClick={() => draft && setLimits({ maxConcurrent: Number(draft.maxConcurrent), dailyUsd: Number(draft.dailyUsd) })}>상한 저장</Button>} />
+      </Group>
+      {notice && notice !== before && <p role="alert" className="px-1 text-sm text-destructive">{notice.message}</p>}
+    </Section>
+  );
+}
+
 function TroubleshootSection() {
   const [error, setError] = useState("");
   const open = async () => {

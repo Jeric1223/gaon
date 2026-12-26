@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createPlanner } from "./squadJudge";
 import type { Goal } from "../../shared/protocol";
 import { JUDGE, turnCost, type ChatSession, type OpenSessionOptions } from "../harness/manager";
 import { createJudge, judgePrompt, parseDecision, type JudgeInput } from "./judge";
@@ -6,9 +7,11 @@ import { createJudge, judgePrompt, parseDecision, type JudgeInput } from "./judg
 const goal: Goal = { id: "g", workspaceId: "/w", chatId: "main", cwd: "/w", text: "README 쓰기", autonomy: "ask-user", model: "sonnet", step: 7, maxSteps: 30, costUsd: 0, status: "deciding", log: Array.from({ length: 40 }, (_, i) => ({ at: 0, step: i, action: "instruct", note: `일지${i}끝` })), createdAt: 0, updatedAt: 0 };
 const input: JudgeInput = { goal, lastReply: "가".repeat(10_000), diffStat: "a.ts | 2 +", userNotes: ["영어로 써"] };
 
-test("turnCost는 누적값의 차액이고 기준을 모르면 세지 않는다", () => {
+test("turnCost는 누적값의 차액이고 기준을 모르거나 누적이 줄었으면 전체를 센다", () => {
   expect(turnCost(0.5, 0.2)).toBeCloseTo(0.3);
-  expect(turnCost(0.5, undefined)).toBeUndefined();
+  expect(turnCost(0.5, undefined)).toBe(0.5);
+  expect(turnCost(0.1, 0.4)).toBe(0.1);
+  expect(turnCost(0.4, 0.4)).toBe(0);
 });
 
 test("비서는 읽기 도구만 가진다", () => {
@@ -86,4 +89,16 @@ test("비서가 로그인·한도로 실패하면 작업 채팅과 같은 말로
 test("턴 상한에 걸리면 한국어 사유로 알린다", async () => {
   const judge = createJudge(() => ({ async *send() { yield { type: "error" as const, kind: "failed" as const, message: "Reached maximum number of turns (10)" }; }, interrupt: async () => {}, close: async () => {} }) satisfies ChatSession);
   expect(await judge(input).then(() => "", (e: Error) => e.message)).toBe("비서가 턴 상한 안에 판단을 끝내지 못했습니다");
+});
+
+test("실패한 판단·플래너가 이미 쓴 비용을 오류에 실어 보낸다", async () => {
+  const open = (): ChatSession => ({
+    async *send() {
+      yield { type: "error" as const, kind: "failed" as const, message: "boom", costUsd: 0.4 };
+    },
+    interrupt: async () => {},
+    close: async () => {},
+  });
+  await expect(createJudge(open)(input)).rejects.toMatchObject({ costUsd: 0.4 });
+  await expect(createPlanner(open)({ text: "t", cwd: "/w" })).rejects.toMatchObject({ costUsd: 0.4 });
 });

@@ -98,8 +98,8 @@ export function createJudge(open: (o: OpenSessionOptions) => ChatSession): Judge
       try {
         session.configure?.({ model: input.goal.model });
         for await (const e of session.send(judgePrompt(input))) {
-          if (e.type === "done") costUsd += e.costUsd ?? 0;
-          if (e.type === "error") throw new Error(e.kind === "needs-login" ? "로그인 필요" : e.kind === "limit" ? "사용량 한도" : e.message.includes("maximum number of turns") ? "비서가 턴 상한 안에 판단을 끝내지 못했습니다" : e.message);
+          if (e.type === "done" || e.type === "error") costUsd += e.costUsd ?? 0;
+          if (e.type === "error") throw Object.assign(new Error(e.kind === "needs-login" ? "로그인 필요" : e.kind === "limit" ? "사용량 한도" : e.message.includes("maximum number of turns") ? "비서가 턴 상한 안에 판단을 끝내지 못했습니다" : e.message), { costUsd });
         }
       } finally {
         await session.close();

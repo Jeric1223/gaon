@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { LimitError } from "../chief/limits";
 import type { Goal, Squad, SquadOptions, SquadTask } from "../../shared/protocol";
 import { isWorktreeName } from "../git/worktree";
 import type { SquadStore } from "./store";
@@ -38,6 +39,8 @@ export interface SquadHost {
   cancelOpen?(squad: Squad, task: SquadTask): void;
   diffStat(cwd: string): Promise<string>;
   changed(squad: Squad): void;
+  /** 플래너·종합 판단이 쓴 비용. 하루 장부에 더한다. */
+  spent?(usd: number): void;
 }
 
 const FINISHED = new Set<SquadTask["status"]>(["done", "failed", "stopped"]);
@@ -101,6 +104,7 @@ export class SquadRunner {
       try {
         const { tasks, costUsd } = await this.planner({ text, cwd: a.cwd });
         s.costUsd += costUsd;
+        this.host.spent?.(costUsd);
         const list = (tasks ?? []).filter((t) => t.text.trim()).slice(0, MAX_TASKS);
         if (!list.length) {
           s.status = "failed";
@@ -111,6 +115,7 @@ export class SquadRunner {
           s.status = "awaiting-approval";
         }
       } catch (e) {
+        this.spentOnError(s, e);
         s.status = "failed";
         s.pauseReason = message(e);
       }
@@ -227,6 +232,13 @@ export class SquadRunner {
     if (finished(t)) await this.pump(s);
   }
 
+  /** 실패한 판단이 이미 쓴 비용. */
+  private spentOnError(s: Squad, e: unknown): void {
+    const usd = (e as { costUsd?: number } | null)?.costUsd ?? 0;
+    s.costUsd += usd;
+    this.host.spent?.(usd);
+  }
+
   /** 빈 슬롯만큼 대기 작업을 시작하고, 모두 끝났으면 종합 판단을 한다. */
   private async pump(s: Squad): Promise<void> {
     if (s.status !== "running") return;
@@ -266,7 +278,8 @@ export class SquadRunner {
     } catch (e) {
       // 여는 사이 중단된 작업은 중단으로 남긴다.
       if (!finished(t)) {
-        t.status = e instanceof SetupFailed ? "paused" : "failed";
+        // 상한에 막힌 작업은 나중에 재개할 수 있게 둔다.
+        t.status = e instanceof SetupFailed || e instanceof LimitError ? "paused" : "failed";
         t.error = message(e);
       }
     }
@@ -286,6 +299,7 @@ export class SquadRunner {
       }
       const { verdict, costUsd } = await this.synth({ squad: s, results, cwd: s.workspaceId });
       s.costUsd += costUsd;
+      this.host.spent?.(costUsd);
       if (!verdict) {
         s.status = "paused";
         s.pauseReason = "종합 판단이 결정을 내지 못함";
@@ -294,6 +308,7 @@ export class SquadRunner {
         s.status = verdict.achieved && s.tasks.every((t) => t.status === "done") ? "done" : "partial";
       }
     } catch (e) {
+      this.spentOnError(s, e);
       s.status = "paused";
       s.pauseReason = message(e);
     }

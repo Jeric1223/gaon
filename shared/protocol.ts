@@ -319,6 +319,8 @@ export type ClientMsg =
   /** 워크스페이스 폴더의 지난 Claude 세션 목록. */
   | { type: "history.list"; workspaceId: string }
   | ({ type: "goal.start"; workspaceId: string; chatId: string } & GoalStart)
+  | { type: "limits.get" }
+  | ({ type: "limits.set" } & GoalLimitSettings)
   | { type: "goal.pause"; goalId: string }
   | { type: "goal.resume"; goalId: string }
   | { type: "goal.stop"; goalId: string }
@@ -445,6 +447,7 @@ export type ServerMsg =
   /** chat.ready 뒤에 보낸다. permissionModes가 비면 권한 모드를 고를 수 없는 하네스. */
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "goal.update"; goal: Goal }
+  | ({ type: "limits"; spentUsd?: number; error?: string } & GoalLimitSettings)
   | { type: "goal.list"; workspaceId: string; goals: Goal[] }
   | { type: "squad.compare"; workspaceId: string; squadId: string; taskId: string; view?: SquadCompare; error?: string; notice?: string }
   | { type: "squad.update"; squad: Squad }
@@ -507,6 +510,12 @@ export type ServerMsg =
   /** truncated: 파일이 많아 앞부분만(얕은 폴더 먼저). */
   | { type: "files.all"; workspaceId: string; paths: string[]; truncated?: true; worktree?: string }
   | { type: "error"; message: string };
+
+/** 동시에 도는 목표 수와 하루 비용의 상한. */
+export interface GoalLimitSettings {
+  maxConcurrent: number;
+  dailyUsd: number;
+}
 
 export type GoalStatus = "scheduled" | "running" | "deciding" | "waiting-user" | "paused" | "done" | "stopped" | "failed";
 

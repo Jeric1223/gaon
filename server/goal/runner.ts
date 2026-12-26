@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Goal, GoalStart } from "../../shared/protocol";
 import type { PermissionReply } from "../harness/manager";
+import { LimitError, type GoalLimits } from "../chief/limits";
 import { fitsJudge, type Judge } from "./judge";
 import { needsHuman } from "./risk";
 import type { GoalStore } from "./store";
@@ -36,6 +37,9 @@ interface Run {
   timer?: ReturnType<typeof setTimeout>;
 }
 
+/** 실패한 판단이 이미 쓴 비용. */
+const costOf = (e: unknown) => (e as { costUsd?: number } | null)?.costUsd ?? 0;
+
 const FINISHED = new Set<Goal["status"]>(["done", "stopped", "failed"]);
 const MOVING = new Set<Goal["status"]>(["running", "deciding", "waiting-user"]);
 const DAY = 86400_000;
@@ -43,7 +47,23 @@ const MAX_DELAY = 7 * DAY;
 
 export class GoalRunner {
   private runs = new Map<string, Run>();
-  constructor(private store: GoalStore, private judge: Judge, private host: GoalHost, private now: () => number = Date.now) {}
+  constructor(private store: GoalStore, private judge: Judge, private host: GoalHost, private now: () => number = Date.now, private limits?: GoalLimits) {}
+
+  /** 상한을 확인하고 save한다. 확인과 저장 사이에 다른 시작이 끼지 않는다. 막히면 이유를 돌려주고 저장하지 않는다. */
+  private async admit(goal: Goal, save: () => Promise<void>): Promise<string | undefined> {
+    if (!this.limits) return void (await save());
+    return this.limits.lock(async () => {
+      const refused = await this.limits!.refusal(await this.store.all(), goal);
+      if (!refused) await save();
+      return refused;
+    });
+  }
+
+  /** 비용은 들어오는 즉시 목표와 하루 장부에 더한다. */
+  private async spend(goal: Goal, usd: number): Promise<void> {
+    goal.costUsd += usd;
+    await this.limits?.spend(usd);
+  }
 
   private run(id: string): Run {
     let r = this.runs.get(id);
@@ -80,7 +100,6 @@ export class GoalRunner {
     const at = this.now();
     const delay = (a.startAt ?? 0) - at;
     if (delay > MAX_DELAY) throw new Error("예약은 7일 안으로만 할 수 있습니다");
-    if (before) await this.stop(before.id);
     const goal: Goal = {
       id: randomUUID(),
       workspaceId: a.workspaceId,
@@ -104,7 +123,16 @@ export class GoalRunner {
     };
     const run = this.run(goal.id);
     run.lastReply = a.lastReply ?? "";
-    await this.save(goal);
+    const save = async () => {
+      if (before) await this.stop(before.id);
+      await this.save(goal);
+    };
+    // 예약은 시작하는 시각에 상한을 본다.
+    const refused = delay > 0 ? void (await save()) : await this.admit(goal, save);
+    if (refused) {
+      this.runs.delete(goal.id);
+      throw new LimitError(refused);
+    }
     if (delay > 0) this.arm(goal, delay);
     else void this.drive(goal, run.gen);
     return goal;
@@ -114,11 +142,20 @@ export class GoalRunner {
     const run = this.run(goal.id);
     const { gen } = run;
     // 그 사이 일시정지·중단·재개가 있었으면 gen이 달라져 아무것도 하지 않는다.
-    run.timer = setTimeout(() => {
-      if (run.gen !== gen) return;
+    run.timer = setTimeout(() => void this.fire(goal, gen).catch((e) => console.error("예약한 목표를 시작하지 못했습니다:", e)), delay);
+  }
+
+  /** 예약 시각이 됐다. */
+  private async fire(goal: Goal, gen: number): Promise<void> {
+    if (this.run(goal.id).gen !== gen) return;
+    const refused = await this.admit(goal, async () => {
+      if (this.run(goal.id).gen !== gen) return;
       delete goal.waiting;
-      void this.drive(goal, gen);
-    }, delay);
+      goal.status = "deciding";
+      await this.save(goal);
+    });
+    if (refused) return this.pause(goal.id, refused);
+    await this.drive(goal, gen);
   }
 
   /** startAt에서 하루 간격으로 이어지는 시각 중 지금 뒤의 첫 시각. */
@@ -180,8 +217,16 @@ export class GoalRunner {
       await this.save(goal);
       return this.arm(goal, goal.startAt - this.now());
     }
-    goal.status = "deciding";
-    await this.save(goal);
+    const refused = await this.admit(goal, async () => {
+      goal.status = "deciding";
+      await this.save(goal);
+    });
+    if (refused) {
+      goal.status = "paused";
+      goal.pauseReason = refused;
+      await this.save(goal);
+      throw new LimitError(refused);
+    }
     void this.drive(goal, ++run.gen);
   }
 
@@ -239,6 +284,7 @@ export class GoalRunner {
     const toPerson =
       needsHuman(req.tool, req.input, goal.cwd) ||
       (goal.maxUsd !== undefined && goal.costUsd >= goal.maxUsd) ||
+      !!(await this.limits?.stopReason(await this.store.all(), goal)) ||
       (!question && (goal.autonomy === "ask-user" || !fitsJudge(req.input)));
     if (toPerson) {
       goal.status = "waiting-user";
@@ -249,7 +295,7 @@ export class GoalRunner {
     const gen = run.gen;
     try {
       const { decision, costUsd } = await this.judge({ goal, lastReply: run.lastReply, diffStat: await this.host.diffStat(goal.cwd), pending: req, userNotes: [] });
-      goal.costUsd += costUsd;
+      await this.spend(goal, costUsd);
       if (run.gen !== gen || !decision) return null;
       goal.log.push({ at: this.now(), step: goal.step, action: decision.action, note: decision.note });
       await this.save(goal);
@@ -257,6 +303,7 @@ export class GoalRunner {
       return decision.action === "permit" ? { allow: decision.allow } : null;
     } catch (e) {
       console.error("비서 판단 실패:", e);
+      await this.spend(goal, costOf(e));
       return null;
     }
   }
@@ -275,6 +322,9 @@ export class GoalRunner {
       while (run.gen === gen) {
         if (goal.step >= goal.maxSteps) return await this.pause(goal.id, "지시 상한");
         if (goal.maxUsd !== undefined && goal.costUsd >= goal.maxUsd) return await this.pause(goal.id, "비용 상한");
+        const over = await this.limits?.stopReason(await this.store.all(), goal);
+        if (run.gen !== gen) return;
+        if (over) return await this.pause(goal.id, over);
         let text = run.fix;
         run.fix = undefined;
         if (text === undefined) {
@@ -283,8 +333,8 @@ export class GoalRunner {
           const diffStat = await this.host.diffStat(goal.cwd);
           const userNotes = [...run.userNotes];
           const { decision, costUsd } = await this.judge({ goal, lastReply: run.lastReply, diffStat, userNotes });
-          goal.costUsd += costUsd;
-          if (run.gen !== gen) return;
+          await this.spend(goal, costUsd);
+          if (run.gen !== gen) return await this.save(goal);
           // 판단에 반영된 글만 비운다.
           run.userNotes.splice(0, userNotes.length);
           if (!decision || decision.action === "answer" || decision.action === "permit") return await this.pause(goal.id, "비서가 결정을 내지 못함");
@@ -309,7 +359,7 @@ export class GoalRunner {
         await this.save(goal);
         if (run.gen !== gen) return;
         const turn = await this.host.instruct(goal, text);
-        goal.costUsd += turn.costUsd ?? 0;
+        await this.spend(goal, turn.costUsd ?? 0);
         if (run.gen !== gen) return await this.save(goal);
         run.lastReply = turn.reply;
         if (turn.interrupted) return await this.pause(goal.id, "사용자 중단");
@@ -322,6 +372,7 @@ export class GoalRunner {
         }
       }
     } catch (e) {
+      await this.spend(goal, costOf(e));
       if (run.gen === gen) await this.pause(goal.id, e instanceof Error ? e.message : String(e));
     }
   }

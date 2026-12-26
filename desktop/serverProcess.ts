@@ -22,6 +22,7 @@ import { AccountStore } from "../server/accounts";
 import { createPlanner, createSynth } from "../server/goal/squadJudge";
 import { GoalStore, SquadStore } from "../server/goal/store";
 import { TrustStore } from "../server/packs/trust";
+import { GoalLimits } from "../server/chief/limits";
 import { SetupStore } from "../server/worktreeSetup";
 
 /** 서버를 Electron 메인 프로세스 안에서 띄운다. 127.0.0.1의 임의 포트 + 매 실행마다 새 난수 토큰. */
@@ -37,6 +38,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   const goals = new GoalStore(path.join(settingsDir, "goals.json"));
   const squads = new SquadStore(path.join(settingsDir, "squads.json"));
   const accounts = new AccountStore(settingsDir);
+  const limits = new GoalLimits(path.join(settingsDir, "chief"));
   const bots = createBotService({ hub, secrets: opts.secrets });
   const phone = createPhoneService({
     hub,
@@ -64,6 +66,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
         prWriter: suggestPr,
         history: claudeHistory,
         goals,
+        limits,
         accounts,
         judge: createJudge(openSession),
         squads,

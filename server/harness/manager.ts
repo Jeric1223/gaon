@@ -10,6 +10,7 @@ import {
 } from "@justin06lee/yagami";
 import type { EngineModel, McpServerSpec } from "@justin06lee/yagami";
 import type { PackManifest } from "../../shared/pack";
+import type { SessionCosts } from "./costs";
 import type { ChatEvent, ChatImage, ChatSettings, HarnessInfo, ModelOption, PermissionMode } from "../../shared/protocol";
 
 export type { ChatEvent, HarnessInfo };
@@ -41,6 +42,8 @@ export interface OpenSessionOptions {
   untrusted?: true;
   /** 목표 비서: 읽기 도구와 결정 도구(in-process MCP)만 가진 판단용 세션. */
   judge?: { tools: McpSdkServerConfigWithInstance; fallbackModel?: string };
+  /** 세션별 누적 비용 기록. 이어 연 세션의 첫 턴 몫을 가려내는 데 쓴다. */
+  costs?: SessionCosts;
 }
 
 /** 파일 체크포인트를 켜고, 내 메시지를 uuid가 붙은 채로 되돌려 받는다(replay-user-messages가 없으면 uuid를 알 수 없다). */
@@ -69,8 +72,8 @@ export const JUDGE = {
   options: { tools: ["Read", "Grep", "Glob"], allowedTools: ["mcp__goal__goal_decide", "mcp__goal__squad_plan", "mcp__goal__squad_verdict"], maxTurns: 10 },
 };
 
-/** total_cost_usd는 세션 누적값이다. 기준값을 모르면(이어 연 세션의 첫 턴) 세지 않는다. */
-export const turnCost = (total: number, last: number | undefined): number | undefined => (last === undefined ? undefined : Math.max(0, total - last));
+/** total_cost_usd는 세션 누적값이다. 기준값을 모르거나 누적이 줄었으면(복원되지 않음) 전체를 센다: 비용 상한이 적게 세면 안 된다. */
+export const turnCost = (total: number, last: number | undefined): number => (last === undefined || total < last ? total : total - last);
 
 /** 일반 채팅의 Claude 세션 설정. tools에 없는 내장 도구는 모델에게 아예 보이지 않는다. */
 export const CHAT_ONLY = {
@@ -245,8 +248,8 @@ function openClaude(o: OpenSessionOptions): ChatSession {
         ...(o.judge ? { ...JUDGE.options, mcpServers: { goal: o.judge.tools }, fallbackModel: o.judge.fallbackModel } : {}),
       },
     });
-  // 비용 기준값. 새 세션은 0에서, 이어 연 세션은 첫 결과에서 정해진다.
-  let lastCost: number | undefined = o.resume ? undefined : 0;
+  // 비용 기준값. 새 세션은 0, 이어 연 세션은 기록해 둔 누적값(없으면 모름).
+  let lastCost: number | undefined = o.resume ? o.costs?.get(o.resume) : 0;
   let applied: ChatSettings = {};
   let wanted: ChatSettings = {};
   let session = make(applied, o.resume);
@@ -266,7 +269,7 @@ function openClaude(o: OpenSessionOptions): ChatSession {
     known = resume;
     session.close();
     session = make(s, resume);
-    lastCost = resume ? undefined : 0;
+    lastCost = resume ? (o.costs?.get(resume) ?? lastCost) : 0;
     it = session[Symbol.asyncIterator]();
     dead = false;
   };
@@ -329,7 +332,10 @@ function openClaude(o: OpenSessionOptions): ChatSession {
             if (usage) yield { type: "context", tokens: contextTokens(usage), ...(session.contextWindow ? { window: session.contextWindow } : {}) };
             const total = (m as { total_cost_usd?: number }).total_cost_usd;
             const costUsd = total === undefined ? undefined : turnCost(total, lastCost);
-            if (total !== undefined) lastCost = total;
+            if (total !== undefined) {
+              lastCost = total;
+              if (session.sessionId) o.costs?.set(session.sessionId, total);
+            }
             const end = { ...(session.sessionId ? { sessionId: session.sessionId } : {}), ...(costUsd !== undefined ? { costUsd } : {}) };
             // 사용자가 중단한 턴도 SDK는 오류 result로 끝내므로 실패로 치지 않는다.
             const failure = interrupted ? undefined : turnFailure(m as ResultMessage, apiError);

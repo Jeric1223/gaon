@@ -94,7 +94,7 @@ export function WebPane({ url }: { url: string }) {
     if (live.current.gone) return void window.gaon?.inspectCancel?.(id);
     setPicking(null);
     if (!reply.ok) return setNotice("reason" in reply ? (reply.reason ?? "") : "");
-    const text = composePicked(reply.element) + (reply.file ? `\n\n고른 부분의 화면 이미지: ${reply.file}` : "");
+    const text = composePicked(reply.element, !!reply.image) + (reply.file ? `\n\n고른 부분의 화면 이미지: ${reply.file}` : "");
     const image = reply.image && !reply.file ? ({ kind: "image", name: "고른 요소.png", mediaType: "image/png", data: reply.image } as const) : undefined;
     const why = useStore.getState().fillChat(workspaceId, activeChat, text, image);
     usePanes.getState().showBeside(workspaceId, { kind: "web", url }, { kind: "chat", chatId: activeChat });

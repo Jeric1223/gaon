@@ -92,7 +92,17 @@ export type ChatEvent =
 /** preview: 실행하면 바뀔 것(changed: 앞서 보여 준 뒤 달라져 실행하지 않았다). files는 작업 폴더 기준 경로. */
 export type RewindView =
   | { state: "preview"; files: string[]; insertions: number; deletions: number; changed?: true; /** 이 폴더에 터미널이 열려 있다(그 안의 작업은 막지 못한다). */ terminal?: true }
-  | { state: "done"; /** 안전하지 않아 건너뛴 파일 수. */ skipped: number }
+  | {
+      state: "done";
+      /** 되돌리지 못하고 건너뛴 파일 수. */
+      skipped: number;
+      /** 건너뛴 파일(작업 폴더 기준 경로). 개수만 알 때는 없다. */
+      files?: string[];
+      /** 하나도 되돌리지 못했다. */
+      none?: true;
+      /** 되돌린 뒤 남은 파일이 있는지 확인하지 못했다. */
+      unchecked?: true;
+    }
   | { state: "error"; message: string };
 
 /** 지난 대화 기록 한 줄. 사용자 글이거나 채팅 이벤트. */
@@ -137,6 +147,30 @@ export interface ImageDiff {
   mediaType: string;
   before?: string;
   after?: string;
+}
+
+/** PR의 리뷰 코멘트 하나(남이 쓴 글). id는 이번 응답 안의 번호. */
+export interface PrComment {
+  id: number;
+  kind: "line" | "review" | "comment";
+  author: string;
+  path?: string;
+  line?: number;
+  body: string;
+  /** 본문이 길어 잘랐다. */
+  clipped?: true;
+}
+
+/** 새 worktree를 쓸 수 있게 하는 준비. files는 워크스페이스 폴더 기준 상대 경로. */
+/** 직접 고른 가지에서 준비를 실행하기 전에 보여 주는 내용. 승인은 이 내용에만 유효하다. */
+export interface SetupAsk extends WorktreeSetup {
+  id: string;
+  branch: string;
+  commit: string;
+}
+export interface WorktreeSetup {
+  command: string;
+  files: string[];
 }
 
 export interface FileDiff {
@@ -203,6 +237,82 @@ export interface PhoneWorkspace {
   workspaceId: string;
   name: string;
   chats: PhoneChat[];
+}
+
+/** 비서 대화의 한 줄. tool은 읽은 것, notice는 가온이 알리는 말, draft는 목표 초안 카드(drafts[draftId]). */
+export interface ChiefItem {
+  type: "user" | "assistant" | "tool" | "notice" | "draft" | "report" | "reply" | "control";
+  text: string;
+  draftId?: string;
+  /** report: 목표 소식의 번호. "#번호 답"으로 답한다. */
+  report?: number;
+  replyId?: string;
+  controlId?: string;
+}
+/** 초안 카드에서 사용자가 고치고 "시작"으로 보내는 내용. 서버는 받은 그대로 실행한다. */
+export interface GoalDraftContent {
+  projectId: string;
+  text: string;
+  verify?: string;
+  maxUsd?: number;
+  maxSteps: number;
+  autonomy: "ask-user" | "auto";
+}
+export interface ChiefDraft extends Omit<GoalDraftContent, "projectId"> {
+  id: string;
+  /** 없으면 어느 프로젝트인지 분명하지 않아 사용자가 골라야 한다. */
+  projectId?: string;
+  /** starting은 시작하는 중이거나, 시작하다 앱이 꺼진 것. 어느 쪽이든 다시 시작하지 않는다. */
+  status: "open" | "starting" | "started" | "cancelled";
+  error?: string;
+  goalId?: string;
+  goalStatus?: GoalStatus;
+  /** 목표가 멈춘 이유(바꾸는 곳 포함). */
+  goalReason?: string;
+}
+/** 목표 소식. open이면 지금 "#번호"로 답할 수 있다. */
+export interface ChiefReport {
+  goalId: string;
+  open: boolean;
+}
+/** 번호 없이 한 말을 어느 목표에 전할지 비서가 고른 것. 사용자가 "보내기"를 눌러야 전달된다. */
+export interface ChiefReply {
+  id: string;
+  report: number;
+  goalId: string;
+  /** 사용자의 말 그대로. */
+  text: string;
+  /** 받는 목표(프로젝트와 목표 글). */
+  target: string;
+  status: "open" | "sent";
+  /** 아직 그 질문에 답할 수 있다. */
+  open?: boolean;
+}
+export type GoalAction = "pause" | "resume" | "stop";
+/** 비서 모델이 고른 일시정지·재개·중단. 사용자가 눌러야 실행된다. */
+export interface ChiefControl {
+  id: string;
+  goalId: string;
+  action: GoalAction;
+  target: string;
+  status: "open" | "done";
+  error?: string;
+  /** 지금 이 동작을 할 수 있다. */
+  open?: boolean;
+}
+export const CHIEF_MODELS = ["sonnet", "opus", "haiku"] as const;
+export type ChiefModel = (typeof CHIEF_MODELS)[number];
+export const CHIEF_TEXT_MAX = 8000;
+export interface ChiefState {
+  items: ChiefItem[];
+  busy: boolean;
+  model: ChiefModel;
+  reports: Record<string, ChiefReport>;
+  replies: Record<string, ChiefReply>;
+  controls: Record<string, ChiefControl>;
+  drafts: Record<string, ChiefDraft>;
+  /** 초안 카드에서 고를 수 있는 프로젝트. */
+  projects: { id: string; name: string; path: string }[];
 }
 
 export type ClientMsg =
@@ -285,6 +395,23 @@ export type ClientMsg =
   /** 워크스페이스 폴더의 지난 Claude 세션 목록. */
   | { type: "history.list"; workspaceId: string }
   | ({ type: "goal.start"; workspaceId: string; chatId: string } & GoalStart)
+  /** 비서 대화를 보고, 이후의 변화를 받는다. 응답은 chief.state. */
+  | { type: "chief.open" }
+  | { type: "chief.send"; text: string }
+  | { type: "chief.stop" }
+  | { type: "chief.model"; model: ChiefModel }
+  /** 카드의 "시작". 완료 검사 명령이 있으면 chief.draft.confirm으로 되묻고, 그 token을 같은 내용과 함께 다시 보내야 시작한다. */
+  | { type: "chief.draft.start"; draftId: string; content: GoalDraftContent; token?: string }
+  | { type: "chief.draft.cancel"; draftId: string }
+  | { type: "chief.reply.send"; replyId: string }
+  | { type: "chief.control.send"; controlId: string }
+  /** 그 목표의 채팅을 이 창에 연다. */
+  | { type: "chief.goal.chat"; goalId: string }
+  | { type: "limits.get" }
+  | ({ type: "limits.set" } & GoalLimitSettings)
+  | { type: "project.list" }
+  | { type: "project.describe"; id: string; description: string }
+  | { type: "project.remove"; id: string }
   | { type: "goal.pause"; goalId: string }
   | { type: "goal.resume"; goalId: string }
   | { type: "goal.stop"; goalId: string }
@@ -293,7 +420,11 @@ export type ClientMsg =
   /** 목표를 하위 작업으로 나눈다(플래너 모델 1회). 승인 전에는 아무것도 실행하지 않는다. */
   | { type: "squad.plan"; workspaceId: string; text: string; maxUsd?: number }
   /** 사용자가 고친 하위 작업 목록으로 실행을 시작한다. */
-  | { type: "squad.approve"; squadId: string; tasks: { name: string; text: string }[] }
+  | ({ type: "squad.approve"; squadId: string; tasks: { name: string; text: string }[] } & SquadOptions)
+  /** 끝난 분업의 하위 작업 변경을 본다. 아무것도 바꾸지 않는다. */
+  | { type: "squad.compare"; squadId: string; taskId: string }
+  /** 본 것(seen)과 지금이 같을 때만 현재 가지에 합친다. */
+  | { type: "squad.merge"; squadId: string; taskId: string; seen: SquadSeen }
   | { type: "squad.pause"; squadId: string }
   | { type: "squad.resume"; squadId: string }
   | { type: "squad.stop"; squadId: string }
@@ -313,12 +444,34 @@ export type ClientMsg =
   | { type: "git.commit"; workspaceId: string; message: string }
   /** 올린 변경으로 AI 커밋 메시지를 만든다. */
   | { type: "git.suggest"; workspaceId: string }
+  /**
+   * 지금 가지를 같은 이름의 원격 가지로 올린다(강제 없음). branch는 화면이 본 가지로, 다르면 거부한다.
+   * main·master는 확인 창에 보인 이름을 confirmMain에 담아야 한다. 응답은 git.push, 이어서 git 상태.
+   */
+  | { type: "git.push"; workspaceId: string; branch: string; confirmMain?: string }
+  /** PR 제목·본문 초안을 만든다(쓰지 않는다). 응답은 git.prDraft. */
+  | { type: "git.prDraft"; workspaceId: string }
+  /** 사용자가 고친 제목·본문으로 PR을 만든다. branch·base는 화면이 본 값으로, 다르면 거부한다. 응답은 git.prCreate, 이어서 git.pr. */
+  | { type: "git.prCreate"; workspaceId: string; branch: string; base: string; title: string; body: string; draft?: true }
+  /** 실패한 CI 체크의 로그 끝부분을 읽는다. 응답은 git.ciLog. */
+  | { type: "git.ciLog"; workspaceId: string }
+  /** 현재 가지 PR의 리뷰 코멘트를 읽는다. 응답은 git.prComments. */
+  | { type: "git.prComments"; workspaceId: string }
+  /** 작업 파일의 덩어리 하나를 HEAD 내용으로 되돌린다. rev는 git.diff가 준 값. 응답은 git.discard, 이어서 git 상태. */
+  | { type: "git.discard"; workspaceId: string; path: string; hunk: number; rev: string }
   /** 현재 가지의 PR. 응답은 git.pr. */
   | { type: "git.pr"; workspaceId: string }
   /** 목표로 옮길 이슈를 읽는다. 응답은 git.issue. */
   | { type: "git.issue"; workspaceId: string; number: number }
   /** 이슈 칸반용 목록(읽기만). 응답은 git.issues. */
   | { type: "git.issues"; workspaceId: string }
+  /** 이 폴더의 worktree 준비 설정 읽기·저장. 저장은 그 명령의 실행을 승인하는 것이다. 응답은 worktree.setup. */
+  /** 준비에 실패한 worktree 채팅을 같은 조건으로 다시 연다. */
+  | { type: "chat.setup.retry"; workspaceId: string; chatId: string }
+  /** 직접 고른 가지에서 준비를 실행할지의 답. id는 화면에 보인 물음(SetupAsk)의 것. */
+  | { type: "chat.setup.answer"; workspaceId: string; chatId: string; id: string; allow: boolean }
+  | { type: "worktree.setup.get"; workspaceId: string }
+  | ({ type: "worktree.setup.save"; workspaceId: string } & WorktreeSetup)
   /** 가온이 만든 worktree 목록. 응답은 worktrees. */
   | { type: "worktree.list"; workspaceId: string }
   /** worktree로 꺼낼 수 있는 가지 목록. 응답은 branches. */
@@ -378,14 +531,20 @@ export type ServerMsg =
   | { type: "pack.written"; id: string }
   /** worktree: worktree에서 연 채팅이면 그 폴더와 가지. */
   /** fresh: 이어 열려던 터미널 세션에 대화가 없어 새 세션으로 열었다(가지고 있던 세션 id는 버린다). */
-  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string }; fresh?: true }
+  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string }; fresh?: true; /** 비서가 돌리는 채팅에 붙었다. busy면 응답 중. */ hosted?: true; busy?: true }
   | { type: "chat.event"; workspaceId: string; chatId: string; event: ChatEvent }
   /** chat.rewind 결과. */
   | { type: "chat.rewind"; workspaceId: string; chatId: string; uuid: string; result: RewindView }
   /** chat.ready 뒤에 보낸다. permissionModes가 비면 권한 모드를 고를 수 없는 하네스. */
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "goal.update"; goal: Goal }
+  | ({ type: "limits"; spentUsd?: number; error?: string } & GoalLimitSettings)
+  | ({ type: "chief.state" } & ChiefState)
+  | { type: "chief.chat"; workspaceId: string; chatId: string }
+  | { type: "chief.draft.confirm"; draftId: string; token: string; content: GoalDraftContent; project: { name: string; path: string } }
+  | { type: "projects"; list: Project[] }
   | { type: "goal.list"; workspaceId: string; goals: Goal[] }
+  | { type: "squad.compare"; workspaceId: string; squadId: string; taskId: string; view?: SquadCompare; error?: string; notice?: string }
   | { type: "squad.update"; squad: Squad }
   | { type: "squad.list"; workspaceId: string; squads: Squad[] }
   | ({ type: "accounts" } & Accounts)
@@ -410,19 +569,29 @@ export type ServerMsg =
   | { type: "git"; workspaceId: string; status: GitStatus | null }
   | { type: "ports"; workspaceId: string; ports: number[] }
   /** diff null = 바뀐 게 없거나 바이너리. */
-  | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null; image?: ImageDiff }
+  | { type: "git.diff"; workspaceId: string; path: string; diff: FileDiff | null; image?: ImageDiff; discard?: { rev: string; kind: "hunk" | "newFile" | "deleted"; staged?: number[] } | { reason: string } }
   | { type: "git.diffAll"; workspaceId: string; diffs: FileDiff[]; truncated?: true }
   /** pr null = PR이 없거나 gh를 쓸 수 없음. */
   /** checks: CI 체크(GitHub Actions 등). url은 https일 때만. */
-  | { type: "git.pr"; workspaceId: string; pr: { number: number; title: string; url: string; state: string; checks: { name: string; state: "pass" | "fail" | "pending" | "skip"; url?: string }[] } | null }
+  | { type: "git.pr"; workspaceId: string; pr: { number: number; title: string; url: string; state: string; checks: { name: string; state: "pass" | "fail" | "pending" | "skip"; url?: string }[] } | null; help?: string }
   | { type: "git.issue"; workspaceId: string; number: number; issue: { number: number; title: string; body: string; url: string } | null }
   /** null이면 못 읽었다(gh 없음·로그인 전·GitHub 저장소 아님). */
   | { type: "git.issues"; workspaceId: string; issues: IssueCard[] | null }
   | { type: "ssh.hosts"; hosts: string[] }
   | { type: "bots"; list: BotStatus[] }
+  /** worktree 채팅을 열기 전 준비의 진행. done이면 곧 chat.ready가 온다. skipped는 직접 고른 가지라 아무것도 하지 않은 것. */
+  | { type: "chat.setup"; workspaceId: string; chatId: string; worktree: string; state: "ask" | "running" | "failed" | "skipped" | "done"; message?: string; output?: string; ask?: SetupAsk }
+  | { type: "worktree.setup"; workspaceId: string; setup: WorktreeSetup; saved?: true; error?: string }
   | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean }[]; error?: string }
   /** checkedOut: 이미 어느 worktree에 체크아웃돼 새로 꺼낼 수 없다. remote면 name이 "origin/이름". */
   | { type: "branches"; workspaceId: string; list: { name: string; remote: boolean; checkedOut: boolean }[] }
+  /** git.push 결과. branch는 요청한 가지, done과 error 중 하나. */
+  | { type: "git.push"; workspaceId: string; branch: string; done?: { remote: string; upstreamSet?: true; upstream?: string }; error?: string }
+  | { type: "git.prDraft"; workspaceId: string; draft?: { branch: string; base: string; title: string; body: string; ai: boolean }; error?: string }
+  | { type: "git.prCreate"; workspaceId: string; url?: string; error?: string }
+  | { type: "git.ciLog"; workspaceId: string; result?: { number: number; checks: { name: string; url?: string; log?: string; note?: string }[]; more: string[] }; error?: string }
+  | { type: "git.prComments"; workspaceId: string; result?: { number: number; comments: PrComment[]; more?: true }; error?: string }
+  | { type: "git.discard"; workspaceId: string; path: string; error?: string }
   /** git.commit 결과. error가 없으면 커밋됐다. */
   | { type: "git.commit"; workspaceId: string; error?: string }
   /** git.suggest 결과: message나 error 중 하나. */
@@ -436,6 +605,22 @@ export type ServerMsg =
   /** truncated: 파일이 많아 앞부분만(얕은 폴더 먼저). */
   | { type: "files.all"; workspaceId: string; paths: string[]; truncated?: true; worktree?: string }
   | { type: "error"; message: string };
+
+/** 동시에 도는 목표 수와 하루 비용의 상한. */
+export interface GoalLimitSettings {
+  maxConcurrent: number;
+  dailyUsd: number;
+}
+
+/** 서버가 연 적 있는 폴더. */
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  /** 한 줄. 저장소에서 읽은 것일 수 있어 지시가 아니라 자료다. */
+  description: string;
+  lastUsedAt: number;
+}
 
 export type GoalStatus = "scheduled" | "running" | "deciding" | "waiting-user" | "paused" | "done" | "stopped" | "failed";
 
@@ -453,6 +638,8 @@ export interface Goal {
   step: number;
   maxSteps: number;
   costUsd: number;
+  /** 금액을 알 수 없는 실행이 있었다(Codex 등). costUsd는 아는 금액만 더한 것이다. */
+  costUnknown?: boolean;
   maxUsd?: number;
   /** 비서가 done을 골라도 이 명령이 통과해야 끝난다. */
   verify?: string;
@@ -485,10 +672,43 @@ export interface SquadTask {
   status: "queued" | "running" | "paused" | "done" | "failed" | "stopped";
   /** 시작·재개하지 못한 이유. */
   error?: string;
+  /** 현재 가지에 합친 기록. tree가 지금 하위 작업의 트리와 같으면 다시 합치지 않는다. */
+  merged?: { into: string; commit: string; tree: string };
 }
 
 /** 목표 하나를 하위 작업 여러 개로 나눠 동시에(최대 3개) 돌린다. */
-export interface Squad {
+/** 합치기 전에 확인 창에 보인 것. */
+export interface SquadSeen {
+  /** 받을 현재 가지와 그 HEAD. */
+  into: string;
+  head: string;
+  /** 하위 가지의 커밋과, 커밋 안 한 변경까지 담은 트리. */
+  tip: string;
+  tree: string;
+}
+export interface SquadFile {
+  status: "A" | "M" | "D" | "R" | "C" | "T";
+  path: string;
+  from?: string;
+  binary?: boolean;
+  /** 아직 하위 가지에 커밋하지 않았다. */
+  uncommitted?: boolean;
+  /** git 무시 규칙에 걸리는 파일인데 담겨 있다. */
+  ignored?: boolean;
+}
+export interface SquadCompare extends SquadSeen {
+  branch: string;
+  files: SquadFile[];
+  diffs: FileDiff[];
+  truncated?: boolean;
+  conflicts: string[];
+}
+/** 분업을 시작할 때 정해 모든 하위 목표에 적용하는 값. */
+export interface SquadOptions {
+  autonomy?: "ask-user" | "auto";
+  verify?: string;
+}
+export interface Squad extends SquadOptions {
   id: string;
   workspaceId: string;
   text: string;

@@ -1,6 +1,6 @@
 // rewind.test.ts가 임시 HOME에서 띄우는 프로세스: 실제 Connection·하네스·기록 읽기로 chat.rewind를 거친다.
 import { AgentSession } from "@justin06lee/yagami";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ClientMsg, RewindView, ServerMsg, TranscriptItem } from "../../shared/protocol";
 import { Connection } from "../connection";
@@ -66,6 +66,16 @@ const t1 = await turn("main", "t1", [readStep(file("a.txt")), writeStep(file("a.
 const t2 = await turn("main", "t2", [writeStep(file("b.txt"), "new\n"), editStep(file("a.txt"), "v1", "v2")]);
 const preview = await rewind("main", t2.uuid!);
 const applied = await rewind("main", t2.uuid!, true);
+/** 되돌리기 전에 읽은 내용을 base로 저장을 시도한다(편집 중이던 탭). */
+async function staleSave(name: string, base: string) {
+  await c.handle({ type: "file.save", workspaceId: cwd, path: name, base, text: `${base}내 편집\n` });
+  const error = sent.flatMap((m) => (m.type === "file.save" ? [m.error] : [])).at(-1);
+  await c.handle({ type: "file.view", workspaceId: cwd, path: name });
+  const viewed = sent.flatMap((m) => (m.type === "file.view" ? [m] : [])).at(-1)!;
+  return { error, view: viewed.view, viewError: viewed.error, files: await files() };
+}
+const staleChanged = await staleSave("a.txt", "v2\n");
+const staleDeleted = await staleSave("b.txt", "new\n");
 const unknown = await rewind("main", "00000000-0000-4000-8000-000000000000", true);
 // 되돌린 뒤에도 대화가 이어진다.
 const t3 = await turn("main", "t3", [writeStep(file("c.txt"), "three\n")]);
@@ -111,6 +121,26 @@ const command = await turn("cmd", "/make");
 const commandUndo = await rewind("cmd", command.uuid ?? "00000000-0000-4000-8000-000000000000");
 const commandApplied = await rewind("cmd", command.uuid ?? "00000000-0000-4000-8000-000000000000", true);
 
+/** 두 파일을 고친 턴 뒤에 일부를 되돌릴 수 없게 만들고, 미리 보고 확인한다. */
+async function skipCase(chatId: string, names: string[], sabotage: (first: string) => Promise<void>) {
+  for (const n of names) await writeFile(file(n), "old\n");
+  await open(chatId);
+  const t = await turn(chatId, chatId, names.flatMap((n) => [readStep(file(n)), writeStep(file(n), "new\n")]));
+  await sabotage(file(names[0]!));
+  await rewind(chatId, t.uuid!);
+  return rewind(chatId, t.uuid!, true);
+}
+const hardLink = await skipCase("hard", ["h1.txt", "h2.txt"], (f) => link(f, `${f}.link`));
+const symLink = await skipCase("soft", ["s1.txt", "s2.txt"], async (f) => {
+  await rm(f);
+  await writeFile(`${f}.target`, "other\n");
+  await symlink(`${f}.target`, f);
+});
+const readOnly = await skipCase("ro", ["r1.txt", "r2.txt"], (f) => chmod(f, 0o444));
+const allSkipped = await skipCase("all", ["o1.txt"], (f) => link(f, `${f}.link`));
+// 백업을 지우면 되돌릴 것이 하나도 없다. 다른 경우의 백업도 지워지므로 마지막에 한다.
+const noBackup = await skipCase("gone", ["g1.txt"], () => rm(path.join(process.env.CLAUDE_CONFIG_DIR!, "file-history"), { recursive: true }));
+
 await c.close();
-console.log(JSON.stringify({ t1, t2, t3, compact, forkTurn, preview, applied, unknown, beforeCompact, afterCompactApplied, forkUuids: transcript.flatMap((i) => (i.type === "user" ? [i.uuid] : [])), p1, forkPreview, forkApplied, noCheckpoint, command, commandUndo, commandApplied }));
+console.log(JSON.stringify({ t1, t2, t3, compact, forkTurn, preview, applied, unknown, beforeCompact, afterCompactApplied, forkUuids: transcript.flatMap((i) => (i.type === "user" ? [i.uuid] : [])), p1, forkPreview, forkApplied, noCheckpoint, command, commandUndo, commandApplied, staleChanged, staleDeleted, hardLink, symLink, readOnly, allSkipped, noBackup }));
 process.exit(0);

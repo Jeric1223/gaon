@@ -1,9 +1,10 @@
+import { composeCiFix, composeReviewComments } from "./untrusted";
 import { create } from "zustand";
 import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
+import type { ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { goalAlert, goalMoving } from "../../shared/goalNotice";
 import { askNotificationPermission, goalNotificationFor, notificationFor, showNotification } from "./notify";
@@ -12,6 +13,7 @@ import { usePanes } from "./panes/store";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { defaultSettings } from "./chatDefaults";
 import { connectSocket } from "./ws";
+import type { Attachment } from "./attach";
 
 export type NoticeKind = "needs-login" | "not-installed" | "limit" | "refused" | "failed";
 export interface Permission {
@@ -57,6 +59,8 @@ export interface ChatState {
   /** 연결이 끊겨 서버 쪽 세션이 사라졌다. 워크스페이스가 다시 열리면 이어 연다. */
   stale?: true;
   ready: boolean;
+  /** worktree 준비(chat.setup)의 진행·실패·건너뜀. */
+  setup?: { state: "ask" | "running" | "failed" | "skipped"; worktree: string; message?: string; output?: string; ask?: SetupAsk };
   streaming: boolean;
   messages: ChatMessage[];
   pendingPermissions: Permission[];
@@ -128,11 +132,15 @@ export interface State {
   goalHistory: Record<string, Goal[]>;
   /** 워크스페이스별 분업(지난 것 포함). */
   squads: Record<string, Squad[]>;
+  /** 열어 본 분업 하위 작업의 비교(열쇠 = 분업 id/작업 id). busy면 답을 기다리는 중. */
+  squadCompare: Record<string, { view?: SquadCompare; error?: string; notice?: string; busy?: boolean }>;
   accounts?: Accounts;
   /** 워크스페이스별 지난 세션 목록(history.list 응답). */
   history: Record<string, SessionSummary[]>;
   /** 워크스페이스별 현재 가지의 PR(git.pr 응답). */
   gitPr: Record<string, Extract<ServerMsg, { type: "git.pr" }>["pr"]>;
+  /** PR을 못 읽은 까닭이 원격·gh일 때의 할 일. */
+  gitPrHelp: Record<string, string>;
   /** 워크스페이스별 worktree로 꺼낼 수 있는 가지(branches 응답). */
   branches: Record<string, Extract<ServerMsg, { type: "branches" }>["list"]>;
   /** 워크스페이스별 마지막으로 읽은 이슈(git.issue 응답). issue가 null이면 못 읽었다. */
@@ -145,6 +153,8 @@ export interface State {
   sshHosts: string[] | null;
   /** 봇 연결 상태(bots 응답). 받기 전에는 null. */
   bots: BotStatus[] | null;
+  /** 워크스페이스별 worktree 준비 설정(worktree.setup 응답). */
+  worktreeSetup: Record<string, Omit<Extract<ServerMsg, { type: "worktree.setup" }>, "type" | "workspaceId">>;
   /** 워크스페이스별 가온 worktree 목록(worktrees 응답). error는 마지막 삭제가 거부된 이유. */
   worktrees: Record<string, { list: Extract<ServerMsg, { type: "worktrees" }>["list"]; error?: string }>;
   /** 워크스페이스별 지난 세션 내용 검색. hits가 없으면 찾는 중. */
@@ -154,11 +164,21 @@ export interface State {
   /** 워크스페이스별 git 상태. null = 저장소 아님, 키 없음 = 아직 모름. */
   git: Record<string, GitStatus | null>;
   /** 워크스페이스별 Git 패널에서 열어 본 파일 diff. diff null = 바뀐 게 없거나 바이너리. */
-  gitDiff: Record<string, { path: string; diff: FileDiff | null; image?: ImageDiff }>;
+  gitDiff: Record<string, { path: string; diff: FileDiff | null; image?: ImageDiff; discard?: Extract<ServerMsg, { type: "git.diff" }>["discard"] }>;
+  /** 워크스페이스별 마지막 덩어리 버리기가 거부된 이유. */
+  discardError: Record<string, { path: string; error: string }>;
   /** 한 화면 diff 탭에 보일 바뀐 파일 전부의 diff. */
   allDiffs: Record<string, { diffs: FileDiff[]; truncated?: true }>;
   /** 워크스페이스별 Git 패널 커밋 칸: 쓰는 중인 메시지, 기다리는 요청, 마지막 실패 이유. */
   commitBox: Record<string, { draft: string; busy?: "commit" | "suggest"; error?: string }>;
+  /** 워크스페이스별 PR 만들기 창. url이 있으면 만든 뒤. */
+  prBox: Record<string, { loading?: true; form?: { branch: string; base: string; title: string; body: string; ai: boolean }; draft?: boolean; creating?: true; error?: string; url?: string }>;
+  /** 워크스페이스별 "채팅에서 고치기". chatId는 누를 때 보던 채팅. filled면 입력창에 넣었다. */
+  ciBox: Record<string, { chatId: string; busy?: true; error?: string; filled?: true }>;
+  /** 워크스페이스별 리뷰 코멘트 고르기 창. chatId는 창을 연 때 보던 채팅. */
+  reviewBox: Record<string, ReviewBox>;
+  /** 워크스페이스별 마지막 push. 그 가지를 보고 있을 때만 보여 준다. */
+  pushBox: Record<string, { branch: string; busy?: true; done?: Extract<ServerMsg, { type: "git.push" }>["done"]; error?: string }>;
   /** 워크스페이스별, 아직 채팅에 넣지 않은 diff 줄 코멘트. */
   diffComments: Record<string, DiffComment[]>;
   /*
@@ -179,7 +199,12 @@ export interface State {
    */
   fileRoot: Record<string, string>;
   /** 컴포저에 넣을 글. n이 바뀔 때마다 Chat이 한 번 받아 간다. */
-  composerFill: { text: string; n: number } | null;
+  /** key의 채팅만 받는다. 칸을 나눠 채팅이 여럿 떠 있어도 하나에만 들어간다. */
+  composerFill: { text: string; n: number; key: string } | null;
+  /** 대상 채팅(chatKey)이 정해진 입력창 채우기. 그 채팅의 컴포저만 가져간다. */
+  composerFor: Record<string, string>;
+  /** 대상 채팅의 컴포저에 붙일 이미지(고른 요소의 화면). */
+  composerImages: Record<string, Attachment[]>;
   files: Record<string, { names: string[]; error?: string }>;
   /** 폴더 선택창(브라우저) 현재 목록. null이면 닫힘. */
   browse: { path: string; parent: string | null; entries: { name: string; kind: "dir" }[]; error?: string } | null;
@@ -207,6 +232,14 @@ export interface State {
   notice: { kind: NoticeKind; message: string } | null;
   /** 마지막으로 받은 Claude 요금제 사용량과 받은 시각(ms). 조회할 수 없으면 null. */
   usage: { claude: UsageLimits; at: number } | null;
+  limits: Extract<ServerMsg, { type: "limits" }> | null;
+  /** 총괄 비서 대화(서버가 주인)와 그 화면을 보고 있는지, 쓰던 글. */
+  chief: ChiefState | null;
+  chiefOpen: boolean;
+  chiefDraft: string;
+  /** 초안 → 시작하기 전에 서버가 되물은 것(완료 검사 명령 확인). */
+  chiefConfirm: Record<string, Extract<ServerMsg, { type: "chief.draft.confirm" }>>;
+  projects: Project[] | null;
   /** 앱 전체 CPU(%)·메모리(MB). 상태 표시줄이 주기적으로 묻는다. */
   stats: { cpu: number; memMb: number } | null;
 }
@@ -281,6 +314,8 @@ function markSeen(s: State): State {
 export type LocalMsg =
   | { type: "local.connected"; connected: boolean }
   | { type: "local.permission.answered"; id: string }
+  | { type: "local.chief"; open: boolean }
+  | { type: "local.chiefDraft"; text: string }
   /** 되돌리기 창. blocked면 서버에 묻지 않고 이유만 보인다. */
   | { type: "local.rewind.open"; workspaceId: string; chatId: string; uuid: string; blocked?: string }
   | { type: "local.rewind.apply" }
@@ -303,6 +338,7 @@ export type LocalMsg =
   | { type: "local.packTab"; workspaceId: string; tab: { packId: string; tabId: string } | null }
   | { type: "local.first"; workspaceId: string; text: string | null }
   | { type: "local.chat.closed"; workspaceId: string; chatId: string }
+  | { type: "local.squad.compare"; squadId: string; taskId: string; keep?: boolean }
   | { type: "local.chat.configure"; workspaceId: string; chatId: string; settings: ChatSettings }
   | { type: "local.queue.add"; workspaceId: string; chatId: string; text: string; images?: ChatImage[] }
   | { type: "local.queue.remove"; workspaceId: string; chatId: string; index: number }
@@ -316,6 +352,22 @@ export type LocalMsg =
   /** 코멘트를 묶어 컴포저에 채우고 목록을 비운다. 보내는 건 사용자가 한다. */
   | { type: "local.comment.toChat"; workspaceId: string }
   | { type: "local.composerFill.taken" }
+  | { type: "local.composerFor"; key: string; text: string }
+  | { type: "local.composerFor.taken"; key: string }
+  | { type: "local.composerImage"; key: string; image: Attachment }
+  | { type: "local.composerImages.taken"; key: string }
+  | { type: "local.setup.open"; workspaceId: string }
+  | { type: "local.discard"; workspaceId: string }
+  | { type: "local.review.open"; workspaceId: string; chatId: string }
+  | { type: "local.review.close"; workspaceId: string }
+  | { type: "local.review.pick"; workspaceId: string; id: number }
+  | { type: "local.review.fill"; workspaceId: string }
+  | { type: "local.git.push"; workspaceId: string; branch: string }
+  | { type: "local.pr.open"; workspaceId: string }
+  | { type: "local.pr.edit"; workspaceId: string; title?: string; body?: string; draft?: boolean }
+  | { type: "local.pr.creating"; workspaceId: string }
+  | { type: "local.pr.close"; workspaceId: string }
+  | { type: "local.ci.request"; workspaceId: string; chatId: string }
   | { type: "local.composerFill"; text: string }
   /** path null = 뷰어 닫기. */
   | { type: "local.file.close"; workspaceId: string; path: string; worktree?: string }
@@ -357,6 +409,7 @@ export const initialState = (): State => ({
   goals: {},
   goalHistory: {},
   squads: {},
+  squadCompare: {},
   connected: false,
   packs: [],
   harnesses: [],
@@ -368,14 +421,22 @@ export const initialState = (): State => ({
   workspaceDir: null,
   secretNames: {},
   workspaces: [],
+  chief: null,
+  chiefOpen: false,
+  chiefDraft: "",
+  chiefConfirm: {},
   activeWorkspace: null,
   chats: {},
   notice: null,
   usage: null,
+  limits: null,
+  projects: null,
   stats: null,
   history: {},
   worktrees: {},
+  worktreeSetup: {},
   gitPr: {},
+  gitPrHelp: {},
   branches: {},
   gitIssue: {},
   gitIssues: {},
@@ -386,8 +447,13 @@ export const initialState = (): State => ({
   commands: {},
   git: {},
   gitDiff: {},
+  discardError: {},
   allDiffs: {},
   commitBox: {},
+  pushBox: {},
+  prBox: {},
+  ciBox: {},
+  reviewBox: {},
   diffComments: {},
   tree: {},
   openFiles: {},
@@ -395,6 +461,8 @@ export const initialState = (): State => ({
   allFiles: {},
   fileRoot: {},
   composerFill: null,
+  composerFor: {},
+  composerImages: {},
   data: {},
   files: {},
   browse: null,
@@ -478,6 +546,19 @@ function onChatEvent(c: ChatState, e: ChatEvent, at?: number): ChatState {
   return { ...c, streaming: false, ...cost, notice: { kind: e.kind, message: e.message }, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };
 }
 
+/** 그 워크스페이스에서 지금 보는 채팅의 키. */
+function activeKey(s: State, workspaceId: string | null): string {
+  const w = s.workspaces.find((x) => x.id === workspaceId);
+  return w ? chatKey(w.id, w.activeChat) : "";
+}
+
+/** key의 컴포저에 채운다. 다른 채팅 몫이 아직 남아 있으면 덮지 않고 그 채팅의 대기 글로 옮긴다. */
+function fill(s: State, key: string, text: string): Pick<State, "composerFill" | "composerFor"> {
+  const prev = s.composerFill;
+  const composerFor = prev && prev.key !== key ? { ...s.composerFor, [prev.key]: s.composerFor[prev.key] ? `${s.composerFor[prev.key]}\n\n${prev.text}` : prev.text } : s.composerFor;
+  return { composerFill: { text, n: (prev?.n ?? 0) + 1, key }, composerFor };
+}
+
 const omit = <T,>(r: Record<string, T>, k: string): Record<string, T> => {
   const { [k]: _, ...rest } = r;
   return rest;
@@ -526,10 +607,25 @@ export function openFilePaths(layout: PaneLayout | undefined): { path: string; w
   return [...seen.values()];
 }
 
+/** 열린 파일 탭을 디스크에서 다시 읽는 요청. 초안(drafts)은 건드리지 않는다. */
+/** push를 막는 뒤처짐. upstream이 같은 이름일 때만 센다(origin/main을 따라가는 작업 가지는 push가 막히지 않는다). */
+export const pushBehind = (g: { branch: string; upstream?: string; behind?: number }) => (g.upstream?.slice(g.upstream.indexOf("/") + 1) === g.branch ? (g.behind ?? 0) : 0);
+
+export function reloadFileMsgs(workspaceId: string, layout: PaneLayout | undefined): ClientMsg[] {
+  return openFilePaths(layout).map((f) => ({ type: "file.view" as const, workspaceId, ...f }));
+}
+
+/** 되돌리기가 파일을 바꾼 뒤 다시 읽을 것. 상위·하위 폴더를 따로 연 워크스페이스도 바뀌었을 수 있어 열린 곳 모두. */
+export function rewindRefreshMsgs(s: State, layouts: Record<string, PaneLayout | undefined>): ClientMsg[] {
+  return s.workspaces.flatMap((w) => [{ type: "git.status" as const, workspaceId: w.id }, ...reloadFileMsgs(w.id, layouts[w.id])]);
+}
+
 function withDraft(s: State, workspaceId: string, path: string, draft: { base: string; text: string } | null): State {
   const { [path]: _, ...rest } = s.drafts[workspaceId] ?? {};
   return { ...s, drafts: { ...s.drafts, [workspaceId]: draft && !sameText(draft.base, draft.text) ? { ...rest, [path]: draft } : rest } };
 }
+
+export type ReviewBox = { chatId: string; loading?: true; error?: string; result?: NonNullable<Extract<ServerMsg, { type: "git.prComments" }>["result"]>; picked: number[] };
 
 export function reduce(s: State, m: ServerMsg | LocalMsg): State {
   switch (m.type) {
@@ -561,19 +657,32 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.comment.toChat": {
       const text = composeReview(s.diffComments[m.workspaceId] ?? []);
       if (!text) return s;
-      return { ...s, diffComments: { ...s.diffComments, [m.workspaceId]: [] }, composerFill: { text, n: (s.composerFill?.n ?? 0) + 1 } };
+      return { ...s, diffComments: { ...s.diffComments, [m.workspaceId]: [] }, ...fill(s, activeKey(s, m.workspaceId), text) };
     }
     case "local.composerFill":
-      return { ...s, composerFill: { text: m.text, n: (s.composerFill?.n ?? 0) + 1 } };
+      return { ...s, ...fill(s, activeKey(s, s.activeWorkspace), m.text) };
     case "local.composerFill.taken":
       return { ...s, composerFill: null };
+    case "local.composerFor":
+      return { ...s, composerFor: { ...s.composerFor, [m.key]: s.composerFor[m.key] ? `${s.composerFor[m.key]}\n\n${m.text}` : m.text } };
+    case "local.composerImage":
+      return { ...s, composerImages: { ...s.composerImages, [m.key]: [...(s.composerImages[m.key] ?? []), m.image] } };
+    case "local.composerImages.taken": {
+      const { [m.key]: _, ...composerImages } = s.composerImages;
+      return { ...s, composerImages };
+    }
+    case "local.composerFor.taken": {
+      const { [m.key]: _, ...composerFor } = s.composerFor;
+      return { ...s, composerFor };
+    }
     case "local.connected": {
       if (m.connected) return { ...s, connected: true };
       // 서버는 연결마다 세션을 따로 쥐어서, 끊기면 진행 중인 응답과 승인 요청이 모두 사라진다.
       const chats = Object.fromEntries(
-        Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], stale: true as const } : c]),
+        Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], setup: undefined, stale: true as const } : c]),
       );
-      return { ...s, connected: false, chats, rewind: null };
+      // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
+      return { ...s, connected: false, chats, chief: s.chief && { ...s.chief, busy: false }, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {}, squadCompare: {} };
     }
     case "local.rewind.open":
       return { ...s, rewind: { workspaceId: m.workspaceId, chatId: m.chatId, uuid: m.uuid, ...(m.blocked ? { result: { state: "error" as const, message: m.blocked } } : {}) } };
@@ -756,10 +865,25 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, dialog: null };
     case "secrets":
       return { ...s, secretNames: { ...s.secretNames, [m.workspaceId]: { ...s.secretNames[m.workspaceId], [m.packId ?? ""]: m.names } } };
+    case "chat.setup": {
+      const { state, worktree, message, output, ask } = m;
+      // 분업 하위 작업처럼 화면이 요청하지 않은 채팅도 여기서 생긴다. requested로 두어 화면이 겹쳐 열지 않게 한다.
+      return withChat(s, m.workspaceId, m.chatId, ({ setup: _, ...c }) => ({
+        ...c,
+        requested: true,
+        ready: false,
+        worktree: c.worktree ?? { name: worktree },
+        ...(state === "done" ? {} : { setup: { state, worktree, ...(message ? { message } : {}), ...(output ? { output } : {}), ...(ask ? { ask } : {}) } }),
+      }));
+    }
     case "chat.ready":
-      return withChat({ ...s, notice: null }, m.workspaceId, m.chatId, ({ stale: _stale, term: _term, sessionId, ...c }) => ({
+      return withChat({ ...s, notice: null }, m.workspaceId, m.chatId, ({ stale: _stale, term: _term, sessionId, setup, ...c }) => ({
+        // 건너뛴 이유는 채팅이 열린 뒤에도 남긴다.
+        ...(setup?.state === "skipped" ? { setup } : {}),
         ...c,
         ...(sessionId && !m.fresh ? { sessionId } : {}),
+        // 비서가 돌리는 채팅에 붙었다: 늘 Claude이고, 응답 중일 수 있다.
+        ...(m.hosted ? { harness: "claude", streaming: !!m.busy, pendingPermissions: [] } : {}),
         ready: true,
         notice: null,
         // 서버가 직접 연 worktree 채팅(분업)은 화면이 이름을 모르므로 가지 이름(gaon/<이름>)에서 꺼내 기억한다.
@@ -771,6 +895,29 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     }
     case "error":
       return { ...s, notice: { kind: "failed", message: m.message } };
+    case "limits":
+      return { ...s, limits: m };
+    case "chief.state": {
+      const { type: _, ...chief } = m;
+      // 보낸 글이 대화에 실린 것을 확인한 뒤에 입력창을 비운다(거절되면 글이 남는다).
+      const last = [...chief.items].reverse().find((i) => i.type === "user")?.text;
+      const sent = chief.busy && !s.chief?.busy && last === s.chiefDraft;
+      return { ...s, chief, ...(sent ? { chiefDraft: "" } : {}) };
+    }
+    case "chief.draft.confirm":
+      return { ...s, chiefConfirm: { ...s.chiefConfirm, [m.draftId]: m } };
+    // 비서 대화에서 누른 목표의 채팅으로 간다.
+    case "chief.chat": {
+      if (!s.workspaces.some((w) => w.id === m.workspaceId && w.chats.includes(m.chatId))) return s;
+      const at = reduce(reduce({ ...s, chiefOpen: false }, { type: "local.workspace.select", id: m.workspaceId }), { type: "local.chat.select", workspaceId: m.workspaceId, chatId: m.chatId });
+      return at;
+    }
+    case "local.chief":
+      return { ...s, chiefOpen: m.open };
+    case "local.chiefDraft":
+      return { ...s, chiefDraft: m.text };
+    case "projects":
+      return { ...s, projects: m.list };
     case "usage":
       return { ...s, usage: { claude: m.claude, at: Date.now() } };
     case "stats":
@@ -782,13 +929,89 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "ports":
       return { ...s, ports: { ...s.ports, [m.workspaceId]: m.ports } };
     case "git.diff":
-      return { ...s, gitDiff: { ...s.gitDiff, [m.workspaceId]: { path: m.path, diff: m.diff, ...(m.image && { image: m.image }) } } };
+      return { ...s, gitDiff: { ...s.gitDiff, [m.workspaceId]: { path: m.path, diff: m.diff, ...(m.image && { image: m.image }), ...(m.discard && { discard: m.discard }) } } };
+    case "local.discard":
+      return { ...s, discardError: omit(s.discardError, m.workspaceId) };
+    case "git.discard":
+      return { ...s, discardError: m.error ? { ...s.discardError, [m.workspaceId]: { path: m.path, error: m.error } } : omit(s.discardError, m.workspaceId) };
     case "git.diffAll":
       return { ...s, allDiffs: { ...s.allDiffs, [m.workspaceId]: { diffs: m.diffs, ...(m.truncated && { truncated: m.truncated }) } } };
     case "local.git.draft":
       return { ...s, commitBox: { ...s.commitBox, [m.workspaceId]: { draft: m.draft } } };
     case "local.git.busy":
       return { ...s, commitBox: { ...s.commitBox, [m.workspaceId]: { draft: s.commitBox[m.workspaceId]?.draft ?? "", busy: m.busy } } };
+    case "local.git.push":
+      return { ...s, pushBox: { ...s.pushBox, [m.workspaceId]: { branch: m.branch, busy: true } } };
+    case "git.push":
+      return { ...s, pushBox: { ...s.pushBox, [m.workspaceId]: { branch: m.branch, ...(m.done && { done: m.done }), ...(m.error && { error: m.error }) } } };
+    case "local.pr.open":
+      return { ...s, prBox: { ...s.prBox, [m.workspaceId]: { loading: true } } };
+    case "local.pr.close": {
+      const { [m.workspaceId]: _, ...rest } = s.prBox;
+      return { ...s, prBox: rest };
+    }
+    case "local.pr.edit": {
+      const box = s.prBox[m.workspaceId];
+      if (!box?.form) return s;
+      const { title = box.form.title, body = box.form.body, draft = box.draft } = m;
+      return { ...s, prBox: { ...s.prBox, [m.workspaceId]: { ...box, draft: !!draft, form: { ...box.form, title, body } } } };
+    }
+    case "local.pr.creating": {
+      const box = s.prBox[m.workspaceId];
+      if (!box?.form) return s;
+      const { error: _, ...rest } = box;
+      return { ...s, prBox: { ...s.prBox, [m.workspaceId]: { ...rest, creating: true } } };
+    }
+    case "git.prDraft": {
+      // 창을 닫은 뒤에 온 답은 버린다.
+      if (!s.prBox[m.workspaceId]?.loading) return s;
+      return { ...s, prBox: { ...s.prBox, [m.workspaceId]: m.draft ? { form: m.draft } : { error: m.error ?? "초안을 만들지 못했습니다" } } };
+    }
+    case "git.prCreate": {
+      const box = s.prBox[m.workspaceId];
+      if (!box?.creating) return s;
+      const { creating: _, ...rest } = box;
+      return { ...s, prBox: { ...s.prBox, [m.workspaceId]: m.url ? { url: m.url } : { ...rest, error: m.error ?? "PR을 만들지 못했습니다" } } };
+    }
+    case "local.ci.request":
+      return { ...s, ciBox: { ...s.ciBox, [m.workspaceId]: { chatId: m.chatId, busy: true } } };
+    case "git.ciLog": {
+      const box = s.ciBox[m.workspaceId];
+      if (!box?.busy) return s;
+      const done = (next: { error?: string; filled?: true }) => ({ ...s.ciBox, [m.workspaceId]: { chatId: box.chatId, ...next } });
+      if (!m.result) return { ...s, ciBox: done({ error: m.error ?? "로그를 읽지 못했습니다" }) };
+      // 로그를 읽는 동안 다른 곳으로 옮겼으면 엉뚱한 채팅에 넣지 않는다.
+      const w = activeWorkspaceView(s);
+      if (w?.id !== m.workspaceId || w.activeChat !== box.chatId || selectChat(s).term) return { ...s, ciBox: done({ error: "보던 채팅이 바뀌어 넣지 않았습니다. 다시 눌러 주세요" }) };
+      return { ...s, ciBox: done({ filled: true }), ...fill(s, chatKey(m.workspaceId, box.chatId), composeCiFix(m.result)) };
+    }
+    case "local.review.open":
+      return { ...s, reviewBox: { ...s.reviewBox, [m.workspaceId]: { chatId: m.chatId, loading: true, picked: [] } } };
+    case "local.review.close":
+      return { ...s, reviewBox: omit(s.reviewBox, m.workspaceId) };
+    case "local.review.pick": {
+      const box = s.reviewBox[m.workspaceId];
+      if (!box) return s;
+      const picked = box.picked.includes(m.id) ? box.picked.filter((id) => id !== m.id) : [...box.picked, m.id];
+      return { ...s, reviewBox: { ...s.reviewBox, [m.workspaceId]: { ...box, picked } } };
+    }
+    case "git.prComments": {
+      // 창을 닫은 뒤에 온 답은 버린다.
+      const box = s.reviewBox[m.workspaceId];
+      if (!box?.loading) return s;
+      const { loading: _, ...rest } = box;
+      return { ...s, reviewBox: { ...s.reviewBox, [m.workspaceId]: m.result ? { ...rest, result: m.result } : { ...rest, error: m.error ?? "리뷰 코멘트를 읽지 못했습니다" } } };
+    }
+    case "local.review.fill": {
+      const box = s.reviewBox[m.workspaceId];
+      const chosen = box?.result?.comments.filter((c) => box.picked.includes(c.id)) ?? [];
+      if (!box?.result || !chosen.length) return s;
+      // 창을 연 뒤 다른 곳으로 옮겼으면 엉뚱한 채팅에 넣지 않는다. 터미널 입력으로는 남이 만든 글을 보내지 않는다.
+      const w = activeWorkspaceView(s);
+      const error = selectChat(s).term ? "터미널로 보는 중에는 넣지 않습니다. 채팅으로 바꾼 뒤 눌러 주세요" : w?.id !== m.workspaceId || w.activeChat !== box.chatId ? "보던 채팅이 바뀌어 넣지 않았습니다. 창을 닫고 다시 열어 주세요" : null;
+      if (error) return { ...s, reviewBox: { ...s.reviewBox, [m.workspaceId]: { ...box, error } } };
+      return { ...s, reviewBox: omit(s.reviewBox, m.workspaceId), ...fill(s, chatKey(m.workspaceId, box.chatId!), composeReviewComments(box.result.number, chosen)) };
+    }
     case "git.commit":
     case "git.suggest": {
       const draft = s.commitBox[m.workspaceId]?.draft ?? "";
@@ -815,12 +1038,18 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const next = list.some((x) => x.id === m.squad.id) ? list.map((x) => (x.id === m.squad.id ? m.squad : x)) : [...list, m.squad];
       return { ...s, squads: { ...s.squads, [m.squad.workspaceId]: next } };
     }
+    case "local.squad.compare":
+      return { ...s, squadCompare: { ...s.squadCompare, [`${m.squadId}/${m.taskId}`]: { ...(m.keep ? s.squadCompare[`${m.squadId}/${m.taskId}`] : {}), busy: true } } };
+    case "squad.compare": {
+      const { view, error, notice } = m;
+      return { ...s, squadCompare: { ...s.squadCompare, [`${m.squadId}/${m.taskId}`]: { ...(view && { view }), ...(error && { error }), ...(notice && { notice }) } } };
+    }
     case "squad.list":
       return { ...s, squads: { ...s.squads, [m.workspaceId]: m.squads } };
     case "accounts":
       return { ...s, accounts: { active: m.active, list: m.list } };
     case "git.pr":
-      return { ...s, gitPr: { ...s.gitPr, [m.workspaceId]: m.pr } };
+      return { ...s, gitPr: { ...s.gitPr, [m.workspaceId]: m.pr }, gitPrHelp: m.help ? { ...s.gitPrHelp, [m.workspaceId]: m.help } : omit(s.gitPrHelp, m.workspaceId) };
     case "branches":
       return { ...s, branches: { ...s.branches, [m.workspaceId]: m.list } };
     case "ssh.hosts":
@@ -831,6 +1060,12 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, gitIssues: { ...s.gitIssues, [m.workspaceId]: m.issues } };
     case "git.issue":
       return { ...s, gitIssue: { ...s.gitIssue, [m.workspaceId]: { number: m.number, issue: m.issue } } };
+    case "local.setup.open":
+      return { ...s, worktreeSetup: omit(s.worktreeSetup, m.workspaceId) };
+    case "worktree.setup": {
+      const { type: _, workspaceId, ...state } = m;
+      return { ...s, worktreeSetup: { ...s.worktreeSetup, [workspaceId]: state } };
+    }
     case "worktrees":
       return { ...s, worktrees: { ...s.worktrees, [m.workspaceId]: { list: m.list, ...(m.error ? { error: m.error } : {}) } } };
     case "history":
@@ -913,6 +1148,8 @@ interface Actions {
   /** 지금 칸에 이슈 칸반 탭을 연다. */
   openIssues(): void;
   /** workspaceId를 생략하면 지금 워크스페이스. */
+  loadWorktreeSetup(): void;
+  saveWorktreeSetup(command: string, files: string[]): void;
   loadWorktrees(workspaceId?: string): void;
   loadBranches(): void;
   /** 활성 워크스페이스의 worktree 폴더를 지운다(가지는 남는다). */
@@ -938,6 +1175,23 @@ interface Actions {
   commit(): void;
   /** 올린 변경으로 AI 커밋 메시지를 받아 커밋 칸에 넣는다. */
   suggestCommit(): void;
+  /** PR 창을 열고 초안을 받는다. */
+  openPr(): void;
+  editPr(patch: { title?: string; body?: string; draft?: boolean }): void;
+  /** 창에 보이는 제목·본문으로 PR을 만든다. */
+  createPr(): void;
+  closePr(): void;
+  /** 실패한 CI 로그를 지금 보는 채팅의 입력창에 채운다(보내지 않는다). */
+  fixCi(): void;
+  /** 확인 창에서 누른 뒤에만 부른다. rev는 창을 열 때 화면이 보던 값. */
+  discardHunk(path: string, hunk: number, rev: string): void;
+  /** PR 리뷰 코멘트를 읽어 고르는 창. 채우기만 하고 보내지 않는다. */
+  openReviews(): void;
+  pickReview(id: number): void;
+  fillReviews(): void;
+  closeReviews(): void;
+  /** 활성 워크스페이스의 지금 가지를 push한다. confirmMain은 main·master 확인 창에 보인 이름. */
+  push(branch: string, confirmMain?: string): void;
   /** 활성 워크스페이스의 폴더 목록을 받는다("" = 루트). fileRoot가 있으면 그 worktree 안. */
   loadTree(dir: string): void;
   /*
@@ -966,10 +1220,13 @@ interface Actions {
   replyGoal(goalId: string, text: string): void;
   /** 활성 워크스페이스의 목표를 하위 작업으로 나눈다(플래너 모델 1회). */
   planSquad(text: string, maxUsd?: number): void;
-  approveSquad(squadId: string, tasks: { name: string; text: string }[]): void;
+  approveSquad(squadId: string, tasks: { name: string; text: string }[], options?: SquadOptions): void;
   squadAction(squadId: string, action: "pause" | "resume" | "stop"): void;
+  compareSquadTask(squadId: string, taskId: string): void;
+  /** 비교에서 본 내용 그대로일 때만 현재 가지에 합친다. */
+  mergeSquadTask(squadId: string, taskId: string, seen: SquadSeen): void;
   selectChat(chatId: string): void;
-  /** 알림처럼 화면 밖에서 채팅을 연다. 다른 워크스페이스·설정 화면·앞에 있는 파일 탭에서도 그 채팅이 보인다. */
+  /** 알림처럼 화면 밖에서 채팅을 연다. 다른 워크스페이스·비서 화면·설정 화면·앞에 있는 파일 탭에서도 그 채팅이 보인다. */
   revealChat(workspaceId: string, chatId: string): void;
   renameChat(chatId: string, title: string): void;
   closeChat(chatId: string): void;
@@ -980,6 +1237,10 @@ interface Actions {
   sendChat(text: string, images?: ChatImage[], chatId?: string): void;
   /** 응답 중인 채팅의 대기열에 넣는다. */
   queueChat(text: string, images?: ChatImage[], chatId?: string): void;
+  /** 실패한 worktree 준비를 다시 시도한다. */
+  retrySetup(chatId?: string): void;
+  /** 직접 고른 가지의 준비를 실행할지 답한다. id는 화면에 보인 물음의 것. */
+  answerSetup(id: string, allow: boolean, chatId?: string): void;
   unqueueChat(index: number, chatId?: string): void;
   interrupt(chatId?: string): void;
   /** answers: 질문 도구에 대한 답(질문 → 답). */
@@ -1003,6 +1264,11 @@ interface Actions {
   takeComposerFill(): void;
   /** 컴포저에 글을 채운다(보내지는 않는다). */
   fillComposer(text: string): void;
+  /** 정한 채팅의 입력창에만 글을 채운다. 터미널로 보는 채팅이면 터미널에 붙여 넣는다. 보내지는 않는다. */
+  /** 이미지를 받지 못하는 채팅이면 글만 넣고 그 이유를 돌려준다. */
+  fillChat(workspaceId: string, chatId: string, text: string, image?: Attachment): string | undefined;
+  takeComposerImages(key: string): void;
+  takeComposerFor(key: string): void;
   /** 파일·diff에서 고른 코드를 활성 채팅 입력창에 붙이고 그 채팅 탭을 보여 준다(⌘L). */
   quoteToChat(text: string): void;
   getData(source: string): void;
@@ -1015,6 +1281,21 @@ interface Actions {
   clearBrowse(): void;
   /** 사용량을 다시 묻는다. 서버가 간격을 제한하므로 자주 불러도 된다. */
   refreshUsage(): void;
+  loadChiefSettings(): void;
+  /** 비서 화면을 열거나 닫는다. */
+  showChief(open: boolean): void;
+  setChiefDraft(text: string): void;
+  sendChief(text: string): void;
+  stopChief(): void;
+  setChiefModel(model: ChiefModel): void;
+  startDraft(draftId: string, content: GoalDraftContent, token?: string): void;
+  cancelDraft(draftId: string): void;
+  sendReply(replyId: string): void;
+  sendControl(controlId: string): void;
+  openGoalChat(goalId: string): void;
+  setLimits(limits: GoalLimitSettings): void;
+  describeProject(id: string, description: string): void;
+  removeProject(id: string): void;
   loadStats(): void;
   /** 폰 연결용 일회용 링크를 서버에 요청한다. 응답은 state.phonePair. */
   requestPhonePair(terminal?: boolean): void;
@@ -1076,11 +1357,19 @@ export const useStore = create<State & Actions>((set, get) => {
       const notes = goals.length ? goals.map((g) => goalNotificationFor(g.goal, g.before, get(), focused)) : [notificationFor(m as ServerMsg, get(), focused)];
       for (const note of notes) if (note) showNotification(note, () => get().revealChat(note.workspaceId, note.chatId));
     }
+    // 입력창이 보이게 그 채팅 탭을 앞으로 가져온다.
+    if (m.type === "git.ciLog" && get().ciBox[m.workspaceId]?.filled) {
+      const layout = usePanes.getState().layouts[m.workspaceId];
+      if (layout) usePanes.getState().reveal(m.workspaceId, layout.focused, { kind: "chat", chatId: get().ciBox[m.workspaceId]!.chatId });
+    }
+    if (m.type === "chat.rewind" && m.result.state === "done") {
+      for (const msg of rewindRefreshMsgs(get(), usePanes.getState().layouts)) socket?.send(msg);
+    }
     // 응답이 끝난 채팅에 대기열이 있으면 다음 것을 보낸다. 오류로 끝나면 사용자가 보고 결정하도록 멈춘다.
     if (m.type === "chat.event" && m.event.type === "done") {
       socket?.send({ type: "usage.get" });
       // 에이전트가 고쳤을 수 있으니 열린 파일 탭을 다시 읽는다.
-      for (const f of openFilePaths(usePanes.getState().layouts[m.workspaceId])) socket?.send({ type: "file.view", workspaceId: m.workspaceId, ...f });
+      for (const msg of reloadFileMsgs(m.workspaceId, usePanes.getState().layouts[m.workspaceId])) socket?.send(msg);
       const next = get().chats[chatKey(m.workspaceId, m.chatId)]?.queue[0];
       if (next === undefined) return;
       dispatch({ type: "local.queue.send", workspaceId: m.workspaceId, chatId: m.chatId });
@@ -1088,13 +1377,14 @@ export const useStore = create<State & Actions>((set, get) => {
     }
   };
   /** 보고 있는 채팅이 터미널이면 입력창이 없으니, 입력창에 넣을 글을 터미널에 붙여 넣는다(보내지는 않는다). */
+  // 붙여넣기 표시를 끝내는 문자가 글에 섞여 있으면 뒤가 키 입력으로 읽힌다.
+  const paste = (termId: string, text: string) => socket?.send({ type: "term.input", termId, data: `\x1b[200~${text.replaceAll("\x1b", "")}\x1b[201~` });
   const pasteIfTerminal = () => {
     const { composerFill } = get();
     const { term } = selectChat(get());
     if (!composerFill || !term) return;
     dispatch({ type: "local.composerFill.taken" });
-    // 붙여넣기 표시를 끝내는 문자가 글에 섞여 있으면 뒤가 키 입력으로 읽힌다.
-    socket?.send({ type: "term.input", termId: term.id, data: `\x1b[200~${composerFill.text.replaceAll("\x1b", "")}\x1b[201~` });
+    paste(term.id, composerFill.text);
   };
   return {
     ...initialState(),
@@ -1103,6 +1393,7 @@ export const useStore = create<State & Actions>((set, get) => {
       socket = connectSocket(dispatch, (connected) => {
         dispatch({ type: "local.connected", connected });
         if (connected) socket?.send({ type: "term.profile.get" });
+        if (connected && get().chiefOpen) socket?.send({ type: "chief.open" });
         // 다시 붙은 서버는 아무것도 열려 있지 않다. 열어 두었던 워크스페이스를 다시 열고, 채팅은 workspace.ready를 받으면 잇는다.
         if (connected && get().workspaces.length) restoreMsgs(pickLayout(get())).forEach((o) => socket?.send(o));
       });
@@ -1140,16 +1431,26 @@ export const useStore = create<State & Actions>((set, get) => {
       if (workspaceId) dispatch({ type: "local.pack.confirm.dismiss", workspaceId, packId });
     },
     chooseHarness: (id) => dispatch({ type: "local.harness", id }),
-    openWorkspace: (dir, packId) => socket?.send(packId ? { type: "workspace.create", dir, packId } : { type: "workspace.open", dir }),
-    openChatSpace: () => socket?.send({ type: "workspace.open", chat: true }),
+    openWorkspace: (dir, packId) => {
+      dispatch({ type: "local.chief", open: false });
+      socket?.send(packId ? { type: "workspace.create", dir, packId } : { type: "workspace.open", dir });
+    },
+    openChatSpace: () => {
+      dispatch({ type: "local.chief", open: false });
+      socket?.send({ type: "workspace.open", chat: true });
+    },
     restoreWorkspaces() {
       const saved = loadLayout();
       for (const [dir, chats] of Object.entries(saved?.chats ?? {})) savedChats.set(dir, chats);
       restoreMsgs(saved).forEach((m) => socket?.send(m));
     },
     closeWorkspace: (id) => socket?.send({ type: "workspace.close", workspaceId: id }),
-    selectWorkspace: (id) => dispatch({ type: "local.workspace.select", id }),
+    selectWorkspace: (id) => {
+      dispatch({ type: "local.chief", open: false });
+      dispatch({ type: "local.workspace.select", id });
+    },
     newChat(opts) {
+      dispatch({ type: "local.chief", open: false });
       const harness = opts?.harness ?? get().harness;
       const w = activeWorkspaceView(get());
       if (!harness || !w) return;
@@ -1219,11 +1520,13 @@ export const useStore = create<State & Actions>((set, get) => {
       if (w) socket?.send({ type: "git.diffAll", workspaceId: w.id });
     },
     openAllDiffs() {
+      dispatch({ type: "local.chief", open: false });
       const w = activeWorkspaceView(get());
       const layout = w && usePanes.getState().layouts[w.id];
       if (w && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "diff" });
     },
     openWeb(input) {
+      dispatch({ type: "local.chief", open: false });
       const w = activeWorkspaceView(get());
       const layout = w && usePanes.getState().layouts[w.id];
       const url = localUrl(input, ownPorts());
@@ -1246,6 +1549,72 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.git.busy", workspaceId: w.id, busy: "commit" });
       socket?.send({ type: "git.commit", workspaceId: w.id, message });
     },
+    push(branch, confirmMain) {
+      const w = activeWorkspaceView(get());
+      if (!w || get().pushBox[w.id]?.busy) return;
+      dispatch({ type: "local.git.push", workspaceId: w.id, branch });
+      socket?.send({ type: "git.push", workspaceId: w.id, branch, ...(confirmMain !== undefined && { confirmMain }) });
+    },
+    openPr() {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      dispatch({ type: "local.pr.open", workspaceId: w.id });
+      socket?.send({ type: "git.prDraft", workspaceId: w.id });
+    },
+    editPr(patch) {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.pr.edit", workspaceId: w.id, ...patch });
+    },
+    createPr() {
+      const w = activeWorkspaceView(get());
+      const box = w && get().prBox[w.id];
+      if (!w || !box?.form || box.creating || !box.form.title.trim()) return;
+      const { branch, base, title, body } = box.form;
+      dispatch({ type: "local.pr.creating", workspaceId: w.id });
+      socket?.send({ type: "git.prCreate", workspaceId: w.id, branch, base, title, body, ...(box.draft && { draft: true as const }) });
+    },
+    closePr() {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.pr.close", workspaceId: w.id });
+    },
+    fixCi() {
+      const w = activeWorkspaceView(get());
+      if (!w || get().ciBox[w.id]?.busy) return;
+      dispatch({ type: "local.ci.request", workspaceId: w.id, chatId: w.activeChat });
+      // 터미널 입력으로는 남이 만든 글을 보내지 않는다.
+      if (selectChat(get()).term) return dispatch({ type: "git.ciLog", workspaceId: w.id, error: "터미널로 보는 중에는 넣지 않습니다. 채팅으로 바꾼 뒤 눌러 주세요" });
+      socket?.send({ type: "git.ciLog", workspaceId: w.id });
+    },
+    openReviews() {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      dispatch({ type: "local.review.open", workspaceId: w.id, chatId: w.activeChat });
+      socket?.send({ type: "git.prComments", workspaceId: w.id });
+    },
+    pickReview(id) {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.review.pick", workspaceId: w.id, id });
+    },
+    fillReviews() {
+      const w = activeWorkspaceView(get());
+      const chatId = w && get().reviewBox[w.id]?.chatId;
+      if (!w || !chatId) return;
+      const before = get().composerFill?.n;
+      dispatch({ type: "local.review.fill", workspaceId: w.id });
+      // 컴포저가 있는 채팅 칸을 보여 준다(파일 탭을 보고 있었으면 넣은 글이 안 보인다).
+      const layout = usePanes.getState().layouts[w.id];
+      if (get().composerFill && get().composerFill!.n !== before && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "chat", chatId });
+    },
+    closeReviews() {
+      const w = activeWorkspaceView(get());
+      if (w) dispatch({ type: "local.review.close", workspaceId: w.id });
+    },
+    discardHunk(path, hunk, rev) {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      dispatch({ type: "local.discard", workspaceId: w.id });
+      socket?.send({ type: "git.discard", workspaceId: w.id, path, hunk, rev });
+    },
     suggestCommit() {
       const w = activeWorkspaceView(get());
       if (!w) return;
@@ -1258,6 +1627,7 @@ export const useStore = create<State & Actions>((set, get) => {
       if (w) socket?.send({ type: "tree.list", workspaceId: w.id, dir, ...(worktree ? { worktree } : {}) });
     },
     openFile(path, worktree) {
+      dispatch({ type: "local.chief", open: false });
       const w = activeWorkspaceView(get());
       const layout = w && usePanes.getState().layouts[w.id];
       if (!w || !layout) return;
@@ -1316,6 +1686,7 @@ export const useStore = create<State & Actions>((set, get) => {
       if (w) socket?.send({ type: "git.issues", workspaceId: w.id });
     },
     openIssues() {
+      dispatch({ type: "local.chief", open: false });
       const w = activeWorkspaceView(get());
       const layout = w && usePanes.getState().layouts[w.id];
       if (w && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "issues" });
@@ -1323,6 +1694,16 @@ export const useStore = create<State & Actions>((set, get) => {
     loadBranches() {
       const id = activeWorkspaceView(get())?.id;
       if (id) socket?.send({ type: "branch.list", workspaceId: id });
+    },
+    loadWorktreeSetup() {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      dispatch({ type: "local.setup.open", workspaceId: w.id });
+      socket?.send({ type: "worktree.setup.get", workspaceId: w.id });
+    },
+    saveWorktreeSetup(command, files) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "worktree.setup.save", workspaceId: w.id, command, files });
     },
     loadWorktrees(workspaceId) {
       const id = workspaceId ?? activeWorkspaceView(get())?.id;
@@ -1339,6 +1720,7 @@ export const useStore = create<State & Actions>((set, get) => {
       if (query.trim()) socket?.send({ type: "history.search", workspaceId: w.id, query });
     },
     resumeSession(sessionId) {
+      dispatch({ type: "local.chief", open: false });
       const { harness } = get();
       const w = activeWorkspaceView(get());
       if (!harness || !w) return;
@@ -1351,11 +1733,13 @@ export const useStore = create<State & Actions>((set, get) => {
       if (w) dispatch({ type: "local.chat.rename", workspaceId: w.id, chatId, title });
     },
     selectChat(chatId) {
+      dispatch({ type: "local.chief", open: false });
       const w = activeWorkspaceView(get());
       if (w) dispatch({ type: "local.chat.select", workspaceId: w.id, chatId });
     },
     revealChat(workspaceId, chatId) {
       if (!get().workspaces.some((w) => w.id === workspaceId && w.chats.includes(chatId))) return;
+      dispatch({ type: "local.chief", open: false });
       if (get().activeWorkspace !== workspaceId) dispatch({ type: "local.workspace.select", id: workspaceId });
       dispatch({ type: "local.chat.select", workspaceId, chatId });
       dispatch({ type: "local.revealed" });
@@ -1388,6 +1772,14 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.user", text, images, chatId });
       socket?.send({ type: "chat.send", text, ...(images?.length ? { images } : {}), workspaceId: w.id, chatId: chatId ?? w.activeChat });
     },
+    retrySetup(chatId) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "chat.setup.retry", workspaceId: w.id, chatId: chatId ?? w.activeChat });
+    },
+    answerSetup(id, allow, chatId) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "chat.setup.answer", workspaceId: w.id, chatId: chatId ?? w.activeChat, id, allow });
+    },
     queueChat(text, images, chatId) {
       const w = activeWorkspaceView(get());
       if (w) dispatch({ type: "local.queue.add", workspaceId: w.id, chatId: chatId ?? w.activeChat, text, images });
@@ -1415,8 +1807,16 @@ export const useStore = create<State & Actions>((set, get) => {
       askNotificationPermission();
       socket?.send({ type: "squad.plan", workspaceId: w.id, text, ...(maxUsd ? { maxUsd } : {}) });
     },
-    approveSquad: (squadId, tasks) => socket?.send({ type: "squad.approve", squadId, tasks }),
+    approveSquad: (squadId, tasks, options) => socket?.send({ type: "squad.approve", squadId, tasks, ...options }),
     squadAction: (squadId, action) => socket?.send({ type: `squad.${action}`, squadId }),
+    compareSquadTask(squadId, taskId) {
+      dispatch({ type: "local.squad.compare", squadId, taskId });
+      socket?.send({ type: "squad.compare", squadId, taskId });
+    },
+    mergeSquadTask(squadId, taskId, { into, head, tip, tree }) {
+      dispatch({ type: "local.squad.compare", squadId, taskId, keep: true });
+      socket?.send({ type: "squad.merge", squadId, taskId, seen: { into, head, tip, tree } });
+    },
     listApprovals: () => socket?.send({ type: "approval.list" }),
     openApproval: (id) => socket?.send({ type: "approval.open", id }),
     approve: (id, nonce) => socket?.send({ type: "approval.approve", id, nonce }),
@@ -1449,6 +1849,18 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.composerFill", text });
       pasteIfTerminal();
     },
+    fillChat(workspaceId, chatId, text, image) {
+      const key = chatKey(workspaceId, chatId);
+      const chat = get().chats[key];
+      if (chat?.term) paste(chat.term.id, text);
+      else dispatch({ type: "local.composerFor", key, text });
+      if (!image) return;
+      if (chat?.term) return "터미널에는 이미지를 붙이지 못해 글만 넣었습니다";
+      if ((chat?.harness ?? get().harness) !== "claude") return "이 채팅은 이미지를 받지 못해 글만 넣었습니다(이미지는 Claude 채팅에만 붙일 수 있습니다)";
+      dispatch({ type: "local.composerImage", key, image });
+    },
+    takeComposerImages: (key) => dispatch({ type: "local.composerImages.taken", key }),
+    takeComposerFor: (key) => dispatch({ type: "local.composerFor.taken", key }),
     quoteToChat(text) {
       const w = activeWorkspaceView(get());
       if (!w) return;
@@ -1482,6 +1894,27 @@ export const useStore = create<State & Actions>((set, get) => {
     listBrowse: (dir) => socket?.send({ type: "fs.list", path: dir }),
     clearBrowse: () => dispatch({ type: "local.browse.clear" }),
     refreshUsage: () => socket?.send({ type: "usage.get" }),
+    showChief(open) {
+      dispatch({ type: "local.chief", open });
+      if (open) socket?.send({ type: "chief.open" });
+    },
+    setChiefDraft: (text) => dispatch({ type: "local.chiefDraft", text }),
+    sendChief: (text) => socket?.send({ type: "chief.send", text }),
+    stopChief: () => socket?.send({ type: "chief.stop" }),
+    setChiefModel: (model) => socket?.send({ type: "chief.model", model }),
+    startDraft: (draftId, content, token) => socket?.send({ type: "chief.draft.start", draftId, content, ...(token ? { token } : {}) }),
+    cancelDraft: (draftId) => socket?.send({ type: "chief.draft.cancel", draftId }),
+    sendReply: (replyId) => socket?.send({ type: "chief.reply.send", replyId }),
+    sendControl: (controlId) => socket?.send({ type: "chief.control.send", controlId }),
+    openGoalChat: (goalId) => socket?.send({ type: "chief.goal.chat", goalId }),
+    loadChiefSettings() {
+      socket?.send({ type: "chief.open" });
+      socket?.send({ type: "limits.get" });
+      socket?.send({ type: "project.list" });
+    },
+    setLimits: ({ maxConcurrent, dailyUsd }) => socket?.send({ type: "limits.set", maxConcurrent, dailyUsd }),
+    describeProject: (id, description) => socket?.send({ type: "project.describe", id, description }),
+    removeProject: (id) => socket?.send({ type: "project.remove", id }),
     loadStats: () => socket?.send({ type: "stats.get" }),
     requestPhonePair: (terminal) => socket?.send({ type: "phone.pair", terminal: !!terminal }),
     answerPermission(id, allow, answers) {

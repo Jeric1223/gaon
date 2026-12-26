@@ -48,6 +48,14 @@ async function filtersOff(cwd: string): Promise<Record<string, string>> {
 
 export const run = async (cwd: string, args: string[]) => exec(cwd, args, await filtersOff(cwd));
 
+/** run과 같은 조건(필터 끔)으로, 출력을 바이트 그대로 받는다. */
+export const runRaw = async (cwd: string, args: string[]) => {
+  const env = { ...ENV, ...(await filtersOff(cwd)) };
+  return new Promise<Buffer>((resolve, reject) =>
+    execFile("git", [...SAFE, ...args], { cwd, env, timeout: 5000, encoding: "buffer", maxBuffer: 16 * 1024 * 1024 }, (err, out) => (err ? reject(err) : resolve(out))),
+  );
+};
+
 export const root = async (dir: string) => (await run(dir, ["rev-parse", "--show-toplevel"])).trim();
 
 /** dir이 속한 저장소의 상태. git 저장소가 아니면 null. */
@@ -131,7 +139,7 @@ export async function gitDiff(dir: string, file: string): Promise<FileDiff | nul
   const top = await root(dir);
   const abs = path.resolve(top, file);
   if (path.isAbsolute(file) || !abs.startsWith(top + path.sep)) throw new Error("저장소 밖 경로입니다");
-  const tracked = await run(top, ["ls-files", "--error-unmatch", "--", file]).then(
+  const tracked = await run(top, ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", file]).then(
     () => true,
     () => false,
   );
@@ -139,7 +147,7 @@ export async function gitDiff(dir: string, file: string): Promise<FileDiff | nul
     () => true,
     () => false,
   );
-  if (tracked && hasHead) return parseUnifiedDiff(file, await run(top, ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-U3", "--", file]));
+  if (tracked && hasHead) return parseUnifiedDiff(file, await run(top, ["--literal-pathspecs", "diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-U3", "--", file]));
   // 아직 추적하지 않는 파일(또는 첫 커밋 전): 전체가 추가.
   // 링크는 git처럼 가리키는 경로 글만 보인다(저장소 밖 파일의 내용을 읽지 않는다. 모든 변경 탭은 이걸 자동으로 돌린다).
   // 링크된 폴더를 거친 경로(ln/secret.txt)도 밖이므로 거절한다.

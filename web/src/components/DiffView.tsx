@@ -44,7 +44,7 @@ function CommentEditor({ onSave, onCancel }: { onSave: (text: string) => void; o
 }
 
 /** comments·onAdd를 넘기면 줄 번호를 눌러 코멘트를 달 수 있다. */
-export function DiffView({ diff, comments, onAdd, onRemove, onQuote }: { diff: FileDiff; comments?: DiffComment[]; onAdd?: (spot: Spot & { text: string }) => void; onRemove?: (id: string) => void; onQuote?: (rows: DiffRow[]) => void }) {
+export function DiffView({ diff, comments, onAdd, onRemove, onQuote, discard }: { diff: FileDiff; comments?: DiffComment[]; onAdd?: (spot: Spot & { text: string }) => void; onRemove?: (id: string) => void; onQuote?: (rows: DiffRow[]) => void; discard?: { label: string; staged?: number[]; onPick: (hunk: number) => void } }) {
   const [editing, setEditing] = useState<string | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const quote = useRef(onQuote);
@@ -71,6 +71,11 @@ export function DiffView({ diff, comments, onAdd, onRemove, onQuote }: { diff: F
         const nums = numbersFor(hunk);
         return (
           <div className="diff-hunk" key={h}>
+            {discard && (
+              <div className="diff-hunk-act">
+                {discard.staged?.includes(h) ? <span>올린 변경과 겹쳐 버릴 수 없습니다. 먼저 내리세요</span> : <button onClick={() => discard.onPick(h)}>{discard.label}</button>}
+              </div>
+            )}
             {hunk.lines.map((line, i) => {
               const spot: Spot = { line: nums[i]!, side: line.kind === "del" ? "old" : "new", code: line.text };
               const key = `${spot.side}:${spot.line}`;

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { FolderTree, GitBranch, PanelLeft, Settings as SettingsIcon, SquareTerminal } from "lucide-react";
+import { Briefcase, FolderTree, GitBranch, PanelLeft, Settings as SettingsIcon, SquareTerminal } from "lucide-react";
 import { BRAND } from "../../shared/brand";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/class-names";
@@ -18,6 +18,7 @@ import { BranchPicker } from "./components/BranchPicker";
 import { QuickCommandDialog } from "./components/terminal/QuickCommands";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
+import { Chief } from "./screens/Chief";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
 import { fileRootOf, useStore } from "./store";
 import { Tip } from "./components/Tip";
@@ -28,7 +29,7 @@ import { useShellUi } from "./shellUi";
 const RAIL_PRESSED = "aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs";
 
 export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
-  const { connected, notice, workspaces, activeWorkspace, openWorkspace } = useStore();
+  const { connected, notice, workspaces, activeWorkspace, openWorkspace, chiefOpen, showChief } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -40,6 +41,11 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   const openFile = useStore((s) => s.openFile);
   const terminalOpen = useTerminals((s) => s.open && !!activeWorkspace && !!s.layouts[activeWorkspace]);
   const toggleTerminal = useTerminals((s) => s.toggle);
+
+  // 터미널을 열면 비서 화면 아래에 숨지 않게 비서를 닫는다.
+  useEffect(() => {
+    if (terminalOpen) showChief(false);
+  }, [terminalOpen]);
 
   // 폴더가 열리면(활성 워크스페이스가 바뀌면) 선택창을 닫는다.
   useEffect(() => {
@@ -117,6 +123,10 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       </nav>
       <aside className="side" hidden={sidebarHidden}>
         <h1>{BRAND.name}</h1>
+        <button className={cn("item chief-link", chiefOpen && "on")} aria-pressed={chiefOpen} onClick={() => showChief(true)}>
+          <Briefcase size={14} aria-hidden />
+          비서
+        </button>
         <ErrorBoundary name="사이드바">
           <WorkspaceList onAdd={() => void onAdd()} />
         </ErrorBoundary>
@@ -133,12 +143,20 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
         </div>
       </aside>
       <main>
-        <ErrorBoundary key={activeWorkspace ?? ""} name="작업 화면" className="flex-1">
-          {children}
-        </ErrorBoundary>
-        <ErrorBoundary name="터미널 패널">
-          <TerminalPanel />
-        </ErrorBoundary>
+        {/* 비서를 보는 동안에도 아래 화면은 그대로 두되, 키보드가 닿지 않게 한다. */}
+        <div className="contents" inert={chiefOpen}>
+          <ErrorBoundary key={activeWorkspace ?? ""} name="작업 화면" className="flex-1">
+            {children}
+          </ErrorBoundary>
+          <ErrorBoundary name="터미널 패널">
+            <TerminalPanel />
+          </ErrorBoundary>
+        </div>
+        {chiefOpen && (
+          <ErrorBoundary name="비서" className="chief" onClose={() => showChief(false)}>
+            <Chief />
+          </ErrorBoundary>
+        )}
       </main>
       {showGit && (
         <ErrorBoundary name="Git 패널" className="git-panel" onClose={() => setPanel(null)}>

@@ -194,3 +194,13 @@ test("연결이 끊긴 사이 멈추거나 끝난 목표는 다시 붙었을 때
   expect(titles()).toEqual(["목표 일시정지", "목표 완료"]);
   expect(badge()).toBe(2);
 });
+
+test("비서 화면이 채팅을 덮고 있으면 알리고, 누르면 비서 화면을 닫고 채팅을 보여 준다", () => {
+  focused = true;
+  goal("main", "running");
+  useStore.getState().showChief(true);
+  goal("main", "waiting-user", { question: "?" });
+  expect(titles()).toEqual(["목표 확인 필요"]);
+  notes[0]!.onclick!();
+  expect(useStore.getState().chiefOpen).toBe(false);
+});

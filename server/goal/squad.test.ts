@@ -277,3 +277,22 @@ test("앱 재시작 뒤 재개하면 끝나지 않은 하위 작업만 다시 �
   expect(t.resumed.sort()).toEqual(["g-b", "g-c"]);
   expect(t.started.length).toBe(3);
 });
+
+test("플래너·종합 판단의 금액을 모르면 분업 id와 비용 상한으로 알린다", async () => {
+  const told: [string, number | undefined][] = [];
+  const t = setup({ plan: [{ name: "a", text: "A" }] });
+  const host = (t.runner as unknown as { host: SquadHost }).host;
+  host.spentUnknown = (id, maxUsd) => told.push([id, maxUsd]);
+  const planner: Planner = async () => ({ tasks: [{ name: "a", text: "A" }], costUsd: 0, costUnknown: true });
+  const synth: Synth = async () => {
+    throw Object.assign(new Error("x"), { costUsd: 0, costUnknown: true });
+  };
+  const runner = new SquadRunner(new SquadStore(), planner, synth, { ...host, openTask: async () => ({ chatId: "c", cwd: "/wt" }), startGoal: async () => mkGoal("g", "c"), goal: async () => mkGoal("g", "c", { status: "done" }) });
+  const s = await runner.plan({ workspaceId: "/w", cwd: "/w", text: "목표", maxUsd: 9 });
+  await until(() => told.length === 1);
+  expect(told[0]).toEqual([s.id, 9]);
+  await Bun.sleep(5);
+  await runner.approve(s.id, [{ name: "a", text: "A" }]);
+  await until(() => told.length === 2);
+  expect(told[1]).toEqual([s.id, 9]);
+});

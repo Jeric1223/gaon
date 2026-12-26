@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { defaultSettings } from "../chatDefaults";
 import { setRatio } from "../terminal/layout";
-import { type Edge, type PaneLayout, type PaneTab, closeTab, initialLayout, moveTab, openTab, reconcile, revealTab, splitPane, splitToEdge } from "./model";
+import { type Edge, type PaneLayout, type PaneTab, closeTab, initialLayout, moveTab, openTab, reconcile, revealTab, splitPane, splitToEdge, showBeside } from "./model";
 
 type PanesState = {
   /** 워크스페이스별 패널 배치. 다음 실행 때 그대로 연다(채팅 탭 id도 저장·복원된다, layoutSave.ts). */
@@ -12,6 +12,8 @@ type PanesState = {
   focus(workspaceId: string, paneId: string): void;
   activate(workspaceId: string, paneId: string, tab: PaneTab): void;
   reveal(workspaceId: string, paneId: string, tab: PaneTab): void;
+  /** anchor 탭을 둔 채 tab을 옆에 보이게 한다. */
+  showBeside(workspaceId: string, anchor: PaneTab, tab: PaneTab): void;
   close(workspaceId: string, paneId: string, tab: PaneTab): void;
   split(workspaceId: string, paneId: string, direction: "vertical" | "horizontal"): void;
   /** index: to 패널에서 끼울 자리(없으면 맨 끝). */
@@ -51,6 +53,7 @@ export const usePanes = create<PanesState>()(persist((set) => {
     focus: (w, paneId) => update(w, (l) => (l.focused === paneId || !l.panes[paneId] ? l : { ...l, focused: paneId })),
     activate: (w, paneId, tab) => update(w, (l) => openTab(l, paneId, tab)),
     reveal: (w, paneId, tab) => update(w, (l) => revealTab(l, paneId, tab)),
+    showBeside: (w, anchor, tab) => update(w, (l) => showBeside(l, anchor, tab, newId("p"), newId("s"))),
     close: (w, paneId, tab) => update(w, (l) => closeTab(l, paneId, tab)),
     split: (w, paneId, direction) => update(w, (l) => splitPane(l, paneId, direction, newId("p"), newId("s"))),
     move: (w, from, to, tab, index) => update(w, (l) => moveTab(l, from, to, tab, index)),

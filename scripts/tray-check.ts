@@ -77,6 +77,10 @@ async function check(run: Run): Promise<void> {
   await main("win.hide();");
   expect(!(await visible()) && (await pick("가온 열기")), "창을 숨긴 뒤 '가온 열기'를 고름");
   await until(visible, "창 다시 표시");
+  await main("win.hide();");
+  await page("window.gaon.showWindow()");
+  await until(visible, "알림을 누른 뒤 창 표시");
+  expect(true, "알림을 눌러 창을 요청하면 숨긴 창이 다시 뜸");
   await page("void window.gaon.onReveal((x) => (window.__got = x))");
   await main("win.hide();");
   await pick("app · 가");
@@ -107,13 +111,8 @@ async function check(run: Run): Promise<void> {
 
 try {
   await withRun({ timeoutMs: 55_000, prefix: "/tmp/gaon-tray-" }, check);
-  let left = true;
-  try {
-    process.kill(-pid, 0);
-  } catch {
-    left = false;
-  }
-  expect(!left, `띄운 프로세스 그룹 ${pid}이 모두 끝남`);
+  // 남은 프로세스가 있으면 withRun이 실패로 알린다.
+  console.log(`✓ 띄운 프로세스 그룹 ${pid}이 모두 끝남`);
   console.log("tray 점검 통과");
 } catch (e) {
   console.error(`tray 점검 실패: ${e instanceof Error ? e.message : e}`);

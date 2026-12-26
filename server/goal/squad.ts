@@ -1,20 +1,25 @@
 import { randomUUID } from "node:crypto";
-import type { Goal, Squad, SquadTask } from "../../shared/protocol";
+import { LimitError } from "../chief/limits";
+import type { Goal, Squad, SquadOptions, SquadTask } from "../../shared/protocol";
 import { isWorktreeName } from "../git/worktree";
 import type { SquadStore } from "./store";
 
 /** 동시에 도는 하위 작업 상한. 저장된 값이나 요청이 더 커도 이 값으로 자른다. */
 export const MAX_PARALLEL = 3;
 export const MAX_TASKS = 8;
+const MAX_VERIFY = 4000;
 
-export type Planner = (i: { text: string; cwd: string }) => Promise<{ tasks?: { name: string; text: string }[]; costUsd: number }>;
+export type Planner = (i: { text: string; cwd: string }) => Promise<{ tasks?: { name: string; text: string }[]; costUsd: number; costUnknown?: boolean }>;
 
 export interface SquadResult {
   task: SquadTask;
   goal?: Goal;
   diffStat: string;
 }
-export type Synth = (i: { squad: Squad; results: SquadResult[]; cwd: string }) => Promise<{ verdict?: { achieved: boolean; summary: string }; costUsd: number }>;
+export type Synth = (i: { squad: Squad; results: SquadResult[]; cwd: string }) => Promise<{ verdict?: { achieved: boolean; summary: string }; costUsd: number; costUnknown?: boolean }>;
+
+/** worktree 준비에 실패해 채팅을 열지 못했다. 고치고 이어 갈 수 있어 작업을 실패가 아니라 일시정지로 둔다. */
+export class SetupFailed extends Error {}
 
 /** 분업이 바깥에 시키는 일. Connection이 구현한다. */
 export interface SquadHost {
@@ -28,8 +33,16 @@ export interface SquadHost {
   goal(goalId: string): Promise<Goal | undefined>;
   /** 이미 있는 가온 worktree 이름. */
   takenNames(workspaceId: string): Promise<string[]>;
+  /** 남아 있는 gaon/<이름> 가지의 이름들. */
+  takenBranches?(workspaceId: string): Promise<string[]>;
+  /** 하위 작업의 채팅을 여는 중(worktree 준비)이면 취소한다. */
+  cancelOpen?(squad: Squad, task: SquadTask): void;
   diffStat(cwd: string): Promise<string>;
   changed(squad: Squad): void;
+  /** 플래너·종합 판단이 쓴 비용. 하루 장부에 더한다. */
+  spent?(usd: number): void;
+  /** 플래너·종합 판단의 금액을 모를 때. */
+  spentUnknown?(squadId: string, maxUsd?: number): void;
 }
 
 const FINISHED = new Set<SquadTask["status"]>(["done", "failed", "stopped"]);
@@ -91,8 +104,10 @@ export class SquadRunner {
     await this.save(s);
     void (async () => {
       try {
-        const { tasks, costUsd } = await this.planner({ text, cwd: a.cwd });
+        const { tasks, costUsd, costUnknown } = await this.planner({ text, cwd: a.cwd });
         s.costUsd += costUsd;
+        this.host.spent?.(costUsd);
+        if (costUnknown) this.host.spentUnknown?.(s.id, s.maxUsd);
         const list = (tasks ?? []).filter((t) => t.text.trim()).slice(0, MAX_TASKS);
         if (!list.length) {
           s.status = "failed";
@@ -103,6 +118,7 @@ export class SquadRunner {
           s.status = "awaiting-approval";
         }
       } catch (e) {
+        this.spentOnError(s, e);
         s.status = "failed";
         s.pauseReason = message(e);
       }
@@ -112,23 +128,47 @@ export class SquadRunner {
   }
 
   /** 사용자가 고친 목록으로 시작한다. */
-  async approve(id: string, tasks: { name: string; text: string }[]): Promise<void> {
+  async approve(id: string, tasks: { name: string; text: string }[], options: SquadOptions = {}): Promise<void> {
     const s = await this.get(id);
     if (s.status !== "awaiting-approval") throw new Error("승인할 수 있는 상태가 아닙니다");
     if (!tasks.length || tasks.length > MAX_TASKS) throw new Error(`하위 작업은 1~${MAX_TASKS}개여야 합니다`);
     const taken = new Set(await this.host.takenNames(s.workspaceId));
+    const branches = new Set((await this.host.takenBranches?.(s.workspaceId)) ?? []);
     const seen = new Set<string>();
     for (const t of tasks) {
       if (!isWorktreeName(t.name)) throw new Error(`이름은 영소문자·숫자·하이픈만 쓸 수 있습니다: ${t.name}`);
       if (seen.has(t.name)) throw new Error(`이름이 겹칩니다: ${t.name}`);
       if (taken.has(t.name)) throw new Error(`이미 있는 worktree 이름입니다: ${t.name}`);
+      // 옛 가지를 이어 쓰면 옛 커밋이 섞인다. 가지는 지우지 않는다.
+      if (branches.has(t.name)) throw new Error(`남아 있는 가지 gaon/${t.name}와 겹칩니다. 다른 이름을 써 주세요(가지는 지우지 않습니다)`);
       if (!t.text.trim()) throw new Error(`내용이 비었습니다: ${t.name}`);
       seen.add(t.name);
     }
+    // 웹소켓 값이라 확인하고 쓴다. verify는 맥에서 그대로 실행된다.
+    const { autonomy = "ask-user", verify = "" } = options;
+    if (autonomy !== "ask-user" && autonomy !== "auto") throw new Error("권한 방식이 올바르지 않습니다");
+    if (typeof verify !== "string" || verify.length > MAX_VERIFY || verify.includes("\0")) throw new Error(`완료 검사 명령은 ${MAX_VERIFY}자까지의 글이어야 합니다`);
+    s.autonomy = autonomy;
+    s.verify = verify.trim() || undefined;
     s.tasks = tasks.map((t) => ({ id: randomUUID(), name: t.name, text: t.text.trim(), status: "queued" }));
     s.status = "running";
     await this.save(s);
     await this.pump(s);
+  }
+
+  /** 비교·합치기 대상. 분업이 끝난 뒤에만 된다. */
+  async finishedTask(id: string, taskId: string): Promise<{ squad: Squad; task: SquadTask }> {
+    const squad = await this.get(id);
+    const task = squad.tasks.find((t) => t.id === taskId);
+    if (!task) throw new Error("없는 하위 작업입니다");
+    if (!["done", "partial", "stopped", "failed"].includes(squad.status)) throw new Error("분업이 끝난 뒤에 비교하고 합칠 수 있습니다");
+    return { squad, task };
+  }
+
+  async markMerged(id: string, taskId: string, merged: NonNullable<SquadTask["merged"]>): Promise<void> {
+    const { squad, task } = await this.finishedTask(id, taskId);
+    task.merged = merged;
+    await this.save(squad);
   }
 
   async pause(id: string): Promise<void> {
@@ -176,6 +216,7 @@ export class SquadRunner {
     s.status = "stopped";
     for (const t of s.tasks) {
       if (finished(t)) continue;
+      this.host.cancelOpen?.(s, t);
       if (t.goalId) await this.host.stopGoal(t.goalId).catch(() => {});
       t.status = "stopped";
     }
@@ -192,6 +233,14 @@ export class SquadRunner {
     t.status = next;
     await this.save(s);
     if (finished(t)) await this.pump(s);
+  }
+
+  /** 실패한 판단이 이미 쓴 비용. */
+  private spentOnError(s: Squad, e: unknown): void {
+    const usd = (e as { costUsd?: number } | null)?.costUsd ?? 0;
+    s.costUsd += usd;
+    this.host.spent?.(usd);
+    if ((e as { costUnknown?: boolean } | null)?.costUnknown) this.host.spentUnknown?.(s.id, s.maxUsd);
   }
 
   /** 빈 슬롯만큼 대기 작업을 시작하고, 모두 끝났으면 종합 판단을 한다. */
@@ -231,8 +280,12 @@ export class SquadRunner {
         }
       }
     } catch (e) {
-      t.status = "failed";
-      t.error = message(e);
+      // 여는 사이 중단된 작업은 중단으로 남긴다.
+      if (!finished(t)) {
+        // 상한에 막힌 작업은 나중에 재개할 수 있게 둔다.
+        t.status = e instanceof SetupFailed || e instanceof LimitError ? "paused" : "failed";
+        t.error = message(e);
+      }
     }
     await this.save(s);
     if (finished(t)) await this.pump(s);
@@ -248,8 +301,10 @@ export class SquadRunner {
         const goal = task.goalId ? await this.host.goal(task.goalId) : undefined;
         results.push({ task, goal, diffStat: goal ? await this.host.diffStat(goal.cwd).catch(() => "") : "" });
       }
-      const { verdict, costUsd } = await this.synth({ squad: s, results, cwd: s.workspaceId });
+      const { verdict, costUsd, costUnknown } = await this.synth({ squad: s, results, cwd: s.workspaceId });
       s.costUsd += costUsd;
+      this.host.spent?.(costUsd);
+      if (costUnknown) this.host.spentUnknown?.(s.id, s.maxUsd);
       if (!verdict) {
         s.status = "paused";
         s.pauseReason = "종합 판단이 결정을 내지 못함";
@@ -258,6 +313,7 @@ export class SquadRunner {
         s.status = verdict.achieved && s.tasks.every((t) => t.status === "done") ? "done" : "partial";
       }
     } catch (e) {
+      this.spentOnError(s, e);
       s.status = "paused";
       s.pauseReason = message(e);
     }

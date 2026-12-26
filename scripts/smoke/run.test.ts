@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { stat } from "node:fs/promises";
 import { type Run, withRun } from "./run";
 
@@ -49,4 +49,48 @@ test("여기서 띄우지 않은 프로세스는 건드리지 않는다", async 
   await withRun({ timeoutMs: 5000, prefix: PREFIX }, family);
   expect(alive(other.pid)).toBe(true);
   other.kill();
+}, 15_000);
+
+// TERM에 곧바로 죽으면 거둬지기 전(좀비)에 돌아오기 쉽다. 되풀이해 그 틈을 확인한다.
+test("곧바로 죽는 손자도 거둬진 뒤에 돌아온다", async () => {
+  for (let n = 0; n < 20; n++) {
+    let pids: number[] = [];
+    await withRun({ timeoutMs: 5000, prefix: PREFIX }, async (run) => {
+      const child = run.spawn("/bin/sh", ["-c", "sleep 100 & echo $!; wait"]);
+      const grandchild = await new Promise<number>((r) => child.stdout!.once("data", (d) => r(Number(String(d).trim()))));
+      pids = [child.pid!, grandchild];
+    });
+    expect(pids.filter(alive)).toEqual([]);
+  }
+}, 30_000);
+
+test("상한 안에 없어지지 않으면 임시 폴더는 지우고 실패로 알린다", async () => {
+  const real = process.kill.bind(process);
+  // 그룹이 끝내 없어지지 않는 것처럼 보이게 한다. 신호는 그대로 보낸다.
+  const spy = spyOn(process, "kill").mockImplementation((pid, sig) => (pid < 0 && sig === 0 ? true : real(pid, sig)));
+  let dir = "";
+  try {
+    const failing = withRun({ timeoutMs: 5000, prefix: PREFIX }, async (run) => {
+      dir = run.dir;
+      await family(run);
+      throw new Error("일부러 실패");
+    });
+    await expect(failing).rejects.toThrow(/뒷정리 실패.*원래 오류: 일부러 실패/);
+  } finally {
+    spy.mockRestore();
+  }
+  expect(await exists(dir)).toBe(false);
+}, 15_000);
+
+test("거둬지지 않은 프로세스만 남아 EPERM이 오면 끝난 것으로 치지 않는다", async () => {
+  const real = process.kill.bind(process);
+  const spy = spyOn(process, "kill").mockImplementation((pid, sig) => {
+    if (pid < 0 && sig === 0) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    return real(pid, sig);
+  });
+  try {
+    await expect(withRun({ timeoutMs: 5000, prefix: PREFIX }, family)).rejects.toThrow("뒷정리 실패");
+  } finally {
+    spy.mockRestore();
+  }
 }, 15_000);

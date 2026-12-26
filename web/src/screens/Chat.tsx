@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { SetupCard } from "../components/SetupCard";
 import { nextPinned } from "../stickToBottom";
 import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ import { filterCommands, goalQuery, resumable, resumeQuery, slashQuery } from ".
 import { insertMention, mentionQuery } from "../mention";
 import { rankFiles } from "../quickOpen";
 import { composeMessage, readAttachment, type Attachment } from "../attach";
+import { attachmentsFor, saveAttachments } from "../attachDrafts";
 import type { CommandInfo } from "../../../shared/protocol";
 
 const NOTICE_TITLE = {
@@ -60,7 +62,7 @@ const GOAL: CommandInfo = { name: "goal", kind: "gaon", description: "목표를 
 export function Chat({ chatId }: { chatId?: string } = {}) {
   const s = useStore();
   const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
-  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost } = selectChat(s, chatId);
+  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost, setup } = selectChat(s, chatId);
   const [usageOpen, setUsageOpen] = useState(false);
   // 이미 열려 있으면 그대로 둔다(toggle은 닫아 버린다).
   const openTerminal = (workspaceId: string) => {
@@ -139,14 +141,31 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const menuCount = menu.length || sessions.length || fileHits.length;
   const choose = (i: number) => (menu.length ? pick(menu[i]!) : sessions.length ? pickSession(sessions[i]!.id) : pickFile(fileHits[i]!));
   // Git 패널의 "채팅에 넣기": 쓰던 글 뒤에 붙이고 입력칸으로 옮긴다. 보내는 건 사용자가 한다.
-  const fill = s.composerFill;
+  const fill = s.composerFill?.key === draftKey ? s.composerFill : null;
   useEffect(() => {
     if (!fill) return;
     setText((t) => (t.trim() ? `${t}\n\n${fill.text}` : fill.text));
     textarea.current?.focus();
     s.takeComposerFill();
-  }, [fill?.n]);
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  }, [fill?.n, draftKey]);
+  // 대상이 정해진 채우기(브라우저 칸에서 고른 요소)는 그 채팅의 컴포저만 받는다.
+  const mine = draftKey ? s.composerFor[draftKey] : undefined;
+  useEffect(() => {
+    if (!mine) return;
+    setText((t) => (t.trim() ? `${t}\n\n${mine}` : mine));
+    textarea.current?.focus();
+    s.takeComposerFor(draftKey);
+  }, [mine, draftKey]);
+  // 첨부도 글 초안처럼 채팅별로 둔다. 다른 탭을 보고 와도 남고 다른 채팅에 따라가지 않는다.
+  const [attachments, setAttachments] = useState<Attachment[]>(() => attachmentsFor(draftKey));
+  useEffect(() => setAttachments(attachmentsFor(draftKey)), [draftKey]);
+  useEffect(() => saveAttachments(draftKey, attachments), [attachments]);
+  const images = draftKey ? s.composerImages[draftKey] : undefined;
+  useEffect(() => {
+    if (!images) return;
+    setAttachments((a) => [...a, ...images]);
+    s.takeComposerImages(draftKey);
+  }, [images, draftKey]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -260,6 +279,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             </ul>
           </div>
         )}
+        {setup && <SetupCard key={setup.ask?.id} setup={setup} onRetry={() => s.retrySetup(chatId)} onAnswer={(id, allow) => s.answerSetup(id, allow, chatId)} />}
         <RewindContext value={rewindContext}>
           <MessageList messages={messages} />
         </RewindContext>
@@ -345,7 +365,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         <textarea
           ref={textarea}
           value={text}
-          placeholder={!chatReady ? "채팅을 여는 중…" : streaming ? "응답이 끝나면 보낼 메시지를 입력하세요" : "메시지를 입력하세요"}
+          placeholder={!chatReady ? (setup?.state === "failed" ? "worktree 준비에 실패했습니다" : setup?.state === "ask" ? "준비를 실행할지 먼저 정해 주세요" : setup ? "worktree를 준비하는 중…" : "채팅을 여는 중…") : streaming ? "응답이 끝나면 보낼 메시지를 입력하세요" : "메시지를 입력하세요"}
           disabled={!chatReady}
           onChange={(e) => {
             edit(e.target.value);

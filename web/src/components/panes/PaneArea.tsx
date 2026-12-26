@@ -1,20 +1,19 @@
 import { Bot, ChevronDown, Columns2, FileDiff, FileText, GitBranch, Globe, KanbanSquare, GitBranchPlus, History, LayoutPanelTop, Server, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
 import { useShellUi } from "../../shellUi";
-import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
 import { create } from "zustand";
 import { cn } from "@/lib/class-names";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Chat } from "../../screens/Chat";
-import { type Edge, type PaneLayout, type PaneTab, sameTab, tabKey } from "../../panes/model";
+import { type Edge, type PaneLayout, type PaneTab, sameTab, tabKey, paneRects, type Divider } from "../../panes/model";
 import { type RecentEntry, recentTabs, stepIndex, useRecent } from "../../panes/recent";
 import { usePanes } from "../../panes/store";
 import { shortcutFor } from "../../panes/shortcuts";
 import { jumpToAttention } from "../../attention";
 import { closeTarget, closeWarning, isCloseTabKey } from "../../panes/closeShortcut";
 import { activePacks, activeWorkspaceView, chatKey, chatStatus, fileRootKey, useStore } from "../../store";
-import type { PaneNode } from "../../terminal/layout";
 import { useTerminals } from "../../terminal/store";
 import { TerminalView } from "../terminal/TerminalView";
 import { StatusDot } from "../StatusDot";
@@ -86,8 +85,8 @@ export function PaneArea(actions: Actions) {
     const onKey = (e: KeyboardEvent) => {
       if (!isCloseTabKey(e)) return;
       e.preventDefault();
-      // 대화상자가 떠 있으면 뒤의 탭을 닫지 않는다. 하단 터미널 패널의 ⌘W는 패널 몫이다.
-      if (document.querySelector('[role="dialog"]') || (e.target as Element | null)?.closest?.(".term-panel")) return;
+      // 대화상자나 비서 화면이 떠 있으면 뒤의 탭을 닫지 않는다. 하단 터미널 패널의 ⌘W는 패널 몫이다.
+      if (useStore.getState().chiefOpen || document.querySelector('[role="dialog"]') || (e.target as Element | null)?.closest?.(".term-panel")) return;
       const l = usePanes.getState().layouts[w.id];
       const { workspaces, chats } = useStore.getState();
       const hit = l && closeTarget(l, workspaces.find((x) => x.id === w.id)?.chats.length ?? 0);
@@ -118,7 +117,8 @@ export function PaneArea(actions: Actions) {
         return target ? s.selectWorkspace(target.id) : undefined;
       }
       const l = usePanes.getState().layouts[w.id];
-      if (l) usePanes.getState().split(w.id, l.focused, hit.direction);
+      // 보이지 않는 칸은 나누지 않는다.
+      if (l && !s.chiefOpen) usePanes.getState().split(w.id, l.focused, hit.direction);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -128,7 +128,7 @@ export function PaneArea(actions: Actions) {
   const ctx: Ctx = { ...actions, workspaceId: w.id, layout, chatIds, packs, tabs };
   return (
     <div className="pane-area">
-      <PaneNodeView node={layout.root} ctx={ctx} />
+      <PaneGrid ctx={ctx} />
       <RecentTabs ctx={ctx} />
     </div>
   );
@@ -219,30 +219,39 @@ function closePaneTab(workspaceId: string, paneId: string, t: PaneTab) {
   if (t.kind === "file") useStore.getState().forgetFile(t.path, t.worktree);
 }
 
-function PaneNodeView({ node, ctx }: { node: PaneNode; ctx: Ctx }) {
+/** 칸을 나란히 놓는다(paneRects). 순서는 칸이 생긴 순서로 고정해, 나누거나 닫아도 남은 칸의 DOM을 옮기지 않는다. */
+function PaneGrid({ ctx }: { ctx: Ctx }) {
   const resize = usePanes((s) => s.resize);
-  if (node.type === "leaf") {
-    return (
-      <ErrorBoundary key={node.id} name="이 칸" className="flex-1">
-        <PaneLeaf paneId={node.id} ctx={ctx} />
-      </ErrorBoundary>
+  const { panes, dividers } = paneRects(ctx.layout.root);
+  const pct = (n: number) => `${n * 100}%`;
+  const onDivider = (d: Divider) => (e: PointerEvent<HTMLDivElement>) => {
+    const area = e.currentTarget.parentElement!.getBoundingClientRect();
+    drag(e, (ev) =>
+      resize(ctx.workspaceId, d.id, d.direction === "vertical" ? ((ev.clientX - area.left) / area.width - d.box.x) / d.box.w : ((ev.clientY - area.top) / area.height - d.box.y) / d.box.h),
     );
-  }
-  const row = node.direction === "vertical";
-  const onDivider = (e: PointerEvent<HTMLDivElement>) => {
-    const box = e.currentTarget.parentElement!.getBoundingClientRect();
-    drag(e, (ev) => resize(ctx.workspaceId, node.id, row ? (ev.clientX - box.left) / box.width : (ev.clientY - box.top) / box.height));
   };
   return (
-    <div className={row ? "term-split term-split-row" : "term-split term-split-col"}>
-      <div className="term-split-part" style={{ flexBasis: `${node.ratio * 100}%` }}>
-        <PaneNodeView node={node.first} ctx={ctx} />
-      </div>
-      <div className="term-divider" role="separator" aria-orientation={row ? "vertical" : "horizontal"} onPointerDown={onDivider} />
-      <div className="term-split-part" style={{ flexBasis: `${(1 - node.ratio) * 100}%` }}>
-        <PaneNodeView node={node.second} ctx={ctx} />
-      </div>
-    </div>
+    <>
+      {Object.keys(ctx.layout.panes).map((id) => {
+        const r = panes[id];
+        return (
+          r && (
+            <div key={id} className="pane-slot" style={{ left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) }}>
+              <ErrorBoundary name="이 칸" className="flex-1">
+                <PaneLeaf paneId={id} ctx={ctx} />
+              </ErrorBoundary>
+            </div>
+          )
+        );
+      })}
+      {dividers.map((d) => {
+        const row = d.direction === "vertical";
+        const style = row
+          ? { left: pct(d.box.x + d.box.w * d.ratio), top: pct(d.box.y), height: pct(d.box.h) }
+          : { top: pct(d.box.y + d.box.h * d.ratio), left: pct(d.box.x), width: pct(d.box.w) };
+        return <div key={d.id} className={row ? "pane-divider pane-divider-col" : "pane-divider pane-divider-row"} style={style} role="separator" aria-orientation={row ? "vertical" : "horizontal"} onPointerDown={onDivider(d)} />;
+      })}
+    </>
   );
 }
 
@@ -460,7 +469,11 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
         ) : current.kind === "issues" ? (
           <IssueBoard workspaceId={workspaceId} />
         ) : current.kind === "term" ? (
-          <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} {...(current.ssh ? { ssh: current.ssh } : { agent: { ...(current.session ? { session: current.session } : {}), ...(current.settings ? { settings: current.settings } : {}) } })} onClose={() => closePaneTab(workspaceId, paneId, current)} />
+          (() => {
+            const view = <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} {...(current.ssh ? { ssh: current.ssh } : { agent: { ...(current.session ? { session: current.session } : {}), ...(current.settings ? { settings: current.settings } : {}) } })} onClose={() => closePaneTab(workspaceId, paneId, current)} />;
+            // SSH는 Claude 세션이 아니다.
+            return current.ssh ? view : <RewindUnavailable>{view}</RewindUnavailable>;
+          })()
         ) : (
           (() => {
             const hit = ctx.tabs.find((x) => x.pack.id === current.packId && x.tab.id === current.tabId);
@@ -496,7 +509,21 @@ function ChatOrTerminal({ workspaceId, chatId, focused }: { workspaceId: string;
     ...(Object.values(c.settings).some(Boolean) ? { settings: c.settings } : {}),
     chat: { chatId, ...(c.worktree ? { worktree: c.worktree.name } : {}) },
   };
-  return <TerminalView key={c.term.id} workspaceId={workspaceId} termId={c.term.id} focused={focused} agent={agent} onClose={() => viewAsChat(chatId)} closeLabel="채팅으로 보기" />;
+  return (
+    <RewindUnavailable>
+      <TerminalView key={c.term.id} workspaceId={workspaceId} termId={c.term.id} focused={focused} agent={agent} onClose={() => viewAsChat(chatId)} closeLabel="채팅으로 보기" />
+    </RewindUnavailable>
+  );
+}
+
+/** Claude 세션을 터미널로 보는 동안에는 메시지가 없어 되돌리기 버튼도 없다. 그 이유를 터미널 위에 적는다. */
+function RewindUnavailable({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <p className="term-rewind-note">터미널로 보는 중에는 파일을 되돌릴 수 없습니다. 채팅으로 보면 내 메시지에서 되돌릴 수 있습니다.</p>
+      {children}
+    </div>
+  );
 }
 
 /** 보고 있는 Claude 세션을 채팅과 터미널 사이에서 바꾼다. 세션이 없는 탭(파일·SSH·Codex·일반 채팅)에는 나오지 않는다. */

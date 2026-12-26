@@ -46,7 +46,8 @@ export function notificationFor(m: ServerMsg, s: State, focused: boolean): ChatN
 /** 목표가 답 대기·멈춤·실패·완료로 바뀐 순간의 알림. before는 이 메시지를 반영하기 전의 같은 목표. */
 export function goalNotificationFor(g: Goal, before: Goal | undefined, s: State, focused: boolean): ChatNotification | null {
   const title = goalAlert(before, g);
-  if (!title || (focused && isVisibleChat(s, g.workspaceId, g.chatId))) return null;
+  // 비서 화면이 채팅을 덮고 있으면 보고 있는 것이 아니다.
+  if (!title || (focused && !s.chiefOpen && isVisibleChat(s, g.workspaceId, g.chatId))) return null;
   const why = g.status === "waiting-user" ? g.question : g.status === "paused" || g.status === "failed" ? g.pauseReason : undefined;
   const body = [firstLine(why, 120), firstLine(g.text, 100), whereOf(s, g.workspaceId, g.chatId)].filter(Boolean).join("\n");
   return { title, body, workspaceId: g.workspaceId, chatId: g.chatId, tag: `${g.id}\n${g.status}\n${g.updatedAt}` };

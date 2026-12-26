@@ -1,12 +1,16 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, session, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, session, shell, Tray, webContents, nativeImage } from "electron";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import { installErrorLog } from "../server/log";
 import { registerOpenLogs } from "./logs";
 import { closeHandler, closeWarning, quitAfter, type Unfinished } from "./closeGuard";
 import { menuTemplate } from "./menu";
-import { LOCAL_PARTITION, blocksFrameNavigation, canAttachWebview, denyAllPermissions } from "./navigation";
-import { isLocalDevUrl } from "../shared/localUrl";
+import { registerInspect } from "./inspect";
+import { registerPageLog } from "./pageLog";
+import { fitPng } from "./capture";
+import { createPickFiles } from "./pickFiles";
+import { LOCAL_PARTITION } from "./navigation";
+import { appWebPreferences, guardWebviews } from "./webviewGuard";
 import { createKeychainSecretStore } from "./secrets";
 import { startEmbeddedServer } from "./serverProcess";
 import { parseTrayItems, trayMenu, trayTitle, trayTooltip } from "./tray";
@@ -63,15 +67,7 @@ async function createWindow() {
     width: 1200,
     height: 800,
     title: BRAND.name,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      webviewTag: true,
-      // 파일 탭의 PDF 보기(blob 주소 iframe)는 Chromium 내장 PDF 뷰어를 쓴다. 이 뷰어는 plugins가 켜져야 뜬다.
-      plugins: true,
-      preload: path.join(import.meta.dirname, "preload.cjs"),
-    },
+    webPreferences: appWebPreferences(path.join(import.meta.dirname, "preload.cjs")),
   });
   const unfinished = (): Unfinished => ({ ...status, terminals: server.busyTerminals() });
   const ask = async (o: Electron.MessageBoxOptions) => (await dialog.showMessageBox(win, o)).response === 1;
@@ -84,7 +80,9 @@ async function createWindow() {
   win.on("close", closeHandler(win, { state: unfinished, quitting: () => quitting, cancelQuit: () => void (quitting = false), quit: () => app.quit(), ask }));
   app.on("activate", () => win.show());
   // 알림을 누르면 숨기거나 최소화한 창을 다시 띄운다.
-  ipcMain.on("gaon:show", () => showWindow(win));
+  ipcMain.on("gaon:show", (e) => {
+    if (e.sender === win.webContents) showWindow(win);
+  });
   // 메뉴 막대: 창을 숨겨도 도는 것·기다리는 것을 보여 준다. 고르면 그 채팅을 열기만 하고, 종료는 창 닫기와 같은 확인을 거친다.
   const tray = new Tray(path.join(import.meta.dirname, "trayTemplate.png"));
   const drawTray = (raw: unknown) => {
@@ -109,42 +107,11 @@ async function createWindow() {
   ipcMain.on("gaon:tray", (e, raw: unknown) => {
     if (e.sender === win.webContents) drawTray(raw);
   });
-  // 외부 링크는 앱 안에서 열지 않는다.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url);
-    return { action: "deny" };
-  });
-  // browser 위젯의 webview: https만 붙이고, 앱의 preload·Node 권한은 주지 않는다. 새 창은 기본 브라우저로 넘긴다.
-  // 브라우저 칸(partition gaon-local)은 이 컴퓨터의 개발 서버만 붙이고, 위젯과 세션을 나눈다.
-  denyAllPermissions(session.fromPartition(LOCAL_PARTITION));
-  win.webContents.on("will-attach-webview", (e, webPreferences, params) => {
-    const local = params.partition === LOCAL_PARTITION;
-    if (!canAttachWebview(params.src, params.partition)) return e.preventDefault();
-    delete webPreferences.preload;
-    webPreferences.nodeIntegration = false;
-    webPreferences.contextIsolation = true;
-    webPreferences.sandbox = true;
-    webPreferences.webSecurity = true;
-    webPreferences.allowRunningInsecureContent = false;
-    params.partition = local ? LOCAL_PARTITION : "persist:gaon-browser";
-  });
-  app.on("web-contents-created", (_e, contents) => {
-    if (contents.getType() !== "webview") return;
-    // 리다이렉트·페이지 이동으로 허용 밖(위젯은 https 아닌 곳, 브라우저 칸은 이 컴퓨터 밖)으로 가는 것을 막는다.
-    const partition = contents.session === session.fromPartition(LOCAL_PARTITION) ? LOCAL_PARTITION : undefined;
-    const guard = (e: Electron.Event, url: string) => {
-      if (!canAttachWebview(url, partition)) e.preventDefault();
-    };
-    contents.on("will-navigate", (e, url) => guard(e, url));
-    contents.on("will-redirect", (e, url) => guard(e, url));
-    contents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith("https://") || (partition && isLocalDevUrl(url))) void shell.openExternal(url);
-      return { action: "deny" };
-    });
-  });
-  win.webContents.on("will-frame-navigate", (e) => {
-    if (blocksFrameNavigation(e.isMainFrame, e.url)) e.preventDefault();
-  });
+  guardWebviews({ app, win, session, openExternal: (url) => shell.openExternal(url) });
+  // 브라우저 칸의 "요소 고르기". 이 창의 브라우저 칸 webview만 읽는다.
+  registerInspect(ipcMain, { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id), fit: fitPng(nativeImage), files: createPickFiles(path.join(app.getPath("home"), BRAND.settingsDir, "tmp", "inspect")) });
+  // 브라우저 칸의 콘솔 오류·실패한 요청. 화면에는 수를 알리고, 내용은 누를 때 고르기와 같은 검사를 거쳐 준다.
+  registerPageLog(ipcMain, win.webContents, session.fromPartition(LOCAL_PARTITION), { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id), send: (id, counts) => !win.isDestroyed() && win.webContents.send("gaon:pagelog", id, counts) });
   await win.loadFile(path.join(root, "dist/web/index.html"), { hash: `port=${server.port}&token=${server.token}` });
 }
 

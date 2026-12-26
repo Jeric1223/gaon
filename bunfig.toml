@@ -1,0 +1,3 @@
+# 테스트가 실제 gh를 부르지 않게 한다.
+[test]
+preload = ["./scripts/test-setup.ts"]

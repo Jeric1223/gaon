@@ -5,20 +5,32 @@ import { listBrowseDir } from "./fs/browse";
 import { MAKER_INSTRUCTION, packInstruction } from "./maker/instruction";
 import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
+import { ranWithoutCost } from "./goal/cost";
+import type { ChiefService } from "./chief/service";
+import type { ChiefHost, Screen } from "./chief/host";
 import { gitCommit, gitStage, stagedSummary } from "./git/commit";
-import { gitIssue, gitIssues, gitPr } from "./git/pr";
+import { gitIssue, gitIssues, lookupPr } from "./git/pr";
+import { gitPush } from "./git/ship";
+import { ciFailure } from "./git/ciLog";
+import { ghExec, type GhRun } from "./git/gh";
+import { diffWithDiscard, discardHunk } from "./git/hunk";
+import { prComments } from "./git/prComments";
+import { prCreate, prDraft, type PrWriter } from "./git/prCreate";
 import { listPorts } from "./ports";
 import { activeRewinds, activeTurns, displayPath, fingerprint, overlaps, rewindError, touchesActive } from "./rewind";
 import { appStats } from "./stats";
-import { gitDiff, gitDiffAll, gitImageDiff, gitStatus } from "./git/status";
+import { gitDiff, gitDiffAll, gitImageDiff, gitStatus, root as gitRoot } from "./git/status";
 import { changeSummary } from "./goal/changes";
 import type { Judge } from "./goal/judge";
 import { GoalRunner, type TurnResult } from "./goal/runner";
-import { type Planner, SquadRunner, type Synth } from "./goal/squad";
+import { type Planner, SetupFailed, SquadRunner, type Synth } from "./goal/squad";
 import { GoalStore, SquadStore } from "./goal/store";
 import { APP_PAUSE, USER_PAUSE } from "../shared/goalNotice";
 import { runCheck } from "./goal/verify";
 import { exec } from "./git/status";
+import { compareSquadTask, mergeSquadTask, type Target } from "./git/squadMerge";
+import { headOf, isPrepared, prepare, preparingIn, sha } from "./worktreePrepare";
+import { SetupStore } from "./worktreeSetup";
 import { ensureWorktree, listBranches, listWorktrees, removeWorktree, worktreeCwd } from "./git/worktree";
 import { loadPack } from "./packs/loader";
 import { createPackReader, type Connect, type PackReader } from "./packs/reader";
@@ -28,13 +40,13 @@ import { watchPack } from "./packs/watch";
 import { cronMatches } from "./skills/cron";
 import { listSkills, saveSkill, skillFingerprint, skillPrompt } from "./skills/store";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { readSshConfig, sshCommand, sshHosts } from "./terminal/ssh";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack, PackManifest } from "../shared/pack";
-import type { ChatImage, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView } from "../shared/protocol";
+import type { GoalStart, Goal, PhoneChat, ChatImage, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SetupAsk, SquadSeen, SquadTask, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
@@ -48,6 +60,8 @@ import { agentCommand, type Command, type SpawnPty, Terminals } from "./terminal
 import { attachPack, createBlankPack, createWorkspace, exportPack, listPackIds, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
 
 import type { AccountStore } from "./accounts";
+import type { GoalLimits } from "./chief/limits";
+import type { ProjectStore } from "./chief/projects";
 
 export interface ConnectionDeps {
   /** Claude 계정 전환. 없으면 account.*를 무시한다. */
@@ -76,6 +90,10 @@ export interface ConnectionDeps {
   sshConfig?: () => Promise<string>;
   /** 올린 변경으로 커밋 메시지를 만든다. 없으면 git.suggest에 error를 보낸다. */
   commitMessage?: (s: { diff: string; recent: string[] }) => Promise<string>;
+  /** PR 초안을 쓰는 AI. 없으면 커밋 제목과 파일 목록으로 채운다. */
+  prWriter?: PrWriter;
+  /** gh 실행. 테스트가 가짜를 넣는다. */
+  gh?: GhRun;
   /** 작업 폴더의 지난 세션 목록과 내용. strip은 첫 메시지 앞의 가온 안내문. */
   history?: {
     list(cwd: string, strip: string): Promise<SessionSummary[]>;
@@ -97,17 +115,37 @@ export interface ConnectionDeps {
   phone?: { pair(opts?: { terminal?: boolean }): Promise<{ link: string; expiresAt: number }> };
   /** 봇(Slack·Discord·Telegram) 연결. 없으면 bot.*을 거부한다. */
   bots?: BotService;
+  /** 폴더별 worktree 준비 설정. 없으면 메모리에만 둔다. */
+  setups?: SetupStore;
+  /** 준비 명령 시간 제한. 테스트가 줄인다. */
+  setupTimeoutMs?: number;
   /** 채팅별 git worktree를 만드는 폴더(~/.gaon/worktrees). 없으면 worktree 채팅을 거부한다. */
   worktreeRoot?: string;
   /** 목표 저장소. 없으면 메모리에만 둔다. */
   goals?: GoalStore;
   /** 목표 비서. 없으면 goal.start를 거부한다. */
   judge?: Judge;
+  /** 동시 목표 수·하루 비용 상한. 모든 연결이 하나를 같이 쓴다. 없으면 상한이 없다(테스트). */
+  limits?: GoalLimits;
+  /** 연 적 있는 폴더 목록. 없으면 기억하지 않는다. */
+  projects?: ProjectStore;
+  /** 총괄 비서(서버에 하나). */
+  chief?: ChiefService;
+  /** 비서가 시작한 목표의 채팅을 가진 곳(서버에 하나). 창의 연결이 그 채팅의 메시지를 넘긴다. */
+  host?: ChiefHost;
+  /** 호스트의 연결: 창이 없다. 팩을 붙이지 않고(승인·commit 도구 없음) 예약 스킬을 돌리지 않는다. */
+  headless?: true;
   /** 분업(목표를 하위 작업으로 나눠 동시에 돌리기). judge와 셋 다 있을 때만 쓴다. */
   squads?: SquadStore;
   planner?: Planner;
   synth?: Synth;
 }
+
+/**
+ * 앱(데스크톱·개발 서버)이 반드시 넘겨야 하는 의존성. 빠지면 typecheck가 실패한다 — 선택 항목이라 조용히 꺼지는 일이 없게.
+ * 여기서 빼는 것은 Connection의 기본값을 그대로 쓰거나 테스트만 바꿔 끼우는 것뿐이다. ConnectionDeps에 새로 더한 것은 저절로 필수가 된다.
+ */
+export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "recordClock" | "setupTimeoutMs" | "headless">>;
 
 /** 폰이 붙을 때 보내는 지난 대화의 채팅당 상한(오래된 것부터 버린다). */
 const MAX_TRANSCRIPT_ITEMS = 500;
@@ -170,13 +208,30 @@ interface PendingPermission {
   req: { tool: string; server?: string; input?: unknown };
 }
 
+/** 화면의 답. allow면 id가 지금 내용과 같을 때만 실행한다. */
+type SetupAnswer = { id: string; allow: boolean };
+
+/** 폰에게 이유를 돌려줘야 하는 거절. 다른 오류와 달리 hub까지 던져 폰에 phone.error로 보낸다. */
+class PhoneRefusal extends Error {}
+
 /** WebSocket 한 연결의 상태와 메시지 처리. 전송 수단은 send 콜백으로 주입한다. */
 export class Connection {
   /** 열린 워크스페이스. 키 = workspace.dir(= 프로토콜의 workspaceId). */
   private workspaces = new Map<string, OpenWorkspace>();
+  /** 연 폴더 id → 실제 경로. 링크를 거쳐 연 창도 비서가 돌리는 채팅(실제 경로)을 알아본다. */
+  private realDirs = new Map<string, string>();
   /** 메시지가 workspaceId를 생략했을 때 쓰는, 마지막으로 연 워크스페이스. */
   private active?: string;
+  /** PR을 만드는 중인 워크스페이스(두 번 누르기). */
+  private creatingPr = new Set<string>();
   private permissions = new Map<string, PendingPermission>();
+  private setups: SetupStore;
+  /** 준비 중인 채팅(tkey → 취소). 채팅·폴더를 닫으면 명령을 끝낸다. */
+  private opening = new Map<string, AbortController>();
+  /** 준비에 실패한 채팅의 다시 열기(tkey → 같은 조건의 openChat). */
+  private retries = new Map<string, () => Promise<unknown>>();
+  /** 직접 고른 가지에서 준비를 실행할지 묻고 기다리는 채팅(tkey → 보인 내용의 id와 다시 열기). */
+  private asks = new Map<string, { id: string; open: (answer: SetupAnswer) => Promise<unknown> }>();
   private terminals: Terminals;
   private trust: TrustStore;
   /** 채팅별 지난 대화(키 = workspaceId + 채팅 id). 폰이 나중에 붙어도 이어 볼 수 있게 쌓는다. */
@@ -204,6 +259,7 @@ export class Connection {
       this.unregister = reg.unregister;
     }
     this.trust = deps.trust ?? new TrustStore();
+    this.setups = deps.setups ?? new SetupStore();
     if (deps.judge) {
       this.goals = new GoalRunner(deps.goals ?? new GoalStore(), deps.judge, {
         instruct: async (goal, text) => {
@@ -216,12 +272,21 @@ export class Connection {
           this.send({ type: "goal.update", goal });
           void this.squads?.goalChanged(goal).catch((e) => console.error("분업 갱신 실패:", e));
         },
-      });
+      }, undefined, deps.limits);
       if (deps.planner && deps.synth) this.squads = new SquadRunner(deps.squads ?? new SquadStore(), deps.planner, deps.synth, this.squadHost());
     }
     // 30초마다 보고 분 단위로 중복을 거른다(타이머가 밀려도 분을 건너뛰지 않게).
     this.scheduleTimer = setInterval(() => void this.scheduleTick(new Date()), 30_000);
     this.scheduleTimer.unref?.();
+    if (deps.headless) clearInterval(this.scheduleTimer);
+    if (deps.host) {
+      this.screen = {
+        idFor: (dir) => (this.workspaces.has(dir) ? dir : [...this.realDirs].find(([id, real]) => real === dir && this.workspaces.has(id))?.[0]),
+        dirOf: (id) => this.realDirs.get(id) ?? id,
+        send: (m) => this.send(m),
+      };
+      this.detach = deps.host.attach(this.screen);
+    }
     this.terminals = new Terminals(
       {
         onData: (termId, data) => this.send({ type: "term.data", termId, data }),
@@ -233,6 +298,9 @@ export class Connection {
   }
 
   private unregister?: () => void;
+  private unchief?: () => void;
+  private screen?: Screen;
+  private detach?: () => void;
   /** 목표 모드 루프. judge가 있을 때만 있다. */
   private goals?: GoalRunner;
   /** 분업. goals와 planner·synth가 있을 때만 있다. */
@@ -312,8 +380,10 @@ export class Connection {
 
   async handle(msg: ClientMsg, origin?: "phone"): Promise<void> {
     try {
+      if (this.screen && (await this.deps.host!.relay(msg, this.screen, origin))) return;
       await this.dispatch(msg, origin);
     } catch (e) {
+      if (origin === "phone" && e instanceof PhoneRefusal) throw e;
       this.send({ type: "error", message: e instanceof Error ? e.message : String(e) });
     }
   }
@@ -367,15 +437,23 @@ export class Connection {
   }
 
   private async addWorkspace(ws: Workspace): Promise<void> {
+    this.realDirs.set(ws.dir, await realpath(ws.dir).catch(() => ws.dir));
     const known = this.workspaces.get(ws.dir);
     const w: OpenWorkspace = known ?? { ws, chats: new Map(), packs: new Map() };
     if (!known) this.workspaces.set(ws.dir, w);
     this.active = ws.dir;
+    // 기억하지 못해도 폴더는 연다.
+    if (ws.dir !== this.chatDir()) await this.deps.projects?.touch(ws.dir).catch((e) => console.error("프로젝트를 기억하지 못했습니다:", e));
     // 화면은 workspace.ready를 받자마자 지난 채팅을 이어 연다. 팩을 읽기 전에 열리면 곧 닫히므로 openChat이 기다리게 한다.
     let loaded = () => {};
     if (!known) w.loading = new Promise((r) => (loaded = r));
     this.send({ type: "workspace.ready", dir: ws.dir, workspaceId: ws.dir, ...(ws.dir === this.chatDir() ? { chat: true as const } : {}) });
     if (known) return this.sendPack(ws.dir, w);
+    // 호스트의 연결은 팩을 붙이지 않는다.
+    if (this.deps.headless) {
+      w.loading = undefined;
+      return loaded();
+    }
     try {
       const ids = await listPackIds(ws);
       // 화면이 "아직 모름"과 "팩 없음"을 구분하게 처음 확인한 결과를 알린다.
@@ -481,6 +559,36 @@ export class Connection {
     switch (msg.type) {
       case "ping":
         return;
+      case "chief.draft.start":
+      case "chief.draft.cancel":
+      case "chief.reply.send":
+      case "chief.control.send":
+      case "chief.goal.chat":
+      case "chief.open":
+      case "chief.send":
+      case "chief.stop":
+      case "chief.model": {
+        // 폰·봇은 비서를 쓰지 않는다(hub의 허용 목록에도 없다).
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        const chief = this.deps.chief;
+        if (!chief) throw new Error("비서를 쓸 수 없습니다");
+        this.unchief ??= chief.subscribe((state) => this.send({ type: "chief.state", ...state }));
+        // 답은 오래 걸리고 구독으로 온다. 기다리면 같은 연결의 다음 메시지(중단)가 밀린다.
+        if (msg.type === "chief.send") void chief.send(msg.text).catch((e) => this.send({ type: "error", message: e instanceof Error ? e.message : String(e) }));
+        else if (msg.type === "chief.stop") await chief.stop();
+        else if (msg.type === "chief.model") await chief.setModel(msg.model);
+        else if (msg.type === "chief.draft.cancel") await chief.cancel(msg.draftId);
+        else if (msg.type === "chief.reply.send") await chief.sendReply(msg.replyId);
+        else if (msg.type === "chief.control.send") await chief.sendControl(msg.controlId);
+        else if (msg.type === "chief.goal.chat") await this.showGoalChat(msg.goalId);
+        else if (msg.type === "chief.draft.start") {
+          // 되묻는 것은 누른 창에만 보낸다.
+          const ask = await chief.start(msg.draftId, msg.content, msg.token);
+          if (ask) this.send(ask);
+        }
+        else this.send({ type: "chief.state", ...(await chief.state()) });
+        return;
+      }
       case "phone.pair": {
         if (!this.deps.phone) throw new Error("폰 연결을 쓸 수 없습니다");
         const { link, expiresAt } = await this.deps.phone.pair({ terminal: !!msg.terminal });
@@ -547,7 +655,10 @@ export class Connection {
       }
       case "workspace.open": {
         if (msg.chat) await mkdir(this.chatDir(), { recursive: true });
-        return this.addWorkspace(await openWorkspace(msg.chat ? this.chatDir() : msg.dir ?? (await this.defaultDir())));
+        const ws = await openWorkspace(msg.chat ? this.chatDir() : msg.dir ?? (await this.defaultDir()));
+        await this.addWorkspace(ws);
+        if (this.screen) this.deps.host!.show(ws.dir, this.screen);
+        return;
       }
       case "workspace.create": {
         const pack = this.findPack(msg.packId);
@@ -559,6 +670,7 @@ export class Connection {
       case "workspace.close": {
         const w = this.workspaces.get(msg.workspaceId);
         if (!w) return;
+        this.cancelOpening(`${msg.workspaceId}\0`);
         for (const chatId of [...w.chats.keys()]) await this.closeChat(msg.workspaceId, chatId);
         this.terminals.closeWorkspace(msg.workspaceId);
         await this.closePacks(w);
@@ -671,7 +783,29 @@ export class Connection {
         this.harnessId = msg.harness;
         if (msg.fork && (msg.harness !== "claude" || !msg.resume)) throw new Error("대화 갈라지기는 Claude 채팅의 지난 세션에서만 됩니다");
         if (msg.branch !== undefined && !msg.worktree) throw new Error("가지를 고르면 worktree 이름도 줘야 합니다");
-        return this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork, msg.branch, msg.fromTerm);
+        await this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork, msg.branch, msg.fromTerm, origin);
+        return;
+      case "chat.setup.retry": {
+        if (origin === "phone") throw new Error("worktree 준비는 맥에서 해 주세요");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const key = this.tkey(w.id, msg.chatId);
+        const retry = this.retries.get(key);
+        // 두 번 눌러도 한 번만.
+        this.retries.delete(key);
+        await retry?.();
+        return;
+      }
+      case "chat.setup.answer": {
+        if (origin === "phone") throw new Error("worktree 준비는 맥에서 승인해 주세요");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const key = this.tkey(w.id, msg.chatId);
+        const ask = this.asks.get(key);
+        // 지난 물음에 대한 답은 버린다. 두 번 눌러도 한 번만.
+        if (!ask || ask.id !== msg.id || typeof msg.allow !== "boolean") return;
+        this.asks.delete(key);
+        await ask.open({ id: msg.id, allow: msg.allow });
+        return;
+      }
       case "chat.send": {
         const w = this.requireWorkspace(msg.workspaceId);
         const chatId = msg.chatId ?? DEFAULT_CHAT;
@@ -691,31 +825,35 @@ export class Connection {
         await this.goals.start({ ...start, workspaceId: w.id, cwd: chat.cwd, lastReply: this.lastReply(w.id, msg.chatId) });
         return;
       }
+      case "limits.get":
+        return this.sendLimits();
+      case "limits.set":
+        await this.deps.limits?.setSettings(msg);
+        return this.sendLimits();
+      case "project.list":
+      case "project.describe":
+      case "project.remove": {
+        const projects = this.deps.projects;
+        if (!projects) return;
+        if (msg.type === "project.describe") await projects.describe(msg.id, msg.description);
+        if (msg.type === "project.remove") await projects.remove(msg.id);
+        this.send({ type: "projects", list: await projects.list() });
+        return;
+      }
       case "goal.pause":
-        await this.goals?.pause(msg.goalId, USER_PAUSE.pause);
-        return;
-      case "goal.stop": {
-        if (!this.goals) return;
-        const goal = await this.goals.find(msg.goalId);
-        const running = goal.status === "running" || goal.status === "waiting-user";
-        await this.goals.stop(goal.id);
-        if (running) await this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId)?.session.interrupt();
-        return;
-      }
-      case "goal.resume": {
-        if (!this.goals) return;
-        const goal = await this.goals.find(msg.goalId);
-        const chat = this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
-        if (!chat) throw new Error("목표의 채팅을 먼저 열어 주세요");
-        if (chat.busy) throw new Error("응답이 끝난 뒤에 재개해 주세요");
-        return this.goals.resume(goal.id, this.lastReply(goal.workspaceId, goal.chatId));
-      }
+        return this.controlGoal(msg.goalId, "pause");
+      case "goal.stop":
+        return this.controlGoal(msg.goalId, "stop");
+      case "goal.resume":
+        return this.controlGoal(msg.goalId, "resume");
       case "goal.reply":
         await this.goals?.reply(msg.goalId, msg.text);
         return;
       case "goal.list": {
         const w = this.requireWorkspace(msg.workspaceId);
-        this.send({ type: "goal.list", workspaceId: w.id, goals: (await this.goals?.list(w.id)) ?? [] });
+        const real = this.realDirs.get(w.id) ?? w.id;
+        const hosted = real === w.id || !this.screen ? [] : ((await this.goals?.list(real)) ?? []).map((g) => ({ ...g, workspaceId: w.id }));
+        this.send({ type: "goal.list", workspaceId: w.id, goals: [...((await this.goals?.list(w.id)) ?? []), ...hosted] });
         return;
       }
       case "squad.plan": {
@@ -728,8 +866,13 @@ export class Connection {
         return;
       }
       case "squad.approve":
-        await this.squads?.approve(msg.squadId, msg.tasks);
+        await this.squads?.approve(msg.squadId, msg.tasks, { autonomy: msg.autonomy, verify: msg.verify });
         return;
+      case "squad.compare":
+      case "squad.merge": {
+        if (origin === "phone") throw new Error("분업 비교·합치기는 맥에서만 할 수 있습니다");
+        return this.squadDiff(msg);
+      }
       case "squad.pause":
         await this.squads?.pause(msg.squadId);
         return;
@@ -846,6 +989,24 @@ export class Connection {
         this.send({ type: "commands", workspaceId: w.id, list: await listCommands(w.ws) });
         return;
       }
+      case "worktree.setup.get":
+      case "worktree.setup.save": {
+        // 여기 저장한 명령은 맥에서 실행된다. 읽고 정하는 것 모두 맥 화면에서만 한다.
+        if (origin === "phone") throw new Error("폰에서는 worktree 준비 설정을 쓸 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        if (w.ws.dir === this.chatDir()) throw new Error("일반 채팅에는 worktree가 없습니다");
+        const saving = msg.type === "worktree.setup.save";
+        const failed = saving
+          ? await this.setups.save(w.ws.dir, { command: msg.command, files: msg.files }).then(
+              () => undefined,
+              (e: Error) => e.message,
+            )
+          : undefined;
+        const now = await this.setups.get(w.ws.dir);
+        const error = failed ?? now.error;
+        this.send({ type: "worktree.setup", workspaceId: w.id, setup: now.setup ?? { command: "", files: [] }, ...(saving && !failed && { saved: true as const }), ...(error && { error }) });
+        return;
+      }
       case "worktree.list":
         return this.sendWorktrees(this.requireWorkspace(msg.workspaceId));
       case "branch.list": {
@@ -863,7 +1024,7 @@ export class Connection {
       }
       case "git.pr": {
         const w = this.requireWorkspace(msg.workspaceId);
-        this.send({ type: "git.pr", workspaceId: w.id, pr: await gitPr(w.ws.dir) });
+        this.send({ type: "git.pr", workspaceId: w.id, ...(await lookupPr(w.ws.dir, this.deps.gh)) });
         return;
       }
       case "git.issue": {
@@ -893,7 +1054,8 @@ export class Connection {
       case "git.diff": {
         const w = this.requireWorkspace(msg.workspaceId);
         const image = await gitImageDiff(w.ws.dir, msg.path);
-        this.send({ type: "git.diff", workspaceId: w.id, path: msg.path, diff: await gitDiff(w.ws.dir, msg.path), ...(image && { image }) });
+        const { diff, discard } = await diffWithDiscard(w.ws.dir, msg.path, () => gitDiff(w.ws.dir, msg.path));
+        this.send({ type: "git.diff", workspaceId: w.id, path: msg.path, diff, ...(image && { image }), discard });
         return;
       }
       case "git.diffAll": {
@@ -914,6 +1076,83 @@ export class Connection {
           (e: Error) => e.message,
         );
         this.send(error ? { type: "git.commit", workspaceId: w.id, error } : { type: "git.commit", workspaceId: w.id });
+        this.send({ type: "git", workspaceId: w.id, status: await gitStatus(w.ws.dir) });
+        return;
+      }
+      case "git.push": {
+        // 원격에 쓰는 일은 맥 화면에서 직접 누를 때만 한다.
+        if (origin === "phone") throw new Error("폰에서는 push할 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const { branch, confirmMain } = msg;
+        if (typeof branch !== "string" || !branch || (confirmMain !== undefined && typeof confirmMain !== "string")) throw new Error("push 요청이 올바르지 않습니다");
+        const result = await gitPush(w.ws.dir, { branch, ...(confirmMain !== undefined && { confirmed: confirmMain }) }).then(
+          ({ remote, upstreamSet, upstream }) => ({ done: { remote, ...(upstreamSet && { upstreamSet }), ...(upstream && { upstream }) } }),
+          (e: Error) => ({ error: e.message }),
+        );
+        this.send({ type: "git.push", workspaceId: w.id, branch, ...result });
+        this.send({ type: "git", workspaceId: w.id, status: await gitStatus(w.ws.dir) });
+        return;
+      }
+      case "git.prDraft": {
+        if (origin === "phone") throw new Error("폰에서는 PR을 만들 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const result = await prDraft(w.ws.dir, this.deps.gh ?? ghExec(), this.deps.prWriter).then(
+          (draft) => ({ draft }),
+          (e: Error) => ({ error: e.message }),
+        );
+        this.send({ type: "git.prDraft", workspaceId: w.id, ...result });
+        return;
+      }
+      case "git.prCreate": {
+        // 원격에 쓰는 일은 맥 화면에서 직접 누를 때만 한다.
+        if (origin === "phone") throw new Error("폰에서는 PR을 만들 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const { branch, base, title, body, draft } = msg;
+        if ([branch, base, title, body].some((v) => typeof v !== "string") || (draft !== undefined && draft !== true)) throw new Error("PR 요청이 올바르지 않습니다");
+        if (this.creatingPr.has(w.id)) throw new Error("PR을 만드는 중입니다");
+        this.creatingPr.add(w.id);
+        const gh = this.deps.gh ?? ghExec();
+        const result = await prCreate(w.ws.dir, { branch, base, title, body, draft: draft === true }, gh)
+          .then(
+            (url) => ({ url }),
+            (e: Error) => ({ error: e.message }),
+          )
+          .finally(() => this.creatingPr.delete(w.id));
+        this.send({ type: "git.prCreate", workspaceId: w.id, ...result });
+        if ("url" in result) this.send({ type: "git.pr", workspaceId: w.id, ...(await lookupPr(w.ws.dir, this.deps.gh)) });
+        return;
+      }
+      case "git.ciLog": {
+        if (origin === "phone") throw new Error("폰에서는 CI 로그를 읽을 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const result = await ciFailure(w.ws.dir, this.deps.gh ?? ghExec()).then(
+          (r) => ({ result: r }),
+          (e: Error) => ({ error: e.message }),
+        );
+        this.send({ type: "git.ciLog", workspaceId: w.id, ...result });
+        return;
+      }
+      case "git.prComments": {
+        if (origin === "phone") throw new Error("폰에서는 리뷰 코멘트를 읽을 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const result = await prComments(w.ws.dir, this.deps.gh ?? ghExec()).then(
+          (r) => ({ result: r }),
+          (e: Error) => ({ error: e.message }),
+        );
+        this.send({ type: "git.prComments", workspaceId: w.id, ...result });
+        return;
+      }
+      case "git.discard": {
+        // 파일의 수정을 지우는 일은 맥 화면에서 직접 누를 때만 한다.
+        if (origin === "phone") throw new Error("폰에서는 변경을 버릴 수 없습니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const { path: file, hunk, rev } = msg;
+        if (typeof file !== "string" || typeof rev !== "string" || !Number.isInteger(hunk) || hunk < 0) throw new Error("버리기 요청이 올바르지 않습니다");
+        const error = await this.discard(w, { path: file, hunk, rev }).then(
+          () => undefined,
+          (e: Error) => e.message,
+        );
+        this.send({ type: "git.discard", workspaceId: w.id, path: file, ...(error && { error }) });
         this.send({ type: "git", workspaceId: w.id, status: await gitStatus(w.ws.dir) });
         return;
       }
@@ -990,7 +1229,7 @@ export class Connection {
     this.send({ type: "secrets", workspaceId, packId: pack.manifest.id, names });
   }
 
-  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true, branch?: string, fromTerm?: string): Promise<void> {
+  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true, branch?: string, fromTerm?: string, origin?: "phone", answer?: SetupAnswer): Promise<{ setupFailed: string } | void> {
     const w = this.requireWorkspace(workspaceId);
     const { ws } = w;
     if (w.loading) await w.loading;
@@ -1001,6 +1240,11 @@ export class Connection {
     if (worktree && !this.deps.worktreeRoot) throw new Error("worktree 폴더가 정해지지 않아 worktree 채팅을 열 수 없습니다");
     const wt = worktree ? await ensureWorktree(ws.dir, this.deps.worktreeRoot!, worktree, branch) : undefined;
     const cwd = wt?.cwd ?? ws.dir;
+    // 폰 요청으로는 맥에서 준비 명령이 시작되지 않는다. 열려 있던 채팅을 닫기 전에 거절한다.
+    if (wt && origin === "phone") {
+      const { setup, error } = await this.setups.get(ws.dir);
+      if (error || (setup && !(await isPrepared(ws.dir, cwd, setup)))) throw new PhoneRefusal("이 worktree는 아직 준비되지 않았습니다. 맥에서 준비해 주세요");
+    }
     await this.closeChat(w.id, chatId);
     this.transcripts.delete(this.tkey(w.id, chatId));
     let fresh = false;
@@ -1013,6 +1257,14 @@ export class Connection {
         resume = undefined;
         fresh = true;
       }
+    }
+
+    if (wt) {
+      // fromTerm의 터미널은 이미 닫았으므로 다시 열 때는 넘기지 않는다.
+      const again = (next?: SetupAnswer) => this.openChat(harness, w.id, chatId, resume, worktree, fork, branch, undefined, undefined, next);
+      const failed = await this.prepareWorktree(w, chatId, worktree!, wt, origin, again, answer);
+      if (failed === "cancelled") return;
+      if (failed) return { setupFailed: failed.message };
     }
 
     const packs = chatOnly ? [] : [...w.packs].flatMap(([id, slot]) => (slot.pack ? [{ id, pack: slot.pack }] : []));
@@ -1079,6 +1331,7 @@ export class Connection {
       ...(chatOnly ? { chatOnly } : {}),
       // 고른 가지로 만든 worktree는 남의 가지일 수 있어 그 안의 .claude 훅·설정을 읽지 않는다. 만들 때 남긴 표시로 정하므로 다시 열 때도 같다.
       ...(wt && !wt.trusted ? { untrusted: true as const } : {}),
+      ...(this.deps.limits ? { costs: this.deps.limits.sessions } : {}),
     });
     // 이어 연 세션은 처음 열 때 이미 안내문을 받았다.
     w.chats.set(chatId, { session, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly });
@@ -1089,6 +1342,127 @@ export class Connection {
     this.send({ type: "chat.ready", workspaceId: w.id, chatId, ...(wt ? { worktree: wt } : {}), ...(fresh ? { fresh: true as const } : {}) });
     const options = await session.options?.();
     if (options) this.send({ type: "chat.options", workspaceId: w.id, chatId, ...options });
+  }
+
+  /** 끝난 분업의 하위 작업 하나를 비교하거나 합친다. 합치는 길은 사용자가 보낸 squad.merge 하나뿐이다. */
+  private async squadDiff(msg: Extract<ClientMsg, { type: "squad.compare" | "squad.merge" }>): Promise<void> {
+    if (!this.squads || !this.deps.worktreeRoot) throw new Error("분업을 쓸 수 없는 서버입니다");
+    const { squad, task } = await this.squads.finishedTask(msg.squadId, msg.taskId);
+    const w = this.requireWorkspace(squad.workspaceId);
+    const branch = `gaon/${task.name}`;
+    const worktree = (await listWorktrees(w.ws.dir, this.deps.worktreeRoot)).find((x) => x.name === task.name)?.path;
+    const target: Target = { dir: w.ws.dir, branch, ...(worktree && { worktree }) };
+    let error: string | undefined;
+    let notice: string | undefined;
+    if (msg.type === "squad.merge") {
+      let committed = false;
+      try {
+        notice = await this.mergeTask(w, squad.id, task, target, msg.seen, () => (committed = true));
+      } catch (e) {
+        error = e instanceof Error ? e.message : String(e);
+        if (committed) error += `\n\n커밋하지 않았던 변경은 ${branch}에 커밋해 두었고 그대로 남아 있습니다. 다시 비교해 합칠 수 있습니다.`;
+      }
+    }
+    const view = await compareSquadTask(target).catch((e: Error) => {
+      error ??= e.message;
+      return undefined;
+    });
+    this.send({ type: "squad.compare", workspaceId: w.id, squadId: squad.id, taskId: task.id, ...(view && { view }), ...(error && { error }), ...(notice && { notice }) });
+  }
+
+  private async mergeTask(w: OpenWorkspace & { id: string }, squadId: string, task: SquadTask, target: Target, seen: SquadSeen, committed: () => void): Promise<string> {
+    if (!seen || [seen.into, seen.head, seen.tip, seen.tree].some((v) => typeof v !== "string")) throw new Error("확인한 내용이 없습니다. 다시 비교해 주세요");
+    const top = await gitRoot(w.ws.dir);
+    const dirs = [top, ...(target.worktree ? [target.worktree] : [])];
+    if (dirs.some((d) => overlaps(activeTurns, d))) throw new Error("현재 폴더나 하위 작업의 채팅이 응답 중입니다. 끝난 뒤에 합쳐 주세요");
+    if (dirs.some((d) => overlaps(activeRewinds, d))) throw new Error("이 폴더의 파일을 바꾸는 중입니다. 잠시 뒤에 다시 눌러 주세요");
+    // 확인과 잠금 사이에 await가 없어 겹쳐 온 요청은 하나만 지나간다. 잠근 동안에는 그 폴더의 채팅도 보내지 못한다.
+    const locks = dirs.map((cwd) => ({ cwd }));
+    for (const lock of locks) activeRewinds.add(lock);
+    try {
+      if (await this.goalIn(w, top)) throw new Error("이 폴더에서 목표가 진행 중입니다. 목표를 멈춘 뒤에 합쳐 주세요");
+      if (task.merged && task.merged.tree === seen.tree) throw new Error(`이미 ${task.merged.into}에 합쳤습니다`);
+      const merged = await mergeSquadTask(target, task.name, seen, committed);
+      await this.squads!.markMerged(squadId, task.id, { into: merged.into, commit: merged.commit, tree: merged.tree });
+      return merged.warning ?? `${merged.into}에 합쳤습니다`;
+    } finally {
+      for (const lock of locks) activeRewinds.delete(lock);
+    }
+  }
+
+  /** 저장된 준비를 마친 뒤에 채팅을 연다. 열지 말아야 하면 이유를 돌려준다. */
+  private async prepareWorktree(
+    w: OpenWorkspace & { id: string },
+    chatId: string,
+    name: string,
+    wt: { cwd: string; branch: string; trusted: boolean },
+    origin: "phone" | undefined,
+    again: (answer?: SetupAnswer) => Promise<unknown>,
+    answer?: SetupAnswer,
+  ): Promise<{ message: string } | "cancelled" | undefined> {
+    const key = this.tkey(w.id, chatId);
+    const tell = (state: "ask" | "running" | "failed" | "skipped" | "done", message?: string, output?: string, ask?: SetupAsk) =>
+      this.send({ type: "chat.setup", workspaceId: w.id, chatId, worktree: name, state, ...(message && { message }), ...(output && { output }), ...(ask && { ask }) });
+    const abort = new AbortController();
+    this.opening.set(key, abort);
+    try {
+      const { setup, error } = await this.setups.get(w.ws.dir);
+      if (abort.signal.aborted) return "cancelled";
+      if (!setup && !error) return;
+      // 폰에서는 위에서 준비가 끝난 것만 통과시켰다. 그사이 바뀌었어도 실행하지 않고 묻지도 않는다.
+      if (origin === "phone") return;
+      let commit: string | undefined;
+      // 직접 고른 가지는 남의 코드일 수 있다. 설치 명령이 그 가지의 스크립트를 돌리므로 먼저 묻는다.
+      if (!wt.trusted) {
+        if (!setup) return void tell("skipped", `직접 고른 가지라 준비를 실행하지 않았습니다. ${error}`);
+        if (await isPrepared(w.ws.dir, wt.cwd, setup)) return;
+        if (answer && !answer.allow) return void tell("skipped", "준비(파일 복사·명령)를 실행하지 않고 열었습니다");
+        const top = (await exec(w.ws.dir, ["rev-parse", "--show-toplevel"])).trim();
+        commit = await headOf(path.join(this.deps.worktreeRoot!, path.basename(top), name));
+        const id = sha(JSON.stringify([wt.cwd, setup.command, setup.files, commit]));
+        if (abort.signal.aborted) return "cancelled";
+        // 승인은 화면에 보인 내용에만 유효하다. 그사이 명령·파일·커밋이 바뀌었으면 다시 묻는다.
+        if (answer?.id !== id) {
+          this.asks.set(key, { id, open: again });
+          tell("ask", answer ? "승인한 뒤 내용이 바뀌었습니다. 다시 확인해 주세요" : undefined, undefined, { id, command: setup.command, files: setup.files, branch: wt.branch, commit });
+          return { message: "직접 고른 가지라 준비를 실행할지 먼저 정해 주세요" };
+        }
+      }
+      let result: { message: string; output: string } | undefined;
+      if (error) result = { message: error, output: "" };
+      else {
+        let shown = 0;
+        let later: ReturnType<typeof setTimeout> | undefined;
+        let latest = { message: "", output: "" };
+        const flush = () => {
+          later = undefined;
+          shown = Date.now();
+          tell("running", latest.message, latest.output);
+        };
+        const done = await prepare({ source: w.ws.dir, cwd: wt.cwd, setup: setup!, commit, timeoutMs: this.deps.setupTimeoutMs }, abort.signal, (p) => {
+          latest = { message: p.step === "copy" ? "파일 복사 중" : "준비 명령 실행 중", output: p.output };
+          // 출력이 쏟아져도 화면에는 0.2초에 한 번만 보낸다.
+          if (Date.now() - shown >= 200) flush();
+          else later ??= setTimeout(flush, 200);
+        });
+        clearTimeout(later);
+        if (abort.signal.aborted) return "cancelled";
+        if (!done.ok) result = done;
+        else tell("done");
+      }
+      if (!result) return;
+      this.retries.set(key, () => again());
+      tell("failed", result.message, result.output);
+      return { message: result.message };
+    } finally {
+      if (this.opening.get(key) === abort) this.opening.delete(key);
+    }
+  }
+
+  /** 열쇠가 prefix로 시작하는 준비를 취소한다. */
+  private cancelOpening(prefix: string): void {
+    for (const [key, abort] of this.opening) if (key.startsWith(prefix)) abort.abort();
+    for (const map of [this.retries, this.asks]) for (const key of map.keys()) if (key.startsWith(prefix)) map.delete(key);
   }
 
   private async openTerm(msg: Extract<ClientMsg, { type: "term.open" }>): Promise<void> {
@@ -1132,7 +1506,7 @@ export class Connection {
     if (chat.busy) throw new Error("이전 응답이 끝나지 않았습니다");
     // 화면은 이미 "응답 중"이므로 던지지 않고 그 채팅의 실패로 알려 끝낸다.
     if (overlaps(activeRewinds, chat.cwd)) {
-      this.send({ type: "chat.event", workspaceId: w.id, chatId, event: { type: "error", kind: "failed", message: "이 폴더의 파일을 되돌리는 중입니다. 끝난 뒤에 다시 보내 주세요." } });
+      this.send({ type: "chat.event", workspaceId: w.id, chatId, event: { type: "error", kind: "failed", message: "이 폴더의 파일을 바꾸는 중입니다. 끝난 뒤에 다시 보내 주세요." } });
       return { reply: "", error: "failed" };
     }
     chat.busy = true;
@@ -1158,6 +1532,7 @@ export class Connection {
       }
       for (const m of parseMarkers(reply)) this.send({ type: "maker.suggest", skill: m.skillSuggest, pack: m.packDraft });
       result.reply = reply;
+      if (ranWithoutCost(result.costUsd, result.error)) result.costUnknown = true;
       if (origin !== "goal") await this.goals?.observed(w.id, chatId, reply);
       return result;
     } finally {
@@ -1167,9 +1542,35 @@ export class Connection {
   }
 
   /** 파일 되돌리기. 하는 동안 이 채팅과 같은 폴더의 전송을 막는다. 거절 사유는 던진다. */
+  /** 이 폴더에서 목표가 진행 중인가. 목표는 턴 사이(비서가 판단 중)에도 곧 파일을 고친다. */
+  private async goalIn(w: { id: string } & OpenWorkspace, dir: string): Promise<boolean> {
+    for (const g of (await this.goals?.list(w.id)) ?? []) {
+      if (!["running", "deciding", "waiting-user"].includes(g.status)) continue;
+      const cwd = w.chats.get(g.chatId)?.cwd;
+      if (cwd === undefined || overlaps(new Set([{ cwd }]), dir)) return true;
+    }
+    return false;
+  }
+
+  /** 되돌리기와 같은 조건: 같은 폴더에서 누가 파일을 고치는 동안에는 버리지 않고, 버리는 동안에는 전송을 막는다. */
+  private async discard(w: { id: string } & OpenWorkspace, want: { path: string; hunk: number; rev: string }): Promise<void> {
+    const top = await gitRoot(w.ws.dir);
+    if (overlaps(activeTurns, top)) throw new Error("이 폴더의 채팅이 응답 중입니다. 끝난 뒤에 버려 주세요");
+    if (overlaps(activeRewinds, top)) throw new Error("이 폴더의 파일을 바꾸는 중입니다. 잠시 뒤에 다시 눌러 주세요");
+    const lock = { cwd: top };
+    activeRewinds.add(lock);
+    try {
+      if (await this.goalIn(w, top)) throw new Error("이 폴더에서 목표가 진행 중입니다. 목표를 멈춘 뒤에 버려 주세요");
+      await discardHunk(w.ws.dir, want);
+    } finally {
+      activeRewinds.delete(lock);
+    }
+  }
+
   private async rewind(w: { id: string } & OpenWorkspace, chatId: string, uuid: string, apply: boolean): Promise<RewindView> {
     const chat = w.chats.get(chatId);
-    if (!chat) throw new Error("채팅이 열려 있지 않습니다");
+    // 터미널로 보는 동안에는 서버에 채팅이 없다.
+    if (!chat) throw new Error("채팅이 열려 있지 않습니다. 터미널로 보는 중이면 채팅으로 바꾼 뒤에 되돌릴 수 있습니다");
     if (!chat.session.rewind) throw new Error(w.ws.dir === this.chatDir() ? "파일을 고치지 않는 채팅이라 되돌릴 것이 없습니다" : "파일 되돌리기는 Claude 채팅에서만 됩니다");
     if (chat.busy) throw new Error("응답이 끝난 뒤에 되돌릴 수 있습니다");
     if (overlaps(activeTurns, chat.cwd)) throw new Error("같은 폴더의 다른 채팅이 응답 중입니다. 끝난 뒤에 되돌려 주세요");
@@ -1180,12 +1581,7 @@ export class Connection {
     const lock = { cwd: chat.cwd };
     activeRewinds.add(lock);
     try {
-      // 목표는 턴 사이(비서가 판단 중)에도 곧 파일을 고친다.
-      for (const g of (await this.goals?.list(w.id)) ?? []) {
-        if (!["running", "deciding", "waiting-user"].includes(g.status)) continue;
-        const cwd = w.chats.get(g.chatId)?.cwd;
-        if (cwd === undefined || overlaps(new Set([{ cwd }]), chat.cwd)) throw new Error("이 폴더에서 목표가 진행 중입니다. 목표를 멈춘 뒤에 되돌려 주세요");
-      }
+      if (await this.goalIn(w, chat.cwd)) throw new Error("이 폴더에서 목표가 진행 중입니다. 목표를 멈춘 뒤에 되돌려 주세요");
       const preview = await chat.session.rewind(uuid, true);
       if (!preview.canRewind) return { state: "error", message: rewindError(preview.error) };
       const files = preview.filesChanged ?? [];
@@ -1203,8 +1599,22 @@ export class Connection {
           ...(this.terminals.usesDir(chat.cwd) ? { terminal: true as const } : {}),
         };
       }
-      const done = await chat.session.rewind(uuid, false);
-      return done.canRewind ? { state: "done", skipped: done.skippedLinks ?? 0 } : { state: "error", message: rewindError(done.error) };
+      // 하나도 되돌리지 못하면 CLI는 canRewind false가 아니라 예외를 던지기도 한다.
+      const done = await chat.session.rewind(uuid, false).catch((e) => ({ canRewind: false, error: e instanceof Error ? e.message : String(e), skippedLinks: 0 }));
+      if (!done.canRewind) return { state: "error", message: rewindError(done.error) };
+      // CLI는 건너뛴 링크만 센다. 읽기 전용 등으로 못 되돌린 파일은 성공처럼 보이므로, 다시 미리 봐서 남은 것을 찾는다.
+      const left = await chat.session.rewind(uuid, true).then(
+        (r) => (r.canRewind ? (r.filesChanged ?? []) : undefined),
+        () => undefined,
+      );
+      const skipped = Math.max(done.skippedLinks ?? 0, left?.length ?? 0);
+      return {
+        state: "done",
+        skipped,
+        ...(left?.length ? { files: left.map((f) => displayPath(chat.cwd, f)) } : {}),
+        ...(skipped > 0 && skipped >= files.length ? { none: true as const } : {}),
+        ...(left ? {} : { unchecked: true as const }),
+      };
     } finally {
       chat.busy = false;
       activeRewinds.delete(lock);
@@ -1269,17 +1679,22 @@ export class Connection {
     return {
       openTask: async (squad, task) => {
         const chatId = `sq-${squad.id.slice(0, 6)}-${task.name}`;
-        await this.openChat("claude", squad.workspaceId, chatId, undefined, task.name);
+        // 준비를 물은 채팅은 답한 뒤에 열려 있다. 다시 열면 또 묻게 되므로 그대로 쓴다.
+        const ready = this.workspaces.get(squad.workspaceId)?.chats.get(chatId);
+        if (ready) return { chatId, cwd: ready.cwd };
+        const opened = await this.openChat("claude", squad.workspaceId, chatId, undefined, task.name);
+        if (opened) throw new SetupFailed(opened.setupFailed);
         const chat = this.workspaces.get(squad.workspaceId)?.chats.get(chatId);
         if (!chat) throw new Error("하위 작업 채팅을 열지 못했습니다");
         return { chatId, cwd: chat.cwd };
       },
-      startGoal: (squad, task, at, maxUsd) => goals().start({ text: task.text, workspaceId: squad.workspaceId, chatId: at.chatId, cwd: at.cwd, maxUsd, lastReply: "" }),
+      startGoal: (squad, task, at, maxUsd) => goals().start({ text: task.text, workspaceId: squad.workspaceId, chatId: at.chatId, cwd: at.cwd, maxUsd, autonomy: squad.autonomy, verify: squad.verify, lastReply: "" }),
       resumeGoal: async (goal, task) => {
         let chat = this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
         // 화면이 아직 다시 열지 않았으면 같은 worktree로 연다(세션은 새로 시작한다).
         if (!chat) {
-          await this.openChat("claude", goal.workspaceId, goal.chatId, undefined, task.name);
+          const opened = await this.openChat("claude", goal.workspaceId, goal.chatId, undefined, task.name);
+          if (opened) throw new SetupFailed(opened.setupFailed);
           chat = this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
         }
         if (!chat) throw new Error("하위 작업 채팅을 열지 못했습니다");
@@ -1298,9 +1713,118 @@ export class Connection {
         const w = this.requireWorkspace(workspaceId);
         return this.deps.worktreeRoot ? (await listWorktrees(w.ws.dir, this.deps.worktreeRoot)).map((x) => x.name) : [];
       },
+      cancelOpen: (squad, task) => this.opening.get(this.tkey(squad.workspaceId, `sq-${squad.id.slice(0, 6)}-${task.name}`))?.abort(),
+      takenBranches: async (workspaceId) => {
+        const w = this.requireWorkspace(workspaceId);
+        return (await exec(w.ws.dir, ["for-each-ref", "--format=%(refname)", "refs/heads/gaon/"])).split("\n").flatMap((ref) => (ref ? [ref.slice("refs/heads/gaon/".length)] : []));
+      },
       diffStat: changeSummary,
       changed: (squad) => this.send({ type: "squad.update", squad }),
+      spent: (usd) => void this.deps.limits?.spend(usd),
+      spentUnknown: (id, maxUsd) => void this.deps.limits?.unknown(id, maxUsd),
     };
+  }
+
+  /** 비서 대화에서 누른 목표의 채팅을 이 창에 연다. */
+  private async showGoalChat(goalId: string): Promise<void> {
+    const host = this.deps.host;
+    if (!host || !this.screen) throw new Error("비서가 돌린 채팅을 열 수 없는 서버입니다");
+    const { dir, chatId } = await host.openGoal(goalId);
+    // 폴더를 열면 호스트 채팅이 함께 보인다.
+    if (this.screen.idFor(dir) === undefined) await this.dispatch({ type: "workspace.open", dir });
+    else host.show(dir, this.screen);
+    const workspaceId = this.screen.idFor(dir);
+    if (workspaceId !== undefined) this.send({ type: "chief.chat", workspaceId, chatId });
+  }
+
+  /** 목표의 일시정지·재개·중단. 화면의 단추와 비서의 명령이 같은 길을 쓴다. 못 하면 던진다. */
+  async controlGoal(goalId: string, action: "pause" | "resume" | "stop"): Promise<void> {
+    if (!this.goals) return;
+    if (action === "pause") return this.goals.pause(goalId, USER_PAUSE.pause);
+    const goal = await this.goals.find(goalId);
+    const chat = () => this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
+    if (action === "resume") {
+      const open = chat();
+      if (!open) throw new Error("목표의 채팅을 먼저 열어 주세요");
+      if (open.busy) throw new Error("응답이 끝난 뒤에 재개해 주세요");
+      return this.goals.resume(goal.id, this.lastReply(goal.workspaceId, goal.chatId));
+    }
+    // 일시정지한 뒤에도 이 목표가 시킨 턴은 돌고 있을 수 있다.
+    const running = goal.status === "running" || goal.status === "waiting-user" || this.goals.inTurn(goal.id);
+    await this.goals.stop(goal.id);
+    if (!running) return;
+    // 멈춘 턴이 기다리던 권한은 거절한다.
+    for (const [id, p] of this.permissions) {
+      if (p.workspaceId !== goal.workspaceId || p.chatId !== goal.chatId) continue;
+      p.resolve({ allow: false });
+      this.permissions.delete(id);
+    }
+    await chat()?.session.interrupt();
+  }
+
+  /** 호스트: 폴더의 새 Claude 채팅을 열고 목표를 시작한다. 상한에 막히면 채팅도 남기지 않고 던진다. */
+  async hostStart(dir: string, chatId: string, start: GoalStart): Promise<Goal> {
+    if (!this.goals) throw new Error("목표 모드를 쓸 수 없는 서버입니다");
+    const ws = await openWorkspace(dir);
+    if (ws.dir !== dir || ws.dir === this.chatDir()) throw new Error("이 폴더에서는 목표를 시작할 수 없습니다");
+    await this.addWorkspace(ws);
+    await this.openChat("claude", ws.dir, chatId);
+    const chat = this.workspaces.get(ws.dir)?.chats.get(chatId);
+    if (!chat) throw new Error("채팅을 열지 못했습니다");
+    this.askFirst(chat);
+    try {
+      return await this.goals.start({ ...start, workspaceId: ws.dir, chatId, cwd: chat.cwd, lastReply: "" });
+    } catch (e) {
+      await this.closeChat(ws.dir, chatId);
+      throw e;
+    }
+  }
+
+  /** 호스트: 지난 채팅을 다시 연다. 목록에 없는 폴더는 열지 않는다. */
+  async hostOpen(dir: string, chatId: string, sessionId?: string): Promise<void> {
+    const listed = (await this.deps.projects?.list())?.find((p) => p.path === dir);
+    if (!listed) throw new Error("목록에 없는 프로젝트의 채팅입니다");
+    await this.deps.projects!.resolve(listed.id);
+    const ws = await openWorkspace(dir);
+    if (ws.dir !== dir || ws.dir === this.chatDir()) throw new Error("이 폴더의 채팅은 열 수 없습니다");
+    await this.addWorkspace(ws);
+    const lost = !!sessionId && !!this.deps.history?.has && !(await this.deps.history.has(ws.dir, sessionId));
+    await this.openChat("claude", ws.dir, chatId, lost ? undefined : sessionId);
+    const chat = this.workspaces.get(ws.dir)?.chats.get(chatId);
+    if (chat) this.askFirst(chat);
+  }
+
+  /** 시작 권한 모드를 비워 두지 않는다(설정의 defaultMode에 맡기지 않는다). 바꾸는 것은 사용자가 그 채팅에서 한다. */
+  private askFirst(chat: Chat): void {
+    chat.session.configure?.({ permissionMode: "default" });
+  }
+
+  /** 호스트 채팅의 지금 상태. 없으면 undefined. */
+  hostChat(workspaceId: string, chatId: string): PhoneChat | undefined {
+    return this.phoneSnapshot().find((w) => w.workspaceId === workspaceId)?.chats.find((c) => c.chatId === chatId);
+  }
+
+  hostSnapshot(): PhoneWorkspace[] {
+    return this.phoneSnapshot();
+  }
+
+  hasPermission(id: string): boolean {
+    return this.permissions.has(id);
+  }
+
+  findGoal(id: string): Promise<Goal | undefined> {
+    return this.goals?.find(id).catch(() => undefined) ?? Promise.resolve(undefined);
+  }
+
+  private async sendLimits(): Promise<void> {
+    const limits = this.deps.limits;
+    if (!limits) return;
+    const settings = await limits.settings();
+    const spent = await limits.spentToday().then(
+      (spentUsd) => ({ spentUsd }),
+      (e: Error) => ({ error: e.message }),
+    );
+    this.send({ type: "limits", ...settings, ...spent });
   }
 
   private lastReply(workspaceId: string, chatId: string): string {
@@ -1324,6 +1848,10 @@ export class Connection {
   }
 
   private async closeChat(workspaceId: string, chatId: string): Promise<void> {
+    const key = this.tkey(workspaceId, chatId);
+    this.opening.get(key)?.abort();
+    this.retries.delete(key);
+    this.asks.delete(key);
     const w = this.workspaces.get(workspaceId);
     const chat = w?.chats.get(chatId);
     if (!w || !chat) return;
@@ -1367,6 +1895,8 @@ export class Connection {
     const wt = root ? (await listWorktrees(w.ws.dir, root)).find((x) => x.name === name) : undefined;
     if (!wt) throw new Error(`worktree를 찾을 수 없습니다: ${name}`);
     const inUse = [...this.workspaces.values()].some((o) => [...o.chats.values()].some((chat) => chat.cwd === wt.path || chat.cwd.startsWith(wt.path + path.sep)));
+    if (overlaps(activeRewinds, wt.path)) throw new Error(`파일을 바꾸는 중이라 지우지 않았습니다: ${wt.branch}`);
+    if (preparingIn(wt.path)) throw new Error(`준비 중이라 지우지 않았습니다: ${wt.branch}`);
     if (inUse) throw new Error(`채팅이 열려 있어 지우지 않았습니다. 그 채팅을 먼저 닫아 주세요: ${wt.branch}`);
     if (this.terminals.usesDir(wt.path)) throw new Error(`터미널이 열려 있어 지우지 않았습니다. 그 탭을 먼저 닫아 주세요: ${wt.branch}`);
     await removeWorktree(w.ws.dir, root!, name);
@@ -1391,6 +1921,9 @@ export class Connection {
   private async shutdown(): Promise<void> {
     clearInterval(this.scheduleTimer);
     this.unregister?.();
+    this.unchief?.();
+    this.detach?.();
+    this.cancelOpening("");
     const terminals = this.terminals.closeAll();
     await this.goals?.closeAll(APP_PAUSE.disconnect);
     for (const w of this.workspaces.values()) await this.closePacks(w);

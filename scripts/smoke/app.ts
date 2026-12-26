@@ -4,6 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { LOCAL_GIT, noGh } from "../noGh";
 import { openChrome, type Page } from "./chrome";
 import type { Run } from "./run";
 
@@ -46,7 +47,8 @@ async function startFakeServer(run: Run, token: string, env: Record<string, stri
   // 사용자의 환경(API 키·CLAUDE_CONFIG_DIR 등)은 넘기지 않는다.
   const child = run.spawn("node", ["--import", "tsx", "scripts/smoke/server.ts"], {
     cwd: ROOT,
-    env: { PATH: process.env.PATH, HOME: home, TMPDIR: run.dir, SHELL: "/bin/sh", LANG: "ko_KR.UTF-8", GAON_SMOKE_TOKEN: token, ...env },
+    // 화면 점검이 실제 gh를 부르지 않게 한다. gh가 필요한 점검은 env.PATH에 자기 가짜를 앞세운다.
+    env: { PATH: `${noGh(run.dir)}:${process.env.PATH}`, HOME: home, TMPDIR: run.dir, SHELL: "/bin/sh", LANG: "ko_KR.UTF-8", GAON_SMOKE_TOKEN: token, ...LOCAL_GIT, ...env },
   });
   let out = "";
   let err = "";
@@ -62,12 +64,17 @@ async function startFakeServer(run: Run, token: string, env: Record<string, stri
 }
 
 /** viteConfig: 점검용으로 고쳐 빌드할 때의 설정 파일. 없으면 제품과 같은 빌드. */
-export async function openApp(run: Run, opts: { viteConfig?: string; serverEnv?: Record<string, string>; initScript?: string } = {}): Promise<Page> {
+export async function serveApp(run: Run, opts: { viteConfig?: string; serverEnv?: Record<string, string> } = {}): Promise<string> {
   const token = randomBytes(16).toString("hex");
   const webPort = await serveStatic(run, await buildWeb(run, opts.viteConfig));
   const port = await startFakeServer(run, token, opts.serverEnv);
+  return `http://127.0.0.1:${webPort}/#port=${port}&token=${token}`;
+}
+
+export async function openApp(run: Run, opts: { viteConfig?: string; serverEnv?: Record<string, string>; initScript?: string } = {}): Promise<Page> {
+  const url = await serveApp(run, opts);
   const page = await openChrome(run);
   if (opts.initScript) await page.send("Page.addScriptToEvaluateOnNewDocument", { source: opts.initScript });
-  await page.goto(`http://127.0.0.1:${webPort}/#port=${port}&token=${token}`);
+  await page.goto(url);
   return page;
 }

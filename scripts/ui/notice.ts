@@ -28,4 +28,10 @@ export async function noticeCheck(run: Run): Promise<void> {
   await page.eval(`void window.__reveal({ workspaceId: ${item}.workspaceId, chatId: ${item}.chatId })`);
   await page.waitFor(`document.querySelectorAll('[role="tab"]')[0]?.getAttribute('aria-selected') === 'true' && document.querySelector('.msg.user')`, "고른 채팅");
   expect(true, "메뉴 막대에서 고르면 설정을 닫고 다른 탭에 있던 그 채팅으로 감");
+
+  await page.click(`document.querySelector('.chief-link')`, "비서");
+  await page.waitFor(`document.querySelector('section.chief')`, "비서 화면");
+  await page.eval(`void window.__reveal({ workspaceId: ${item}.workspaceId, chatId: ${item}.chatId })`);
+  await page.waitFor(`!document.querySelector('section.chief') && document.querySelector('.msg.user')`, "비서 화면을 닫은 채팅");
+  expect(true, "비서 화면이 열려 있어도 고른 채팅을 보여 줌");
 }

@@ -66,8 +66,10 @@ test("브라우저 칸의 webview만 읽는다", () => {
   expect(checkTarget(deps(fakeGuest({ host: {} }).guest), host, 2)).toBeUndefined();
   // 앱 창 자신(webview가 아님).
   expect(checkTarget(deps(fakeGuest({ type: "window" }).guest), host, 2)).toBeUndefined();
-  // 앱 창이 아닌 곳에서 온 요청.
-  expect(checkTarget(deps(ok.guest), {}, 2)).toBeUndefined();
+  // 앱 창이 아닌 곳에서 온 요청. 그 창에 붙은 webview여도 읽지 않는다.
+  const other = {};
+  expect(checkTarget(deps(ok.guest), other, 2)).toBeUndefined();
+  expect(checkTarget(deps(fakeGuest({ host: other }).guest), other, 2)).toBeUndefined();
   for (const id of [99, "2", 2.5, undefined]) expect(checkTarget(deps(ok.guest), host, id)).toBeUndefined();
   for (const url of ["https://example.com/", "data:text/html,x", "file:///etc/passwd", ""]) expect(checkTarget(deps(fakeGuest({ url }).guest), host, 2)).toBeUndefined();
 });

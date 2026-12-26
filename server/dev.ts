@@ -77,8 +77,11 @@ const chief = new ChiefService({
   dir: path.join(settingsDir, "chief"), open: openSession, projects, goals, limits, hasSession: claudeHistory.has,
   hub: { snapshot: () => [...hub.snapshot(), { workspaces: host.snapshot() }] },
   start: (dir, content) => host.start(dir, content),
+    reply: (goalId, text) => host.reply(goalId, text),
 });
-host.onGoal = () => void chief.publish();
+host.onGoal = (goal) => void chief.observe(goal);
+void chief.restore();
+
 
 const { startServer } = await import("./index");
 const s = await startServer({

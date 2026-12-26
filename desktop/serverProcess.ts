@@ -85,8 +85,11 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     dir: path.join(settingsDir, "chief"), open: openSession, projects, goals, limits, hasSession: claudeHistory.has,
     hub: { snapshot: () => [...hub.snapshot(), { workspaces: host.snapshot() }] },
     start: (dir, content) => host.start(dir, content),
+    reply: (goalId, text) => host.reply(goalId, text),
   });
-  host.onGoal = () => void chief.publish();
+  host.onGoal = (goal) => void chief.observe(goal);
+  void chief.restore();
+
   // 닫힌 연결은 터미널을 모두 끝냈으므로 0으로 센다.
   const connections: Connection[] = [];
   const s = await startServer({

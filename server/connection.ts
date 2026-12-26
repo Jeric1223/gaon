@@ -560,6 +560,7 @@ export class Connection {
         return;
       case "chief.draft.start":
       case "chief.draft.cancel":
+      case "chief.reply.send":
       case "chief.goal.chat":
       case "chief.open":
       case "chief.send":
@@ -575,6 +576,7 @@ export class Connection {
         else if (msg.type === "chief.stop") await chief.stop();
         else if (msg.type === "chief.model") await chief.setModel(msg.model);
         else if (msg.type === "chief.draft.cancel") await chief.cancel(msg.draftId);
+        else if (msg.type === "chief.reply.send") await chief.sendReply(msg.replyId);
         else if (msg.type === "chief.goal.chat") await this.showGoalChat(msg.goalId);
         else if (msg.type === "chief.draft.start") {
           // 되묻는 것은 누른 창에만 보낸다.

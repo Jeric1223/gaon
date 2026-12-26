@@ -5,7 +5,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ChatEvent, ServerMsg } from "../../shared/protocol";
+import type { ChatEvent, ChiefItem, ServerMsg } from "../../shared/protocol";
 import { Connection, type ConnectionDeps } from "../connection";
 import type { Decision } from "../goal/judge";
 import { GoalStore, SquadStore } from "../goal/store";
@@ -118,8 +118,9 @@ export function app() {
       interrupt: async () => {},
       close: async () => {},
     });
-    const chief = new ChiefService({ dir: path.join(tmp, "chief"), open, projects, goals, limits, start: (d, c) => host.start(d, c) });
-    host.onGoal = () => void chief.publish();
+    const chief = new ChiefService({ dir: path.join(tmp, "chief"), open, projects, goals, limits, start: (d, c) => host.start(d, c), reply: (g, t) => host.reply(g, t) });
+    host.onGoal = (goal) => void chief.observe(goal);
+    await chief.restore();
 
     const window = () => {
       const sent: ServerMsg[] = [];
@@ -135,12 +136,15 @@ export function app() {
       await chief.start(id, content);
       return (await chief.state()).drafts[id]!.goalId!;
     };
+    const items = async (type: ChiefItem["type"]) => (await chief.state()).items.filter((i) => i.type === type);
+    const lastNotice = async () => (await items("notice")).at(-1)?.text ?? "";
     const goal = async (id: string) => (await goals.all()).find((g) => g.id === id)!;
+    const reported = (n: number) => until(async () => (await items("report")).length >= n);
     const stop = async () => {
       await host.close();
       await chief.close();
     };
-    return { projects, ids, goals, limits, host, chief, window, start, goal, stop };
+    return { projects, ids, goals, limits, host, chief, window, start, items, lastNotice, goal, reported, stop };
   }
   return { boot, worked, judged, answers, results, modelSaw, opened };
 }

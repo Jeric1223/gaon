@@ -48,6 +48,15 @@ async function main() {
   const hub = new Hub();
   // 비서 점검용 가짜 모델: 실제 읽기 도구를 부르고 읽은 것을 그대로 옮겨 답한다.
   const source = { projects, goals, hub };
+  // 답 카드 점검: "[[reply]]" 앞의 말이 답이라고 보고, 답을 기다리는 첫 목표에 reply_to_goal을 부른다.
+  async function replyTool(o: OpenSessionOptions): Promise<void> {
+    const [near, far] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "smoke", version: "1" });
+    await o.chief!.tools().instance.connect(far);
+    await client.connect(near);
+    await client.callTool({ name: "reply_to_goal", arguments: { goal_id: (await goals.all()).find((g) => g.status === "waiting-user")!.id } });
+    await client.close();
+  }
   // 초안 점검: 실제 propose_goal 도구를 MCP로 부른다. "[[draft]]{…}"의 project는 이름이다.
   async function propose(o: OpenSessionOptions, spec: string): Promise<void> {
     const { project, other, ...args } = JSON.parse(spec) as { project: string; other?: string } & Record<string, unknown>;
@@ -69,8 +78,14 @@ async function main() {
     ...source,
     hub: { snapshot: () => [...hub.snapshot(), { workspaces: host?.snapshot() ?? [] }] },
     start: (dir, content) => host!.start(dir, content),
+    reply: (goalId, text) => host!.reply(goalId, text),
     open: (o): ChatSession => ({
       async *send(text) {
+        if (text.endsWith("[[reply]]")) {
+          await replyTool(o);
+          yield { type: "done", sessionId: "fake-chief", costUsd: 0 };
+          return;
+        }
         const draft = text.split("[[draft]]")[1];
         if (draft) {
           await propose(o, draft);
@@ -105,12 +120,17 @@ async function main() {
     limits,
     projects,
     // "[[more]]" 목표는 한 번 더 시킨다(비용 상한에 걸려 멈추는 것을 볼 때).
-    judge: async (i) => ({ decision: i.goal.text.includes("[[more]]") && i.goal.step < 2 ? { action: "instruct" as const, text: "이어서 해", note: "가짜" } : { action: "done" as const, evidence: "가짜", note: "가짜" }, costUsd: 0 }),
+    judge: async (i) => {
+          // "[[ask]]" 목표는 답을 받을 때까지 묻는다.
+          if (i.goal.text.includes("[[ask]]") && !i.userNotes.length) return { decision: { action: "ask_user" as const, question: "카드 결제도 넣을까요?", note: "가짜" }, costUsd: 0 };
+          return { decision: i.goal.text.includes("[[more]]") && i.goal.step < 2 ? { action: "instruct" as const, text: "이어서 해", note: "가짜" } : { action: "done" as const, evidence: "가짜", note: "가짜" }, costUsd: 0 };
+        },
     planner: async () => ({ tasks: [{ name: "one", text: "첫째" }, { name: "two", text: "둘째" }], costUsd: 0 }),
     synth: async () => ({ verdict: { achieved: true, summary: "가짜 종합: 모두 끝남" }, costUsd: 0 }),
   };
   host = new ChiefHost((send) => new Connection(send, { ...shared, planner: undefined, headless: true }), path.join(homedir(), BRAND.settingsDir, "chief", "hosted.json"));
-  host.onGoal = () => void chief.publish();
+  host.onGoal = (goal) => void chief.observe(goal);
+
   const server = await startServer({
     port: 0,
     localToken: process.env.GAON_SMOKE_TOKEN!,

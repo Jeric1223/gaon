@@ -721,3 +721,5 @@ aside.side .chief-link { display: flex; align-items: center; gap: 8px; margin-bo
 .chief-draft-text { white-space: pre-wrap; }
 .chief-confirm { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--muted); }
 .chief-confirm pre { margin: 0; white-space: pre-wrap; word-break: break-all; font: var(--text-caption) var(--font-mono); }
+.chief-report { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-left: 2px solid var(--border); }
+.chief-report p { margin: 0; white-space: pre-wrap; }

@@ -92,6 +92,12 @@ export class ChiefHost {
     return { dir: chat.workspaceId, chatId: chat.chatId };
   }
 
+  /** 답을 기다리는 목표에 사용자의 말을 전한다. */
+  async reply(goalId: string, text: string): Promise<void> {
+    await this.openGoal(goalId);
+    await this.conn.handle({ type: "goal.reply", goalId, text });
+  }
+
   private owns(workspaceId: string | undefined, chatId: string | undefined): boolean {
     return this.chats.has(key(workspaceId ?? "", chatId ?? ""));
   }

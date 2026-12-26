@@ -44,7 +44,7 @@ test("여러 번 물어도 세션은 하나이고, 구독한 모두가 같은 �
   await t.chief.send("하나");
   await t.chief.send("둘");
   expect(t.opened).toHaveLength(1);
-  expect(a.at(-1)).toEqual({ model: "sonnet", busy: false, drafts: {}, projects: [], items: [{ type: "user", text: "하나" }, { type: "assistant", text: "답: 하나" }, { type: "user", text: "둘" }, { type: "assistant", text: "답: 둘" }] });
+  expect(a.at(-1)).toEqual({ model: "sonnet", busy: false, drafts: {}, reports: {}, replies: {}, projects: [], items: [{ type: "user", text: "하나" }, { type: "assistant", text: "답: 하나" }, { type: "user", text: "둘" }, { type: "assistant", text: "답: 둘" }] });
   expect(b.at(-1)).toEqual(a.at(-1)!);
   expect(a.some((s) => s.busy)).toBe(true);
   off();
@@ -86,7 +86,7 @@ test("비서 세션에는 비서 도구만 정해 주고, 권한은 늘 거절�
   const t = make();
   await t.chief.send("안녕");
   const o = t.opened[0]!;
-  expect(o.chief!.allowed).toEqual(["mcp__chief__list_projects", "mcp__chief__project_status", "mcp__chief__read_goal", "mcp__chief__propose_goal"]);
+  expect(o.chief!.allowed).toEqual(["mcp__chief__list_projects", "mcp__chief__project_status", "mcp__chief__read_goal", "mcp__chief__propose_goal", "mcp__chief__reply_to_goal"]);
   expect({ harness: o.harness, mcp: o.mcp, gateway: o.gateway, gateways: o.gateways, judge: o.judge }).toEqual({ harness: "claude", mcp: undefined, gateway: undefined, gateways: undefined, judge: undefined });
   expect(await o.askPermission({ tool: "Bash", input: {} })).toEqual({ allow: false });
 });

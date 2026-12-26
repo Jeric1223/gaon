@@ -152,6 +152,67 @@ async function drafts(run: Run, url: string, page: Page): Promise<void> {
   expect(second.errors.length === 0, `두 번째 창 예외 없음 ${second.errors.join()}`);
 }
 
+const reports = `[...document.querySelectorAll('.chief-report')]`;
+const lastReport = `${reports}.at(-1)`;
+const reportButton = (label: string) => `[...${lastReport}.querySelectorAll('button')].find((b) => b.textContent === ${JSON.stringify(label)})`;
+const visibleBar = `[...document.querySelectorAll('.goal-bar')].find((b) => b.checkVisibility())`;
+const enabledSend = `document.querySelector('.chief-input button:not([disabled])')`;
+
+/** 소식 → 답하기 → 전달 → 끝남. "채팅 열기"는 열지 않은 폴더도 열어 그 채팅으로 간다. */
+async function followUp(run: Run, url: string, page: Page): Promise<void> {
+  await openSettings(page);
+  await fill(page, field("하루 비용 상한"), "100");
+  await page.click(button("상한 저장"), "상한 저장");
+  await page.waitFor(`${button("상한 저장")}.disabled`, "저장됨");
+  await page.click(back, "돌아가기");
+  await page.click(chiefLink, "비서");
+  await page.waitFor(chiefInput, "비서 화면");
+  await page.waitFor(`${reports}.some((r) => r.textContent.includes('일시정지했습니다'))`, "멈춘 소식");
+  expect(true, "상한에 막혀 멈춘 목표의 소식이 비서 대화에 옴");
+
+  /** 시작한 뒤 초안 카드 n. */
+  const begin = async (project: string, text: string) => {
+    const n = await page.eval<number>(`document.querySelectorAll('.chief-draft').length`);
+    await ask(page, `${project} 작업 ${draft({ project, text })}`);
+    await page.click(cardButton(n, "시작"), "시작");
+    await page.waitFor(`!!${card(n)}.querySelector('button') && ${card(n)}.querySelector('button').textContent === '채팅 열기'`, "시작됨");
+  };
+  await begin("blog", "[[ask]] 글 정리");
+  await page.waitFor(`${lastReport}?.textContent.includes('답을 기다립니다: 카드 결제도 넣을까요?')`, "질문 소식");
+  expect((await page.eval<string>(`${lastReport}.textContent`)).includes("blog · "), "어느 프로젝트의 어느 목표인지와 질문이 옴");
+
+  await page.click(reportButton("채팅 열기"), "채팅 열기");
+  await page.waitFor(`!document.querySelector('.chief') && ${visibleBar}?.textContent.includes('[[ask]] 글 정리')`, "그 채팅");
+  expect((await page.eval<string>(`document.querySelector('aside.side').textContent`)).includes("blog"), "열지 않았던 폴더를 열고 그 목표의 채팅으로 감");
+
+  await page.click(chiefLink, "비서");
+  await page.waitFor(chiefInput, "비서 화면");
+  await page.click(reportButton("답하기"), "답하기");
+  const prefix = await page.eval<string>(`${chiefInput}.value`);
+  expect(/^#\d+ $/.test(prefix), `답하기를 누르면 번호가 입력창에 채워짐(${prefix})`);
+  await page.type("네 넣어 주세요");
+  await page.waitFor(enabledSend, "보낼 수 있음");
+  await page.enter();
+  await page.waitFor(`${lines}.includes('전달했습니다: 네 넣어 주세요')`, "전달");
+  await page.waitFor(`${lastReport}?.textContent.includes('끝났습니다')`, "끝남 소식");
+  expect(true, "번호를 붙인 답이 그 목표에 전달되고, 끝나면 소식이 옴");
+
+  // 번호 없는 답은 카드의 "보내기"를 눌러야 간다.
+  await begin("gaon", "[[ask]] 두 번째");
+  await page.waitFor(`${lastReport}?.textContent.includes('답을 기다립니다')`, "질문 소식");
+  const reply = `document.querySelector('[aria-label="답 전달"]')`;
+  await page.click(chiefInput, "비서 입력창");
+  await page.type("그렇게 해 [[reply]]");
+  await page.waitFor(enabledSend, "보낼 수 있음");
+  await page.enter();
+  await page.waitFor(`!!${reply}`, "답 카드");
+  expect((await page.eval<string>(`${reply}.textContent`)).includes("gaon · ") && !(await page.eval<boolean>(`${lastReport}.textContent.includes('끝났습니다')`)), "어느 목표에 무엇을 보낼지 보여 주고, 누르기 전에는 가지 않음");
+  await page.click(`${reply}.querySelector('button')`, "보내기");
+  await page.waitFor(`${reply}.textContent.includes('보냈습니다') && ${lastReport}.textContent.includes('끝났습니다')`, "보낸 뒤");
+  expect(true, "보내기를 누르면 한 번 전달되고 단추가 사라짐");
+  expect(page.errors.length === 0, `페이지 예외 없음 ${page.errors.join()}`);
+}
+
 export async function chiefCheck(run: Run): Promise<void> {
   const url = await serveApp(run);
   const page = await openChrome(run);
@@ -194,5 +255,6 @@ export async function chiefCheck(run: Run): Promise<void> {
 
   await page.click(back, "돌아가기");
   await drafts(run, url, page);
+  await followUp(run, url, page);
   expect(page.errors.length === 0, `페이지 예외 없음 ${page.errors.join()}`);
 }

@@ -2,12 +2,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rename } from "node:fs/promises";
 import path from "node:path";
-import { CHIEF_MODELS, CHIEF_TEXT_MAX, type ChiefDraft, type ChiefItem, type ChiefModel, type ChiefState, type Goal, type GoalDraftContent, type ServerMsg } from "../../shared/protocol";
+import { CHIEF_MODELS, CHIEF_TEXT_MAX, type ChiefDraft, type ChiefItem, type ChiefModel, type ChiefReply, type ChiefState, type Goal, type GoalDraftContent, type ServerMsg } from "../../shared/protocol";
 import { ranWithoutCost } from "../goal/cost";
 import type { ChatSession, OpenSessionOptions } from "../harness/manager";
-import { clearProject, draftContent } from "./drafts";
+import { clearProject, draftContent, mentions } from "./drafts";
 import { readJson, serial, writeJson } from "./jsonFile";
 import type { GoalLimits } from "./limits";
+import { oneLine } from "./projects";
 import { CHIEF_PROMPT, CHIEF_TOOLS, createChiefTools, type ChiefSources } from "./tools";
 
 const MAX_ITEMS = 200;
@@ -16,8 +17,18 @@ const READ: Record<string, string> = {
   mcp__chief__project_status: "프로젝트 상태를 읽음",
   mcp__chief__read_goal: "목표 기록을 읽음",
   mcp__chief__propose_goal: "목표 초안을 만듦",
+  mcp__chief__reply_to_goal: "답 전달 카드를 만듦",
 };
 const MAX_DRAFTS_PER_TURN = 3;
+const MAX_REPORTS = 200;
+/** 사용자가 직접 한 일로 멈춘 것은 다시 알리지 않는다. */
+const BY_USER = new Set(["일시정지", "사용자 개입", "사용자 중단", "채팅을 다시 열었거나 닫았습니다", "분업 일시정지", "연결 끊김"]);
+const MOVING = /^(running|deciding|waiting)/;
+const STATE: Record<Goal["status"], string> = { scheduled: "예약", running: "작업 중", deciding: "판단 중", "waiting-user": "답을 기다림", paused: "일시정지", done: "완료", stopped: "중단", failed: "실패" };
+/** "#3 답" — 번호를 붙인 말은 모델을 거치지 않고 서버가 처리한다. */
+const ADDRESSED = /^#(\d{1,6})(?:\s+|$)([\s\S]*)$/;
+
+const signature = (g: Goal) => (g.status === "waiting-user" ? `waiting:${g.step}:${g.question ?? ""}` : g.status === "paused" ? `paused:${g.pauseReason ?? ""}` : g.status);
 
 export interface ChiefDeps extends ChiefSources {
   /** 대화와 빈 작업 폴더를 두는 곳(~/.gaon/chief). */
@@ -28,6 +39,14 @@ export interface ChiefDeps extends ChiefSources {
   hasSession?: (cwd: string, id: string) => Promise<boolean>;
   /** 확인을 마친 프로젝트 폴더의 새 채팅에서 목표를 돌린다(host.ts). 없으면 시작할 수 없다. */
   start?: (dir: string, content: GoalDraftContent) => Promise<Goal>;
+  /** 답을 기다리는 목표에 글을 전한다(host.ts). */
+  reply?: (goalId: string, text: string) => Promise<void>;
+}
+
+/** 비서가 돌린 목표의 마지막으로 본 모습. pending은 지금 답을 기다리는 소식의 번호. */
+interface Watched {
+  last: string;
+  pending?: number;
 }
 
 /** 시작하기 전에 되물을 것. */
@@ -38,7 +57,14 @@ interface Saved {
   model: ChiefModel;
   items: ChiefItem[];
   drafts: Record<string, ChiefDraft>;
+  watched: Record<string, Watched>;
+  reports: Record<string, { goalId: string }>;
+  replies: Record<string, ChiefReply>;
+  seq: number;
 }
+
+const EMPTY = () => ({ drafts: {}, watched: {}, reports: {}, replies: {}, seq: 0 });
+const record = <T>(v: unknown): Record<string, T> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, T>) : {});
 
 const isModel = (v: unknown): v is ChiefModel => CHIEF_MODELS.includes(v as ChiefModel);
 
@@ -53,6 +79,10 @@ export class ChiefService {
   /** 초안 → 되물은 확인(한 번만 쓴다). 다시 켜면 사라져 다시 확인받는다. */
   private asked = new Map<string, { token: string; hash: string }>();
   private proposed = 0;
+  /** 이번 답에서 답 카드를 올린 목표. */
+  private replied = new Set<string>();
+  /** 목표 소식은 온 순서대로 하나씩 본다. */
+  private reporting = serial();
 
   constructor(private deps: ChiefDeps) {}
 
@@ -64,13 +94,13 @@ export class ChiefService {
     return (this.loading ??= (async () => {
       try {
         const v = (await readJson(this.file)) as Saved | undefined;
-        if (v === undefined) return { model: "sonnet", items: [], drafts: {} };
-        if (!Array.isArray(v.items) || !v.items.every((i) => typeof i?.text === "string" && ["user", "assistant", "tool", "notice", "draft"].includes(i.type))) throw new Error("형식이 다릅니다");
-        return { items: v.items, drafts: v.drafts && typeof v.drafts === "object" ? v.drafts : {}, model: isModel(v.model) ? v.model : "sonnet", ...(typeof v.sessionId === "string" ? { sessionId: v.sessionId } : {}) };
+        if (v === undefined) return { model: "sonnet", items: [], ...EMPTY() };
+        if (!Array.isArray(v.items) || !v.items.every((i) => typeof i?.text === "string" && ["user", "assistant", "tool", "notice", "draft", "report", "reply"].includes(i.type))) throw new Error("형식이 다릅니다");
+        return { items: v.items, drafts: record(v.drafts), watched: record(v.watched), reports: record(v.reports), replies: record(v.replies), seq: Number.isSafeInteger(v.seq) ? v.seq : 0, model: isModel(v.model) ? v.model : "sonnet", ...(typeof v.sessionId === "string" ? { sessionId: v.sessionId } : {}) };
       } catch (e) {
         console.error("비서 대화를 읽지 못해 .bad로 옮깁니다:", e);
         await rename(this.file, `${this.file}.bad`).catch(() => {});
-        return { model: "sonnet" as const, drafts: {}, items: [{ type: "notice" as const, text: "지난 대화를 읽지 못해 새로 시작합니다. 파일은 chat.json.bad로 남겼습니다." }] };
+        return { model: "sonnet" as const, ...EMPTY(), items: [{ type: "notice" as const, text: "지난 대화를 읽지 못해 새로 시작합니다. 파일은 chat.json.bad로 남겼습니다." }] };
       }
     })());
   }
@@ -90,7 +120,19 @@ export class ChiefService {
       }),
     );
     const projects = (await this.deps.projects.list()).map((p) => ({ id: p.id, name: p.name, path: p.path }));
-    return { items: [...chat.items], model: chat.model, busy: this.busy, drafts, projects };
+    const asking = (goalId: string) => goals.find((g) => g.id === goalId && g.status === "waiting-user" && !!g.question);
+    const reports = Object.fromEntries(
+      Object.entries(chat.reports).map(([n, r]) => {
+        const goal = goals.find((g) => g.id === r.goalId);
+        // 끝났거나 실패한 목표에 답하면 이어지는 초안이 된다.
+        const open = goal?.status === "done" || goal?.status === "failed" || (chat.watched[r.goalId]?.pending === Number(n) && !!asking(r.goalId));
+        return [n, { goalId: r.goalId, open }];
+      }),
+    );
+    const replies = Object.fromEntries(
+      Object.entries(chat.replies).map(([id, r]) => [id, { ...r, open: r.status === "open" && chat.watched[r.goalId]?.pending === r.report && !!asking(r.goalId) }]),
+    );
+    return { items: [...chat.items], model: chat.model, busy: this.busy, drafts, reports, replies, projects };
   }
 
   subscribe(fn: (s: ChiefState) => void): () => void {
@@ -104,9 +146,13 @@ export class ChiefService {
     for (const fn of this.listeners) fn(state);
   }
 
-  private async add(chat: Saved, type: ChiefItem["type"], text: string, draftId?: string): Promise<void> {
-    chat.items.push({ type, text, ...(draftId ? { draftId } : {}) });
-    for (const gone of chat.items.splice(0, chat.items.length - MAX_ITEMS)) if (gone.draftId) delete chat.drafts[gone.draftId];
+  private async add(chat: Saved, type: ChiefItem["type"], text: string, ref: Pick<ChiefItem, "draftId" | "report" | "replyId"> = {}): Promise<void> {
+    chat.items.push({ type, text, ...ref });
+    for (const gone of chat.items.splice(0, chat.items.length - MAX_ITEMS)) {
+      if (gone.draftId) delete chat.drafts[gone.draftId];
+      if (gone.replyId) delete chat.replies[gone.replyId];
+    }
+    for (const n of Object.keys(chat.reports).slice(0, -MAX_REPORTS)) delete chat.reports[n];
     await this.publish();
   }
 
@@ -130,7 +176,7 @@ export class ChiefService {
       harness: "claude",
       cwd,
       mcp: undefined,
-      chief: { tools: () => createChiefTools(this.deps, (draft) => this.propose(chat, draft)), allowed: CHIEF_TOOLS, systemPrompt: CHIEF_PROMPT },
+      chief: { tools: () => createChiefTools(this.deps, (draft) => this.propose(chat, draft), (goalId) => this.replyTo(chat, goalId)), allowed: CHIEF_TOOLS, systemPrompt: CHIEF_PROMPT },
       costs: this.deps.limits.sessions,
       askPermission: async () => ({ allow: false }),
       ...(resume ? { resume } : {}),
@@ -149,7 +195,9 @@ export class ChiefService {
       const chat = await this.load();
       await this.add(chat, "user", text);
       await this.save(chat);
-      await this.turn(chat, text);
+      const addressed = ADDRESSED.exec(text);
+      if (addressed) await this.answer(chat, Number(addressed[1]), addressed[2]!.trim());
+      else await this.turn(chat, text);
     } finally {
       this.busy = false;
       await this.publish();
@@ -169,7 +217,7 @@ export class ChiefService {
     const id = randomUUID();
     chat.drafts[id] = { ...rest, id, status: "open", ...(chosen ? { projectId: chosen } : {}) };
     if (!chosen) await this.add(chat, "notice", "어느 프로젝트에서 할까요? 말씀만으로는 분명하지 않아 카드의 프로젝트를 비워 뒀습니다.");
-    await this.add(chat, "draft", "", id);
+    await this.add(chat, "draft", "", { draftId: id });
     await this.save(chat);
     return chosen
       ? "초안 카드를 보여 줬습니다. 사용자가 '시작'을 눌러야 실행됩니다."
@@ -238,8 +286,153 @@ export class ChiefService {
     });
   }
 
+  /** 목록에 있고 그대로인 프로젝트의 목표만 다룬다. */
+  private async projectOf(goal: Goal) {
+    const listed = (await this.deps.projects.list()).find((p) => p.path === goal.workspaceId);
+    if (!listed) throw new Error("목록에 없는 프로젝트의 목표입니다. 아무것도 하지 않았습니다");
+    return this.deps.projects.resolve(listed.id);
+  }
+
+  private async nameOf(goal: Goal): Promise<string> {
+    const listed = (await this.deps.projects.list()).find((p) => p.path === goal.workspaceId);
+    return oneLine(listed?.name ?? path.basename(goal.workspaceId), 80);
+  }
+
+  private async label(goal: Goal): Promise<string> {
+    return `${await this.nameOf(goal)} · '${oneLine(goal.text, 80)}'`;
+  }
+
+  /** 호스트의 목표가 바뀌었다. 사람을 기다리거나 끝나거나 실패하거나 스스로 멈추면 대화에 알린다. 글은 코드가 만든다. */
+  observe(goal: Goal): Promise<void> {
+    return this.reporting(async () => {
+      const chat = await this.load();
+      const seen = chat.watched[goal.id];
+      const last = signature(goal);
+      if (seen?.last === last) return this.publish();
+      chat.watched[goal.id] = { last };
+      let what: string | undefined;
+      if (goal.status === "waiting-user") what = goal.question ? `답을 기다립니다: ${oneLine(goal.question, 1000)}` : "권한 승인을 기다립니다. 채팅을 열어 답해 주세요(비서는 대신 답하지 않습니다)";
+      else if (goal.status === "done") what = `끝났습니다. ${oneLine(goal.log.filter((l) => l.action === "done" || l.action === "verify").map((l) => l.note).join(" / "), 500)}`;
+      else if (goal.status === "failed") what = `실패했습니다: ${oneLine(goal.pauseReason ?? "", 500)}`;
+      else if (goal.status === "paused" && !BY_USER.has(goal.pauseReason ?? "")) what = `일시정지했습니다: ${oneLine(goal.pauseReason ?? "", 500)}`;
+      if (what) await this.report(chat, goal, what);
+      await this.save(chat);
+      await this.publish();
+    }).catch((e) => console.error("목표 소식을 적지 못했습니다:", e));
+  }
+
+  private async report(chat: Saved, goal: Goal, what: string): Promise<void> {
+    const n = ++chat.seq;
+    chat.reports[n] = { goalId: goal.id };
+    const answerable = goal.status === "waiting-user" && !!goal.question;
+    if (answerable) chat.watched[goal.id]!.pending = n;
+    await this.add(chat, "report", `#${n} ${await this.label(goal)} — ${what}${answerable ? `\n"#${n} 답"처럼 보내면 이 목표에 전달합니다.` : ""}`, { report: n });
+  }
+
+  /** 앱을 다시 켰다. 돌거나 기다리던 목표는 일시정지로 읽히므로 알린다. */
+  restore(): Promise<void> {
+    return this.reporting(async () => {
+      const chat = await this.load();
+      for (const goal of await this.deps.goals.all()) {
+        const seen = chat.watched[goal.id];
+        if (!seen || !MOVING.test(seen.last) || goal.status !== "paused") continue;
+        chat.watched[goal.id] = { last: signature(goal) };
+        await this.report(chat, goal, "앱을 다시 켜서 일시정지했습니다. 채팅을 열어 재개할 수 있습니다");
+      }
+      await this.save(chat);
+    }).catch((e) => console.error("멈춘 목표를 알리지 못했습니다:", e));
+  }
+
+  /** "#번호 답". 대상은 서버가 확인하고, 할 수 없으면 아무것도 하지 않고 이유를 알린다. */
+  private async answer(chat: Saved, n: number, text: string): Promise<void> {
+    const tell = (why: string) => this.add(chat, "notice", why);
+    try {
+      const report = chat.reports[n];
+      if (!report) return await tell(`#${n} 소식이 없습니다. 아무것도 하지 않았습니다.`);
+      const goal = (await this.deps.goals.all()).find((g) => g.id === report.goalId);
+      if (!goal) return await tell(`#${n}의 목표가 없습니다. 아무것도 하지 않았습니다.`);
+      const project = await this.projectOf(goal);
+      const label = await this.label(goal);
+      if (!text) return await tell(`#${n} 뒤에 답할 말을 적어 주세요.`);
+      if (goal.status === "done" || goal.status === "failed") return await this.followUp(chat, goal, project.id, text);
+      if (goal.status === "stopped") return await tell(`${label}은(는) 중단한 목표라 아무것도 하지 않았습니다.`);
+      if (goal.status !== "waiting-user") return await tell(`${label}은(는) 답을 기다리지 않아(${STATE[goal.status]}${goal.pauseReason ? `: ${goal.pauseReason}` : ""}) 전달하지 않았습니다.`);
+      if (!goal.question) return await tell(`${label}은(는) 권한 승인을 기다립니다. 비서는 권한에 답하지 않으니 채팅을 열어 답해 주세요.`);
+      if (chat.watched[goal.id]?.pending !== n) return await tell(`#${n}은 지난 질문입니다. 아무것도 전달하지 않았습니다.`);
+      await this.deliver(chat, goal, text);
+    } catch (e) {
+      await tell(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  private async deliver(chat: Saved, goal: Goal, text: string): Promise<void> {
+    if (!this.deps.reply) throw new Error("답을 전달할 수 없는 서버입니다");
+    delete chat.watched[goal.id]?.pending;
+    await this.deps.reply(goal.id, text);
+    await this.add(chat, "notice", `${await this.label(goal)}에 전달했습니다: ${text}`);
+  }
+
+  /** 끝난 목표는 다시 돌지 않는다. 이어서 할 초안만 올린다. */
+  private async followUp(chat: Saved, goal: Goal, projectId: string, text: string): Promise<void> {
+    const content = draftContent({ projectId, text: `${text}\n\n(이어지는 일. 이전 목표: ${oneLine(goal.text, 500)})`.slice(0, 4000) });
+    const id = randomUUID();
+    chat.drafts[id] = { ...content, id, status: "open" };
+    await this.add(chat, "notice", `${await this.label(goal)}은(는) 끝난 목표라 전달하지 않았습니다. 이어서 하려면 아래 초안을 고쳐 "시작"을 눌러 주세요.`);
+    await this.add(chat, "draft", "", { draftId: id });
+  }
+
+  /** 모델이 고른 목표에 사용자의 말을 보내는 카드를 올린다. 보내지 않는다. */
+  private async replyTo(chat: Saved, goalId: string): Promise<string> {
+    if (!this.busy) throw new Error("사용자의 말에 답하는 중에만 답 카드를 만듭니다");
+    if (this.replied.has(goalId)) throw new Error("이 목표의 답 카드는 이미 올렸습니다");
+    const goals = await this.deps.goals.all();
+    const goal = goals.find((g) => g.id === goalId);
+    if (!goal) throw new Error("없는 목표입니다");
+    if (!chat.watched[goal.id]) throw new Error("비서가 시작한 목표가 아닙니다");
+    await this.projectOf(goal);
+    if (goal.status !== "waiting-user" || !goal.question) throw new Error(`답을 기다리는 목표가 아닙니다(${STATE[goal.status]})`);
+    const said = [...chat.items].reverse().find((i) => i.type === "user")?.text ?? "";
+    const waiting = goals.filter((g) => g.status === "waiting-user" && g.question && chat.watched[g.id]?.pending !== undefined);
+    const names = await Promise.all(waiting.map((g) => this.nameOf(g)));
+    const named = waiting.filter((_, i) => mentions(said, names[i]!));
+    const candidates = named.length ? named : waiting;
+    if (candidates.length !== 1 || candidates[0]!.id !== goal.id) {
+      const list = await Promise.all(waiting.map(async (g) => `#${chat.watched[g.id]!.pending} ${await this.label(g)}`));
+      await this.add(chat, "notice", `어느 목표에 답할까요? ${list.join(", ")}\n"#번호 답"처럼 번호를 앞에 적어 주세요.`);
+      await this.save(chat);
+      throw new Error("어느 목표인지 분명하지 않습니다. 사용자에게 물으세요");
+    }
+    this.replied.add(goalId);
+    const id = randomUUID();
+    chat.replies[id] = { id, report: chat.watched[goal.id]!.pending!, goalId, text: said, target: await this.label(goal), status: "open" };
+    await this.add(chat, "reply", "", { replyId: id });
+    await this.save(chat);
+    return "답 전달 카드를 보여 줬습니다. 사용자가 '보내기'를 눌러야 전달됩니다.";
+  }
+
+  /** 사용자가 답 카드의 "보내기"를 눌렀다. 카드의 글을 그 질문에만 한 번 보낸다. */
+  sendReply(replyId: unknown): Promise<void> {
+    return this.deciding(async () => {
+      const chat = await this.load();
+      const reply = typeof replyId === "string" && Object.hasOwn(chat.replies, replyId) ? chat.replies[replyId] : undefined;
+      if (!reply) throw new Error("없는 답 카드입니다");
+      if (reply.status !== "open") throw new Error("이미 보낸 답입니다");
+      const goal = (await this.deps.goals.all()).find((g) => g.id === reply.goalId);
+      if (!goal) throw new Error("없는 목표입니다");
+      await this.projectOf(goal);
+      if (goal.status !== "waiting-user" || !goal.question || chat.watched[goal.id]?.pending !== reply.report) throw new Error("지난 질문입니다. 아무것도 전달하지 않았습니다");
+      reply.status = "sent";
+      // 보내기 전에 적는다: 다시 켜도 같은 카드로 두 번 보내지 않는다.
+      await this.writing(() => writeJson(this.file, chat));
+      await this.deliver(chat, goal, reply.text);
+      await this.save(chat);
+      await this.publish();
+    });
+  }
+
   private async turn(chat: Saved, text: string): Promise<void> {
     this.proposed = 0;
+    this.replied.clear();
     let cost: number | undefined;
     let failure: string | undefined;
     try {

@@ -1267,6 +1267,7 @@ interface Actions {
   setChiefModel(model: ChiefModel): void;
   startDraft(draftId: string, content: GoalDraftContent, token?: string): void;
   cancelDraft(draftId: string): void;
+  sendReply(replyId: string): void;
   openGoalChat(goalId: string): void;
   setLimits(limits: GoalLimitSettings): void;
   describeProject(id: string, description: string): void;
@@ -1873,6 +1874,7 @@ export const useStore = create<State & Actions>((set, get) => {
     setChiefModel: (model) => socket?.send({ type: "chief.model", model }),
     startDraft: (draftId, content, token) => socket?.send({ type: "chief.draft.start", draftId, content, ...(token ? { token } : {}) }),
     cancelDraft: (draftId) => socket?.send({ type: "chief.draft.cancel", draftId }),
+    sendReply: (replyId) => socket?.send({ type: "chief.reply.send", replyId }),
     openGoalChat: (goalId) => socket?.send({ type: "chief.goal.chat", goalId }),
     loadChiefSettings() {
       socket?.send({ type: "chief.open" });

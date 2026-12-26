@@ -8,7 +8,7 @@ import { useStore } from "../store";
 
 /** 총괄 비서와의 대화. 어느 프로젝트를 보고 있든 같은 대화다. */
 export function Chief() {
-  const { chief, chiefDraft, connected, sendChief, stopChief, setChiefDraft } = useStore();
+  const { chief, chiefDraft, connected, sendChief, stopChief, setChiefDraft, sendReply, openGoalChat } = useStore();
   // 이 화면을 연 뒤에 온 오류만 보인다.
   const notice = useStore((s) => s.notice);
   const before = useRef(notice);
@@ -42,6 +42,32 @@ export function Chief() {
         {items.map((item, i) =>
           item.type === "draft" ? (
             chief?.drafts[item.draftId ?? ""] && <ChiefDraftCard key={item.draftId} draft={chief.drafts[item.draftId!]!} projects={chief.projects} />
+          ) : item.type === "report" ? (
+            <div key={i} className="chief-report">
+              <p>{item.text}</p>
+              {chief?.reports[item.report!] && (
+                <div className="chief-draft-row">
+                  <Button size="sm" variant="outline" disabled={!connected} onClick={() => openGoalChat(chief.reports[item.report!]!.goalId)}>채팅 열기</Button>
+                  {chief.reports[item.report!]!.open && (
+                    <Button size="sm" variant="outline" onClick={() => (setChiefDraft(`#${item.report} `), input.current?.focus())}>답하기</Button>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : item.type === "reply" ? (
+            chief?.replies[item.replyId!] && (
+              <div key={item.replyId} className="chief-draft" role="group" aria-label="답 전달">
+                <b>{chief.replies[item.replyId!]!.target}에 이 말을 보낼까요?</b>
+                <p className="chief-draft-text">{chief.replies[item.replyId!]!.text}</p>
+                {chief.replies[item.replyId!]!.status === "sent" ? (
+                  <p className="chief-tool">보냈습니다.</p>
+                ) : chief.replies[item.replyId!]!.open ? (
+                  <div className="chief-draft-row"><Button size="sm" disabled={!connected} onClick={() => sendReply(item.replyId!)}>보내기</Button></div>
+                ) : (
+                  <p className="chief-tool">지난 질문이라 보낼 수 없습니다.</p>
+                )}
+              </div>
+            )
           ) : item.type === "assistant" ? (
             <div key={i} className="chief-answer"><ChatMarkdown text={item.text} /></div>
           ) : (

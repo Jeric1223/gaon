@@ -35,7 +35,7 @@ export function draftContent(raw: unknown): GoalDraftContent {
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const mentions = (text: string, name: string) => new RegExp(`(?<![a-z0-9_-])${escape(name)}(?![a-z0-9_-])`, "i").test(text);
+export const mentions = (text: string, name: string) => new RegExp(`(?<![a-z0-9_-])${escape(name)}(?![a-z0-9_-])`, "i").test(text);
 
 /**
  * 어느 프로젝트인지 분명한가. 모델의 짐작이 아니라 사용자의 마지막 말로 정한다:

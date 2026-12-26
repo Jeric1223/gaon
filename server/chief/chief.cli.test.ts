@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { runIsolated } from "../harness/fakeApi";
 import type { ChiefDraft, ChiefItem } from "../../shared/protocol";
 
-test("실제 claude: 비서에게는 읽기 도구 셋과 초안 도구만 가고, 설정·훅·MCP·전체 허용이 따라 들어오지 않으며, 다시 켜도 대화가 이어진다", async () => {
+test("실제 claude: 비서에게는 읽기 도구 셋, 초안·답 전달 카드 도구만 가고, 설정·훅·MCP·전체 허용이 따라 들어오지 않으며, 다시 켜도 대화가 이어진다", async () => {
   const out = await runIsolated<{ tools: string[]; system: string; results: string; ran: string[]; control: string[]; items: ChiefItem[]; resumed: string; drafts: ChiefDraft[]; goals: string[]; repoFiles: string }>(`${import.meta.dir}/chief.fixture.ts`);
-  expect(out.tools).toEqual(["mcp__chief__list_projects", "mcp__chief__project_status", "mcp__chief__propose_goal", "mcp__chief__read_goal"]);
+  expect(out.tools).toEqual(["mcp__chief__list_projects", "mcp__chief__project_status", "mcp__chief__propose_goal", "mcp__chief__read_goal", "mcp__chief__reply_to_goal"]);
   expect(out.ran).toEqual([]);
   expect(out.control).toEqual(["project-hook", "project-prompt-hook"]);
   expect(out.system).toContain("총괄 비서");
@@ -18,6 +18,9 @@ test("실제 claude: 비서에게는 읽기 도구 셋과 초안 도구만 가�
   expect(out.drafts).toEqual([expect.objectContaining({ text: "결제 마저 하기", status: "open", autonomy: "ask-user" })]);
   expect(out.goals).toEqual(["g1"]);
   expect(out.repoFiles).toBe("");
+  // 비서가 시작하지 않은 목표에는 답을 보낼 수 없다.
+  expect(out.results).toContain("비서가 시작한 목표가 아닙니다");
+  expect(out.items.filter((i) => i.type === "reply")).toEqual([]);
   expect(out.resumed).toContain("지금 뭐 돌고 있어?");
   expect(out.resumed).toContain("아까 뭐랬지?");
   expect(out.items.filter((i) => i.type === "user")).toHaveLength(2);

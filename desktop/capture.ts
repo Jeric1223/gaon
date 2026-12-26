@@ -18,7 +18,14 @@ export const HIDDEN_IN_CAPTURE = [
   "object",
   "embed",
 ];
-export const HIDE_CSS = `${HIDDEN_IN_CAPTURE.join(", ")} { visibility: hidden !important; transition: none !important; animation: none !important; }`;
+/**
+ * 글자를 적는 칸의 내용은 모두 점으로 찍는다. "글자 보기"로 text가 됐거나 새 요소로 바뀐 비밀번호 칸은
+ * 속성으로 알아볼 수 없어서, 어느 칸이었는지 따지지 않는다. 단추 모양의 input은 이름표라 그대로 둔다.
+ */
+export const MASKED_IN_CAPTURE = 'input:not([type="button" i], [type="submit" i], [type="reset" i]), textarea';
+const STILL = "transition: none !important; animation: none !important;";
+export const HIDE_CSS = `${HIDDEN_IN_CAPTURE.join(", ")} { visibility: hidden !important; ${STILL} }
+${MASKED_IN_CAPTURE} { -webkit-text-security: disc !important; ${STILL} }`;
 
 interface DomNode {
   nodeName: string;
@@ -27,14 +34,14 @@ interface DomNode {
   shadowRoots?: (DomNode & { shadowRootType?: string })[];
 }
 
-/** HIDDEN_IN_CAPTURE에 걸리는 요소인지. 속성은 CDP가 준 [이름, 값, …]을 본다. */
+/** 스타일시트가 닿지 않는 곳에 있으면 안 되는 요소(틀, 글자를 적는 칸)인지. 속성은 CDP가 준 [이름, 값, …]을 본다. */
 function shouldHide({ nodeName, attributes = [] }: DomNode): boolean {
   const tag = nodeName.toUpperCase();
-  if (["IFRAME", "FRAME", "OBJECT", "EMBED"].includes(tag)) return true;
+  if (["IFRAME", "FRAME", "OBJECT", "EMBED", "TEXTAREA"].includes(tag)) return true;
   if (tag !== "INPUT") return false;
-  const attr: Record<string, string> = {};
-  for (let i = 0; i + 1 < attributes.length; i += 2) attr[attributes[i]!.toLowerCase()] = attributes[i + 1]!.toLowerCase();
-  return attr.type === "password" || !!attr.autocomplete?.includes("password") || /pass|pwd/.test(`${attr.name ?? ""}\n${attr.id ?? ""}`);
+  const at = attributes.findIndex((a, i) => i % 2 === 0 && a.toLowerCase() === "type");
+  // 글자가 보이지 않는 종류만 남긴다. 그 밖의 칸은 비밀번호 칸이었을 수 있다.
+  return !["button", "submit", "reset", "checkbox", "radio", "range", "color"].includes(at < 0 ? "" : attributes[at + 1]!.toLowerCase());
 }
 
 /** 페이지의 shadow root(닫힌 것 포함) 안에 숨겨야 할 것이 있는지. 브라우저가 만든 shadow root는 보지 않는다. */
@@ -47,7 +54,7 @@ export function shadowHides(node: DomNode, inside = false): boolean {
 }
 
 /** 고른 요소를 보이게 하고 위치와 보이는 글을 잰다. 두 프레임을 기다려 숨김이 그려지게 한다. */
-const MEASURE = `async function () {
+export const MEASURE = `async function () {
   const el = this.nodeType === 1 ? this : this.parentElement;
   el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   await Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, 500))]);
@@ -57,7 +64,8 @@ const MEASURE = `async function () {
     x: x + scrollX, y: y + scrollY,
     width: Math.min(innerWidth, r.right) - x, height: Math.min(innerHeight, r.bottom) - y,
     text: el.innerText || el.textContent || "",
-    exposed: Array.from(document.querySelectorAll('input[type="password" i]')).some((i) => getComputedStyle(i).visibility !== "hidden"),
+    exposed: Array.from(document.querySelectorAll('input[type="password" i]')).some((i) => getComputedStyle(i).visibility !== "hidden")
+      || Array.from(document.querySelectorAll(${JSON.stringify(MASKED_IN_CAPTURE)})).some((i) => getComputedStyle(i).webkitTextSecurity !== "disc"),
   };
 }`;
 
@@ -88,7 +96,7 @@ export async function captureElement(guest: CaptureGuest, send: Send, objectId: 
   };
   // DOM을 읽지 못하면 던져서 이미지가 빠진다.
   const inShadow = async () => shadowHides((await send("DOM.getDocument", { depth: -1, pierce: true })).root);
-  const shadowNote = { note: "shadow DOM 안의 비밀번호 칸이나 틀은 숨길 수 없어 이미지를 뺐습니다" };
+  const shadowNote = { note: "shadow DOM 안의 입력 칸이나 틀은 가릴 수 없어 이미지를 뺐습니다" };
   let key: string | undefined;
   try {
     // 넣는 중에는 멈춤을 기다리지 않는다. 열쇠를 받아야 되돌릴 수 있다.

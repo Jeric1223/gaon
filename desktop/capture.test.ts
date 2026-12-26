@@ -1,6 +1,6 @@
 // 화면을 찍는 순서와, 숨기지 못했거나 비밀이 보이면 이미지를 내보내지 않는지. 실제 가려지는 것은 check:ui inspect가 본다.
 import { expect, test } from "bun:test";
-import { captureElement, HIDE_CSS, shadowHides, showsSecret } from "./capture";
+import { captureElement, HIDE_CSS, MASKED_IN_CAPTURE, MEASURE, shadowHides, showsSecret } from "./capture";
 
 const field = { nodeName: "INPUT", attributes: ["type", "PassWord"] };
 
@@ -62,7 +62,9 @@ test("비밀로 보이는 글의 기준", () => {
 test("shadow 안에서 숨길 것을 가려낸다", () => {
   const inside = (node: { nodeName: string; attributes?: string[] }, shadowRootType = "open") => shadowHides({ nodeName: "DIV", shadowRoots: [{ nodeName: "#document-fragment", shadowRootType, children: [{ nodeName: "P", children: [node] }] }] });
   for (const node of [field, { nodeName: "IFRAME" }, { nodeName: "INPUT", attributes: ["autocomplete", "new-password"] }, { nodeName: "INPUT", attributes: ["name", "userPwd"] }, { nodeName: "INPUT", attributes: ["id", "passcode"] }]) expect(inside(node)).toBe(true);
-  expect(inside({ nodeName: "INPUT", attributes: ["type", "text", "name", "q"] })).toBe(false);
+  // 단서 없는 글 칸도 비밀번호 칸이었을 수 있어 센다.
+  for (const node of [{ nodeName: "INPUT", attributes: ["type", "text", "name", "q"] }, { nodeName: "INPUT" }, { nodeName: "TEXTAREA" }]) expect(inside(node)).toBe(true);
+  for (const type of ["button", "Submit", "reset", "checkbox", "radio", "range", "color"]) expect(inside({ nodeName: "INPUT", attributes: ["type", type] })).toBe(false);
   // 브라우저가 만든 shadow root와 shadow 밖(스타일시트가 숨긴다)은 세지 않는다.
   expect(inside(field, "user-agent")).toBe(false);
   expect(shadowHides({ nodeName: "BODY", children: [field] })).toBe(false);
@@ -72,4 +74,25 @@ test("숨김 스타일을 넣지 못하면 찍지 않는다", async () => {
   const f = fake({ fail: "insertCSS" });
   expect(await f.run()).toEqual({ note: "이미지를 찍지 못했습니다" });
   expect(f.calls).toEqual([]);
+});
+
+test("글자를 적는 칸은 종류와 이름에 상관없이 점으로 찍는다", () => {
+  expect(HIDE_CSS).toContain(`${MASKED_IN_CAPTURE} { -webkit-text-security: disc !important; transition: none !important;`);
+});
+
+test("가려진 것을 확인하지 못한 칸이 하나라도 있으면 드러난 것으로 본다", async () => {
+  type Box = { visibility?: string; webkitTextSecurity?: string };
+  const measure = async (passwords: Box[], fields: Box[]) => {
+    const document = { querySelectorAll: (selector: string) => (selector === MASKED_IN_CAPTURE ? fields : passwords) };
+    const run = new Function("document", "getComputedStyle", "requestAnimationFrame", "scrollX", "scrollY", "innerWidth", "innerHeight", `return ${MEASURE}`)(document, (i: Box) => i, (f: () => void) => f(), 0, 0, 100, 100);
+    const el = { nodeType: 1, scrollIntoView() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 10, bottom: 10 }), innerText: "" };
+    return (await run.call(el)).exposed;
+  };
+  const hidden = { visibility: "hidden" };
+  const masked = { webkitTextSecurity: "disc" };
+  expect(await measure([hidden], [masked, masked])).toBe(false);
+  expect(await measure([], [])).toBe(false);
+  expect(await measure([{ visibility: "visible" }], [masked])).toBe(true);
+  expect(await measure([hidden], [masked, { webkitTextSecurity: "none" }])).toBe(true);
+  expect(await measure([], [{}])).toBe(true);
 });

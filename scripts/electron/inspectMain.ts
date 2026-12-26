@@ -39,6 +39,10 @@ addEventListener("click", () => (document.title = "clicked"), true);
 
 // 콘솔 오류 넷(그중 둘은 비밀·주소)과 경고 하나, 실패하는 요청 셋과 스스로 그만두는 요청 하나.
 const noisy = `<!doctype html><meta charset="utf-8"><body><script>
+document.cookie = "nc=CANARY-noisy-cookie";
+localStorage.setItem("n", "CANARY-noisy-local");
+sessionStorage.setItem("n", "CANARY-noisy-session");
+indexedDB.open("canary");
 console.warn("WARN-not-counted");
 console.error("화면 오류 하나");
 console.error("token=CANARY-console");
@@ -52,6 +56,39 @@ fetch("http://127.0.0.1:1/?k=CANARY-refused", { mode: "no-cors" }).catch(() => {
 const stop = new AbortController();
 fetch("/slow", { signal: stop.signal }).catch(() => {});
 setTimeout(() => stop.abort(), 100);
+</script>`;
+
+// type·autocomplete·name·id에 단서가 없게 된 비밀번호 칸("글자 보기"). 저장소에도 표식을 넣는다.
+const reveal = `<!doctype html><meta charset="utf-8"><body style="margin:0">
+<div id="box" style="padding:20px;width:300px;color:rgb(255,0,0)"><p>로그인 화면</p>
+<input type="password" style="display:block;width:260px;font-size:24px"><textarea style="display:block;width:260px;font-size:24px"></textarea></div>
+<script>
+document.cookie = "rc=CANARY-reveal-cookie";
+localStorage.setItem("r", "CANARY-reveal-local");
+sessionStorage.setItem("r", "CANARY-reveal-session");
+window.stored = new Promise((done) => {
+  const open = indexedDB.open("canary");
+  open.onupgradeneeded = () => open.result.createObjectStore("s");
+  open.onsuccess = () => {
+    const tx = open.result.transaction("s", "readwrite");
+    tx.objectStore("s").put("CANARY-reveal-idb", "k");
+    tx.oncomplete = () => done(true);
+  };
+});
+window.fill = (value) => {
+  for (const el of document.querySelectorAll("input, textarea")) {
+    el.value = value;
+    el.setAttribute("value", value);
+  }
+};
+window.show = () => (document.querySelector("input").type = "text");
+// 화면 틀이 칸을 통째로 새 글 칸으로 바꾸는 경우.
+window.swap = () => {
+  const old = document.querySelector("input");
+  const next = document.createElement("input");
+  next.style.cssText = old.style.cssText;
+  old.replaceWith(next);
+};
 </script>`;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -82,6 +119,9 @@ async function check(): Promise<void> {
   const server = createServer((q, res) => {
     const port = (server.address() as AddressInfo).port;
     if (q.url === "/unsafe") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<body style="margin:0"><div id="u" style="padding:20px">http://127.0.0.1/api?key=CANARY-visible</div>');
+    if (q.url === "/reveal") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(reveal);
+    // 닫힌 shadow 안에서 "글자 보기"를 누른 칸.
+    if (q.url === "/shadow-shown") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<body style="margin:0"><div id="s" style="padding:20px;width:200px"><p>그림자</p><div id="closed"></div></div><script>const root = document.getElementById("closed").attachShadow({ mode: "closed" }); root.innerHTML = '<input type="password" value="CANARY-shadowshown">'; root.querySelector("input").type = "text";</script>`);
     if (q.url === "/noisy") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(noisy);
     if (q.url?.startsWith("/missing")) return void res.writeHead(404).end("no");
     if (q.url === "/broken") return void res.writeHead(500).end("no");
@@ -215,6 +255,49 @@ async function check(): Promise<void> {
   await ended("뺀 뒤");
   const shadowed = await panes();
   expect(shadowed[2]!.images.length === 1 && shadowed[2]!.text!.includes("그림자") && !shadowed[2]!.text!.includes("CANARY"), "닫힌 shadow 안에 비밀번호 칸이 있으면 이미지를 빼고 글만 넣음");
+  await guest.loadURL(`${site}shadow-shown`);
+  await until("다시 고를 수 있음", () => js(`!${button}.disabled`));
+  await startPick();
+  clickInPage(5, 5);
+  await until("이미지 뺀 이유", async () => (await note()).includes("shadow DOM"));
+  await ended("뺀 뒤");
+  expect((await panes())[2]!.images.length === 1 && !(await values())[1]!.includes("CANARY"), "닫힌 shadow 안의 글자를 드러낸 칸이 있어도 이미지를 빼고 글만 넣음");
+
+  // "글자 보기"로 드러난 칸. 값만 다른 두 화면의 이미지가 같으면 값이 이미지에 없다.
+  await guest.loadURL(`${site}reveal`);
+  await until("다시 고를 수 있음", () => js(`!${button}.disabled`));
+  await guest.executeJavaScript("window.stored");
+  const attached = async () => (await panes())[2]!.images;
+  const shoot = async (what: string) => {
+    const before = (await attached()).length;
+    await startPick();
+    clickInPage(5, 5);
+    await until(what, async () => (await attached()).length === before + 1);
+    await ended("고른 뒤");
+    return image((await attached()).at(-1)!).toBitmap();
+  };
+  const seen = async () => (await guest.capturePage({ x: 0, y: 0, width: 340, height: 200 })).toBitmap();
+  const texts: string[] = [];
+  for (const [step, what] of [["show", "글자를 드러낸 칸"], ["swap", "새 글 칸으로 바꾼 칸"]] as const) {
+    await guest.executeJavaScript(`window.${step}(); window.fill("CANARY-aaaaaaa")`);
+    await sleep(300);
+    const rawA = await seen();
+    const start = (await values())[1]!.length;
+    const a = await shoot(`${what}의 이미지`);
+    texts.push((await values())[1]!.slice(start));
+    await guest.executeJavaScript(`window.fill("CANARY-wwwwwww")`);
+    await sleep(300);
+    const rawB = await seen();
+    const b = await shoot(`${what}의 두 번째 이미지`);
+    expect(!rawA.equals(rawB), `${what}: 화면에는 값이 그대로 보임`);
+    expect(a.equals(b), `${what}: 값이 달라도 찍은 이미지는 같음(값이 이미지에 없음)`);
+    expect(await guest.executeJavaScript("getComputedStyle(document.querySelector('input')).webkitTextSecurity === 'none'"), `${what}: 찍은 뒤 화면을 되돌림`);
+  }
+  expect(texts.every((t) => t.includes("로그인 화면") && t.includes("<input")) && !(await values()).join("").includes("CANARY"), "글·HTML에 드러난 값과 쿠키·localStorage·sessionStorage·IndexedDB의 표식이 없음");
+  expect(await guest.executeJavaScript("!document.querySelector('input[type=password]')"), "비밀번호 칸이 없는 화면에도 이미지는 붙음");
+  await guest.loadURL(secretUrl);
+  await until("다시 고를 수 있음", () => js(`!${button}.disabled`));
+
   const logButton = `document.querySelector('.web-pane-log button')`;
   const [untouched, typed] = await values();
   await guest.loadURL(`${site}noisy`);

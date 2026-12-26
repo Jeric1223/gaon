@@ -1,9 +1,12 @@
 // check:ui inspect의 Electron 메인. 제품의 preload와 고르기 코드(registerInspect)를 그대로 쓴다. 가짜 서버와 임시 페이지만 연다.
-import { app, BrowserWindow, ipcMain, session, webContents, type WebContents } from "electron";
+import { app, BrowserWindow, ipcMain, nativeImage, session, webContents, type NativeImage, type WebContents } from "electron";
+import { readdirSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { fitPng } from "../../desktop/capture";
 import { BUSY, registerInspect } from "../../desktop/inspect";
+import { createPickFiles } from "../../desktop/pickFiles";
 import { denyAllPermissions, LOCAL_PARTITION } from "../../desktop/navigation";
 
 const dir = process.env.GAON_CHECK_DIR!;
@@ -18,6 +21,11 @@ const page = (port: number) => `<!doctype html><meta charset="utf-8"><body style
 <input type="password" value="CANARY-password-attr">
 <input type="password" id="typed">
 <script>window.inline = "CANARY-script";</script>
+<style>.secret, input { display: block; width: 200px; height: 20px; border: 0; background: rgb(0,255,0); visibility: visible !important; transition: visibility 5s; }</style>
+<input type="text" autocomplete="current-password" value="CANARY-shown">
+<input type="text" name="user_password" value="CANARY-shown">
+<iframe srcdoc="<body style='margin:0;background:rgb(0,255,0)'><input type=password value=CANARY-frame>" style="display:block;border:0;width:200px;height:30px"></iframe>
+<div style="width:200px;height:20px;background:rgb(255,0,0)"></div>
 </div>
 <script>
 document.getElementById("typed").value = "CANARY-password-typed";
@@ -37,14 +45,27 @@ async function until(what: string, cond: () => unknown, ms = 8000): Promise<void
   }
   throw new Error(`확인 실패(기다림): ${what}`);
 }
+/** 조건에 맞는 색의 픽셀 수(BGRA). 화면의 색 공간 때문에 값이 조금 달라도 되게 차이로 본다. */
+function count(image: NativeImage, color: "green" | "red"): number {
+  const b = image.toBitmap();
+  let n = 0;
+  for (let i = 0; i < b.length; i += 4) {
+    const [blue, green, red] = [b[i]!, b[i + 1]!, b[i + 2]!];
+    if (color === "green" ? green - Math.max(red, blue) > 80 : red - Math.max(green, blue) > 80) n++;
+  }
+  return n;
+}
 function expect(ok: boolean, what: string): void {
   if (!ok) throw new Error(`확인 실패: ${what}`);
   console.log(`✓ ${what}`);
 }
 
 async function check(): Promise<void> {
-  const server = createServer((_q, res) => {
+  const server = createServer((q, res) => {
     const port = (server.address() as AddressInfo).port;
+    if (q.url === "/unsafe") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<body style="margin:0"><div id="u" style="padding:20px">http://127.0.0.1/api?key=CANARY-visible</div>');
+    // 닫힌 shadow root 안에는 숨김 스타일이 닿지 않는다.
+    if (q.url === "/shadow") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<body style="margin:0"><div id="s" style="padding:20px;width:200px"><p>그림자</p><div id="closed"></div></div><script>document.getElementById("closed").attachShadow({ mode: "closed" }).innerHTML = '<input type="password" value="CANARY-shadow" style="display:block;width:200px;height:20px;border:0;background:rgb(0,255,0)">';</script>`);
     res.writeHead(200, { "content-type": "text/html", "set-cookie": "server=CANARY-httponly; HttpOnly" }).end(page(port));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -53,7 +74,8 @@ async function check(): Promise<void> {
 
   const win = new BrowserWindow({ show: false, width: 1300, height: 800, webPreferences: { preload: path.join(dir, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: true, backgroundThrottling: false } });
   denyAllPermissions(session.fromPartition(LOCAL_PARTITION));
-  registerInspect(ipcMain, { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id) });
+  const shots = path.join(dir, "shots");
+  registerInspect(ipcMain, { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id), fit: fitPng(nativeImage), files: createPickFiles(shots) });
   const guests: WebContents[] = [];
   win.webContents.on("did-attach-webview", (_e, wc) => guests.push(wc));
   const js = <T>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
@@ -64,21 +86,34 @@ async function check(): Promise<void> {
   // 채팅을 하나 더 만들고(⌘T), 브라우저 칸·채팅 1·채팅 2가 함께 보이게 배치한다.
   await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', metaKey: true, bubbles: true }))`);
   await until("채팅 둘", () => js(`document.querySelectorAll('[role="tab"]').length >= 2`));
-  await js(`(() => {
-    const saved = JSON.parse(localStorage.getItem('gaon.panes'));
-    const [id, layout] = Object.entries(saved.state.layouts)[0];
-    const chats = Object.values(layout.panes).flatMap((p) => p.tabs).filter((t) => t.kind === 'chat');
-    const leaf = (id) => ({ type: 'leaf', id });
-    const split = (id, first, second) => ({ type: 'split', id, direction: 'vertical', ratio: 0.4, first, second });
-    saved.state.layouts[id] = { focused: 'p2', root: split('s1', leaf('p1'), split('s2', leaf('p2'), leaf('p3'))),
-      panes: { p1: { tabs: [{ kind: 'web', url: ${JSON.stringify(secretUrl)} }], active: 0 }, p2: { tabs: [chats[0]], active: 0 }, p3: { tabs: [chats[1]], active: 0 } } };
-    localStorage.setItem('gaon.panes', JSON.stringify(saved));
-  })()`);
-  guests.length = 0;
-  win.webContents.reload();
   const button = `document.querySelector('[aria-label="요소 고르기"]')`;
-  await until("브라우저 칸", () => guests.length > 0 && js(`${button} && !${button}.disabled && ${composers}.length === 2 && ${composers}.every((t) => !t.disabled)`), 20_000);
-  const guest = guests[0]!;
+  /** 칸 배치를 저장한 값으로 바꾸고 다시 읽는다. body는 chats(채팅 탭 둘)와 web으로 state.layouts[id]를 만든다. */
+  const arrange = async (body: string) => {
+    await js(`(() => {
+      const saved = JSON.parse(localStorage.getItem('gaon.panes'));
+      const [id, layout] = Object.entries(saved.state.layouts)[0];
+      const chats = Object.values(layout.panes).flatMap((p) => p.tabs).filter((t) => t.kind === 'chat');
+      const web = { kind: 'web', url: ${JSON.stringify(secretUrl)} };
+      const leaf = (id) => ({ type: 'leaf', id });
+      const split = (id, first, second) => ({ type: 'split', id, direction: 'vertical', ratio: 0.4, first, second });
+      saved.state.layouts[id] = ${body};
+      localStorage.setItem('gaon.panes', JSON.stringify(saved));
+    })()`);
+    guests.length = 0;
+    win.webContents.reload();
+    const tab = `[...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent.includes(${JSON.stringify(new URL(site).host)}))`;
+    await until("브라우저 탭", () => js(`!!${tab} && ${composers}.some((t) => !t.disabled)`), 20_000);
+    // 같은 칸에 채팅이 있으면 앱이 활성 채팅을 앞으로 가져오므로 브라우저 탭을 누른다.
+    await sleep(300);
+    await js(`${tab}.click()`);
+    await until("브라우저 칸", () => guests.length > 0 && js(`${button} && !${button}.disabled`), 20_000);
+    guest = guests.at(-1)!;
+  };
+  const panes = () => js<{ text: string | null; images: string[]; web: boolean }[]>(
+    `[...document.querySelectorAll('.pane-leaf')].map((l) => ({ text: l.querySelector('textarea')?.value ?? null, images: [...l.querySelectorAll('.attachments img')].map((i) => i.src), web: !!l.querySelector('webview') }))`,
+  );
+  const image = (src: string) => nativeImage.createFromDataURL(src);
+  let guest!: WebContents;
   const values = () => js<string[]>(`${composers}.map((t) => t.value)`);
   const note = () => js<string>(`document.querySelector('.web-pane [role="status"]')?.textContent ?? ''`);
   const pressed = () => js<boolean>(`${button}.getAttribute('aria-pressed') === 'true'`);
@@ -93,6 +128,26 @@ async function check(): Promise<void> {
   };
   const ended = (what: string) => until(what, async () => !guest.debugger.isAttached() && !(await pressed()));
 
+  // 브라우저와 채팅이 같은 칸이면 채팅을 옆 칸으로 보이고, webview는 다시 읽지 않는다.
+  await arrange(`{ focused: 'p1', root: leaf('p1'), panes: { p1: { tabs: [...chats, web], active: 2 } } }`);
+  await guest.executeJavaScript("window.__keep = 1");
+  // 새로 읽을 때 잠깐 붙었다 사라진 webview가 있을 수 있어, 고르기 전의 수와 견준다.
+  const attachedBefore = guests.length;
+  await js(`${button}.click()`);
+  await until("검사 모드", () => guest.debugger.isAttached());
+  await sleep(300);
+  for (const type of ["mouseMove", "mouseDown", "mouseUp"] as const) guest.sendInputEvent({ type, x: 10, y: 10, button: "left", clickCount: 1 });
+  await until("옆 칸에 채팅", async () => {
+    const all = await panes();
+    return all.length === 2 && all[0]!.web && !!all[1]?.text?.includes("선택자") && all[1].images.length === 1;
+  });
+  expect(guests.length === attachedBefore && !guest.isDestroyed() && (await guest.executeJavaScript("window.__keep")) === 1, "같은 칸이면 채팅을 옆 칸에 보이고 webview는 다시 읽지 않음");
+
+  await arrange(`{ focused: 'p2', root: split('s1', leaf('p1'), split('s2', leaf('p2'), leaf('p3'))), panes: { p1: { tabs: [web], active: 0 }, p2: { tabs: [chats[0]], active: 0 }, p3: { tabs: [chats[1]], active: 0 } } }`);
+  await until("입력창 둘", () => js(`${composers}.length === 2 && ${composers}.every((t) => !t.disabled)`), 20_000);
+  await sleep(300);
+  const raw = await guest.capturePage();
+  expect(count(raw, "green") > 1000 && count(raw, "red") > 1000, "숨기지 않고 찍으면 비밀번호 칸(초록)이 보임");
   expect(await guest.executeJavaScript(`[document.cookie, localStorage.k, sessionStorage.k, document.getElementById('typed').value].every((v) => v.includes('CANARY'))`), "표식이 페이지에 실제로 있음");
 
   // 마지막에 만든 채팅(2)이 활성이다. 고른 것은 그 채팅에만 들어가야 한다.
@@ -112,6 +167,33 @@ async function check(): Promise<void> {
   await sleep(300);
   expect(!(await js<boolean>(`!!document.querySelector('.msg.user')`)), "자동으로 보내지 않음");
   expect((await note()).includes("넣었습니다"), "넣었다고 알림");
+
+  const [, one, two] = await panes();
+  expect(one!.images.length === 0 && two!.images.length === 1, "화면 이미지는 대상 채팅의 첨부에만 붙음");
+  const shot = image(two!.images[0]!);
+  expect(count(shot, "red") > 1000, "이미지는 고른 부분의 화면임");
+  expect(count(shot, "green") === 0, "비밀번호 칸·글자를 드러낸 칸·iframe은 이미지에 없음");
+  expect((await guest.executeJavaScript("getComputedStyle(document.getElementById('typed')).visibility")) === "visible" && !guest.debugger.isAttached(), "찍고 나면 화면을 되돌리고 debugger를 뗌");
+
+  await guest.loadURL(`${site}unsafe`);
+  await until("다시 고를 수 있음", () => js(`!${button}.disabled`));
+  await startPick();
+  clickInPage(5, 5);
+  await until("이미지 뺀 이유", async () => (await note()).includes("이미지를 뺐습니다"));
+  await ended("뺀 뒤");
+  const after = await panes();
+  expect(after[2]!.images.length === 1 && after[2]!.text!.includes("?key=…") && !after[2]!.text!.includes("CANARY"), "보이는 글에 주소의 값이 있으면 이미지를 빼고 가린 글만 넣음");
+  await guest.loadURL(`${site}shadow`);
+  await until("다시 고를 수 있음", () => js(`!${button}.disabled`));
+  expect(count(await guest.capturePage(), "green") > 1000, "숨기지 않고 찍으면 닫힌 shadow 안의 비밀번호 칸이 보임");
+  await startPick();
+  clickInPage(5, 5);
+  await until("이미지 뺀 이유", async () => (await note()).includes("shadow DOM"));
+  await ended("뺀 뒤");
+  const shadowed = await panes();
+  expect(shadowed[2]!.images.length === 1 && shadowed[2]!.text!.includes("그림자") && !shadowed[2]!.text!.includes("CANARY"), "닫힌 shadow 안에 비밀번호 칸이 있으면 이미지를 빼고 글만 넣음");
+  await guest.loadURL(secretUrl);
+  await until("다시 고를 수 있음", () => js(`!${button}.disabled`));
 
   await startPick();
   await js(`${button}.click()`);
@@ -147,6 +229,24 @@ async function check(): Promise<void> {
     expect(!reply.ok && !webContents.fromId(id)?.debugger.isAttached(), `${what}은(는) 읽기를 거부함`);
   }
 
+  // 채팅 2를 터미널로 본다. 이미지는 파일로 두고 경로를 붙여 넣는다.
+  await guest.loadURL(site);
+  await until("다시 고를 수 있음", () => js(`!${button}.disabled && !${button}.matches('[aria-pressed="true"]')`));
+  await js(`(() => { window.__sent = []; const send = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { window.__sent.push(JSON.parse(d)); return send.call(this, d); }; })()`);
+  await js(`[...document.querySelectorAll('.pane-leaf')[2].querySelectorAll('[role="radio"]')].find((b) => b.textContent === '터미널').click()`);
+  await until("터미널 보기", () => js(`!document.querySelectorAll('.pane-leaf')[2].querySelector('textarea:not(.xterm-helper-textarea)')`), 20_000);
+  await js(`document.querySelectorAll('.pane-leaf')[2].querySelector('.pane-body').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+  expect(!readdirSync(dir).includes("shots"), "터미널이 아닐 때는 이미지 파일을 만들지 않음");
+  await startPick();
+  clickInPage(10, 10);
+  await until("터미널에 붙여 넣음", () => js(`window.__sent.some((m) => m.type === 'term.input' && m.data.includes('pick-'))`));
+  const names = readdirSync(shots);
+  const file = path.join(shots, names[0]!);
+  expect(names.length === 1 && /^pick-[0-9a-f]{32}\.png$/.test(names[0]!) && (statSync(shots).mode & 0o777) === 0o700 && (statSync(file).mode & 0o777) === 0o600, "이미지 파일은 0700 폴더에 0600, 이름은 무작위");
+  expect(count(nativeImage.createFromPath(file), "green") === 0 && count(nativeImage.createFromPath(file), "red") > 1000, "저장한 것은 가린 뒤의 이미지");
+  const pasted = await js<string>(`window.__sent.find((m) => m.type === 'term.input' && m.data.includes('pick-')).data`);
+  expect(pasted.includes(file) && pasted.startsWith("\x1b[200~") && pasted.endsWith("\x1b[201~") && !(await js<boolean>(`window.__sent.some((m) => m.type === 'chat.send')`)), "경로를 붙여 넣기만 하고 보내지 않음");
+
   // 고르는 중에 브라우저 칸 탭을 닫는다. 다시 열어야 하므로 마지막에 한다.
   await guest.loadURL(site);
   await until("다시 고를 수 있음", () => js(`!${button}.disabled && !${button}.matches('[aria-pressed="true"]')`));
@@ -161,9 +261,9 @@ async function check(): Promise<void> {
 }
 
 setTimeout(() => {
-  console.error("확인 실패: 40초 안에 끝나지 않았습니다");
+  console.error("확인 실패: 45초 안에 끝나지 않았습니다");
   app.exit(2);
-}, 40_000);
+}, 45_000);
 void app.whenReady().then(() =>
   check().then(
     () => app.exit(0),

@@ -26,6 +26,7 @@ import { filterCommands, goalQuery, resumable, resumeQuery, slashQuery } from ".
 import { insertMention, mentionQuery } from "../mention";
 import { rankFiles } from "../quickOpen";
 import { composeMessage, readAttachment, type Attachment } from "../attach";
+import { attachmentsFor, saveAttachments } from "../attachDrafts";
 import type { CommandInfo } from "../../../shared/protocol";
 
 const NOTICE_TITLE = {
@@ -155,7 +156,16 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     textarea.current?.focus();
     s.takeComposerFor(draftKey);
   }, [mine, draftKey]);
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  // 첨부도 글 초안처럼 채팅별로 둔다. 다른 탭을 보고 와도 남고 다른 채팅에 따라가지 않는다.
+  const [attachments, setAttachments] = useState<Attachment[]>(() => attachmentsFor(draftKey));
+  useEffect(() => setAttachments(attachmentsFor(draftKey)), [draftKey]);
+  useEffect(() => saveAttachments(draftKey, attachments), [attachments]);
+  const images = draftKey ? s.composerImages[draftKey] : undefined;
+  useEffect(() => {
+    if (!images) return;
+    setAttachments((a) => [...a, ...images]);
+    s.takeComposerImages(draftKey);
+  }, [images, draftKey]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);

@@ -12,6 +12,7 @@ import { usePanes } from "./panes/store";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { defaultSettings } from "./chatDefaults";
 import { connectSocket } from "./ws";
+import type { Attachment } from "./attach";
 
 export type NoticeKind = "needs-login" | "not-installed" | "limit" | "refused" | "failed";
 export interface Permission {
@@ -198,6 +199,8 @@ export interface State {
   composerFill: { text: string; n: number } | null;
   /** 대상 채팅(chatKey)이 정해진 입력창 채우기. 그 채팅의 컴포저만 가져간다. */
   composerFor: Record<string, string>;
+  /** 대상 채팅의 컴포저에 붙일 이미지(고른 요소의 화면). */
+  composerImages: Record<string, Attachment[]>;
   files: Record<string, { names: string[]; error?: string }>;
   /** 폴더 선택창(브라우저) 현재 목록. null이면 닫힘. */
   browse: { path: string; parent: string | null; entries: { name: string; kind: "dir" }[]; error?: string } | null;
@@ -336,6 +339,8 @@ export type LocalMsg =
   | { type: "local.composerFill.taken" }
   | { type: "local.composerFor"; key: string; text: string }
   | { type: "local.composerFor.taken"; key: string }
+  | { type: "local.composerImage"; key: string; image: Attachment }
+  | { type: "local.composerImages.taken"; key: string }
   | { type: "local.setup.open"; workspaceId: string }
   | { type: "local.discard"; workspaceId: string }
   | { type: "local.review.open"; workspaceId: string; chatId: string }
@@ -424,6 +429,7 @@ export const initialState = (): State => ({
   fileRoot: {},
   composerFill: null,
   composerFor: {},
+  composerImages: {},
   data: {},
   files: {},
   browse: null,
@@ -613,6 +619,12 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, composerFill: null };
     case "local.composerFor":
       return { ...s, composerFor: { ...s.composerFor, [m.key]: s.composerFor[m.key] ? `${s.composerFor[m.key]}\n\n${m.text}` : m.text } };
+    case "local.composerImage":
+      return { ...s, composerImages: { ...s.composerImages, [m.key]: [...(s.composerImages[m.key] ?? []), m.image] } };
+    case "local.composerImages.taken": {
+      const { [m.key]: _, ...composerImages } = s.composerImages;
+      return { ...s, composerImages };
+    }
     case "local.composerFor.taken": {
       const { [m.key]: _, ...composerFor } = s.composerFor;
       return { ...s, composerFor };
@@ -1175,7 +1187,9 @@ interface Actions {
   /** 컴포저에 글을 채운다(보내지는 않는다). */
   fillComposer(text: string): void;
   /** 정한 채팅의 입력창에만 글을 채운다. 터미널로 보는 채팅이면 터미널에 붙여 넣는다. 보내지는 않는다. */
-  fillChat(workspaceId: string, chatId: string, text: string): void;
+  /** 이미지를 받지 못하는 채팅이면 글만 넣고 그 이유를 돌려준다. */
+  fillChat(workspaceId: string, chatId: string, text: string, image?: Attachment): string | undefined;
+  takeComposerImages(key: string): void;
   takeComposerFor(key: string): void;
   /** 파일·diff에서 고른 코드를 활성 채팅 입력창에 붙이고 그 채팅 탭을 보여 준다(⌘L). */
   quoteToChat(text: string): void;
@@ -1719,12 +1733,17 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.composerFill", text });
       pasteIfTerminal();
     },
-    fillChat(workspaceId, chatId, text) {
+    fillChat(workspaceId, chatId, text, image) {
       const key = chatKey(workspaceId, chatId);
-      const term = get().chats[key]?.term;
-      if (term) paste(term.id, text);
+      const chat = get().chats[key];
+      if (chat?.term) paste(chat.term.id, text);
       else dispatch({ type: "local.composerFor", key, text });
+      if (!image) return;
+      if (chat?.term) return "터미널에는 이미지를 붙이지 못해 글만 넣었습니다";
+      if ((chat?.harness ?? get().harness) !== "claude") return "이 채팅은 이미지를 받지 못해 글만 넣었습니다(이미지는 Claude 채팅에만 붙일 수 있습니다)";
+      dispatch({ type: "local.composerImage", key, image });
     },
+    takeComposerImages: (key) => dispatch({ type: "local.composerImages.taken", key }),
     takeComposerFor: (key) => dispatch({ type: "local.composerFor.taken", key }),
     quoteToChat(text) {
       const w = activeWorkspaceView(get());

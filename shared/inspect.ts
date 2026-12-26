@@ -19,7 +19,8 @@ export interface PickedElement {
   html: string;
   styles: [string, string][];
 }
-export type PickReply = { ok: true; element: PickedElement } | { ok: false; cancelled?: true; reason?: string };
+/** image: 입력창에 붙일 PNG(base64). file: 터미널 채팅에 경로로 넘길 파일. imageNote: 이미지가 없는 이유. */
+export type PickReply = { ok: true; element: PickedElement; image?: string; file?: string; imageNote?: string } | { ok: false; cancelled?: true; reason?: string };
 
 const HIDDEN = "…";
 export const HTML_MAX = 2000;

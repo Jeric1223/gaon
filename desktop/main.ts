@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, session, shell, webContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, session, shell, webContents, nativeImage } from "electron";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import { installErrorLog } from "../server/log";
@@ -6,6 +6,8 @@ import { registerOpenLogs } from "./logs";
 import { closeHandler, closeWarning, quitAfter, type Unfinished } from "./closeGuard";
 import { menuTemplate } from "./menu";
 import { registerInspect } from "./inspect";
+import { fitPng } from "./capture";
+import { createPickFiles } from "./pickFiles";
 import { LOCAL_PARTITION, blocksFrameNavigation, canAttachWebview, denyAllPermissions } from "./navigation";
 import { isLocalDevUrl } from "../shared/localUrl";
 import { createKeychainSecretStore } from "./secrets";
@@ -91,7 +93,7 @@ async function createWindow() {
   // 브라우저 칸(partition gaon-local)은 이 컴퓨터의 개발 서버만 붙이고, 위젯과 세션을 나눈다.
   denyAllPermissions(session.fromPartition(LOCAL_PARTITION));
   // 브라우저 칸의 "요소 고르기". 이 창의 브라우저 칸 webview만 읽는다.
-  registerInspect(ipcMain, { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id) });
+  registerInspect(ipcMain, { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id), fit: fitPng(nativeImage), files: createPickFiles(path.join(app.getPath("home"), BRAND.settingsDir, "tmp", "inspect")) });
   win.webContents.on("will-attach-webview", (e, webPreferences, params) => {
     const local = params.partition === LOCAL_PARTITION;
     if (!canAttachWebview(params.src, params.partition)) return e.preventDefault();

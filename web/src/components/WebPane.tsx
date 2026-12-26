@@ -4,7 +4,8 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { localUrl, ownPorts } from "../localUrl";
 import { composePicked } from "../pick";
-import { activeWorkspaceView, useStore } from "../store";
+import { usePanes } from "../panes/store";
+import { activeWorkspaceView, chatKey, useStore } from "../store";
 
 /** Electron webview 요소의 쓰는 부분만. */
 type WebviewEl = HTMLElement & { goBack(): void; goForward(): void; reload(): void; canGoBack(): boolean; canGoForward(): boolean; getURL(): string; getWebContentsId(): number; loadURL(url: string): Promise<void> };
@@ -54,13 +55,19 @@ export function WebPane({ url }: { url: string }) {
     live.current.picking = id;
     setPicking(id);
     setNotice("");
-    const reply = await window.gaon.inspectPick(id).catch(() => ({ ok: false as const, reason: "요소를 고르지 못했습니다" }));
+    // 터미널로 보는 채팅에는 이미지를 붙일 수 없어 파일 경로를 넘긴다.
+    const file = !!s.chats[chatKey(workspaceId, activeChat)]?.term;
+    const reply = await window.gaon.inspectPick(id, { file }).catch(() => ({ ok: false as const, reason: "요소를 고르지 못했습니다" }));
     live.current.picking = null;
-    if (live.current.gone) return;
+    // 그사이 닫혔으면 버린다. 만든 이미지 파일이 있으면 지우게 한다.
+    if (live.current.gone) return void window.gaon?.inspectCancel?.(id);
     setPicking(null);
     if (!reply.ok) return setNotice("reason" in reply ? (reply.reason ?? "") : "");
-    useStore.getState().fillChat(workspaceId, activeChat, composePicked(reply.element));
-    setNotice("채팅 입력창에 넣었습니다. 확인한 뒤 직접 보내 주세요");
+    const text = composePicked(reply.element) + (reply.file ? `\n\n고른 부분의 화면 이미지: ${reply.file}` : "");
+    const image = reply.image && !reply.file ? ({ kind: "image", name: "고른 요소.png", mediaType: "image/png", data: reply.image } as const) : undefined;
+    const why = useStore.getState().fillChat(workspaceId, activeChat, text, image);
+    usePanes.getState().showBeside(workspaceId, { kind: "web", url }, { kind: "chat", chatId: activeChat });
+    setNotice(["채팅 입력창에 넣었습니다. 확인한 뒤 직접 보내 주세요", reply.imageNote, why].filter(Boolean).join(" · "));
   };
   useEffect(() => {
     const el = view.current;

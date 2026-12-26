@@ -1,14 +1,16 @@
 // 브라우저 칸의 요소 고르기(메인 프로세스). Chrome DevTools 프로토콜의 검사 모드를 써서 페이지가 클릭을 가로채거나 결과를 속이지 못하게 한다.
 import { buildElement, type PickReply, type RawPick } from "../shared/inspect";
 import { isLocalDevUrl } from "../shared/localUrl";
+import { captureElement, type CaptureGuest } from "./capture";
 import { COLLECT_SOURCE } from "./inspectPage";
+import type { PickFiles } from "./pickFiles";
 
 type Listener = (...args: any[]) => void;
 interface Emitter {
   on(event: string, listener: Listener): unknown;
   removeListener(event: string, listener: Listener): unknown;
 }
-export interface Guest extends Emitter {
+export interface Guest extends Emitter, Partial<Pick<CaptureGuest, "insertCSS" | "removeInsertedCSS">> {
   getType(): string;
   getURL(): string;
   isDestroyed(): boolean;
@@ -27,6 +29,9 @@ export interface InspectDeps {
   /** 브라우저 칸의 세션(partition gaon-local). */
   localSession(): unknown;
   fromId(id: number): Guest | undefined;
+  /** 없으면 화면 이미지를 만들지 않는다. */
+  fit?(png: Buffer): Buffer | null;
+  files?: PickFiles;
 }
 
 export const BUSY = "다른 도구(개발자 도구 등)가 이 화면에 연결돼 있어 요소를 고를 수 없습니다. 그 도구를 닫고 다시 눌러 주세요";
@@ -46,12 +51,16 @@ export function checkTarget(deps: InspectDeps, sender: unknown, id: unknown): Gu
 
 export function createInspector(deps: InspectDeps) {
   const active = new Map<number, () => void>();
+  /** 방금 만든 이미지 파일. 화면이 결과를 못 받고 닫히면 지운다. 화면은 경로가 아니라 webview 번호만 말한다. */
+  const written = new Map<number, string>();
 
-  async function pick(sender: unknown, id: unknown): Promise<PickReply> {
+  async function pick(sender: unknown, id: unknown, options?: unknown): Promise<PickReply> {
     const guest = checkTarget(deps, sender, id);
     if (!guest) return { ok: false, reason: REFUSED };
     const key = id as number;
     if (active.has(key)) return { ok: false, reason: "이미 고르는 중입니다" };
+    written.delete(key);
+    const wantsFile = (options as { file?: unknown } | undefined)?.file === true;
     const dbg = guest.debugger;
     // 남이 붙여 둔 연결은 쓰지도 끊지도 않는다.
     if (dbg.isAttached()) return { ok: false, reason: BUSY };
@@ -118,7 +127,25 @@ export function createInspector(deps: InspectDeps) {
       if (!raw) return { ok: false, reason: "iframe 안의 요소는 고를 수 없습니다" };
       // 읽는 사이 다른 곳으로 갔으면 버린다.
       if (!checkTarget(deps, sender, id)) return { ok: false, reason: REFUSED };
-      return { ok: true, element: buildElement(guest.getURL(), raw) };
+      const element = buildElement(guest.getURL(), raw);
+      if (!deps.fit) return { ok: true, element };
+      // 강조 표시가 이미지에 남지 않게 끄고 찍는다.
+      await send("Overlay.disable");
+      const shot = await captureElement(guest as Guest & CaptureGuest, send, object.objectId, deps.fit);
+      // 찍는 사이 취소·이동·닫힘이 있었거나 다른 곳이 됐으면 이미지도 글도 버린다.
+      if (stopped) return stopped;
+      if (!checkTarget(deps, sender, id)) return { ok: false, reason: REFUSED };
+      if ("note" in shot) return { ok: true, element, imageNote: shot.note };
+      const image = shot.png.toString("base64");
+      if (!wantsFile || !deps.files) return { ok: true, element, image };
+      const file = await deps.files.save(shot.png).catch(() => undefined);
+      if (!file) return { ok: true, element, image, imageNote: "이미지 파일을 저장하지 못했습니다" };
+      if (stopped || !checkTarget(deps, sender, id)) {
+        await deps.files.remove(file);
+        return stopped ?? { ok: false, reason: REFUSED };
+      }
+      written.set(key, file);
+      return { ok: true, element, image, file };
     } catch {
       // CDP 오류 글에는 페이지의 것이 섞일 수 있어 그대로 내보내지 않는다.
       return stopped ?? { ok: false, reason: FAILED };
@@ -145,15 +172,21 @@ export function createInspector(deps: InspectDeps) {
   return {
     pick,
     cancel(sender: unknown, id: unknown): void {
-      if (sender === deps.host() && typeof id === "number") active.get(id)?.();
+      if (sender !== deps.host() || typeof id !== "number") return;
+      const running = active.get(id);
+      if (running) return running();
+      const file = written.get(id);
+      written.delete(id);
+      if (file) void deps.files?.remove(file);
     },
   };
 }
 
-type Ipc = { handle(channel: string, listener: (event: { sender: unknown }, id: unknown) => unknown): void; on(channel: string, listener: (event: { sender: unknown }, id: unknown) => void): void };
+type Ipc = { handle(channel: string, listener: (event: { sender: unknown }, id: unknown, options?: unknown) => unknown): void; on(channel: string, listener: (event: { sender: unknown }, id: unknown) => void): void };
 
 export function registerInspect(ipc: Ipc, deps: InspectDeps): void {
   const inspector = createInspector(deps);
-  ipc.handle("gaon:inspect:pick", (e, id) => inspector.pick(e.sender, id));
+  void deps.files?.sweep().catch(() => {});
+  ipc.handle("gaon:inspect:pick", (e, id, options) => inspector.pick(e.sender, id, options));
   ipc.on("gaon:inspect:cancel", (e, id) => inspector.cancel(e.sender, id));
 }

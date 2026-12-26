@@ -1,6 +1,8 @@
 // 앱 창과 webview의 제한. 실제 Electron에서의 동작은 check:ui guard가 본다. 여기서는 위젯 webview의 이동처럼 점검에서 못 만드는 것까지 본다.
 import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { LOCAL_PARTITION } from "./navigation";
 import { appWebPreferences, guardWebviews, type GuardDeps } from "./webviewGuard";
 
@@ -82,4 +84,12 @@ test("새 창은 앱에 만들지 않고, 허용한 주소만 기본 브라우�
 test("앱 창의 하위 틀은 밖으로 이동하지 못한다", () => {
   const s = setup();
   expect([s.frame("https://evil.example/", false), s.frame("about:srcdoc", false), s.frame("file:///app/index.html", true)]).toEqual([true, false, false]);
+});
+
+// main.ts는 Electron 없이 불러올 수 없어 글로 확인한다. 점검(check:ui guard)이 같은 함수를 쓰는 것만으로는 제품이 부르는지 알 수 없다.
+test("제품의 앱 창이 이 설정과 제한을 쓴다", async () => {
+  const main = await readFile(path.join(import.meta.dirname, "main.ts"), "utf8");
+  expect(main).toContain('webPreferences: appWebPreferences(path.join(import.meta.dirname, "preload.cjs")),');
+  expect(main).toContain("\n  guardWebviews({ app, win, session, openExternal: (url) => shell.openExternal(url) });\n");
+  expect(main.match(/new BrowserWindow\(/g)).toHaveLength(1);
 });

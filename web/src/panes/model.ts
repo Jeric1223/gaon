@@ -138,6 +138,35 @@ export function revealTab(l: PaneLayout, paneId: string, tab: PaneTab): PaneLayo
 /** 포커스된 패널에서 step(±1)만큼 옆 탭. 탭이 하나뿐이면 null. */
 export type Edge = "left" | "right" | "top" | "bottom";
 
+/** 칸 영역 전체를 1로 본 위치. */
+export type Rect = { x: number; y: number; w: number; h: number };
+export type Divider = { id: string; direction: "vertical" | "horizontal"; ratio: number; box: Rect };
+
+/**
+ * 트리의 칸 위치와 경계선. 칸을 중첩해 그리지 않고 나란히 놓기 위한 것이다: 그래야 나누거나 닫아도 남은 칸이
+ * 다시 마운트되지 않는다(webview는 다시 마운트되면 페이지를 처음부터 읽는다).
+ */
+export function paneRects(node: PaneNode, box: Rect = { x: 0, y: 0, w: 1, h: 1 }): { panes: Record<string, Rect>; dividers: Divider[] } {
+  if (node.type === "leaf") return { panes: { [node.id]: box }, dividers: [] };
+  const row = node.direction === "vertical";
+  const size = (row ? box.w : box.h) * node.ratio;
+  const a = paneRects(node.first, row ? { ...box, w: size } : { ...box, h: size });
+  const b = paneRects(node.second, row ? { ...box, x: box.x + size, w: box.w - size } : { ...box, y: box.y + size, h: box.h - size });
+  return { panes: { ...a.panes, ...b.panes }, dividers: [{ id: node.id, direction: node.direction, ratio: node.ratio, box }, ...a.dividers, ...b.dividers] };
+}
+
+/** anchor 탭(브라우저 칸)을 그대로 두고 tab이 함께 보이게 한다. 같은 칸이면 오른쪽에 새 칸으로, 다른 칸이면 거기서 켠다. */
+export function showBeside(l: PaneLayout, anchor: PaneTab, tab: PaneTab, newPaneId: string, splitId: string): PaneLayout {
+  const holds = (t: PaneTab) => Object.entries(l.panes).find(([, p]) => p.tabs.some((x) => sameTab(x, t)))?.[0];
+  const home = holds(anchor);
+  const at = holds(tab);
+  if (!home) return l;
+  if (!at) return splitPane(l, home, "vertical", newPaneId, splitId, tab);
+  if (at === home) return splitToEdge(l, home, home, "right", newPaneId, splitId, tab);
+  const pane = l.panes[at]!;
+  return sameTab(pane.tabs[pane.active]!, tab) ? l : openTab(l, at, tab);
+}
+
 function swapChildren(node: PaneNode, splitId: string): PaneNode {
   if (node.type === "leaf") return node;
   if (node.id === splitId) return { ...node, first: node.second, second: node.first };

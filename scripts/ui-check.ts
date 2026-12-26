@@ -1,4 +1,4 @@
-// `bun run check:ui [pane outside scroll logs render rewind ship setup squad inspect]`: 화면 동작을 실제 Chrome에서 확인한다(Chrome 필요, inspect는 숨긴 Electron 창. 모델은 부르지 않는다).
+// `bun run check:ui [pane outside scroll logs render rewind ship setup squad inspect split]`: 화면 동작을 실제 Chrome에서 확인한다(Chrome 필요, inspect는 숨긴 Electron 창. 모델은 부르지 않는다).
 import { withRun } from "./smoke/run";
 import { outsideCheck, paneCheck } from "./ui/boundary";
 import { inspectCheck } from "./ui/inspect";
@@ -9,8 +9,9 @@ import { scrollCheck } from "./ui/scroll";
 import { setupCheck } from "./ui/setup";
 import { squadCheck } from "./ui/squad";
 import { shipCheck } from "./ui/ship";
+import { splitCheck } from "./ui/split";
 
-const CHECKS = { pane: paneCheck, outside: outsideCheck, scroll: scrollCheck, logs: logsCheck, render: renderCheck, rewind: rewindCheck, ship: shipCheck, setup: setupCheck, squad: squadCheck, inspect: inspectCheck };
+const CHECKS = { pane: paneCheck, outside: outsideCheck, scroll: scrollCheck, logs: logsCheck, render: renderCheck, rewind: rewindCheck, ship: shipCheck, setup: setupCheck, squad: squadCheck, inspect: inspectCheck, split: splitCheck };
 const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(CHECKS);
 let failed = 0;
 for (const name of names) {

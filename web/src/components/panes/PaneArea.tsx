@@ -7,14 +7,13 @@ import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Chat } from "../../screens/Chat";
-import { type Edge, type PaneLayout, type PaneTab, sameTab, tabKey } from "../../panes/model";
+import { type Edge, type PaneLayout, type PaneTab, sameTab, tabKey, paneRects, type Divider } from "../../panes/model";
 import { type RecentEntry, recentTabs, stepIndex, useRecent } from "../../panes/recent";
 import { usePanes } from "../../panes/store";
 import { shortcutFor } from "../../panes/shortcuts";
 import { jumpToAttention } from "../../attention";
 import { closeTarget, closeWarning, isCloseTabKey } from "../../panes/closeShortcut";
 import { activePacks, activeWorkspaceView, chatKey, chatStatus, fileRootKey, useStore } from "../../store";
-import type { PaneNode } from "../../terminal/layout";
 import { useTerminals } from "../../terminal/store";
 import { TerminalView } from "../terminal/TerminalView";
 import { StatusDot } from "../StatusDot";
@@ -126,7 +125,7 @@ export function PaneArea(actions: Actions) {
   const ctx: Ctx = { ...actions, workspaceId: w.id, layout, chatIds, packs, tabs };
   return (
     <div className="pane-area">
-      <PaneNodeView node={layout.root} ctx={ctx} />
+      <PaneGrid ctx={ctx} />
       <RecentTabs ctx={ctx} />
     </div>
   );
@@ -217,30 +216,39 @@ function closePaneTab(workspaceId: string, paneId: string, t: PaneTab) {
   if (t.kind === "file") useStore.getState().forgetFile(t.path, t.worktree);
 }
 
-function PaneNodeView({ node, ctx }: { node: PaneNode; ctx: Ctx }) {
+/** 칸을 나란히 놓는다(paneRects). 순서는 칸이 생긴 순서로 고정해, 나누거나 닫아도 남은 칸의 DOM을 옮기지 않는다. */
+function PaneGrid({ ctx }: { ctx: Ctx }) {
   const resize = usePanes((s) => s.resize);
-  if (node.type === "leaf") {
-    return (
-      <ErrorBoundary key={node.id} name="이 칸" className="flex-1">
-        <PaneLeaf paneId={node.id} ctx={ctx} />
-      </ErrorBoundary>
+  const { panes, dividers } = paneRects(ctx.layout.root);
+  const pct = (n: number) => `${n * 100}%`;
+  const onDivider = (d: Divider) => (e: PointerEvent<HTMLDivElement>) => {
+    const area = e.currentTarget.parentElement!.getBoundingClientRect();
+    drag(e, (ev) =>
+      resize(ctx.workspaceId, d.id, d.direction === "vertical" ? ((ev.clientX - area.left) / area.width - d.box.x) / d.box.w : ((ev.clientY - area.top) / area.height - d.box.y) / d.box.h),
     );
-  }
-  const row = node.direction === "vertical";
-  const onDivider = (e: PointerEvent<HTMLDivElement>) => {
-    const box = e.currentTarget.parentElement!.getBoundingClientRect();
-    drag(e, (ev) => resize(ctx.workspaceId, node.id, row ? (ev.clientX - box.left) / box.width : (ev.clientY - box.top) / box.height));
   };
   return (
-    <div className={row ? "term-split term-split-row" : "term-split term-split-col"}>
-      <div className="term-split-part" style={{ flexBasis: `${node.ratio * 100}%` }}>
-        <PaneNodeView node={node.first} ctx={ctx} />
-      </div>
-      <div className="term-divider" role="separator" aria-orientation={row ? "vertical" : "horizontal"} onPointerDown={onDivider} />
-      <div className="term-split-part" style={{ flexBasis: `${(1 - node.ratio) * 100}%` }}>
-        <PaneNodeView node={node.second} ctx={ctx} />
-      </div>
-    </div>
+    <>
+      {Object.keys(ctx.layout.panes).map((id) => {
+        const r = panes[id];
+        return (
+          r && (
+            <div key={id} className="pane-slot" style={{ left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) }}>
+              <ErrorBoundary name="이 칸" className="flex-1">
+                <PaneLeaf paneId={id} ctx={ctx} />
+              </ErrorBoundary>
+            </div>
+          )
+        );
+      })}
+      {dividers.map((d) => {
+        const row = d.direction === "vertical";
+        const style = row
+          ? { left: pct(d.box.x + d.box.w * d.ratio), top: pct(d.box.y), height: pct(d.box.h) }
+          : { top: pct(d.box.y + d.box.h * d.ratio), left: pct(d.box.x), width: pct(d.box.w) };
+        return <div key={d.id} className={row ? "pane-divider pane-divider-col" : "pane-divider pane-divider-row"} style={style} role="separator" aria-orientation={row ? "vertical" : "horizontal"} onPointerDown={onDivider(d)} />;
+      })}
+    </>
   );
 }
 

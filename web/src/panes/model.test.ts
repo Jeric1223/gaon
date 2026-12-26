@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { leaves } from "../terminal/layout";
-import { type PaneTab, closeTab, initialLayout, moveTab, openTab, reconcile, revealTab, sameTab, splitPane, splitToEdge, tabKey } from "./model";
+import { type PaneTab, closeTab, initialLayout, moveTab, openTab, reconcile, revealTab, sameTab, splitPane, splitToEdge, tabKey, paneRects, showBeside, type PaneLayout } from "./model";
 
 const chat = (chatId: string): PaneTab => ({ kind: "chat", chatId });
 const pack = (packId: string, tabId: string): PaneTab => ({ kind: "pack", packId, tabId });
@@ -174,4 +174,26 @@ test("이슈 칸반 탭은 하나뿐이고 reconcile이 지우지 않는다", ()
   expect(tabKey(board)).toBe("i");
   const l = openTab(initialLayout(["c1"]), "p1", board);
   expect(reconcile(l, ["c1"], [])).toBe(l);
+});
+
+test("칸 위치는 트리의 비율대로이고 경계선은 그 분할의 영역을 안다", () => {
+  const leaf = (id: string) => ({ type: "leaf" as const, id });
+  const { panes, dividers } = paneRects({ type: "split", id: "s1", direction: "vertical", ratio: 0.25, first: leaf("a"), second: { type: "split", id: "s2", direction: "horizontal", ratio: 0.5, first: leaf("b"), second: leaf("c") } });
+  expect(panes).toEqual({ a: { x: 0, y: 0, w: 0.25, h: 1 }, b: { x: 0.25, y: 0, w: 0.75, h: 0.5 }, c: { x: 0.25, y: 0.5, w: 0.75, h: 0.5 } });
+  expect(dividers.map((d) => [d.id, d.box])).toEqual([["s1", { x: 0, y: 0, w: 1, h: 1 }], ["s2", { x: 0.25, y: 0, w: 0.75, h: 1 }]]);
+});
+
+test("브라우저 칸을 둔 채 채팅을 옆에 보인다", () => {
+  const web: PaneTab = { kind: "web", url: "http://localhost:3000/" };
+  const chat: PaneTab = { kind: "chat", chatId: "main" };
+  const one: PaneLayout = { root: { type: "leaf", id: "p1" }, focused: "p1", panes: { p1: { tabs: [chat, web], active: 1 } } };
+  const split = showBeside(one, web, chat, "p2", "s1");
+  expect(split.panes).toEqual({ p1: { tabs: [web], active: 0 }, p2: { tabs: [chat], active: 0 } });
+  expect(split.focused).toBe("p2");
+  expect(Object.keys(split.panes)).toEqual(["p1", "p2"]);
+  // 이미 옆에 보이면 그대로, 뒤에 가려 있으면 그 칸에서 켠다.
+  expect(showBeside(split, web, chat, "p3", "s2")).toBe(split);
+  const hidden: PaneLayout = { ...split, panes: { ...split.panes, p2: { tabs: [chat, { kind: "diff" }], active: 1 } } };
+  expect(showBeside(hidden, web, chat, "p3", "s2").panes.p2).toEqual({ tabs: [chat, { kind: "diff" }], active: 0 });
+  expect(Object.keys(showBeside(hidden, web, chat, "p3", "s2").panes)).toEqual(["p1", "p2"]);
 });

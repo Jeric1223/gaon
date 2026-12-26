@@ -4,7 +4,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
+import type { ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
@@ -128,6 +128,8 @@ export interface State {
   goalHistory: Record<string, Goal[]>;
   /** 워크스페이스별 분업(지난 것 포함). */
   squads: Record<string, Squad[]>;
+  /** 열어 본 분업 하위 작업의 비교(열쇠 = 분업 id/작업 id). busy면 답을 기다리는 중. */
+  squadCompare: Record<string, { view?: SquadCompare; error?: string; notice?: string; busy?: boolean }>;
   accounts?: Accounts;
   /** 워크스페이스별 지난 세션 목록(history.list 응답). */
   history: Record<string, SessionSummary[]>;
@@ -316,6 +318,7 @@ export type LocalMsg =
   | { type: "local.packTab"; workspaceId: string; tab: { packId: string; tabId: string } | null }
   | { type: "local.first"; workspaceId: string; text: string | null }
   | { type: "local.chat.closed"; workspaceId: string; chatId: string }
+  | { type: "local.squad.compare"; squadId: string; taskId: string; keep?: boolean }
   | { type: "local.chat.configure"; workspaceId: string; chatId: string; settings: ChatSettings }
   | { type: "local.queue.add"; workspaceId: string; chatId: string; text: string; images?: ChatImage[] }
   | { type: "local.queue.remove"; workspaceId: string; chatId: string; index: number }
@@ -370,6 +373,7 @@ export const initialState = (): State => ({
   goals: {},
   goalHistory: {},
   squads: {},
+  squadCompare: {},
   connected: false,
   packs: [],
   harnesses: [],
@@ -609,7 +613,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], setup: undefined, stale: true as const } : c]),
       );
       // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
-      return { ...s, connected: false, chats, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {} };
+      return { ...s, connected: false, chats, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {}, squadCompare: {} };
     }
     case "local.rewind.open":
       return { ...s, rewind: { workspaceId: m.workspaceId, chatId: m.chatId, uuid: m.uuid, ...(m.blocked ? { result: { state: "error" as const, message: m.blocked } } : {}) } };
@@ -935,6 +939,12 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const next = list.some((x) => x.id === m.squad.id) ? list.map((x) => (x.id === m.squad.id ? m.squad : x)) : [...list, m.squad];
       return { ...s, squads: { ...s.squads, [m.squad.workspaceId]: next } };
     }
+    case "local.squad.compare":
+      return { ...s, squadCompare: { ...s.squadCompare, [`${m.squadId}/${m.taskId}`]: { ...(m.keep ? s.squadCompare[`${m.squadId}/${m.taskId}`] : {}), busy: true } } };
+    case "squad.compare": {
+      const { view, error, notice } = m;
+      return { ...s, squadCompare: { ...s.squadCompare, [`${m.squadId}/${m.taskId}`]: { ...(view && { view }), ...(error && { error }), ...(notice && { notice }) } } };
+    }
     case "squad.list":
       return { ...s, squads: { ...s.squads, [m.workspaceId]: m.squads } };
     case "accounts":
@@ -1113,6 +1123,9 @@ interface Actions {
   planSquad(text: string, maxUsd?: number): void;
   approveSquad(squadId: string, tasks: { name: string; text: string }[], options?: SquadOptions): void;
   squadAction(squadId: string, action: "pause" | "resume" | "stop"): void;
+  compareSquadTask(squadId: string, taskId: string): void;
+  /** 비교에서 본 내용 그대로일 때만 현재 가지에 합친다. */
+  mergeSquadTask(squadId: string, taskId: string, seen: SquadSeen): void;
   selectChat(chatId: string): void;
   renameChat(chatId: string, title: string): void;
   closeChat(chatId: string): void;
@@ -1651,6 +1664,14 @@ export const useStore = create<State & Actions>((set, get) => {
     },
     approveSquad: (squadId, tasks, options) => socket?.send({ type: "squad.approve", squadId, tasks, ...options }),
     squadAction: (squadId, action) => socket?.send({ type: `squad.${action}`, squadId }),
+    compareSquadTask(squadId, taskId) {
+      dispatch({ type: "local.squad.compare", squadId, taskId });
+      socket?.send({ type: "squad.compare", squadId, taskId });
+    },
+    mergeSquadTask(squadId, taskId, { into, head, tip, tree }) {
+      dispatch({ type: "local.squad.compare", squadId, taskId, keep: true });
+      socket?.send({ type: "squad.merge", squadId, taskId, seen: { into, head, tip, tree } });
+    },
     listApprovals: () => socket?.send({ type: "approval.list" }),
     openApproval: (id) => socket?.send({ type: "approval.open", id }),
     approve: (id, nonce) => socket?.send({ type: "approval.approve", id, nonce }),

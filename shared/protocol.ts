@@ -328,6 +328,10 @@ export type ClientMsg =
   | { type: "squad.plan"; workspaceId: string; text: string; maxUsd?: number }
   /** 사용자가 고친 하위 작업 목록으로 실행을 시작한다. */
   | ({ type: "squad.approve"; squadId: string; tasks: { name: string; text: string }[] } & SquadOptions)
+  /** 끝난 분업의 하위 작업 변경을 본다. 아무것도 바꾸지 않는다. */
+  | { type: "squad.compare"; squadId: string; taskId: string }
+  /** 본 것(seen)과 지금이 같을 때만 현재 가지에 합친다. */
+  | { type: "squad.merge"; squadId: string; taskId: string; seen: SquadSeen }
   | { type: "squad.pause"; squadId: string }
   | { type: "squad.resume"; squadId: string }
   | { type: "squad.stop"; squadId: string }
@@ -442,6 +446,7 @@ export type ServerMsg =
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "goal.update"; goal: Goal }
   | { type: "goal.list"; workspaceId: string; goals: Goal[] }
+  | { type: "squad.compare"; workspaceId: string; squadId: string; taskId: string; view?: SquadCompare; error?: string; notice?: string }
   | { type: "squad.update"; squad: Squad }
   | { type: "squad.list"; workspaceId: string; squads: Squad[] }
   | ({ type: "accounts" } & Accounts)
@@ -551,9 +556,37 @@ export interface SquadTask {
   status: "queued" | "running" | "paused" | "done" | "failed" | "stopped";
   /** 시작·재개하지 못한 이유. */
   error?: string;
+  /** 현재 가지에 합친 기록. tree가 지금 하위 작업의 트리와 같으면 다시 합치지 않는다. */
+  merged?: { into: string; commit: string; tree: string };
 }
 
 /** 목표 하나를 하위 작업 여러 개로 나눠 동시에(최대 3개) 돌린다. */
+/** 합치기 전에 확인 창에 보인 것. */
+export interface SquadSeen {
+  /** 받을 현재 가지와 그 HEAD. */
+  into: string;
+  head: string;
+  /** 하위 가지의 커밋과, 커밋 안 한 변경까지 담은 트리. */
+  tip: string;
+  tree: string;
+}
+export interface SquadFile {
+  status: "A" | "M" | "D" | "R" | "C" | "T";
+  path: string;
+  from?: string;
+  binary?: boolean;
+  /** 아직 하위 가지에 커밋하지 않았다. */
+  uncommitted?: boolean;
+  /** git 무시 규칙에 걸리는 파일인데 담겨 있다. */
+  ignored?: boolean;
+}
+export interface SquadCompare extends SquadSeen {
+  branch: string;
+  files: SquadFile[];
+  diffs: FileDiff[];
+  truncated?: boolean;
+  conflicts: string[];
+}
 /** 분업을 시작할 때 정해 모든 하위 목표에 적용하는 값. */
 export interface SquadOptions {
   autonomy?: "ask-user" | "auto";

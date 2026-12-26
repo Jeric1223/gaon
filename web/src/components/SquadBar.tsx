@@ -3,6 +3,7 @@ import { Pause, Play, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Goal, Squad, SquadOptions, SquadTask } from "../../../shared/protocol";
 import { squadCosts } from "../squad";
+import { SquadCompareDialog } from "./SquadCompareDialog";
 
 export const SQUAD_STATUS: Record<Squad["status"], string> = {
   planning: "나누는 중",
@@ -40,6 +41,8 @@ export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
   const finished = squad.status === "done" || squad.status === "partial" || squad.status === "stopped" || squad.status === "failed";
   const [autonomy, setAutonomy] = useState<Goal["autonomy"]>("ask-user");
   const [verify, setVerify] = useState("");
+  const [comparing, setComparing] = useState<string | null>(null);
+  const task = squad.tasks.find((t) => t.id === comparing);
   if (closed && finished) return null;
   const costs = squadCosts(squad, goals);
   const approving = squad.status === "awaiting-approval";
@@ -99,6 +102,8 @@ export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
                 <span className={`goal-badge ${t.status}`}>{TASK_STATUS[t.status]}</span>
                 <span className="goal-text" title={t.text}>{t.name}</span>
                 <span className="goal-num">${(costs.tasks[t.id] ?? 0).toFixed(2)}</span>
+                {t.merged && <span className="goal-num">{t.merged.into}에 합침</span>}
+                {finished && <Button variant="outline" size="xs" aria-label={`${t.name} 비교`} onClick={() => setComparing(t.id)}>비교</Button>}
                 {t.error && <span className="warn">{t.error}</span>}
               </li>
             ))}
@@ -111,6 +116,7 @@ export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
         </span>
       )}
       {squad.verdict && <p className="squad-verdict">{squad.verdict}</p>}
+      {finished && task && <SquadCompareDialog squadId={squad.id} task={task} status={TASK_STATUS[task.status]} onClose={() => setComparing(null)} />}
     </div>
   );
 }

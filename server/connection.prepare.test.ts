@@ -326,8 +326,13 @@ const squadDeps = (more: Partial<ConnectionDeps> = {}): Partial<ConnectionDeps> 
 });
 
 test("분업 하위 작업이 직접 고른 가지(남아 있던 gaon/이름)면 일시정지로 묻고, 승인한 뒤 재개하면 그 채팅에서 돈다", async () => {
-  git(repo.work, "branch", "gaon/one");
   const t = await open(squadDeps());
+  // 남아 있던 가지는 승인에서 거부한다. 승인한 뒤 시작하기 전에 생긴 경우를 만든다.
+  let made = false;
+  t.sent.push = (...items: ServerMsg[]) => {
+    for (const m of items) if (!made && m.type === "squad.update" && m.squad.status === "running") (made = true), git(repo.work, "branch", "gaon/one");
+    return Array.prototype.push.apply(t.sent, items);
+  };
   const task = () => t.of("squad.update").at(-1)?.squad.tasks[0];
   await t.save(good());
   await t.send({ type: "squad.plan", text: "하기" });

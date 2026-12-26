@@ -32,6 +32,8 @@ export interface SquadHost {
   goal(goalId: string): Promise<Goal | undefined>;
   /** 이미 있는 가온 worktree 이름. */
   takenNames(workspaceId: string): Promise<string[]>;
+  /** 남아 있는 gaon/<이름> 가지의 이름들. */
+  takenBranches?(workspaceId: string): Promise<string[]>;
   /** 하위 작업의 채팅을 여는 중(worktree 준비)이면 취소한다. */
   cancelOpen?(squad: Squad, task: SquadTask): void;
   diffStat(cwd: string): Promise<string>;
@@ -123,11 +125,14 @@ export class SquadRunner {
     if (s.status !== "awaiting-approval") throw new Error("승인할 수 있는 상태가 아닙니다");
     if (!tasks.length || tasks.length > MAX_TASKS) throw new Error(`하위 작업은 1~${MAX_TASKS}개여야 합니다`);
     const taken = new Set(await this.host.takenNames(s.workspaceId));
+    const branches = new Set((await this.host.takenBranches?.(s.workspaceId)) ?? []);
     const seen = new Set<string>();
     for (const t of tasks) {
       if (!isWorktreeName(t.name)) throw new Error(`이름은 영소문자·숫자·하이픈만 쓸 수 있습니다: ${t.name}`);
       if (seen.has(t.name)) throw new Error(`이름이 겹칩니다: ${t.name}`);
       if (taken.has(t.name)) throw new Error(`이미 있는 worktree 이름입니다: ${t.name}`);
+      // 옛 가지를 이어 쓰면 옛 커밋이 섞인다. 가지는 지우지 않는다.
+      if (branches.has(t.name)) throw new Error(`남아 있는 가지 gaon/${t.name}와 겹칩니다. 다른 이름을 써 주세요(가지는 지우지 않습니다)`);
       if (!t.text.trim()) throw new Error(`내용이 비었습니다: ${t.name}`);
       seen.add(t.name);
     }
@@ -141,6 +146,21 @@ export class SquadRunner {
     s.status = "running";
     await this.save(s);
     await this.pump(s);
+  }
+
+  /** 비교·합치기 대상. 분업이 끝난 뒤에만 된다. */
+  async finishedTask(id: string, taskId: string): Promise<{ squad: Squad; task: SquadTask }> {
+    const squad = await this.get(id);
+    const task = squad.tasks.find((t) => t.id === taskId);
+    if (!task) throw new Error("없는 하위 작업입니다");
+    if (!["done", "partial", "stopped", "failed"].includes(squad.status)) throw new Error("분업이 끝난 뒤에 비교하고 합칠 수 있습니다");
+    return { squad, task };
+  }
+
+  async markMerged(id: string, taskId: string, merged: NonNullable<SquadTask["merged"]>): Promise<void> {
+    const { squad, task } = await this.finishedTask(id, taskId);
+    task.merged = merged;
+    await this.save(squad);
   }
 
   async pause(id: string): Promise<void> {

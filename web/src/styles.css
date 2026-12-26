@@ -648,6 +648,18 @@ aside.side[hidden] { display: none; }
 .squad-tasks .goal-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .squad-tasks .goal-num, .squad-cost { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .squad-tasks .warn, .squad-approve .warn { color: var(--status-warning-text); }
+.squad-compare { max-height: 85vh; display: flex; flex-direction: column; }
+.squad-compare-body { overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; font-size: var(--text-caption); }
+.squad-compare-body p { margin: 0; }
+.squad-compare-error { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow: auto; font-size: var(--text-caption); color: var(--bad); }
+.squad-compare-warn { margin: 0; color: var(--status-warning-text); }
+.squad-files { margin: 0; padding: 0; list-style: none; }
+.squad-files li { display: flex; gap: 8px; align-items: baseline; }
+.squad-file-status { width: 64px; flex: none; color: var(--muted-foreground); }
+.squad-file-path { overflow-wrap: anywhere; font-family: var(--font-mono); }
+.squad-file-tag { flex: none; color: var(--muted-foreground); }
+.squad-file-tag.warn { color: var(--status-warning-text); }
+.squad-compare-body details { flex: none; }
 .squad-approve { display: flex; flex-direction: column; gap: 6px; }
 .squad-approve p, .squad-verdict { margin: 0; white-space: pre-wrap; }
 .squad-approve fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

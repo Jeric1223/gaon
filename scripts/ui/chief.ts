@@ -31,6 +31,8 @@ async function ask(page: Page, text: string): Promise<void> {
   const before = await page.eval<number>(answers);
   await page.click(chiefInput, "비서 입력창");
   await page.type(text);
+  // 지난 대화를 받기 전에는 Enter가 아무것도 보내지 않는다.
+  await page.waitFor(`document.querySelector('.chief-input button:not([disabled])')`, "보낼 수 있음");
   await page.enter();
   await page.waitFor(`${answers} > ${before}`, "비서의 답").catch(async (e) => {
     console.log("화면:", await page.eval<string>(`document.querySelector('.chief')?.textContent`));

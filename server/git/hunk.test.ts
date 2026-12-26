@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmod, link, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { discardable, discardHunk } from "./hunk";
+import { diffWithDiscard, discardable, discardHunk } from "./hunk";
 import { git } from "./prFixture";
 import { gitDiff } from "./status";
 
@@ -294,4 +294,32 @@ test("저장소 밖·절대 경로·.git 안은 거부한다", async () => {
 test("첫 커밋 전의 새 파일도 삭제할 수 있다", async () => {
   await put("a.txt", "a\n");
   expect((await rev("a.txt")).kind).toBe("newFile");
+});
+
+test("diff를 읽는 사이에 파일이 바뀌면, 보인 diff와 같은 상태의 표를 준다", async () => {
+  await put("a.txt", lines());
+  commit();
+  await put("a.txt", lines({ 2: "첫 수정" }));
+  let reads = 0;
+  const got = await diffWithDiscard(repo, "a.txt", async () => {
+    if (++reads === 1) await put("a.txt", lines({ 2: "첫 수정", 25: "그사이 수정" }));
+    return gitDiff(repo, "a.txt");
+  });
+  expect(JSON.stringify(got.diff)).toContain("그사이 수정");
+  if (!("rev" in got.discard)) throw new Error(got.discard.reason);
+  await discardHunk(repo, { path: "a.txt", hunk: 1, rev: got.discard.rev });
+  expect(await read("a.txt")).toBe(lines({ 2: "첫 수정" }));
+});
+
+test("파일이 계속 바뀌면 버리기 표를 주지 않는다", async () => {
+  await put("a.txt", lines());
+  commit();
+  await put("a.txt", lines({ 2: "0" }));
+  let n = 0;
+  const got = await diffWithDiscard(repo, "a.txt", async () => {
+    await put("a.txt", lines({ 2: String(++n) }));
+    return gitDiff(repo, "a.txt");
+  });
+  expect(got.discard).toEqual({ reason: "파일이 바뀌는 중입니다. 잠시 뒤에 다시 확인해 주세요" });
+  expect(n).toBe(3);
 });

@@ -132,6 +132,21 @@ export async function discardable(dir: string, file: string): Promise<Discardabl
   }
 }
 
+/**
+ * 화면에 보낼 diff와 버리기 표를 같은 상태에서 읽는다. 읽는 사이에 파일이 바뀌면 다시 읽는다.
+ * 표만 먼저 읽으면 새 diff에 옛 표가 붙어, 사용자가 본 것을 눌러도 거부된다.
+ */
+export async function diffWithDiscard<T>(dir: string, file: string, read: () => Promise<T>): Promise<{ diff: T; discard: Discardable }> {
+  let before = await discardable(dir, file);
+  for (let attempt = 1; ; attempt++) {
+    const diff = await read();
+    const after = await discardable(dir, file);
+    if (JSON.stringify(after) === JSON.stringify(before)) return { diff, discard: after };
+    if (attempt === 3) return { diff, discard: { reason: "파일이 바뀌는 중입니다. 잠시 뒤에 다시 확인해 주세요" } };
+    before = after;
+  }
+}
+
 /** bytes(latin1)에서 덩어리의 새 쪽 줄을 HEAD 쪽 줄로 바꾼다. 새 쪽이 파일과 다르면 거부한다. */
 function splice(file: string, hunk: Hunk): string {
   const lines = file.match(/[^\n]*\n|[^\n]+$/g) ?? [];

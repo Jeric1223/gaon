@@ -10,7 +10,7 @@ import { gitIssue, gitIssues, lookupPr } from "./git/pr";
 import { gitPush } from "./git/ship";
 import { ciFailure } from "./git/ciLog";
 import { ghExec, type GhRun } from "./git/gh";
-import { discardable, discardHunk } from "./git/hunk";
+import { diffWithDiscard, discardHunk } from "./git/hunk";
 import { prComments } from "./git/prComments";
 import { prCreate, prDraft, type PrWriter } from "./git/prCreate";
 import { listPorts } from "./ports";
@@ -978,9 +978,8 @@ export class Connection {
       case "git.diff": {
         const w = this.requireWorkspace(msg.workspaceId);
         const image = await gitImageDiff(w.ws.dir, msg.path);
-        // diff보다 먼저 읽는다. 사이에 파일이 바뀌면 버리기가 거부된다.
-        const discard = await discardable(w.ws.dir, msg.path);
-        this.send({ type: "git.diff", workspaceId: w.id, path: msg.path, diff: await gitDiff(w.ws.dir, msg.path), ...(image && { image }), discard });
+        const { diff, discard } = await diffWithDiscard(w.ws.dir, msg.path, () => gitDiff(w.ws.dir, msg.path));
+        this.send({ type: "git.diff", workspaceId: w.id, path: msg.path, diff, ...(image && { image }), discard });
         return;
       }
       case "git.diffAll": {

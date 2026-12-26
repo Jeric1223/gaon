@@ -11,6 +11,14 @@ import { activeWorkspaceView, chatKey, useStore } from "../store";
 /** Electron webview 요소의 쓰는 부분만. */
 type WebviewEl = HTMLElement & { goBack(): void; goForward(): void; reload(): void; canGoBack(): boolean; canGoForward(): boolean; getURL(): string; getWebContentsId(): number; loadURL(url: string): Promise<void> };
 
+/** 바꿔 볼 화면 폭(CSS px). null은 칸에 맞춤. */
+const WIDTHS = [
+  { width: null, label: "맞춤", name: "칸에 맞춤" },
+  { width: 390, label: "390", name: "휴대폰 폭 390px" },
+  { width: 768, label: "768", name: "태블릿 폭 768px" },
+  { width: 1280, label: "1280", name: "데스크톱 폭 1280px" },
+];
+
 /**
  * 로컬 개발 서버를 보는 브라우저 칸. 데스크톱 앱은 webview(partition gaon-local: 앱 권한 없음, 이 컴퓨터 밖으로 못 감),
  * 브라우저로 연 화면(개발용)은 iframe으로 띄운다. 주소 줄도 이 컴퓨터의 개발 서버만 받는다.
@@ -28,6 +36,7 @@ export function WebPane({ url }: { url: string }) {
   const [picking, setPicking] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
   const [counts, setCounts] = useState({ errors: 0, failures: 0 });
+  const [width, setWidth] = useState<number | null>(null);
   const live = useRef<{ picking: number | null; gone: boolean }>({ picking: null, gone: false });
   const cancelPick = () => {
     if (live.current.picking !== null) window.gaon?.inspectCancel?.(live.current.picking);
@@ -164,11 +173,19 @@ export function WebPane({ url }: { url: string }) {
           <Button variant="ghost" size="sm" tooltip="채팅 입력창에 넣기" onClick={() => void fillLog()}>콘솔 오류 {counts.errors} · 실패 요청 {counts.failures}</Button>
         </div>
       )}
+      <div className="web-pane-widths" role="radiogroup" aria-label="화면 폭">
+        {WIDTHS.map((w) => (
+          <Button key={w.label} variant={width === w.width ? "secondary" : "ghost"} size="sm" role="radio" aria-checked={width === w.width} aria-label={w.name} tooltip={w.name} onClick={() => setWidth(w.width)}>{w.label}</Button>
+        ))}
+      </div>
       {!desktop && <p className="web-pane-note">요소 고르기는 데스크톱 앱에서만 됩니다(이 화면의 iframe은 다른 출처라 읽을 수 없습니다).</p>}
       {(picking !== null || notice) && <p className="web-pane-note" role="status">{picking !== null ? "페이지에서 고를 요소를 누르세요. Esc로 취소합니다." : notice}</p>}
-      {desktop
-        ? createElement("webview", { ref: view, src: url, partition: "gaon-local" })
-        : <iframe key={`${src}#${reloads}`} src={src} title={current} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" />}
+      {/* 폭은 너비만 바꾼다. 다시 만들면 페이지를 새로 읽는다. */}
+      <div className="web-pane-stage">
+        {desktop
+          ? createElement("webview", { ref: view, src: url, partition: "gaon-local", style: { width: width ?? "100%" } })
+          : <iframe key={`${src}#${reloads}`} src={src} title={current} style={{ width: width ?? "100%" }} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" />}
+      </div>
     </div>
   );
 }

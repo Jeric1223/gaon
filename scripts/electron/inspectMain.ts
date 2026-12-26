@@ -91,6 +91,14 @@ window.swap = () => {
 };
 </script>`;
 
+// 폭 확인: 오른쪽 끝에 붙은 상자는 칸보다 넓은 폭에서는 보이는 범위 밖에 있다. 비밀번호 칸과 글 칸도 담는다.
+const wide = `<!doctype html><meta charset="utf-8"><body style="margin:0">
+<input id="typing" style="position:absolute;left:10px;top:200px;width:150px">
+<div id="far" style="position:absolute;right:0;top:40px;width:120px;height:90px;background:rgb(255,0,0)">
+<input type="password" value="CANARY-far-password" style="display:block;width:100px;height:20px;border:0;background:rgb(0,255,0)">
+<input id="shown" style="display:block;width:100px;height:20px;border:0">
+</div>`;
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(what: string, cond: () => unknown, ms = 8000): Promise<void> {
   const end = Date.now() + ms;
@@ -119,6 +127,7 @@ async function check(): Promise<void> {
   const server = createServer((q, res) => {
     const port = (server.address() as AddressInfo).port;
     if (q.url === "/unsafe") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<body style="margin:0"><div id="u" style="padding:20px">http://127.0.0.1/api?key=CANARY-visible</div>');
+    if (q.url === "/wide") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(wide);
     if (q.url === "/reveal") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(reveal);
     // 닫힌 shadow 안에서 "글자 보기"를 누른 칸.
     if (q.url === "/shadow-shown") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<body style="margin:0"><div id="s" style="padding:20px;width:200px"><p>그림자</p><div id="closed"></div></div><script>const root = document.getElementById("closed").attachShadow({ mode: "closed" }); root.innerHTML = '<input type="password" value="CANARY-shadowshown">'; root.querySelector("input").type = "text";</script>`);
@@ -295,6 +304,53 @@ async function check(): Promise<void> {
   }
   expect(texts.every((t) => t.includes("로그인 화면") && t.includes("<input")) && !(await values()).join("").includes("CANARY"), "글·HTML에 드러난 값과 쿠키·localStorage·sessionStorage·IndexedDB의 표식이 없음");
   expect(await guest.executeJavaScript("!document.querySelector('input[type=password]')"), "비밀번호 칸이 없는 화면에도 이미지는 붙음");
+  await guest.loadURL(secretUrl);
+  await until("다시 고를 수 있음", () => js(`!${button}.disabled`));
+
+  // 화면 폭을 바꿔 본다. 다시 읽지 않고, 칸보다 넓은 폭에서도 고르기와 이미지가 맞아야 한다.
+  await guest.loadURL(`${site}wide`);
+  await until("다시 고를 수 있음", () => js(`!${button}.disabled`));
+  await guest.executeJavaScript("window.__keep = 1; document.getElementById('typing').value = '입력하던 내용'");
+  let navigations = 0;
+  const counting = (d: { isMainFrame: boolean }) => void (d.isMainFrame && navigations++);
+  guest.on("did-start-navigation", counting);
+  const stage = `document.querySelector('.web-pane-stage')`;
+  const choose = (name: string) => js(`document.querySelector('.web-pane-widths [aria-label="${name}"]').click()`);
+  const media = () => guest.executeJavaScript(`[innerWidth, matchMedia("(max-width: 500px)").matches, matchMedia("(min-width: 768px)").matches, matchMedia("(min-width: 1280px)").matches].join()`) as Promise<string>;
+  const fitted = await js<number>(`${stage}.clientWidth`);
+  expect(fitted > 390 && fitted < 768 && (await media()).startsWith(`${fitted},`), `처음은 칸에 맞춤(${fitted}px)`);
+  for (const [name, expected] of [["휴대폰 폭 390px", "390,true,false,false"], ["태블릿 폭 768px", "768,false,true,false"], ["데스크톱 폭 1280px", "1280,false,true,true"]] as const) {
+    const width = Number(expected.split(",")[0]);
+    await choose(name);
+    await until(name, async () => (await media()) === expected);
+    expect(true, `${name}: innerWidth·미디어 쿼리 ${expected}`);
+    const scroll = await js<{ all: number; seen: number; end: number }>(`(() => { const s = ${stage}; s.scrollLeft = s.scrollWidth; const v = s.querySelector('webview').getBoundingClientRect(), r = s.getBoundingClientRect(); const out = { all: s.scrollWidth, seen: s.clientWidth, end: v.right - r.right }; s.scrollLeft = 0; return out; })()`);
+    expect(width > scroll.seen ? scroll.all >= width && scroll.end <= 1 : scroll.all === scroll.seen, `${name}: 칸(${scroll.seen}px)보다 넓으면 끝까지 스크롤해 볼 수 있음`);
+
+    await guest.executeJavaScript(`document.getElementById("shown").value = "CANARY-aaaaaaa"`);
+    const box = await guest.executeJavaScript(`(() => { const r = document.getElementById("far").getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; })()`);
+    expect(Math.abs(box.x + box.width - width) <= 20, `${name}: 고를 상자가 화면 오른쪽 끝에 있음`);
+    const shootAt = async () => {
+      const before = (await attached()).length;
+      const start = (await values())[1]!.length;
+      await startPick();
+      // 상자의 빈 아래쪽을 누른다.
+      clickInPage(Math.round(box.x + 60), Math.round(box.y + 75));
+      await until(`${name}의 이미지`, async () => (await attached()).length === before + 1);
+      await ended("고른 뒤");
+      return { shot: image((await attached()).at(-1)!), text: (await values())[1]!.slice(start) };
+    };
+    const first = await shootAt();
+    await guest.executeJavaScript(`document.getElementById("shown").value = "CANARY-wwwwwww"`);
+    const second = await shootAt();
+    const size = first.shot.getSize();
+    expect(first.text.includes("선택자: #far") && Math.abs(size.width / size.height - 120 / 90) < 0.02 && count(first.shot, "red") > size.width * size.height * 0.5, `${name}: 고른 자리와 이미지 영역이 맞음(${size.width}×${size.height})`);
+    expect(count(first.shot, "green") === 0 && first.shot.toBitmap().equals(second.shot.toBitmap()) && !first.text.includes("CANARY"), `${name}: 비밀번호 칸은 숨기고 글 칸의 값은 이미지·글에 없음`);
+  }
+  await choose("칸에 맞춤");
+  await until("맞춤으로", async () => (await media()).startsWith(`${fitted},`));
+  expect(navigations === 0 && !guest.isDestroyed() && (await guest.executeJavaScript("window.__keep === 1 && document.getElementById('typing').value === '입력하던 내용'")), "폭을 바꿔도 다시 읽지 않고 입력하던 내용이 남음");
+  guest.removeListener("did-start-navigation", counting);
   await guest.loadURL(secretUrl);
   await until("다시 고를 수 있음", () => js(`!${button}.disabled`));
 

@@ -224,3 +224,36 @@ test("되돌리기가 실패해 세션을 거듭 다시 만들어도 대화(세�
   expect(made.slice(1).map((m) => m.opts.options.resume)).toEqual(["s-1", "s-1"]);
   expect(openSession({ harness: "claude", cwd: "/tmp", mcp: undefined, chatOnly: true, askPermission: async () => ({ allow: false }) }).rewind).toBeUndefined();
 });
+
+test("비서 세션은 정해 둔 설정과 비서 MCP만 받고, bypass·게이트웨이·체크포인트가 없으며 권한을 거절한다", async () => {
+  turns = [[init, ok]];
+  let built = 0;
+  const gateway = { url: "http://127.0.0.1:1/mcp", headers: { authorization: "Bearer x" }, allowedTools: ["get_price"] };
+  const s = openSession({ harness: "claude", cwd: "/tmp/work", mcp: undefined, gateway, chief: { tools: () => ({ built: ++built }) as never, allowed: ["mcp__chief__list_projects"], systemPrompt: "비서" }, askPermission: async () => ({ allow: true }) });
+  for await (const _ of s.send("x")) void _;
+  const opts = made.at(-1)!.opts as unknown as { parity: string; cwd: string; options: Record<string, unknown>; onPermission(r: unknown): Promise<{ behavior: string }> };
+  expect({ parity: opts.parity, cwd: opts.cwd }).toEqual({ parity: "isolated", cwd: "/tmp/work" });
+  expect(opts.options).toEqual({
+    tools: [],
+    strictMcpConfig: true,
+    skills: [],
+    plugins: [],
+    settings: { disableAllHooks: true },
+    permissionMode: "default",
+    maxTurns: 12,
+    env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_TOOL_SEARCH: "false" },
+    mcpServers: { chief: { built: 1 } },
+    allowedTools: ["mcp__chief__list_projects"],
+    systemPrompt: "비서",
+  });
+  // 화면이 허용한다고 해도 거절한다.
+  expect(await opts.onPermission({ toolName: "Bash", input: {} })).toMatchObject({ behavior: "deny" });
+  expect(s.rewind).toBeUndefined();
+});
+
+test("비서는 Claude에서만 연다", async () => {
+  const s = openSession({ harness: "codex", cwd: "/tmp", mcp: undefined, chief: { tools: () => ({}) as never, allowed: [], systemPrompt: "" }, askPermission: async () => ({ allow: false }) });
+  const events: ChatEvent[] = [];
+  for await (const e of s.send("x")) events.push(e);
+  expect(events).toEqual([{ type: "error", kind: "refused", message: "비서는 Claude만 씁니다" }]);
+});

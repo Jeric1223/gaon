@@ -6,7 +6,11 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-export type FakeStep = { name: string; input: Record<string, unknown> };
+/** force: 모델에게 주지 않은 도구도 부른다(막혀 있는지 볼 때). */
+export type FakeStep = { name: string; input: Record<string, unknown>; force?: true };
+
+/** 모델에게 간 요청 하나에서 테스트가 보는 것. */
+export type FakeRequest = { tools: string[]; system: string; messages: string };
 
 export const readStep = (file: string): FakeStep => ({ name: "Read", input: { file_path: file } });
 export const writeStep = (file: string, content: string): FakeStep => ({ name: "Write", input: { file_path: file, content } });
@@ -19,14 +23,16 @@ const MARK = /FAKE\[\[([A-Za-z0-9+/=]+)\]\]/;
 export const fakePrompt = (label: string, steps: FakeStep[]) => `${label} FAKE[[${Buffer.from(JSON.stringify(steps)).toString("base64")}]]`;
 
 type Block = { type: string; text?: string };
-type Request = { model: string; stream?: boolean; tools?: { name: string }[]; messages: { role: string; content: string | Block[] }[] };
+type Request = { model: string; stream?: boolean; system?: unknown; tools?: { name: string }[]; messages: { role: string; content: string | Block[] }[] };
 
 export function startFakeApi() {
   let n = 0;
+  const seen: FakeRequest[] = [];
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req) {
+      if (new URL(req.url).pathname === "/seen") return Response.json(seen);
       if (req.method !== "POST" || !new URL(req.url).pathname.endsWith("/v1/messages")) return new Response("{}", { status: 404 });
       const body = (await req.json()) as Request;
       let steps: FakeStep[] = [];
@@ -40,9 +46,10 @@ export function startFakeApi() {
           }
         }
       }
+      seen.push({ tools: (body.tools ?? []).map((t) => t.name), system: JSON.stringify(body.system ?? ""), messages: JSON.stringify(body.messages) });
       const step = steps[done];
       // 제목 짓기처럼 도구 없이 오는 요청에는 글로만 답한다.
-      const tool = step && body.tools?.some((t) => t.name === step.name) ? step : undefined;
+      const tool = step && body.tools?.length && (step.force || body.tools.some((t) => t.name === step.name)) ? step : undefined;
       n++;
       const content = tool ? { type: "tool_use", id: `toolu_${n}`, name: tool.name, input: tool.input } : { type: "text", text: "ok" };
       const message = { id: `msg_${n}`, type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };

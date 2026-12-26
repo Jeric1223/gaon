@@ -42,6 +42,8 @@ export interface OpenSessionOptions {
   untrusted?: true;
   /** 목표 비서: 읽기 도구와 결정 도구(in-process MCP)만 가진 판단용 세션. */
   judge?: { tools: McpSdkServerConfigWithInstance; fallbackModel?: string };
+  /** 총괄 비서: 비서 MCP의 도구만 가진 대화 세션(Claude만). tools는 세션을 만들 때마다 새로 부른다(MCP 서버는 한 번만 붙는다). */
+  chief?: { tools(): McpSdkServerConfigWithInstance; allowed: string[]; systemPrompt: string };
   /** 세션별 누적 비용 기록. 이어 연 세션의 첫 턴 몫을 가려내는 데 쓴다. */
   costs?: SessionCosts;
 }
@@ -70,6 +72,25 @@ export function promptUuid(m: StreamMessage): string | undefined {
 export const JUDGE = {
   parity: "isolated" as const,
   options: { tools: ["Read", "Grep", "Glob"], allowedTools: ["mcp__goal__goal_decide", "mcp__goal__squad_plan", "mcp__goal__squad_verdict"], maxTurns: 10 },
+};
+
+/**
+ * 총괄 비서의 Claude 세션 설정. 여기 적은 것과 비서 MCP만 넘긴다(다른 세션의 설정을 이어받지 않는다):
+ * 내장 도구·스킬·플러그인 없음, 사용자·프로젝트 설정(훅·권한·MCP)을 읽지 않음, bypass를 허용하지 않음.
+ */
+export const CHIEF = {
+  parity: "isolated" as const,
+  options: {
+    tools: [] as string[],
+    strictMcpConfig: true,
+    skills: [] as string[],
+    plugins: [],
+    settings: { disableAllHooks: true },
+    permissionMode: "default" as const,
+    maxTurns: 12,
+    // 도구 미루기를 끈다: 켜 두면 비서 도구 옆에 자리표시 도구가 하나 더 실린다.
+    env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_TOOL_SEARCH: "false" },
+  },
 };
 
 /** total_cost_usd는 세션 누적값이다. 기준값을 모르거나 누적이 줄었으면(복원되지 않음) 전체를 센다: 비용 상한이 적게 세면 안 된다. */
@@ -170,6 +191,7 @@ export function openSession(opts: OpenSessionOptions): ChatSession {
     return refused(`${opts.harness}는 주문 도구 차단을 보장할 수 없어 이 팩에서 사용할 수 없습니다`);
   }
   if (opts.chatOnly && opts.harness !== "claude") return refused("일반 채팅은 Claude에서만 쓸 수 있습니다");
+  if (opts.chief && opts.harness !== "claude") return refused("비서는 Claude만 씁니다");
   if (opts.harness === "claude") return openClaude(opts);
   if (ENGINES[opts.harness]) return openEngine(opts, opts.harness);
   if (NOT_ISOLATED.has(opts.harness)) return refused(`${opts.harness}는 사용자 MCP 서버를 끌 수 없어(격리 미지원) 가온 채팅으로 열지 않습니다. 터미널에서 직접 실행하세요`);
@@ -220,13 +242,28 @@ export function claudeDecision(
 }
 
 /** Claude 세션이 읽을 설정. 프로젝트 채팅은 폴더의 .claude·CLAUDE.md를 읽고, 판단·일반 채팅·믿을 수 없는 폴더는 아무것도 읽지 않는다. */
-export function claudeParity(o: Pick<OpenSessionOptions, "judge" | "chatOnly" | "untrusted">): "project" | "isolated" {
-  return o.judge ? JUDGE.parity : o.chatOnly ? CHAT_ONLY.parity : o.untrusted ? "isolated" : "project";
+export function claudeParity(o: Pick<OpenSessionOptions, "judge" | "chatOnly" | "untrusted" | "chief">): "project" | "isolated" {
+  return o.chief ? CHIEF.parity : o.judge ? JUDGE.parity : o.chatOnly ? CHAT_ONLY.parity : o.untrusted ? "isolated" : "project";
 }
 
 function openClaude(o: OpenSessionOptions): ChatSession {
-  const make = (s: ChatSettings, resume?: string) =>
+  const chief = (c: NonNullable<OpenSessionOptions["chief"]>, s: ChatSettings, resume?: string) =>
     new AgentSession({
+      cwd: o.cwd,
+      parity: CHIEF.parity,
+      model: s.model,
+      // 허용 목록 밖의 도구는 누가 무엇을 답하든 거절한다.
+      onPermission: async () => ({ behavior: "deny" as const, message: "비서는 읽기 도구만 씁니다" }),
+      options: {
+        ...CHIEF.options,
+        mcpServers: { chief: c.tools() },
+        allowedTools: c.allowed,
+        systemPrompt: c.systemPrompt,
+        ...(resume ? { resume } : {}),
+      },
+    });
+  const make = (s: ChatSettings, resume?: string) =>
+    o.chief ? chief(o.chief, s, resume) : new AgentSession({
       cwd: o.cwd,
       parity: claudeParity(o),
       model: s.model,
@@ -298,7 +335,7 @@ function openClaude(o: OpenSessionOptions): ChatSession {
   };
 
   return {
-    ...(o.judge || o.chatOnly ? {} : { rewind }),
+    ...(o.judge || o.chatOnly || o.chief ? {} : { rewind }),
     async *send(text, images) {
       try {
         interrupted = false;

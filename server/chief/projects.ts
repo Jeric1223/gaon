@@ -12,10 +12,10 @@ const READMES = ["README.md", "readme.md", "Readme.md", "README"];
 const HEAD_BYTES = 4096;
 
 /** 한 줄로 만들고 비밀을 가린 뒤 자른다(먼저 자르면 잘린 비밀이 남을 수 있다). */
-export function oneLine(text: string): string {
+export function oneLine(text: string, max = MAX_DESCRIPTION): string {
   const line = text.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim();
   const safe = looksSecret(line) ? "(비밀로 보여 뺌)" : redact(maskText(line));
-  return [...safe].slice(0, MAX_DESCRIPTION).join("");
+  return [...safe].slice(0, max).join("");
 }
 
 /** README의 첫 줄. 프로젝트 폴더 밖을 가리키는 링크와 파일이 아닌 것은 읽지 않는다. dir은 realpath. */

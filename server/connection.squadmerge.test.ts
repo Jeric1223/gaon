@@ -206,6 +206,9 @@ test("끝나지 않은 분업은 비교도 합치기도 거부한다", async () 
   expect(t.errors().at(-1)).toBe("분업이 끝난 뒤에 비교하고 합칠 수 있습니다");
   await t.send({ type: "squad.stop", squadId: t.squad()!.id });
   release();
+  // 멈춤의 저장이 끝난 뒤에 정리한다. 늦은 저장이 지운 임시 폴더를 다시 만들지 않게.
+  await until(() => t.squad()!.tasks.every((x) => x.status === "stopped"));
+  await Bun.sleep(100);
 });
 
 test("합치기가 실패하면 하위 가지에 커밋이 남았다고 알리고, 고친 뒤 다시 합칠 수 있다", async () => {

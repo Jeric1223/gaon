@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fitPng } from "../../desktop/capture";
 import { BUSY, registerInspect } from "../../desktop/inspect";
+import { DROPPED, registerPageLog } from "../../desktop/pageLog";
 import { createPickFiles } from "../../desktop/pickFiles";
 import { denyAllPermissions, LOCAL_PARTITION } from "../../desktop/navigation";
 
@@ -36,6 +37,21 @@ Element.prototype.getAttribute = () => "CANARY-spoof";
 addEventListener("click", () => (document.title = "clicked"), true);
 </script>`;
 
+// 콘솔 오류 넷(그중 둘은 비밀·주소)과 경고 하나, 실패하는 요청 셋과 스스로 그만두는 요청 하나.
+const noisy = `<!doctype html><meta charset="utf-8"><body><script>
+console.warn("WARN-not-counted");
+console.error("화면 오류 하나");
+console.error("token=CANARY-console");
+console.error("load http://127.0.0.1/x?k=CANARY-consoleurl");
+setTimeout(() => { throw new Error("터진 오류"); });
+fetch("/missing?k=CANARY-failquery").catch(() => {});
+fetch("/broken", { method: "POST", body: "CANARY-body" }).catch(() => {});
+fetch("http://127.0.0.1:1/?k=CANARY-refused", { mode: "no-cors" }).catch(() => {});
+const stop = new AbortController();
+fetch("/slow", { signal: stop.signal }).catch(() => {});
+setTimeout(() => stop.abort(), 100);
+</script>`;
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(what: string, cond: () => unknown, ms = 8000): Promise<void> {
   const end = Date.now() + ms;
@@ -64,6 +80,10 @@ async function check(): Promise<void> {
   const server = createServer((q, res) => {
     const port = (server.address() as AddressInfo).port;
     if (q.url === "/unsafe") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<body style="margin:0"><div id="u" style="padding:20px">http://127.0.0.1/api?key=CANARY-visible</div>');
+    if (q.url === "/noisy") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(noisy);
+    if (q.url?.startsWith("/missing")) return void res.writeHead(404).end("no");
+    if (q.url === "/broken") return void res.writeHead(500).end("no");
+    if (q.url === "/slow") return;
     // 닫힌 shadow root 안에는 숨김 스타일이 닿지 않는다.
     if (q.url === "/shadow") return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<body style="margin:0"><div id="s" style="padding:20px;width:200px"><p>그림자</p><div id="closed"></div></div><script>document.getElementById("closed").attachShadow({ mode: "closed" }).innerHTML = '<input type="password" value="CANARY-shadow" style="display:block;width:200px;height:20px;border:0;background:rgb(0,255,0)">';</script>`);
     res.writeHead(200, { "content-type": "text/html", "set-cookie": "server=CANARY-httponly; HttpOnly" }).end(page(port));
@@ -76,6 +96,7 @@ async function check(): Promise<void> {
   denyAllPermissions(session.fromPartition(LOCAL_PARTITION));
   const shots = path.join(dir, "shots");
   registerInspect(ipcMain, { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id), fit: fitPng(nativeImage), files: createPickFiles(shots) });
+  registerPageLog(ipcMain, win.webContents, session.fromPartition(LOCAL_PARTITION), { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id), send: (id, counts) => !win.isDestroyed() && win.webContents.send("gaon:pagelog", id, counts) });
   const guests: WebContents[] = [];
   win.webContents.on("did-attach-webview", (_e, wc) => guests.push(wc));
   const js = <T>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
@@ -192,7 +213,25 @@ async function check(): Promise<void> {
   await ended("뺀 뒤");
   const shadowed = await panes();
   expect(shadowed[2]!.images.length === 1 && shadowed[2]!.text!.includes("그림자") && !shadowed[2]!.text!.includes("CANARY"), "닫힌 shadow 안에 비밀번호 칸이 있으면 이미지를 빼고 글만 넣음");
+  const logButton = `document.querySelector('.web-pane-log button')`;
+  const [untouched, typed] = await values();
+  await guest.loadURL(`${site}noisy`);
+  const logText = () => js<string>(`${logButton}?.textContent ?? ''`);
+  await until("오류와 실패 요청의 수", async () => /콘솔 오류 [4-9] · 실패 요청 3$/.test(await logText()));
+  await sleep(400);
+  expect(/실패 요청 3$/.test(await logText()), `수를 보여 줌(${await logText()}). 스스로 그만둔 요청은 세지 않음`);
+  await js(`${logButton}.click()`);
+  await until("입력창에 채움", async () => (await values())[1]!.length > typed!.length);
+  const [stillFirst, filled] = await values();
+  const log = filled!.slice(typed!.length);
+  const from = log.indexOf("\n<자료>\n");
+  expect(stillFirst === untouched && ["화면 오류 하나", "터진 오류", "→ 404", "→ 500", "ERR_UNSAFE_PORT", DROPPED].every((t) => from > 0 && log.indexOf(t) > from) && log.endsWith("\n</자료>"), "누르면 대상 채팅의 입력창에만 자료 구역으로 채움");
+  expect(!log.includes("CANARY") && !log.includes("WARN-not-counted") && !log.includes("/slow"), "콘솔의 비밀·주소의 값·본문의 표식과 경고·그만둔 요청은 없음");
+  await sleep(200);
+  expect(!(await js<boolean>(`!!document.querySelector('.msg.user')`)) && !guest.debugger.isAttached(), "자동으로 보내지 않고 debugger를 쓰지 않음");
   await guest.loadURL(secretUrl);
+  await until("새 페이지에서 비움", async () => (await logText()) === "");
+  expect(true, "새 페이지를 열면 수를 비움");
   await until("다시 고를 수 있음", () => js(`!${button}.disabled`));
 
   await startPick();
@@ -227,6 +266,7 @@ async function check(): Promise<void> {
   for (const [id, what] of [[guests[1]!.id, "위젯 webview"], [win.webContents.id, "앱 창 자신"], [999_999, "없는 id"]] as const) {
     const reply = await js<{ ok: boolean }>(`window.gaon.inspectPick(${id})`);
     expect(!reply.ok && !webContents.fromId(id)?.debugger.isAttached(), `${what}은(는) 읽기를 거부함`);
+    expect((await js(`window.gaon.readPageLog(${id})`)) === null, `${what}의 콘솔·요청 기록은 주지 않음`);
   }
 
   // 채팅 2를 터미널로 본다. 이미지는 파일로 두고 경로를 붙여 넣는다.

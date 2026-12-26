@@ -6,6 +6,7 @@ import { registerOpenLogs } from "./logs";
 import { closeHandler, closeWarning, quitAfter, type Unfinished } from "./closeGuard";
 import { menuTemplate } from "./menu";
 import { registerInspect } from "./inspect";
+import { registerPageLog } from "./pageLog";
 import { fitPng } from "./capture";
 import { createPickFiles } from "./pickFiles";
 import { LOCAL_PARTITION, blocksFrameNavigation, canAttachWebview, denyAllPermissions } from "./navigation";
@@ -94,6 +95,8 @@ async function createWindow() {
   denyAllPermissions(session.fromPartition(LOCAL_PARTITION));
   // 브라우저 칸의 "요소 고르기". 이 창의 브라우저 칸 webview만 읽는다.
   registerInspect(ipcMain, { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id), fit: fitPng(nativeImage), files: createPickFiles(path.join(app.getPath("home"), BRAND.settingsDir, "tmp", "inspect")) });
+  // 브라우저 칸의 콘솔 오류·실패한 요청. 화면에는 수를 알리고, 내용은 누를 때 고르기와 같은 검사를 거쳐 준다.
+  registerPageLog(ipcMain, win.webContents, session.fromPartition(LOCAL_PARTITION), { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id), send: (id, counts) => !win.isDestroyed() && win.webContents.send("gaon:pagelog", id, counts) });
   win.webContents.on("will-attach-webview", (e, webPreferences, params) => {
     const local = params.partition === LOCAL_PARTITION;
     if (!canAttachWebview(params.src, params.partition)) return e.preventDefault();

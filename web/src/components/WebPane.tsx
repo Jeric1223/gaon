@@ -4,6 +4,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { localUrl, ownPorts } from "../localUrl";
 import { composePicked } from "../pick";
+import { composePageLog } from "../pageLog";
 import { usePanes } from "../panes/store";
 import { activeWorkspaceView, chatKey, useStore } from "../store";
 
@@ -26,6 +27,7 @@ export function WebPane({ url }: { url: string }) {
   const [ready, setReady] = useState(false);
   const [picking, setPicking] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
+  const [counts, setCounts] = useState({ errors: 0, failures: 0 });
   const live = useRef<{ picking: number | null; gone: boolean }>({ picking: null, gone: false });
   const cancelPick = () => {
     if (live.current.picking !== null) window.gaon?.inspectCancel?.(live.current.picking);
@@ -44,6 +46,26 @@ export function WebPane({ url }: { url: string }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [picking]);
+  // 이 webview의 콘솔 오류·실패 요청 수. 듣기 시작하기 전에 생긴 것은 한 번 읽어 온다.
+  useEffect(() => {
+    if (!ready || !view.current || !window.gaon?.onPageLog) return;
+    const id = view.current.getWebContentsId();
+    const off = window.gaon.onPageLog((from, next) => from === id && setCounts(next));
+    void window.gaon.readPageLog?.(id).then((log) => log && setCounts({ errors: log.errors, failures: log.failures })).catch(() => {});
+    return off;
+  }, [ready]);
+  const fillLog = async () => {
+    const w = activeWorkspaceView(useStore.getState());
+    if (!view.current || !w || !window.gaon?.readPageLog) return;
+    // 누를 때 보고 있던 채팅에 넣는다.
+    const { id: workspaceId, activeChat } = w;
+    const log = await window.gaon.readPageLog(view.current.getWebContentsId()).catch(() => null);
+    if (live.current.gone) return;
+    if (!log) return setNotice("이 화면의 콘솔 오류를 읽을 수 없습니다");
+    const why = useStore.getState().fillChat(workspaceId, activeChat, composePageLog(log));
+    usePanes.getState().showBeside(workspaceId, { kind: "web", url }, { kind: "chat", chatId: activeChat });
+    setNotice(["채팅 입력창에 넣었습니다. 확인한 뒤 직접 보내 주세요", why].filter(Boolean).join(" · "));
+  };
   const pick = async () => {
     if (live.current.picking !== null) return cancelPick();
     const s = useStore.getState();
@@ -137,6 +159,11 @@ export function WebPane({ url }: { url: string }) {
         </Button>
         <Button variant="ghost" size="icon-sm" tooltip="기본 브라우저로 열기" aria-label="기본 브라우저로 열기" onClick={() => window.open(current, "_blank", "noopener")}><ExternalLink size={14} /></Button>
       </div>
+      {counts.errors + counts.failures > 0 && (
+        <div className="web-pane-note web-pane-log">
+          <Button variant="ghost" size="sm" tooltip="채팅 입력창에 넣기" onClick={() => void fillLog()}>콘솔 오류 {counts.errors} · 실패 요청 {counts.failures}</Button>
+        </div>
+      )}
       {!desktop && <p className="web-pane-note">요소 고르기는 데스크톱 앱에서만 됩니다(이 화면의 iframe은 다른 출처라 읽을 수 없습니다).</p>}
       {(picking !== null || notice) && <p className="web-pane-note" role="status">{picking !== null ? "페이지에서 고를 요소를 누르세요. Esc로 취소합니다." : notice}</p>}
       {desktop

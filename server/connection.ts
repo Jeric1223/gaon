@@ -1039,7 +1039,9 @@ export class Connection {
         return;
       }
       case "stats.get": {
-        this.send({ type: "stats", ...(await appStats()) });
+        // 5초마다 다시 묻는다. 맥이 바빠 한 번 못 읽은 것은 사용자가 할 일이 없으므로 오류로 알리지 않고 앞의 수치를 둔다.
+        const stats = await appStats().catch(() => undefined);
+        if (stats) this.send({ type: "stats", ...stats });
         return;
       }
       case "ports.list": {

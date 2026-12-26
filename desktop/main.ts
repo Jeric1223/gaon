@@ -3,6 +3,7 @@ import path from "node:path";
 import { BRAND } from "../shared/brand";
 import { installErrorLog } from "../server/log";
 import { registerOpenLogs } from "./logs";
+import { createActivity } from "./activity";
 import { closeHandler, closeWarning, quitAfter, type Unfinished } from "./closeGuard";
 import { menuTemplate } from "./menu";
 import { registerInspect } from "./inspect";
@@ -29,20 +30,13 @@ ipcMain.handle("gaon:pickFolder", async (event) => {
   return r.canceled ? null : (r.filePaths[0] ?? null);
 });
 
-// 렌더러가 알려 주는 채팅 상태: 독 배지는 기다리는 채팅 수, 응답 중이거나 목표가 도는 동안은 시스템 잠자기를 막는다(화면은 꺼질 수 있다).
-let blocker: number | null = null;
-let status = { drafts: 0, responding: 0, goals: 0 };
+// 응답 중이거나 목표가 도는 동안은 시스템 잠자기를 막는다(화면은 꺼질 수 있다). 독 배지는 창이 센 것을 보인다.
+const activity = createActivity({ start: () => powerSaveBlocker.start("prevent-app-suspension"), stop: (id) => powerSaveBlocker.stop(id) });
 let quitting = false;
 app.on("before-quit", () => (quitting = true));
-ipcMain.on("gaon:status", (_e, s: { badge: number; responding: number; goals: number; drafts: number }) => {
+ipcMain.on("gaon:status", (_e, s: { badge: number; responding: number; drafts: number }) => {
   app.setBadgeCount(Number(s?.badge) || 0);
-  status = { drafts: Number(s?.drafts) || 0, responding: Number(s?.responding) || 0, goals: Number(s?.goals) || 0 };
-  const awake = status.responding > 0 || status.goals > 0;
-  if (awake && blocker === null) blocker = powerSaveBlocker.start("prevent-app-suspension");
-  else if (!awake && blocker !== null) {
-    powerSaveBlocker.stop(blocker);
-    blocker = null;
-  }
+  activity.fromWindow(s);
 });
 
 async function createWindow() {
@@ -51,6 +45,7 @@ async function createWindow() {
   const server = await startEmbeddedServer({
     packsDirs: [packsDir],
     userPacksDir: path.join(userData, "user-packs"),
+    onGoals: activity.fromServer,
     secrets: createKeychainSecretStore({
       encrypt: (s) => safeStorage.encryptString(s),
       decrypt: (b) => safeStorage.decryptString(b),
@@ -67,7 +62,7 @@ async function createWindow() {
     title: BRAND.name,
     webPreferences: appWebPreferences(path.join(import.meta.dirname, "preload.cjs")),
   });
-  const unfinished = (): Unfinished => ({ ...status, terminals: server.busyTerminals() });
+  const unfinished = (): Unfinished => ({ ...activity.state(), terminals: server.busyTerminals() });
   const ask = async (o: Electron.MessageBoxOptions) => (await dialog.showMessageBox(win, o)).response === 1;
   const reload = async () => {
     if (await ask(closeWarning("reload", unfinished())!)) win.webContents.reload();

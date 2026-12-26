@@ -197,6 +197,7 @@ export async function shipCheck(run: Run): Promise<void> {
 
   await prAndCi(run, page);
   await reviews(page);
+  await onlyTarget(page);
   await discardHunkUi(page, work, git);
   await guides(run, page, work, git);
 
@@ -210,4 +211,24 @@ export async function shipCheck(run: Run): Promise<void> {
   git(work, "switch", "-q", "--detach");
   await page.waitFor(`${panel}.querySelector('.git-push')?.textContent.includes('분리된 HEAD')`, "분리된 HEAD 안내", 15_000);
   expect(!(await page.eval<boolean>(`!!${pushButton}`)), "분리된 HEAD에서는 Push 버튼 없이 이유를 보여 줌");
+}
+
+/** 칸을 나눠 채팅 둘을 띄우면, 채우기는 고른 채팅 하나에만 들어간다. */
+async function onlyTarget(page: Page): Promise<void> {
+  const key = (k: string) => `void window.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', code: 'Key${k.toUpperCase()}', metaKey: true, bubbles: true }))`;
+  const clear = (n: number) => `void (() => { const el = ${composer(n)}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ''); el.dispatchEvent(new Event('input', { bubbles: true })); })()`;
+  await page.eval(clear(0));
+  await page.eval(key("d"));
+  await page.waitFor(`document.querySelectorAll('.pane-leaf').length === 2`, "칸 나눔");
+  await page.eval(key("t"));
+  await page.waitFor(composer(1), "둘째 채팅", 20_000);
+  await page.click(composer(1), "둘째 입력창");
+  await page.click(`[...(${panel}?.querySelectorAll('.git-push button') ?? [])].find((b) => b.textContent === '채팅에서 고치기')`, "채팅에서 고치기");
+  await page.waitFor(`(${composer(0)}.value + ${composer(1)}.value).includes('AssertionError')`, "입력창에 로그");
+  await Bun.sleep(300);
+  const got = await page.eval<boolean[]>(`[${composer(0)}, ${composer(1)}].map((el) => el.value.includes('AssertionError'))`);
+  expect(!got[0] && !!got[1], `채우기는 보던 채팅의 입력창에만 들어감(${JSON.stringify(got)})`);
+  await page.eval(clear(1));
+  await page.eval(key("w"));
+  await page.waitFor(`document.querySelectorAll('.pane-leaf').length === 1`, "칸 닫기");
 }

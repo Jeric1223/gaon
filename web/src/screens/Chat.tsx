@@ -141,13 +141,13 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const menuCount = menu.length || sessions.length || fileHits.length;
   const choose = (i: number) => (menu.length ? pick(menu[i]!) : sessions.length ? pickSession(sessions[i]!.id) : pickFile(fileHits[i]!));
   // Git 패널의 "채팅에 넣기": 쓰던 글 뒤에 붙이고 입력칸으로 옮긴다. 보내는 건 사용자가 한다.
-  const fill = s.composerFill;
+  const fill = s.composerFill?.key === draftKey ? s.composerFill : null;
   useEffect(() => {
     if (!fill) return;
     setText((t) => (t.trim() ? `${t}\n\n${fill.text}` : fill.text));
     textarea.current?.focus();
     s.takeComposerFill();
-  }, [fill?.n]);
+  }, [fill?.n, draftKey]);
   // 대상이 정해진 채우기(브라우저 칸에서 고른 요소)는 그 채팅의 컴포저만 받는다.
   const mine = draftKey ? s.composerFor[draftKey] : undefined;
   useEffect(() => {

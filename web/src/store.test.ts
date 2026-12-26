@@ -516,6 +516,18 @@ test("컴포저가 받아 간 글은 비운다(다시 마운트돼도 두 번 �
   expect(s.composerFill).toBeNull();
 });
 
+test("채우기는 고른 채팅의 몫이 되고, 다른 채팅이 아직 받지 않은 글은 덮지 않는다", () => {
+  let s = inW([]);
+  const to = (activeChat: string) => (s = { ...s, workspaces: s.workspaces.map((w) => ({ ...w, activeChat })) });
+  to("a");
+  s = reduce(s, { type: "local.composerFill", text: "A의 글" });
+  expect(s.composerFill?.key).toBe(chatKey("/w", "a"));
+  to("b");
+  s = reduce(s, { type: "local.composerFill", text: "B의 글" });
+  expect(s.composerFill).toMatchObject({ key: chatKey("/w", "b"), text: "B의 글" });
+  expect(s.composerFor).toEqual({ [chatKey("/w", "a")]: "A의 글" });
+});
+
 test("파일 탐색기 폴더 목록을 워크스페이스·폴더별로 저장한다", () => {
   let s = reduce(inW([]), { type: "tree", workspaceId: "/w", dir: "", names: ["src/", "a.md"] });
   s = reduce(s, { type: "tree", workspaceId: "/w", dir: "src/", names: [], error: "x" });

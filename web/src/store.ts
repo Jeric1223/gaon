@@ -196,7 +196,8 @@ export interface State {
    */
   fileRoot: Record<string, string>;
   /** 컴포저에 넣을 글. n이 바뀔 때마다 Chat이 한 번 받아 간다. */
-  composerFill: { text: string; n: number } | null;
+  /** key의 채팅만 받는다. 칸을 나눠 채팅이 여럿 떠 있어도 하나에만 들어간다. */
+  composerFill: { text: string; n: number; key: string } | null;
   /** 대상 채팅(chatKey)이 정해진 입력창 채우기. 그 채팅의 컴포저만 가져간다. */
   composerFor: Record<string, string>;
   /** 대상 채팅의 컴포저에 붙일 이미지(고른 요소의 화면). */
@@ -513,6 +514,19 @@ function onChatEvent(c: ChatState, e: ChatEvent, at?: number): ChatState {
   return { ...c, streaming: false, ...cost, notice: { kind: e.kind, message: e.message }, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };
 }
 
+/** 그 워크스페이스에서 지금 보는 채팅의 키. */
+function activeKey(s: State, workspaceId: string | null): string {
+  const w = s.workspaces.find((x) => x.id === workspaceId);
+  return w ? chatKey(w.id, w.activeChat) : "";
+}
+
+/** key의 컴포저에 채운다. 다른 채팅 몫이 아직 남아 있으면 덮지 않고 그 채팅의 대기 글로 옮긴다. */
+function fill(s: State, key: string, text: string): Pick<State, "composerFill" | "composerFor"> {
+  const prev = s.composerFill;
+  const composerFor = prev && prev.key !== key ? { ...s.composerFor, [prev.key]: s.composerFor[prev.key] ? `${s.composerFor[prev.key]}\n\n${prev.text}` : prev.text } : s.composerFor;
+  return { composerFill: { text, n: (prev?.n ?? 0) + 1, key }, composerFor };
+}
+
 const omit = <T,>(r: Record<string, T>, k: string): Record<string, T> => {
   const { [k]: _, ...rest } = r;
   return rest;
@@ -611,10 +625,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.comment.toChat": {
       const text = composeReview(s.diffComments[m.workspaceId] ?? []);
       if (!text) return s;
-      return { ...s, diffComments: { ...s.diffComments, [m.workspaceId]: [] }, composerFill: { text, n: (s.composerFill?.n ?? 0) + 1 } };
+      return { ...s, diffComments: { ...s.diffComments, [m.workspaceId]: [] }, ...fill(s, activeKey(s, m.workspaceId), text) };
     }
     case "local.composerFill":
-      return { ...s, composerFill: { text: m.text, n: (s.composerFill?.n ?? 0) + 1 } };
+      return { ...s, ...fill(s, activeKey(s, s.activeWorkspace), m.text) };
     case "local.composerFill.taken":
       return { ...s, composerFill: null };
     case "local.composerFor":
@@ -910,7 +924,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       // 로그를 읽는 동안 다른 곳으로 옮겼으면 엉뚱한 채팅에 넣지 않는다.
       const w = activeWorkspaceView(s);
       if (w?.id !== m.workspaceId || w.activeChat !== box.chatId || selectChat(s).term) return { ...s, ciBox: done({ error: "보던 채팅이 바뀌어 넣지 않았습니다. 다시 눌러 주세요" }) };
-      return { ...s, ciBox: done({ filled: true }), composerFill: { text: composeCiFix(m.result), n: (s.composerFill?.n ?? 0) + 1 } };
+      return { ...s, ciBox: done({ filled: true }), ...fill(s, chatKey(m.workspaceId, box.chatId), composeCiFix(m.result)) };
     }
     case "local.review.open":
       return { ...s, reviewBox: { ...s.reviewBox, [m.workspaceId]: { chatId: m.chatId, loading: true, picked: [] } } };
@@ -937,7 +951,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const w = activeWorkspaceView(s);
       const error = selectChat(s).term ? "터미널로 보는 중에는 넣지 않습니다. 채팅으로 바꾼 뒤 눌러 주세요" : w?.id !== m.workspaceId || w.activeChat !== box.chatId ? "보던 채팅이 바뀌어 넣지 않았습니다. 창을 닫고 다시 열어 주세요" : null;
       if (error) return { ...s, reviewBox: { ...s.reviewBox, [m.workspaceId]: { ...box, error } } };
-      return { ...s, reviewBox: omit(s.reviewBox, m.workspaceId), composerFill: { text: composeReviewComments(box.result.number, chosen), n: (s.composerFill?.n ?? 0) + 1 } };
+      return { ...s, reviewBox: omit(s.reviewBox, m.workspaceId), ...fill(s, chatKey(m.workspaceId, box.chatId!), composeReviewComments(box.result.number, chosen)) };
     }
     case "git.commit":
     case "git.suggest": {

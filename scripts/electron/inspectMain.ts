@@ -143,6 +143,17 @@ async function check(): Promise<void> {
     const reply = await js<{ ok: boolean }>(`window.gaon.inspectPick(${id})`);
     expect(!reply.ok && !webContents.fromId(id)?.debugger.isAttached(), `${what}은(는) 읽기를 거부함`);
   }
+
+  // 고르는 중에 브라우저 칸 탭을 닫는다. 다시 열어야 하므로 마지막에 한다.
+  await guest.loadURL(site);
+  await until("다시 고를 수 있음", () => js(`!${button}.disabled && !${button}.matches('[aria-pressed="true"]')`));
+  let crashed = "";
+  process.on("uncaughtException", (e) => (crashed = String(e)));
+  await startPick();
+  await js(`[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === ${JSON.stringify(`${new URL(site).host} 닫기`)}).click()`);
+  await until("webview 닫힘", () => guest.isDestroyed());
+  await sleep(300);
+  expect(!crashed, "고르는 중 탭을 닫아도 오류 없이 끝남");
   server.close();
 }
 

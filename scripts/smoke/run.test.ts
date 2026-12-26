@@ -81,3 +81,16 @@ test("상한 안에 없어지지 않으면 임시 폴더는 지우고 실패로 
   }
   expect(await exists(dir)).toBe(false);
 }, 15_000);
+
+test("거둬지지 않은 프로세스만 남아 EPERM이 오면 끝난 것으로 치지 않는다", async () => {
+  const real = process.kill.bind(process);
+  const spy = spyOn(process, "kill").mockImplementation((pid, sig) => {
+    if (pid < 0 && sig === 0) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    return real(pid, sig);
+  });
+  try {
+    await expect(withRun({ timeoutMs: 5000, prefix: PREFIX }, family)).rejects.toThrow("뒷정리 실패");
+  } finally {
+    spy.mockRestore();
+  }
+}, 15_000);

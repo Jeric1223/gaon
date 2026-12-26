@@ -8,6 +8,7 @@
     "dev": "concurrently -k -n server,web \"tsx watch server/dev.ts\" \"vite\"",
     "typecheck": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p web/tsconfig.json",
     "test": "bun test",
+    "test:fast": "bun scripts/test-fast.ts",
     "smoke": "bun scripts/smoke.ts",
     "check:ui": "bun scripts/ui-check.ts",
     "perf": "bun scripts/perf.ts",

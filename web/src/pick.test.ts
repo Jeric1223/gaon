@@ -31,11 +31,17 @@ class FakeSocket {
   }
   close() {}
 }
+// 스토어는 테스트 파일이 함께 쓴다. 여기서 연 워크스페이스·채팅이 다음 파일에 남지 않게 되돌린다.
+let store: ReturnType<typeof useStore.getState>;
 beforeAll(() => {
+  store = useStore.getState();
   globals.WebSocket = FakeSocket;
   globals.location = { hash: "", hostname: "" };
 });
-afterAll(() => void Object.assign(globals, before));
+afterAll(() => {
+  useStore.setState(store, true);
+  Object.assign(globals, before);
+});
 
 test("고른 요소는 정한 채팅의 입력창에만 채우고 아무것도 보내지 않는다", () => {
   useStore.getState().connect();

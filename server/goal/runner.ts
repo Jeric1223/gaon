@@ -10,6 +10,8 @@ import type { CheckResult } from "./verify";
 export interface TurnResult {
   reply: string;
   costUsd?: number;
+  /** 턴은 돌았는데 금액이 오지 않았다. */
+  costUnknown?: boolean;
   error?: "failed" | "limit" | "needs-login" | "not-installed" | "refused";
   interrupted?: boolean;
 }
@@ -39,6 +41,7 @@ interface Run {
 
 /** 실패한 판단이 이미 쓴 비용. */
 const costOf = (e: unknown) => (e as { costUsd?: number } | null)?.costUsd ?? 0;
+const unknownOf = (e: unknown) => (e as { costUnknown?: boolean } | null)?.costUnknown === true;
 
 const FINISHED = new Set<Goal["status"]>(["done", "stopped", "failed"]);
 const MOVING = new Set<Goal["status"]>(["running", "deciding", "waiting-user"]);
@@ -63,6 +66,12 @@ export class GoalRunner {
   private async spend(goal: Goal, usd: number): Promise<void> {
     goal.costUsd += usd;
     await this.limits?.spend(usd);
+  }
+
+  /** 금액을 모르는 실행은 0이 아니다. 목표에 표시하고, 하루 상한에는 비용 상한만큼 친다. */
+  private async spendUnknown(goal: Goal): Promise<void> {
+    goal.costUnknown = true;
+    await this.limits?.unknown(goal.id, goal.maxUsd);
   }
 
   private run(id: string): Run {
@@ -294,8 +303,9 @@ export class GoalRunner {
     const run = this.run(goal.id);
     const gen = run.gen;
     try {
-      const { decision, costUsd } = await this.judge({ goal, lastReply: run.lastReply, diffStat: await this.host.diffStat(goal.cwd), pending: req, userNotes: [] });
+      const { decision, costUsd, costUnknown } = await this.judge({ goal, lastReply: run.lastReply, diffStat: await this.host.diffStat(goal.cwd), pending: req, userNotes: [] });
       await this.spend(goal, costUsd);
+      if (costUnknown) await this.spendUnknown(goal);
       if (run.gen !== gen || !decision) return null;
       goal.log.push({ at: this.now(), step: goal.step, action: decision.action, note: decision.note });
       await this.save(goal);
@@ -304,6 +314,7 @@ export class GoalRunner {
     } catch (e) {
       console.error("비서 판단 실패:", e);
       await this.spend(goal, costOf(e));
+      if (unknownOf(e)) await this.spendUnknown(goal);
       return null;
     }
   }
@@ -332,8 +343,9 @@ export class GoalRunner {
           await this.save(goal);
           const diffStat = await this.host.diffStat(goal.cwd);
           const userNotes = [...run.userNotes];
-          const { decision, costUsd } = await this.judge({ goal, lastReply: run.lastReply, diffStat, userNotes });
+          const { decision, costUsd, costUnknown } = await this.judge({ goal, lastReply: run.lastReply, diffStat, userNotes });
           await this.spend(goal, costUsd);
+          if (costUnknown) await this.spendUnknown(goal);
           if (run.gen !== gen) return await this.save(goal);
           // 판단에 반영된 글만 비운다.
           run.userNotes.splice(0, userNotes.length);
@@ -360,6 +372,7 @@ export class GoalRunner {
         if (run.gen !== gen) return;
         const turn = await this.host.instruct(goal, text);
         await this.spend(goal, turn.costUsd ?? 0);
+        if (turn.costUnknown) await this.spendUnknown(goal);
         if (run.gen !== gen) return await this.save(goal);
         run.lastReply = turn.reply;
         if (turn.interrupted) return await this.pause(goal.id, "사용자 중단");
@@ -373,6 +386,7 @@ export class GoalRunner {
       }
     } catch (e) {
       await this.spend(goal, costOf(e));
+      if (unknownOf(e)) await this.spendUnknown(goal);
       if (run.gen === gen) await this.pause(goal.id, e instanceof Error ? e.message : String(e));
     }
   }

@@ -36,6 +36,8 @@ export class GoalLimits {
   private cache?: GoalLimitSettings;
   /** 날짜 → 그날 쓴 금액. */
   private ledger?: Record<string, number>;
+  /** 날짜 → 금액을 모르는 실행의 id → 그날 친 금액. */
+  private guessed?: Record<string, Record<string, number>>;
   private broken?: string;
 
   /** dir이 없으면 메모리에만 둔다(테스트용). */
@@ -67,14 +69,12 @@ export class GoalLimits {
     this.cache = v;
   }
 
-  private async load(): Promise<Record<string, number>> {
-    if (this.broken) throw new LimitError(this.broken);
-    if (this.ledger) return this.ledger;
-    const file = this.file("ledger.json");
+  private async loadFile<T>(name: string, ok: (day: unknown) => boolean): Promise<Record<string, T>> {
+    const file = this.file(name);
     try {
       const saved = (file ? await readJson(file) : undefined) ?? {};
-      if (typeof saved !== "object" || Array.isArray(saved) || Object.values(saved as object).some((v) => typeof v !== "number" || !Number.isFinite(v) || v < 0)) throw new Error("형식이 다릅니다");
-      return (this.ledger ??= saved as Record<string, number>);
+      if (typeof saved !== "object" || Array.isArray(saved) || !Object.values(saved as object).every(ok)) throw new Error("형식이 다릅니다");
+      return saved as Record<string, T>;
     } catch (e) {
       console.error("비용 기록을 읽지 못했습니다:", e);
       // 얼마를 썼는지 모르면 시작하지 않는다.
@@ -82,24 +82,58 @@ export class GoalLimits {
     }
   }
 
+  private async load() {
+    if (this.broken) throw new LimitError(this.broken);
+    const amount = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+    const ledger = await this.loadFile<number>("ledger.json", amount);
+    const guessed = await this.loadFile<Record<string, number>>("unknown.json", (d) => !!d && typeof d === "object" && !Array.isArray(d) && Object.values(d).every(amount));
+    // 동시에 처음 읽은 쪽이 앞선 기록을 덮지 않게 먼저 둔 것을 쓴다.
+    return { ledger: (this.ledger ??= ledger), guessed: (this.guessed ??= guessed) };
+  }
+
   async spentToday(): Promise<number> {
-    return (await this.load())[localDay(this.now())] ?? 0;
+    const { ledger, guessed } = await this.load();
+    const day = localDay(this.now());
+    return Object.values(guessed[day] ?? {}).reduce((n, v) => n + v, ledger[day] ?? 0);
+  }
+
+  private record(change: (books: Awaited<ReturnType<GoalLimits["load"]>>, day: string) => Promise<void>): Promise<void> {
+    return this.writing(async () => {
+      try {
+        await change(await this.load(), localDay(this.now()));
+      } catch (e) {
+        console.error("비용을 기록하지 못했습니다:", e);
+        this.broken ??= "비용을 기록하지 못해 목표를 시작하지 않습니다. 디스크를 확인한 뒤 앱을 다시 켜 주세요";
+      }
+    });
+  }
+
+  private async save(name: string, value: unknown): Promise<void> {
+    const file = this.file(name);
+    if (file) await writeJson(file, value);
   }
 
   /** 쓴 금액을 지금 날짜에 더한다. 실패해도 던지지 않고, 이후의 시작을 막는다. */
   spend(amount: number): Promise<void> {
     if (!(amount > 0) || !Number.isFinite(amount)) return Promise.resolve();
-    return this.writing(async () => {
-      try {
-        const ledger = await this.load();
-        const day = localDay(this.now());
-        ledger[day] = (ledger[day] ?? 0) + amount;
-        const file = this.file("ledger.json");
-        if (file) await writeJson(file, ledger);
-      } catch (e) {
-        console.error("비용을 기록하지 못했습니다:", e);
-        this.broken ??= "비용을 기록하지 못해 목표를 시작하지 않습니다. 디스크를 확인한 뒤 앱을 다시 켜 주세요";
-      }
+    return this.record(async ({ ledger }, day) => {
+      ledger[day] = (ledger[day] ?? 0) + amount;
+      await this.save("ledger.json", ledger);
+    });
+  }
+
+  /**
+   * 금액을 모르는 실행. 비용 상한(없으면 하루 상한을 동시 수로 나눈 몫) 전체를 그날 쓴 것으로 친다.
+   * 같은 id는 하루에 한 번만 친다: 턴마다 더하지 않는다.
+   */
+  async unknown(id: string, maxUsd?: number): Promise<void> {
+    const { maxConcurrent, dailyUsd } = await this.settings();
+    const amount = maxUsd ?? dailyUsd / maxConcurrent;
+    return this.record(async ({ guessed }, day) => {
+      const today = (guessed[day] ??= {});
+      if ((today[id] ?? 0) >= amount) return;
+      today[id] = amount;
+      await this.save("unknown.json", guessed);
     });
   }
 
@@ -116,8 +150,9 @@ export class GoalLimits {
       throw e;
     }
     if (spent >= dailyUsd) return `오늘 비용이 하루 상한(${usd(dailyUsd)})에 닿았습니다. ${WHERE}`;
-    // 비용 상한이 없는 목표는 하루 상한을 동시 수로 나눈 몫을 잡아 둔다.
-    const reserved = (g: Goal) => (g.maxUsd === undefined ? dailyUsd / maxConcurrent : Math.max(0, g.maxUsd - g.costUsd));
+    // 비용 상한이 없는 목표는 하루 상한을 동시 수로 나눈 몫을 잡아 둔다. 금액을 몰라 오늘 이미 통째로 친 목표는 다시 잡지 않는다.
+    const charged = (await this.load()).guessed[localDay(this.now())] ?? {};
+    const reserved = (g: Goal) => (charged[g.id] !== undefined ? 0 : g.maxUsd === undefined ? dailyUsd / maxConcurrent : Math.max(0, g.maxUsd - g.costUsd));
     const left = dailyUsd - spent - active.reduce((n, g) => n + reserved(g), 0);
     if (left <= 0) return `도는 목표들이 하루 상한(${usd(dailyUsd)})의 남은 금액을 모두 잡고 있습니다. ${WHERE}`;
     if (next.maxUsd !== undefined && reserved(next) > left) return `하루 상한에서 남은 금액(${usd(left)})보다 이 목표의 비용 상한(${usd(reserved(next))})이 큽니다. 비용 상한을 낮추거나 ${WHERE}`;

@@ -5,6 +5,7 @@ import { listBrowseDir } from "./fs/browse";
 import { MAKER_INSTRUCTION, packInstruction } from "./maker/instruction";
 import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
+import { ranWithoutCost } from "./goal/cost";
 import { gitCommit, gitStage, stagedSummary } from "./git/commit";
 import { gitIssue, gitIssues, lookupPr } from "./git/pr";
 import { gitPush } from "./git/ship";
@@ -1479,6 +1480,7 @@ export class Connection {
       }
       for (const m of parseMarkers(reply)) this.send({ type: "maker.suggest", skill: m.skillSuggest, pack: m.packDraft });
       result.reply = reply;
+      if (ranWithoutCost(result.costUsd, result.error)) result.costUnknown = true;
       if (origin !== "goal") await this.goals?.observed(w.id, chatId, reply);
       return result;
     } finally {
@@ -1667,6 +1669,7 @@ export class Connection {
       diffStat: changeSummary,
       changed: (squad) => this.send({ type: "squad.update", squad }),
       spent: (usd) => void this.deps.limits?.spend(usd),
+      spentUnknown: (id, maxUsd) => void this.deps.limits?.unknown(id, maxUsd),
     };
   }
 

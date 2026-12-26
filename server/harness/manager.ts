@@ -422,7 +422,8 @@ function openEngine(o: OpenSessionOptions, id: string): ChatSession {
                 const tokens = ev.usage.input_tokens + ev.usage.output_tokens;
                 yield { type: "context", tokens, ...(model?.context_window ? { window: model.context_window } : {}) };
               }
-              yield { type: "done", ...(s.id ? { sessionId: s.id } : {}) };
+              // app-server는 지금 금액을 주지 않는다. 주면 그대로 싣는다.
+              yield { type: "done", ...(s.id ? { sessionId: s.id } : {}), ...(ev.costUsd !== undefined ? { costUsd: ev.costUsd } : {}) };
             }
           }
         } catch (e) {

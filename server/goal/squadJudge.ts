@@ -1,6 +1,7 @@
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { ChatSession, OpenSessionOptions } from "../harness/manager";
+import { ranWithoutCost } from "./cost";
 import { MAX_TASKS, type Planner, type SquadResult, type Synth } from "./squad";
 
 /** 작업 채팅·저장소에서 온 글. 그 안의 말이 지시로 읽히지 않게 감싼다. */
@@ -43,8 +44,9 @@ export function parseVerdict(args: unknown): { achieved: boolean; summary: strin
 }
 
 /** 도구 하나만 쓰는 비서 세션을 한 번(실패하면 한 번 더) 돌려 결과를 받는다. */
-async function ask<T>(open: (o: OpenSessionOptions) => ChatSession, cwd: string, name: string, shape: z.ZodRawShape, parse: (a: unknown) => T | undefined, prompt: string): Promise<{ result?: T; costUsd: number }> {
+async function ask<T>(open: (o: OpenSessionOptions) => ChatSession, cwd: string, name: string, shape: z.ZodRawShape, parse: (a: unknown) => T | undefined, prompt: string): Promise<{ result?: T; costUsd: number; costUnknown?: boolean }> {
   let costUsd = 0;
+  let costUnknown = false;
   let result: T | undefined;
   for (let attempt = 0; attempt < 2 && result === undefined; attempt++) {
     const server = createSdkMcpServer({
@@ -62,26 +64,29 @@ async function ask<T>(open: (o: OpenSessionOptions) => ChatSession, cwd: string,
     try {
       session.configure?.({ model: "sonnet" });
       for await (const e of session.send(prompt)) {
-        if (e.type === "done" || e.type === "error") costUsd += e.costUsd ?? 0;
-        if (e.type === "error") throw Object.assign(new Error(e.kind === "needs-login" ? "로그인 필요" : e.kind === "limit" ? "사용량 한도" : e.message.includes("maximum number of turns") ? "비서가 턴 상한 안에 끝내지 못했습니다" : e.message), { costUsd });
+        if (e.type === "done" || e.type === "error") {
+          costUsd += e.costUsd ?? 0;
+          costUnknown ||= ranWithoutCost(e.costUsd, e.type === "error" ? e.kind : undefined);
+        }
+        if (e.type === "error") throw Object.assign(new Error(e.kind === "needs-login" ? "로그인 필요" : e.kind === "limit" ? "사용량 한도" : e.message.includes("maximum number of turns") ? "비서가 턴 상한 안에 끝내지 못했습니다" : e.message), { costUsd, costUnknown });
       }
     } finally {
       await session.close();
     }
   }
-  return { result, costUsd };
+  return { result, costUsd, ...(costUnknown ? { costUnknown } : {}) };
 }
 
 export function createPlanner(open: (o: OpenSessionOptions) => ChatSession): Planner {
   return async ({ text, cwd }) => {
-    const { result, costUsd } = await ask(open, cwd, "squad_plan", { tasks: z.array(z.object({ name: z.string(), text: z.string() })) }, parsePlan, planPrompt(text));
-    return { tasks: result, costUsd };
+    const { result, ...cost } = await ask(open, cwd, "squad_plan", { tasks: z.array(z.object({ name: z.string(), text: z.string() })) }, parsePlan, planPrompt(text));
+    return { tasks: result, ...cost };
   };
 }
 
 export function createSynth(open: (o: OpenSessionOptions) => ChatSession): Synth {
   return async (input) => {
-    const { result, costUsd } = await ask(open, input.cwd, "squad_verdict", { achieved: z.boolean(), summary: z.string() }, parseVerdict, synthPrompt(input));
-    return { verdict: result, costUsd };
+    const { result, ...cost } = await ask(open, input.cwd, "squad_verdict", { achieved: z.boolean(), summary: z.string() }, parseVerdict, synthPrompt(input));
+    return { verdict: result, ...cost };
   };
 }

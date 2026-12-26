@@ -43,7 +43,7 @@ export function GoalBar({ goal, history = [], onAction, onReply, squad }: Props)
           <span className="goal-num">{new Date(goal.startAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} 시작{goal.repeat && " · 매일"}</span>
         )}
         <span className="goal-num">지시 {goal.step}/{goal.maxSteps}</span>
-        <span className="goal-num">${goal.costUsd.toFixed(2)}{goal.maxUsd !== undefined && ` / $${goal.maxUsd}`}</span>
+        <span className="goal-num">${goal.costUsd.toFixed(2)}{goal.maxUsd !== undefined && ` / $${goal.maxUsd}`}{goal.costUnknown && " + 비용을 알 수 없음"}</span>
         {goal.status === "paused" ? (
           <Button variant="ghost" size="icon-xs" aria-label="재개" tooltip="재개" onClick={() => onAction(goal.id, "resume")}><Play /></Button>
         ) : !finished ? (

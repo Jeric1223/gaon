@@ -9,14 +9,14 @@ export const MAX_PARALLEL = 3;
 export const MAX_TASKS = 8;
 const MAX_VERIFY = 4000;
 
-export type Planner = (i: { text: string; cwd: string }) => Promise<{ tasks?: { name: string; text: string }[]; costUsd: number }>;
+export type Planner = (i: { text: string; cwd: string }) => Promise<{ tasks?: { name: string; text: string }[]; costUsd: number; costUnknown?: boolean }>;
 
 export interface SquadResult {
   task: SquadTask;
   goal?: Goal;
   diffStat: string;
 }
-export type Synth = (i: { squad: Squad; results: SquadResult[]; cwd: string }) => Promise<{ verdict?: { achieved: boolean; summary: string }; costUsd: number }>;
+export type Synth = (i: { squad: Squad; results: SquadResult[]; cwd: string }) => Promise<{ verdict?: { achieved: boolean; summary: string }; costUsd: number; costUnknown?: boolean }>;
 
 /** worktree 준비에 실패해 채팅을 열지 못했다. 고치고 이어 갈 수 있어 작업을 실패가 아니라 일시정지로 둔다. */
 export class SetupFailed extends Error {}
@@ -41,6 +41,8 @@ export interface SquadHost {
   changed(squad: Squad): void;
   /** 플래너·종합 판단이 쓴 비용. 하루 장부에 더한다. */
   spent?(usd: number): void;
+  /** 플래너·종합 판단의 금액을 모를 때. */
+  spentUnknown?(squadId: string, maxUsd?: number): void;
 }
 
 const FINISHED = new Set<SquadTask["status"]>(["done", "failed", "stopped"]);
@@ -102,9 +104,10 @@ export class SquadRunner {
     await this.save(s);
     void (async () => {
       try {
-        const { tasks, costUsd } = await this.planner({ text, cwd: a.cwd });
+        const { tasks, costUsd, costUnknown } = await this.planner({ text, cwd: a.cwd });
         s.costUsd += costUsd;
         this.host.spent?.(costUsd);
+        if (costUnknown) this.host.spentUnknown?.(s.id, s.maxUsd);
         const list = (tasks ?? []).filter((t) => t.text.trim()).slice(0, MAX_TASKS);
         if (!list.length) {
           s.status = "failed";
@@ -237,6 +240,7 @@ export class SquadRunner {
     const usd = (e as { costUsd?: number } | null)?.costUsd ?? 0;
     s.costUsd += usd;
     this.host.spent?.(usd);
+    if ((e as { costUnknown?: boolean } | null)?.costUnknown) this.host.spentUnknown?.(s.id, s.maxUsd);
   }
 
   /** 빈 슬롯만큼 대기 작업을 시작하고, 모두 끝났으면 종합 판단을 한다. */
@@ -297,9 +301,10 @@ export class SquadRunner {
         const goal = task.goalId ? await this.host.goal(task.goalId) : undefined;
         results.push({ task, goal, diffStat: goal ? await this.host.diffStat(goal.cwd).catch(() => "") : "" });
       }
-      const { verdict, costUsd } = await this.synth({ squad: s, results, cwd: s.workspaceId });
+      const { verdict, costUsd, costUnknown } = await this.synth({ squad: s, results, cwd: s.workspaceId });
       s.costUsd += costUsd;
       this.host.spent?.(costUsd);
+      if (costUnknown) this.host.spentUnknown?.(s.id, s.maxUsd);
       if (!verdict) {
         s.status = "paused";
         s.pauseReason = "종합 판단이 결정을 내지 못함";

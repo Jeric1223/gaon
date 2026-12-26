@@ -135,3 +135,29 @@ test("플래너가 실패해도 이미 쓴 비용은 하루 장부에 더한다"
   expect(t.last("squad.update")!.squad.costUsd).toBeCloseTo(0.6);
   expect(await t.limits.spentToday()).toBeCloseTo(0.6);
 });
+
+test("금액 없이 끝난 작업 턴은 0이 아니라 모르는 비용으로 장부에 들어간다", async () => {
+  const t = setup({
+    harness: {
+      list: () => [{ id: "codex", label: "Codex CLI", installed: true, loginCommand: "", installHint: "" }],
+      open: () => ({
+        async *send(): AsyncGenerator<ChatEvent> {
+          yield { type: "done" };
+        },
+        interrupt: async () => {},
+        close: async () => {},
+      }),
+    },
+    judge: (() => {
+      let n = 0;
+      return async () => ({ decision: n++ ? { action: "done" as const, evidence: "e", note: "n" } : { action: "instruct" as const, text: "해", note: "n" }, costUsd: 0 });
+    })(),
+    goals: new GoalStore(),
+  });
+  await t.c.handle({ type: "workspace.open", dir: repo });
+  await t.c.handle({ type: "chat.open", harness: "codex", workspaceId: repo, chatId: "a" });
+  await t.c.handle({ type: "goal.start", workspaceId: repo, chatId: "a", text: "목표", maxUsd: 4 });
+  await until(() => t.last("goal.update")?.goal.status === "done");
+  expect(t.last("goal.update")!.goal).toMatchObject({ costUnknown: true, costUsd: 0 });
+  expect(await t.limits.spentToday()).toBe(4);
+});

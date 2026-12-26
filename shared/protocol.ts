@@ -547,6 +547,8 @@ export interface Goal {
   step: number;
   maxSteps: number;
   costUsd: number;
+  /** 금액을 알 수 없는 실행이 있었다(Codex 등). costUsd는 아는 금액만 더한 것이다. */
+  costUnknown?: boolean;
   maxUsd?: number;
   /** 비서가 done을 골라도 이 명령이 통과해야 끝난다. */
   verify?: string;

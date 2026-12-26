@@ -2,6 +2,7 @@ import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { Goal } from "../../shared/protocol";
 import type { ChatSession, OpenSessionOptions } from "../harness/manager";
+import { ranWithoutCost } from "./cost";
 
 export type Decision = { note: string } & (
   | { action: "instruct"; text: string }
@@ -19,7 +20,7 @@ export interface JudgeInput {
   userNotes: string[];
 }
 
-export type Judge = (i: JudgeInput) => Promise<{ decision?: Decision; costUsd: number }>;
+export type Judge = (i: JudgeInput) => Promise<{ decision?: Decision; costUsd: number; costUnknown?: boolean }>;
 
 const MAX_REPLY_BYTES = 8192;
 const MAX_INPUT_CHARS = 4000;
@@ -81,6 +82,7 @@ export function parseDecision(args: unknown): Decision | undefined {
 export function createJudge(open: (o: OpenSessionOptions) => ChatSession): Judge {
   return async (input) => {
     let costUsd = 0;
+    let costUnknown = false;
     let decision: Decision | undefined;
     for (let attempt = 0; attempt < 2 && !decision; attempt++) {
       const server = createSdkMcpServer({
@@ -98,13 +100,16 @@ export function createJudge(open: (o: OpenSessionOptions) => ChatSession): Judge
       try {
         session.configure?.({ model: input.goal.model });
         for await (const e of session.send(judgePrompt(input))) {
-          if (e.type === "done" || e.type === "error") costUsd += e.costUsd ?? 0;
-          if (e.type === "error") throw Object.assign(new Error(e.kind === "needs-login" ? "로그인 필요" : e.kind === "limit" ? "사용량 한도" : e.message.includes("maximum number of turns") ? "비서가 턴 상한 안에 판단을 끝내지 못했습니다" : e.message), { costUsd });
+          if (e.type === "done" || e.type === "error") {
+            costUsd += e.costUsd ?? 0;
+            costUnknown ||= ranWithoutCost(e.costUsd, e.type === "error" ? e.kind : undefined);
+          }
+          if (e.type === "error") throw Object.assign(new Error(e.kind === "needs-login" ? "로그인 필요" : e.kind === "limit" ? "사용량 한도" : e.message.includes("maximum number of turns") ? "비서가 턴 상한 안에 판단을 끝내지 못했습니다" : e.message), { costUsd, costUnknown });
         }
       } finally {
         await session.close();
       }
     }
-    return { decision, costUsd };
+    return { decision, costUsd, ...(costUnknown ? { costUnknown } : {}) };
   };
 }

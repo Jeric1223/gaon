@@ -256,7 +256,7 @@ function ChiefSection() {
     <Section title="비서" description="목표의 상한과, 서버가 연 적 있는 프로젝트를 관리합니다.">
       <Group title="목표 상한">
         <Row label="동시에 도는 목표" description="넘으면 시작·재개·예약 실행을 하지 않고 이유를 알립니다." control={number("동시에 도는 목표", "maxConcurrent")} />
-        <Row label="하루 비용($)" description={limits?.error ?? `이 컴퓨터의 날짜 기준. 오늘 $${(limits?.spentUsd ?? 0).toFixed(2)} 썼습니다. 넘으면 도는 목표는 턴이 끝난 뒤 일시정지합니다.`} control={number("하루 비용 상한", "dailyUsd")} />
+        <Row label="하루 비용($)" description={limits?.error ?? `이 컴퓨터의 날짜 기준. 오늘 $${(limits?.spentUsd ?? 0).toFixed(2)} 썼습니다. 넘으면 도는 목표는 턴이 끝난 뒤 일시정지합니다. 금액을 알려 주지 않는 실행(Codex 등)은 그 목표의 비용 상한(없으면 하루 상한 ÷ 동시 목표 수)을 그날 쓴 것으로 칩니다.`} control={number("하루 비용 상한", "dailyUsd")} />
         <Row label="" control={<Button size="sm" disabled={!draft} onClick={() => draft && setLimits({ maxConcurrent: Number(draft.maxConcurrent), dailyUsd: Number(draft.dailyUsd) })}>상한 저장</Button>} />
       </Group>
       <Group title="프로젝트">

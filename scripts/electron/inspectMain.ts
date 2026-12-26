@@ -82,6 +82,7 @@ window.fill = (value) => {
   }
 };
 window.show = () => (document.querySelector("input").type = "text");
+window.asNumber = () => (document.querySelector("input").type = "number");
 // 화면 틀이 칸을 통째로 새 글 칸으로 바꾸는 경우.
 window.swap = () => {
   const old = document.querySelector("input");
@@ -287,14 +288,14 @@ async function check(): Promise<void> {
   };
   const seen = async () => (await guest.capturePage({ x: 0, y: 0, width: 340, height: 200 })).toBitmap();
   const texts: string[] = [];
-  for (const [step, what] of [["show", "글자를 드러낸 칸"], ["swap", "새 글 칸으로 바꾼 칸"]] as const) {
-    await guest.executeJavaScript(`window.${step}(); window.fill("CANARY-aaaaaaa")`);
+  for (const [step, what, one, other] of [["show", "글자를 드러낸 칸", "CANARY-aaaaaaa", "CANARY-wwwwwww"], ["swap", "새 글 칸으로 바꾼 칸", "CANARY-aaaaaaa", "CANARY-wwwwwww"], ["asNumber", "숫자 칸으로 바꾼 PIN", "11111111", "77777777"]] as const) {
+    await guest.executeJavaScript(`window.${step}(); window.fill("${one}")`);
     await sleep(300);
     const rawA = await seen();
     const start = (await values())[1]!.length;
     const a = await shoot(`${what}의 이미지`);
     texts.push((await values())[1]!.slice(start));
-    await guest.executeJavaScript(`window.fill("CANARY-wwwwwww")`);
+    await guest.executeJavaScript(`window.fill("${other}")`);
     await sleep(300);
     const rawB = await seen();
     const b = await shoot(`${what}의 두 번째 이미지`);

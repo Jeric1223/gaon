@@ -196,6 +196,8 @@ export interface State {
   fileRoot: Record<string, string>;
   /** 컴포저에 넣을 글. n이 바뀔 때마다 Chat이 한 번 받아 간다. */
   composerFill: { text: string; n: number } | null;
+  /** 대상 채팅(chatKey)이 정해진 입력창 채우기. 그 채팅의 컴포저만 가져간다. */
+  composerFor: Record<string, string>;
   files: Record<string, { names: string[]; error?: string }>;
   /** 폴더 선택창(브라우저) 현재 목록. null이면 닫힘. */
   browse: { path: string; parent: string | null; entries: { name: string; kind: "dir" }[]; error?: string } | null;
@@ -332,6 +334,8 @@ export type LocalMsg =
   /** 코멘트를 묶어 컴포저에 채우고 목록을 비운다. 보내는 건 사용자가 한다. */
   | { type: "local.comment.toChat"; workspaceId: string }
   | { type: "local.composerFill.taken" }
+  | { type: "local.composerFor"; key: string; text: string }
+  | { type: "local.composerFor.taken"; key: string }
   | { type: "local.setup.open"; workspaceId: string }
   | { type: "local.discard"; workspaceId: string }
   | { type: "local.review.open"; workspaceId: string; chatId: string }
@@ -419,6 +423,7 @@ export const initialState = (): State => ({
   allFiles: {},
   fileRoot: {},
   composerFill: null,
+  composerFor: {},
   data: {},
   files: {},
   browse: null,
@@ -606,6 +611,12 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, composerFill: { text: m.text, n: (s.composerFill?.n ?? 0) + 1 } };
     case "local.composerFill.taken":
       return { ...s, composerFill: null };
+    case "local.composerFor":
+      return { ...s, composerFor: { ...s.composerFor, [m.key]: s.composerFor[m.key] ? `${s.composerFor[m.key]}\n\n${m.text}` : m.text } };
+    case "local.composerFor.taken": {
+      const { [m.key]: _, ...composerFor } = s.composerFor;
+      return { ...s, composerFor };
+    }
     case "local.connected": {
       if (m.connected) return { ...s, connected: true };
       // 서버는 연결마다 세션을 따로 쥐어서, 끊기면 진행 중인 응답과 승인 요청이 모두 사라진다.
@@ -1163,6 +1174,9 @@ interface Actions {
   takeComposerFill(): void;
   /** 컴포저에 글을 채운다(보내지는 않는다). */
   fillComposer(text: string): void;
+  /** 정한 채팅의 입력창에만 글을 채운다. 터미널로 보는 채팅이면 터미널에 붙여 넣는다. 보내지는 않는다. */
+  fillChat(workspaceId: string, chatId: string, text: string): void;
+  takeComposerFor(key: string): void;
   /** 파일·diff에서 고른 코드를 활성 채팅 입력창에 붙이고 그 채팅 탭을 보여 준다(⌘L). */
   quoteToChat(text: string): void;
   getData(source: string): void;
@@ -1257,13 +1271,14 @@ export const useStore = create<State & Actions>((set, get) => {
     }
   };
   /** 보고 있는 채팅이 터미널이면 입력창이 없으니, 입력창에 넣을 글을 터미널에 붙여 넣는다(보내지는 않는다). */
+  // 붙여넣기 표시를 끝내는 문자가 글에 섞여 있으면 뒤가 키 입력으로 읽힌다.
+  const paste = (termId: string, text: string) => socket?.send({ type: "term.input", termId, data: `\x1b[200~${text.replaceAll("\x1b", "")}\x1b[201~` });
   const pasteIfTerminal = () => {
     const { composerFill } = get();
     const { term } = selectChat(get());
     if (!composerFill || !term) return;
     dispatch({ type: "local.composerFill.taken" });
-    // 붙여넣기 표시를 끝내는 문자가 글에 섞여 있으면 뒤가 키 입력으로 읽힌다.
-    socket?.send({ type: "term.input", termId: term.id, data: `\x1b[200~${composerFill.text.replaceAll("\x1b", "")}\x1b[201~` });
+    paste(term.id, composerFill.text);
   };
   return {
     ...initialState(),
@@ -1704,6 +1719,13 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.composerFill", text });
       pasteIfTerminal();
     },
+    fillChat(workspaceId, chatId, text) {
+      const key = chatKey(workspaceId, chatId);
+      const term = get().chats[key]?.term;
+      if (term) paste(term.id, text);
+      else dispatch({ type: "local.composerFor", key, text });
+    },
+    takeComposerFor: (key) => dispatch({ type: "local.composerFor.taken", key }),
     quoteToChat(text) {
       const w = activeWorkspaceView(get());
       if (!w) return;

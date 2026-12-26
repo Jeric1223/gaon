@@ -147,6 +147,14 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     textarea.current?.focus();
     s.takeComposerFill();
   }, [fill?.n]);
+  // 대상이 정해진 채우기(브라우저 칸에서 고른 요소)는 그 채팅의 컴포저만 받는다.
+  const mine = draftKey ? s.composerFor[draftKey] : undefined;
+  useEffect(() => {
+    if (!mine) return;
+    setText((t) => (t.trim() ? `${t}\n\n${mine}` : mine));
+    textarea.current?.focus();
+    s.takeComposerFor(draftKey);
+  }, [mine, draftKey]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);

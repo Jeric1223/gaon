@@ -64,12 +64,17 @@ async function startFakeServer(run: Run, token: string, env: Record<string, stri
 }
 
 /** viteConfig: 점검용으로 고쳐 빌드할 때의 설정 파일. 없으면 제품과 같은 빌드. */
-export async function openApp(run: Run, opts: { viteConfig?: string; serverEnv?: Record<string, string>; initScript?: string } = {}): Promise<Page> {
+export async function serveApp(run: Run, opts: { viteConfig?: string; serverEnv?: Record<string, string> } = {}): Promise<string> {
   const token = randomBytes(16).toString("hex");
   const webPort = await serveStatic(run, await buildWeb(run, opts.viteConfig));
   const port = await startFakeServer(run, token, opts.serverEnv);
+  return `http://127.0.0.1:${webPort}/#port=${port}&token=${token}`;
+}
+
+export async function openApp(run: Run, opts: { viteConfig?: string; serverEnv?: Record<string, string>; initScript?: string } = {}): Promise<Page> {
+  const url = await serveApp(run, opts);
   const page = await openChrome(run);
   if (opts.initScript) await page.send("Page.addScriptToEvaluateOnNewDocument", { source: opts.initScript });
-  await page.goto(`http://127.0.0.1:${webPort}/#port=${port}&token=${token}`);
+  await page.goto(url);
   return page;
 }

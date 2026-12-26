@@ -1,11 +1,13 @@
 import { createElement, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ExternalLink, RotateCw } from "lucide-react";
+import { ArrowLeft, ArrowRight, ExternalLink, RotateCw, SquareMousePointer } from "lucide-react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { localUrl, ownPorts } from "../localUrl";
+import { composePicked } from "../pick";
+import { activeWorkspaceView, useStore } from "../store";
 
 /** Electron webview 요소의 쓰는 부분만. */
-type WebviewEl = HTMLElement & { goBack(): void; goForward(): void; reload(): void; canGoBack(): boolean; canGoForward(): boolean; getURL(): string; loadURL(url: string): Promise<void> };
+type WebviewEl = HTMLElement & { goBack(): void; goForward(): void; reload(): void; canGoBack(): boolean; canGoForward(): boolean; getURL(): string; getWebContentsId(): number; loadURL(url: string): Promise<void> };
 
 /**
  * 로컬 개발 서버를 보는 브라우저 칸. 데스크톱 앱은 webview(partition gaon-local: 앱 권한 없음, 이 컴퓨터 밖으로 못 감),
@@ -19,6 +21,47 @@ export function WebPane({ url }: { url: string }) {
   const [nav, setNav] = useState({ url, back: false, forward: false });
   const [draft, setDraft] = useState(url);
   const [invalid, setInvalid] = useState(false);
+  // webview가 준비돼야 id를 물을 수 있다.
+  const [ready, setReady] = useState(false);
+  const [picking, setPicking] = useState<number | null>(null);
+  const [notice, setNotice] = useState("");
+  const live = useRef<{ picking: number | null; gone: boolean }>({ picking: null, gone: false });
+  const cancelPick = () => {
+    if (live.current.picking !== null) window.gaon?.inspectCancel?.(live.current.picking);
+  };
+  useEffect(() => {
+    live.current.gone = false;
+    return () => {
+      live.current.gone = true;
+      cancelPick();
+    };
+  }, []);
+  // 초점이 앱 쪽에 있을 때의 Esc. webview 안의 Esc는 메인이 받는다.
+  useEffect(() => {
+    if (picking === null) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && cancelPick();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picking]);
+  const pick = async () => {
+    if (live.current.picking !== null) return cancelPick();
+    const s = useStore.getState();
+    const w = activeWorkspaceView(s);
+    if (!view.current || !w || !window.gaon?.inspectPick) return;
+    // 고르기를 시작할 때 보고 있던 채팅에 넣는다.
+    const { id: workspaceId, activeChat } = w;
+    const id = view.current.getWebContentsId();
+    live.current.picking = id;
+    setPicking(id);
+    setNotice("");
+    const reply = await window.gaon.inspectPick(id).catch(() => ({ ok: false as const, reason: "요소를 고르지 못했습니다" }));
+    live.current.picking = null;
+    if (live.current.gone) return;
+    setPicking(null);
+    if (!reply.ok) return setNotice("reason" in reply ? (reply.reason ?? "") : "");
+    useStore.getState().fillChat(workspaceId, activeChat, composePicked(reply.element));
+    setNotice("채팅 입력창에 넣었습니다. 확인한 뒤 직접 보내 주세요");
+  };
   useEffect(() => {
     const el = view.current;
     if (!el) return;
@@ -26,9 +69,12 @@ export function WebPane({ url }: { url: string }) {
       setNav({ url: el.getURL(), back: el.canGoBack(), forward: el.canGoForward() });
       setDraft(el.getURL());
     };
+    const loaded = () => setReady(true);
+    el.addEventListener("dom-ready", loaded);
     el.addEventListener("did-navigate", sync);
     el.addEventListener("did-navigate-in-page", sync);
     return () => {
+      el.removeEventListener("dom-ready", loaded);
       el.removeEventListener("did-navigate", sync);
       el.removeEventListener("did-navigate-in-page", sync);
     };
@@ -71,8 +117,21 @@ export function WebPane({ url }: { url: string }) {
             }}
           />
         </form>
+        <Button
+          variant={picking === null ? "ghost" : "secondary"}
+          size="icon-sm"
+          tooltip={!desktop ? "요소 고르기 (데스크톱 앱에서만)" : picking === null ? "요소 고르기" : "고르기 취소 (Esc)"}
+          aria-label="요소 고르기"
+          aria-pressed={picking !== null}
+          disabled={!desktop || !ready || !window.gaon?.inspectPick}
+          onClick={() => void pick()}
+        >
+          <SquareMousePointer size={14} />
+        </Button>
         <Button variant="ghost" size="icon-sm" tooltip="기본 브라우저로 열기" aria-label="기본 브라우저로 열기" onClick={() => window.open(current, "_blank", "noopener")}><ExternalLink size={14} /></Button>
       </div>
+      {!desktop && <p className="web-pane-note">요소 고르기는 데스크톱 앱에서만 됩니다(이 화면의 iframe은 다른 출처라 읽을 수 없습니다).</p>}
+      {(picking !== null || notice) && <p className="web-pane-note" role="status">{picking !== null ? "페이지에서 고를 요소를 누르세요. Esc로 취소합니다." : notice}</p>}
       {desktop
         ? createElement("webview", { ref: view, src: url, partition: "gaon-local" })
         : <iframe key={`${src}#${reloads}`} src={src} title={current} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" />}

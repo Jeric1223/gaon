@@ -35,7 +35,7 @@ interface Fields {
 
 /** 비서가 올린 목표 초안. 여기서 고치고 "시작"을 눌러야 실행된다. */
 export function ChiefDraftCard({ draft, projects }: { draft: ChiefDraft; projects: ChiefState["projects"] }) {
-  const { startDraft, cancelDraft, connected } = useStore();
+  const { startDraft, cancelDraft, openGoalChat, connected } = useStore();
   const asked = useStore((s) => s.chiefConfirm[draft.id]);
   const [fields, setFields] = useState<Fields>({
     projectId: draft.projectId ?? "",
@@ -55,7 +55,7 @@ export function ChiefDraftCard({ draft, projects }: { draft: ChiefDraft; project
         <p className="chief-draft-text">{draft.text}</p>
         {draft.status === "starting" && <p className="chief-tool">시작하는 중이거나 시작하다 앱이 꺼졌습니다. 다시 시작하지 않습니다. 프로젝트의 목표를 확인해 주세요.</p>}
         {draft.goalReason && <p className="warn">{draft.goalReason}</p>}
-        {draft.status === "started" && <p className="chief-tool">'{project?.name}' 폴더를 열면 새 채팅에서 진행을 보고 답할 수 있습니다.</p>}
+        {draft.goalId && <div className="chief-draft-row"><Button size="sm" variant="outline" disabled={!connected} onClick={() => openGoalChat(draft.goalId!)}>채팅 열기</Button></div>}
       </div>
     );
   }

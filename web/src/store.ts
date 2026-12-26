@@ -888,6 +888,12 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     }
     case "chief.draft.confirm":
       return { ...s, chiefConfirm: { ...s.chiefConfirm, [m.draftId]: m } };
+    // 비서 대화에서 누른 목표의 채팅으로 간다.
+    case "chief.chat": {
+      if (!s.workspaces.some((w) => w.id === m.workspaceId && w.chats.includes(m.chatId))) return s;
+      const at = reduce(reduce({ ...s, chiefOpen: false }, { type: "local.workspace.select", id: m.workspaceId }), { type: "local.chat.select", workspaceId: m.workspaceId, chatId: m.chatId });
+      return at;
+    }
     case "local.chief":
       return { ...s, chiefOpen: m.open };
     case "local.chiefDraft":
@@ -1261,6 +1267,7 @@ interface Actions {
   setChiefModel(model: ChiefModel): void;
   startDraft(draftId: string, content: GoalDraftContent, token?: string): void;
   cancelDraft(draftId: string): void;
+  openGoalChat(goalId: string): void;
   setLimits(limits: GoalLimitSettings): void;
   describeProject(id: string, description: string): void;
   removeProject(id: string): void;
@@ -1866,6 +1873,7 @@ export const useStore = create<State & Actions>((set, get) => {
     setChiefModel: (model) => socket?.send({ type: "chief.model", model }),
     startDraft: (draftId, content, token) => socket?.send({ type: "chief.draft.start", draftId, content, ...(token ? { token } : {}) }),
     cancelDraft: (draftId) => socket?.send({ type: "chief.draft.cancel", draftId }),
+    openGoalChat: (goalId) => socket?.send({ type: "chief.goal.chat", goalId }),
     loadChiefSettings() {
       socket?.send({ type: "chief.open" });
       socket?.send({ type: "limits.get" });

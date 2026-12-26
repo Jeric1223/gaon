@@ -109,7 +109,7 @@ async function main() {
     planner: async () => ({ tasks: [{ name: "one", text: "첫째" }, { name: "two", text: "둘째" }], costUsd: 0 }),
     synth: async () => ({ verdict: { achieved: true, summary: "가짜 종합: 모두 끝남" }, costUsd: 0 }),
   };
-  host = new ChiefHost((send) => new Connection(send, { ...shared, planner: undefined, headless: true }));
+  host = new ChiefHost((send) => new Connection(send, { ...shared, planner: undefined, headless: true }), path.join(homedir(), BRAND.settingsDir, "chief", "hosted.json"));
   host.onGoal = () => void chief.publish();
   const server = await startServer({
     port: 0,

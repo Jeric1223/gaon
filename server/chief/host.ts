@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { ClientMsg, Goal, GoalDraftContent, ServerMsg } from "../../shared/protocol";
 import type { Connection } from "../connection";
+import { readJson, serial, writeJson } from "./jsonFile";
 
 /** 창 하나. 호스트는 실제 경로를 쓰고, 창은 링크를 거친 경로로 열었을 수 있어 서로 바꿔 준다. */
 export interface Screen {
@@ -24,16 +25,71 @@ function deliver(screen: Screen, m: ServerMsg, dir: string): void {
   else screen.send({ ...m, workspaceId: id } as ServerMsg);
 }
 
+/** 파일에 남기는 호스트 채팅. 다시 켜면 재워 둔 채로 읽고, 누가 열 때 세션을 잇는다. */
+interface Kept {
+  workspaceId: string;
+  chatId: string;
+  sessionId?: string;
+}
+type Hosted = Kept & { options?: ServerMsg; awake?: boolean; waking?: Promise<void> };
+
 export class ChiefHost {
-  private chats = new Map<string, { workspaceId: string; chatId: string; options?: ServerMsg }>();
+  private chats = new Map<string, Hosted>();
+  private writing = serial();
+  /** 지난 채팅 목록을 다 읽었다. */
+  private ready: Promise<void>;
   private screens = new Set<Screen>();
   private conn: Connection;
   /** 호스트의 목표가 바뀌었다(비서 카드의 상태). */
-  onGoal: () => void = () => {};
+  onGoal: (goal: Goal) => void = () => {};
 
   /** make는 팩·예약 스킬 없이 도는 Connection을 만든다(connection.ts의 headless). */
-  constructor(make: (send: (m: ServerMsg) => void) => Connection) {
+  constructor(make: (send: (m: ServerMsg) => void) => Connection, private file?: string) {
     this.conn = make((m) => this.broadcast(m));
+    this.ready = this.load();
+  }
+
+  private async load(): Promise<void> {
+    if (!this.file) return;
+    try {
+      const saved = ((await readJson(this.file)) ?? []) as Kept[];
+      for (const { workspaceId, chatId, sessionId } of saved) {
+        if (typeof workspaceId !== "string" || typeof chatId !== "string" || !chatId.startsWith("chief-")) continue;
+        this.chats.set(key(workspaceId, chatId), { workspaceId, chatId, ...(typeof sessionId === "string" ? { sessionId } : {}) });
+      }
+    } catch (e) {
+      console.error("비서가 돌린 채팅 목록을 읽지 못했습니다:", e);
+    }
+  }
+
+  private save(): Promise<void> {
+    const file = this.file;
+    if (!file) return Promise.resolve();
+    return this.writing(() => writeJson(file, [...this.chats.values()].map(({ workspaceId, chatId, sessionId }) => ({ workspaceId, chatId, sessionId })))).catch((e) =>
+      console.error("비서가 돌린 채팅 목록을 저장하지 못했습니다:", e),
+    );
+  }
+
+  /** 재워 둔 채팅의 세션을 잇는다. 동시에 불러도 한 번만 연다. */
+  private wake(chat: Hosted): Promise<void> {
+    if (chat.awake) return Promise.resolve();
+    return (chat.waking ??= this.conn
+      .hostOpen(chat.workspaceId, chat.chatId, chat.sessionId)
+      .then(() => {
+        chat.awake = true;
+        this.show(chat.workspaceId);
+      })
+      .finally(() => (chat.waking = undefined)));
+  }
+
+  /** 그 목표의 채팅을 열어 둔다. 비서가 돌린 채팅이 아니면 throw. */
+  async openGoal(goalId: string): Promise<{ dir: string; chatId: string }> {
+    await this.ready;
+    const goal = await this.conn.findGoal(goalId);
+    const chat = goal && this.chats.get(key(goal.workspaceId, goal.chatId));
+    if (!chat) throw new Error("비서가 돌린 목표의 채팅이 없습니다");
+    await this.wake(chat);
+    return { dir: chat.workspaceId, chatId: chat.chatId };
   }
 
   private owns(workspaceId: string | undefined, chatId: string | undefined): boolean {
@@ -46,7 +102,7 @@ export class ChiefHost {
 
   private broadcast(m: ServerMsg): void {
     if (m.type === "goal.update") {
-      this.onGoal();
+      if (this.owns(m.goal.workspaceId, m.goal.chatId)) this.onGoal(m.goal);
       if (this.owns(m.goal.workspaceId, m.goal.chatId)) this.toScreens(m, m.goal.workspaceId);
       return;
     }
@@ -55,16 +111,26 @@ export class ChiefHost {
     const chat = this.chats.get(key(workspaceId, chatId));
     if (!chat) return;
     if (m.type === "chat.options") chat.options = m;
+    // 다시 켠 뒤에 이 대화를 이어 열 id.
+    const sessionId = m.type === "chat.event" ? (m.event as { sessionId?: string } | undefined)?.sessionId : undefined;
+    if (sessionId && sessionId !== chat.sessionId) {
+      chat.sessionId = sessionId;
+      void this.save();
+    }
     this.toScreens(m, workspaceId);
   }
 
   async start(dir: string, content: GoalDraftContent): Promise<Goal> {
     const chatId = `chief-${randomUUID().slice(0, 8)}`;
     const { projectId: _, ...goal } = content;
+    await this.ready;
     // 시작하면서 나오는 소식부터 전할 수 있게 먼저 적는다.
-    this.chats.set(key(dir, chatId), { workspaceId: dir, chatId });
+    const chat: Hosted = { workspaceId: dir, chatId };
+    this.chats.set(key(dir, chatId), chat);
     try {
       const started = await this.conn.hostStart(dir, chatId, goal);
+      chat.awake = true;
+      await this.save();
       this.show(dir);
       return started;
     } catch (e) {
@@ -107,30 +173,45 @@ export class ChiefHost {
    */
   async relay(sent: ClientMsg, screen: Screen, origin?: "phone"): Promise<boolean> {
     const msg = ("workspaceId" in sent && typeof sent.workspaceId === "string" ? { ...sent, workspaceId: screen.dirOf(sent.workspaceId) } : sent) as ClientMsg;
+    await this.ready;
     const forward = () => this.conn.handle(msg, origin);
+    const owned = (workspaceId?: string, chatId?: string) => this.chats.get(key(workspaceId ?? "", chatId ?? ""));
     switch (msg.type) {
-      case "chat.open":
-        if (!this.owns(msg.workspaceId, msg.chatId)) return false;
-        for (const m of this.replay(msg.workspaceId!, msg.chatId!, this.chats.get(key(msg.workspaceId!, msg.chatId!))?.options)) deliver(screen, m, msg.workspaceId!);
+      case "chat.open": {
+        const chat = owned(msg.workspaceId, msg.chatId);
+        if (!chat) return false;
+        // 재워 둔 것은 깨우면서 그 폴더를 연 창 모두에 보인다.
+        if (!chat.awake) await this.wake(chat);
+        else for (const m of this.replay(chat.workspaceId, chat.chatId, chat.options)) deliver(screen, m, chat.workspaceId);
         return true;
-      case "chat.send":
-        if (!this.owns(msg.workspaceId, msg.chatId)) return false;
+      }
+      case "chat.send": {
+        const chat = owned(msg.workspaceId, msg.chatId);
+        if (!chat) return false;
+        await this.wake(chat);
         // 보낸 창은 이미 그렸다.
-        this.toScreens({ type: "chat.user", workspaceId: msg.workspaceId!, chatId: msg.chatId!, text: msg.text }, msg.workspaceId!, screen);
+        this.toScreens({ type: "chat.user", workspaceId: chat.workspaceId, chatId: chat.chatId, text: msg.text }, chat.workspaceId, screen);
         // 응답이 끝날 때까지 창의 다음 메시지(중단·권한 답)를 막지 않는다.
         void forward();
         return true;
+      }
       case "chat.interrupt":
       case "chat.configure":
-      case "goal.start":
-        if (!this.owns(msg.workspaceId, msg.chatId)) return false;
+      case "goal.start": {
+        const chat = owned(msg.workspaceId, msg.chatId);
+        if (!chat) return false;
+        await this.wake(chat);
         await forward();
         return true;
-      case "chat.close":
-        if (!this.owns(msg.workspaceId, msg.chatId)) return false;
-        await forward();
-        this.chats.delete(key(msg.workspaceId!, msg.chatId!));
+      }
+      case "chat.close": {
+        const chat = owned(msg.workspaceId, msg.chatId);
+        if (!chat) return false;
+        // 기록은 남겨 비서 대화에서 다시 열 수 있게 한다.
+        if (chat.awake) await forward();
+        chat.awake = false;
         return true;
+      }
       case "permission.answer":
         if (!this.conn.hasPermission(msg.id)) return false;
         await forward();
@@ -140,13 +221,15 @@ export class ChiefHost {
       case "goal.resume":
       case "goal.reply": {
         const goal = await this.conn.findGoal(msg.goalId);
-        if (!goal || !this.owns(goal.workspaceId, goal.chatId)) return false;
+        const chat = goal && owned(goal.workspaceId, goal.chatId);
+        if (!chat) return false;
+        if (msg.type === "goal.resume" || msg.type === "goal.reply") await this.wake(chat);
         await forward();
         return true;
       }
       case "term.open":
         // 호스트가 쓰는 세션을 터미널이 함께 쓰지 않는다.
-        if (msg.agent?.chat && this.owns(msg.workspaceId, msg.agent.chat.chatId)) throw new Error("비서가 돌리는 채팅은 터미널로 볼 수 없습니다");
+        if (msg.agent?.chat && owned(msg.workspaceId, msg.agent.chat.chatId)) throw new Error("비서가 돌리는 채팅은 터미널로 볼 수 없습니다");
         return false;
       default:
         return false;
@@ -160,6 +243,8 @@ export class ChiefHost {
 
   close(): Promise<void> {
     this.screens.clear();
+    // 끄면서 생기는 일시정지는 알리지 않는다. 다시 켠 뒤에 비서가 알린다.
+    this.onGoal = () => {};
     return this.conn.close();
   }
 }

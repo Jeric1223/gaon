@@ -50,6 +50,8 @@ const MAX_DELAY = 7 * DAY;
 
 export class GoalRunner {
   private runs = new Map<string, Run>();
+  /** 재개하는 중인 목표. 두 창에서 동시에 눌러도 한 번만 돌린다. */
+  private resuming = new Set<string>();
   constructor(private store: GoalStore, private judge: Judge, private host: GoalHost, private now: () => number = Date.now, private limits?: GoalLimits) {}
 
   /** 상한을 확인하고 save한다. 확인과 저장 사이에 다른 시작이 끼지 않는다. 막히면 이유를 돌려주고 저장하지 않는다. */
@@ -211,6 +213,16 @@ export class GoalRunner {
 
   /** lastReply: 채팅 기록의 마지막 답. 다시 연결해 실행 상태를 잃었으면 이것으로 비서가 이어서 판단한다. */
   async resume(id: string, lastReply?: string): Promise<void> {
+    if (this.resuming.has(id)) return;
+    this.resuming.add(id);
+    try {
+      await this.restart(id, lastReply);
+    } finally {
+      this.resuming.delete(id);
+    }
+  }
+
+  private async restart(id: string, lastReply?: string): Promise<void> {
     const goal = await this.get(id);
     if (goal.status !== "paused") return;
     const run = this.run(id);

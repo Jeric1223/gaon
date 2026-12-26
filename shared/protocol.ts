@@ -366,6 +366,8 @@ export type ClientMsg =
   /** 카드의 "시작". 완료 검사 명령이 있으면 chief.draft.confirm으로 되묻고, 그 token을 같은 내용과 함께 다시 보내야 시작한다. */
   | { type: "chief.draft.start"; draftId: string; content: GoalDraftContent; token?: string }
   | { type: "chief.draft.cancel"; draftId: string }
+  /** 그 목표의 채팅을 이 창에 연다. */
+  | { type: "chief.goal.chat"; goalId: string }
   | { type: "limits.get" }
   | ({ type: "limits.set" } & GoalLimitSettings)
   | { type: "project.list" }
@@ -499,6 +501,7 @@ export type ServerMsg =
   | { type: "goal.update"; goal: Goal }
   | ({ type: "limits"; spentUsd?: number; error?: string } & GoalLimitSettings)
   | ({ type: "chief.state" } & ChiefState)
+  | { type: "chief.chat"; workspaceId: string; chatId: string }
   | { type: "chief.draft.confirm"; draftId: string; token: string; content: GoalDraftContent; project: { name: string; path: string } }
   | { type: "projects"; list: Project[] }
   | { type: "goal.list"; workspaceId: string; goals: Goal[] }

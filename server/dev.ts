@@ -72,7 +72,7 @@ await phone.start();
 // 창의 연결과 비서의 호스트 연결이 같은 것을 쓴다.
 const shared = { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, prWriter: suggestPr, history: claudeHistory, goals, limits, projects, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, setups, hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") };
 // 호스트는 hub에 올리지 않는다(폰·봇의 대상이 아니다). 분업도 돌리지 않는다.
-const host = new ChiefHost((send) => new Connection(send, { ...shared, hub: undefined, planner: undefined, headless: true }));
+const host = new ChiefHost((send) => new Connection(send, { ...shared, hub: undefined, planner: undefined, headless: true }), path.join(settingsDir, "chief", "hosted.json"));
 const chief = new ChiefService({
   dir: path.join(settingsDir, "chief"), open: openSession, projects, goals, limits, hasSession: claudeHistory.has,
   hub: { snapshot: () => [...hub.snapshot(), { workspaces: host.snapshot() }] },

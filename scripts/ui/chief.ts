@@ -133,7 +133,7 @@ async function drafts(run: Run, url: string, page: Page): Promise<void> {
   await page.click(cardButton(1, "이대로 시작"), "이대로 시작");
   await page.waitFor(`${card(1)}.textContent.includes('일시정지') && ${card(1)}.querySelector('.warn')?.textContent.includes('설정 → 비서')`, "카드의 멈춘 이유", 20_000);
   expect((await page.eval<string>(`${card(1)}.querySelector('.warn').textContent`)).includes("금액을 알 수 없는 실행"), "금액을 몰라 멈춘 이유가 비서 카드에 보임");
-  await second.waitFor(`!${card(1)}.querySelector('button')`, "두 번째 창의 시작 단추가 사라짐");
+  await second.waitFor(`[...${card(1)}.querySelectorAll('button')].map((b) => b.textContent).join() === '채팅 열기'`, "두 번째 창의 시작 단추가 사라짐");
   expect(true, "한 창에서 시작하면 다른 창에서는 다시 시작할 수 없음");
 
   await page.click(`document.querySelector('aside.side [data-slot="chat-row"]:last-of-type')`, "채팅");
@@ -143,6 +143,12 @@ async function drafts(run: Run, url: string, page: Page): Promise<void> {
   await page.waitFor(`${bar}?.textContent.includes('점검 초안')`, "새 채팅의 목표 막대");
   const shown = await page.eval<string>(`${bar}.textContent`);
   expect(shown.includes("일시정지") && shown.includes("금액을 알 수 없는 실행") && shown.includes("설정 → 비서"), "일시정지한 채팅에서 이유와 바꾸는 곳이 보임");
+  // 비서 대화의 카드에서 눌러 그 채팅으로 간다.
+  await page.click(chiefLink, "비서");
+  await page.waitFor(chiefInput, "비서 화면");
+  await page.click(cardButton(1, "채팅 열기"), "채팅 열기");
+  await page.waitFor(`!document.querySelector('.chief') && ${bar}?.textContent.includes('점검 초안')`, "카드에서 간 채팅");
+  expect(true, "비서 대화에서 눌러 그 목표의 채팅으로 감");
   expect(second.errors.length === 0, `두 번째 창 예외 없음 ${second.errors.join()}`);
 }
 

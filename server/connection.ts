@@ -560,6 +560,7 @@ export class Connection {
         return;
       case "chief.draft.start":
       case "chief.draft.cancel":
+      case "chief.goal.chat":
       case "chief.open":
       case "chief.send":
       case "chief.stop":
@@ -574,6 +575,7 @@ export class Connection {
         else if (msg.type === "chief.stop") await chief.stop();
         else if (msg.type === "chief.model") await chief.setModel(msg.model);
         else if (msg.type === "chief.draft.cancel") await chief.cancel(msg.draftId);
+        else if (msg.type === "chief.goal.chat") await this.showGoalChat(msg.goalId);
         else if (msg.type === "chief.draft.start") {
           // 되묻는 것은 누른 창에만 보낸다.
           const ask = await chief.start(msg.draftId, msg.content, msg.token);
@@ -1731,6 +1733,18 @@ export class Connection {
     };
   }
 
+  /** 비서 대화에서 누른 목표의 채팅을 이 창에 연다. */
+  private async showGoalChat(goalId: string): Promise<void> {
+    const host = this.deps.host;
+    if (!host || !this.screen) throw new Error("비서가 돌린 채팅을 열 수 없는 서버입니다");
+    const { dir, chatId } = await host.openGoal(goalId);
+    // 폴더를 열면 호스트 채팅이 함께 보인다.
+    if (this.screen.idFor(dir) === undefined) await this.dispatch({ type: "workspace.open", dir });
+    else host.show(dir, this.screen);
+    const workspaceId = this.screen.idFor(dir);
+    if (workspaceId !== undefined) this.send({ type: "chief.chat", workspaceId, chatId });
+  }
+
   /** 호스트: 폴더의 새 Claude 채팅을 열고 목표를 시작한다. 상한에 막히면 채팅도 남기지 않고 던진다. */
   async hostStart(dir: string, chatId: string, start: GoalStart): Promise<Goal> {
     if (!this.goals) throw new Error("목표 모드를 쓸 수 없는 서버입니다");
@@ -1746,6 +1760,18 @@ export class Connection {
       await this.closeChat(ws.dir, chatId);
       throw e;
     }
+  }
+
+  /** 호스트: 지난 채팅을 다시 연다. 목록에 없는 폴더는 열지 않는다. */
+  async hostOpen(dir: string, chatId: string, sessionId?: string): Promise<void> {
+    const listed = (await this.deps.projects?.list())?.find((p) => p.path === dir);
+    if (!listed) throw new Error("목록에 없는 프로젝트의 채팅입니다");
+    await this.deps.projects!.resolve(listed.id);
+    const ws = await openWorkspace(dir);
+    if (ws.dir !== dir || ws.dir === this.chatDir()) throw new Error("이 폴더의 채팅은 열 수 없습니다");
+    await this.addWorkspace(ws);
+    const lost = !!sessionId && !!this.deps.history?.has && !(await this.deps.history.has(ws.dir, sessionId));
+    await this.openChat("claude", ws.dir, chatId, lost ? undefined : sessionId);
   }
 
   /** 호스트 채팅의 지금 상태. 없으면 undefined. */

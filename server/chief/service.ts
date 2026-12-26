@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rename } from "node:fs/promises";
 import path from "node:path";
-import { CHIEF_MODELS, CHIEF_TEXT_MAX, type ChiefControl, type ChiefDraft, type ChiefItem, type ChiefModel, type ChiefReply, type ChiefState, type Goal, type GoalAction, type GoalDraftContent, type ServerMsg } from "../../shared/protocol";
+import { CHIEF_MODELS, CHIEF_TEXT_MAX, type ChiefControl, type ChiefDraft, type ChiefItem, type ChiefModel, type ChiefReply, type ChiefReportKind, type ChiefState, type Goal, type GoalAction, type GoalDraftContent, type ServerMsg } from "../../shared/protocol";
 import { ranWithoutCost } from "../goal/cost";
 import type { ChatSession, OpenSessionOptions } from "../harness/manager";
 import { clearProject, draftContent, mentions } from "./drafts";
@@ -81,9 +81,11 @@ interface Saved {
   replies: Record<string, ChiefReply>;
   controls: Record<string, ChiefControl>;
   seq: number;
+  /** 여기까지의 소식은 읽었다. */
+  seen: number;
 }
 
-const EMPTY = () => ({ drafts: {}, watched: {}, reports: {}, replies: {}, controls: {}, seq: 0 });
+const EMPTY = () => ({ drafts: {}, watched: {}, reports: {}, replies: {}, controls: {}, seq: 0, seen: 0 });
 const record = <T>(v: unknown): Record<string, T> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, T>) : {});
 
 const isModel = (v: unknown): v is ChiefModel => CHIEF_MODELS.includes(v as ChiefModel);
@@ -116,7 +118,9 @@ export class ChiefService {
         const v = (await readJson(this.file)) as Saved | undefined;
         if (v === undefined) return { model: "sonnet", items: [], ...EMPTY() };
         if (!Array.isArray(v.items) || !v.items.every((i) => typeof i?.text === "string" && ["user", "assistant", "tool", "notice", "draft", "report", "reply", "control"].includes(i.type))) throw new Error("형식이 다릅니다");
-        return { items: v.items, drafts: record(v.drafts), watched: record(v.watched), reports: record(v.reports), replies: record(v.replies), controls: record(v.controls), seq: Number.isSafeInteger(v.seq) ? v.seq : 0, model: isModel(v.model) ? v.model : "sonnet", ...(typeof v.sessionId === "string" ? { sessionId: v.sessionId } : {}) };
+        const seq = Number.isSafeInteger(v.seq) ? v.seq : 0;
+        // 읽은 자리를 적지 않던 때의 대화는 모두 읽은 것으로 본다.
+        return { seen: Number.isSafeInteger(v.seen) ? v.seen : seq, items: v.items, drafts: record(v.drafts), watched: record(v.watched), reports: record(v.reports), replies: record(v.replies), controls: record(v.controls), seq, model: isModel(v.model) ? v.model : "sonnet", ...(typeof v.sessionId === "string" ? { sessionId: v.sessionId } : {}) };
       } catch (e) {
         console.error("비서 대화를 읽지 못해 .bad로 옮깁니다:", e);
         await rename(this.file, `${this.file}.bad`).catch(() => {});
@@ -158,7 +162,19 @@ export class ChiefService {
         return [id, { ...c, open: c.status === "open" && !!goal && !cannot(goal, c.action) }];
       }),
     );
-    return { items: [...chat.items], model: chat.model, busy: this.busy, drafts, reports, replies, controls, projects };
+    const unread = chat.items.filter((i) => i.type === "report" && i.report! > chat.seen).length;
+    return { ...(unread ? { unread } : {}), items: [...chat.items], model: chat.model, busy: this.busy, drafts, reports, replies, controls, projects };
+  }
+
+  /** 사용자가 이 번호의 소식까지 봤다. 뒤로 가지 않고, 아직 없는 소식을 미리 읽지 않는다. */
+  async seen(report: unknown): Promise<void> {
+    if (!Number.isSafeInteger(report) || (report as number) < 0) throw new Error("소식 번호가 아닙니다");
+    const chat = await this.load();
+    const seen = Math.min(report as number, chat.seq);
+    if (seen <= chat.seen) return;
+    chat.seen = seen;
+    await this.save(chat);
+    await this.publish();
   }
 
   subscribe(fn: (s: ChiefState) => void): () => void {
@@ -172,7 +188,7 @@ export class ChiefService {
     for (const fn of this.listeners) fn(state);
   }
 
-  private async add(chat: Saved, type: ChiefItem["type"], text: string, ref: Pick<ChiefItem, "draftId" | "report" | "replyId" | "controlId"> = {}): Promise<void> {
+  private async add(chat: Saved, type: ChiefItem["type"], text: string, ref: Pick<ChiefItem, "draftId" | "report" | "kind" | "replyId" | "controlId"> = {}): Promise<void> {
     chat.items.push({ type, text, ...ref });
     for (const gone of chat.items.splice(0, chat.items.length - MAX_ITEMS)) {
       if (gone.draftId) delete chat.drafts[gone.draftId];
@@ -344,18 +360,18 @@ export class ChiefService {
       else if (goal.status === "done") what = `끝났습니다. ${oneLine(goal.log.filter((l) => l.action === "done" || l.action === "verify").map((l) => l.note).join(" / "), 500)}`;
       else if (goal.status === "failed") what = `실패했습니다: ${oneLine(goal.pauseReason ?? "", 500)}`;
       else if (goal.status === "paused" && !BY_USER.has(goal.pauseReason ?? "")) what = `일시정지했습니다: ${oneLine(goal.pauseReason ?? "", 500)}`;
-      if (what) await this.report(chat, goal, what);
+      if (what) await this.report(chat, goal, goal.status === "waiting-user" ? "waiting" : (goal.status as "done" | "failed" | "paused"), what);
       await this.save(chat);
       await this.publish();
     }).catch((e) => console.error("목표 소식을 적지 못했습니다:", e));
   }
 
-  private async report(chat: Saved, goal: Goal, what: string): Promise<void> {
+  private async report(chat: Saved, goal: Goal, kind: ChiefReportKind, what: string): Promise<void> {
     const n = ++chat.seq;
     chat.reports[n] = { goalId: goal.id };
     const answerable = goal.status === "waiting-user" && !!goal.question;
     if (answerable) chat.watched[goal.id]!.pending = n;
-    await this.add(chat, "report", `#${n} ${await this.label(goal)} — ${what}${answerable ? `\n"#${n} 답"처럼 보내면 이 목표에 전달합니다.` : ""}`, { report: n });
+    await this.add(chat, "report", `#${n} ${await this.label(goal)} — ${what}${answerable ? `\n"#${n} 답"처럼 보내면 이 목표에 전달합니다.` : ""}`, { report: n, kind });
   }
 
   /** 앱을 다시 켰다. 돌거나 기다리던 목표는 일시정지로 읽히므로 알린다. */
@@ -366,7 +382,7 @@ export class ChiefService {
         const seen = chat.watched[goal.id];
         if (!seen || !MOVING.test(seen.last) || goal.status !== "paused") continue;
         chat.watched[goal.id] = { last: signature(goal) };
-        await this.report(chat, goal, "앱을 다시 켜서 일시정지했습니다. 채팅을 열어 재개할 수 있습니다");
+        await this.report(chat, goal, "paused", "앱을 다시 켜서 일시정지했습니다. 채팅을 열어 재개할 수 있습니다");
       }
       await this.save(chat);
     }).catch((e) => console.error("멈춘 목표를 알리지 못했습니다:", e));

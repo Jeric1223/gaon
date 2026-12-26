@@ -6,7 +6,8 @@ import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import type { ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
-import { askNotificationPermission, notificationFor, showNotification } from "./notify";
+import { chiefNotification, lastReport, newReports } from "./chiefNotice";
+import { askNotificationPermission, notificationFor, showNotification, windowFocused } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
 import { usePanes } from "./panes/store";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
@@ -75,6 +76,8 @@ export interface ChatState {
   unread: boolean;
   /** 이 채팅의 하네스(claude·codex·gemini). 없으면 앱에서 고른 기본 하네스. */
   harness?: string;
+  /** 비서가 시작해 서버의 호스트가 돌리는 채팅. */
+  hosted?: true;
   /** 이 채팅의 세션을 채팅 대신 Claude 터미널로 보고 있다. id는 서버 터미널 id, 세션은 sessionId. 그동안 서버에는 채팅이 없다. */
   term?: { id: string };
   /** git worktree에서 도는 채팅. name은 재연결 때 같은 worktree로 다시 열려고 기억하고, branch는 chat.ready가 알려 준다. */
@@ -233,6 +236,10 @@ export interface State {
   /** 총괄 비서 대화(서버가 주인)와 그 화면을 보고 있는지, 쓰던 글. */
   chief: ChiefState | null;
   chiefOpen: boolean;
+  /** 비서 화면이 실제로 그려져 있다(설정 화면이 덮으면 false). */
+  chiefShown: boolean;
+  /** 알림 등 화면 밖에서 무엇을 열 때마다 1 는다. 설정 화면을 닫는다. */
+  revealed: number;
   chiefDraft: string;
   /** 초안 → 시작하기 전에 서버가 되물은 것(완료 검사 명령 확인). */
   chiefConfirm: Record<string, Extract<ServerMsg, { type: "chief.draft.confirm" }>>;
@@ -312,6 +319,8 @@ export type LocalMsg =
   | { type: "local.connected"; connected: boolean }
   | { type: "local.permission.answered"; id: string }
   | { type: "local.chief"; open: boolean }
+  | { type: "local.chiefShown"; shown: boolean }
+  | { type: "local.revealed" }
   | { type: "local.chiefDraft"; text: string }
   /** 되돌리기 창. blocked면 서버에 묻지 않고 이유만 보인다. */
   | { type: "local.rewind.open"; workspaceId: string; chatId: string; uuid: string; blocked?: string }
@@ -407,6 +416,8 @@ export const initialState = (): State => ({
   workspaces: [],
   chief: null,
   chiefOpen: false,
+  chiefShown: false,
+  revealed: 0,
   chiefDraft: "",
   chiefConfirm: {},
   activeWorkspace: null,
@@ -865,7 +876,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         ...c,
         ...(sessionId && !m.fresh ? { sessionId } : {}),
         // 비서가 돌리는 채팅에 붙었다: 늘 Claude이고, 응답 중일 수 있다.
-        ...(m.hosted ? { harness: "claude", streaming: !!m.busy, pendingPermissions: [] } : {}),
+        ...(m.hosted ? { hosted: true, harness: "claude", streaming: !!m.busy, pendingPermissions: [] } : {}),
         ready: true,
         notice: null,
         // 서버가 직접 연 worktree 채팅(분업)은 화면이 이름을 모르므로 가지 이름(gaon/<이름>)에서 꺼내 기억한다.
@@ -896,6 +907,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     }
     case "local.chief":
       return { ...s, chiefOpen: m.open };
+    case "local.chiefShown":
+      return { ...s, chiefShown: m.shown };
+    case "local.revealed":
+      return { ...s, revealed: s.revealed + 1 };
     case "local.chiefDraft":
       return { ...s, chiefDraft: m.text };
     case "projects":
@@ -1261,6 +1276,10 @@ interface Actions {
   loadChiefSettings(): void;
   /** 비서 화면을 열거나 닫는다. */
   showChief(open: boolean): void;
+  /** 비서 화면이 그려졌거나 사라졌다. */
+  chiefShow(shown: boolean): void;
+  /** 지금까지 온 비서 소식을 읽은 것으로 한다. */
+  readChief(): void;
   setChiefDraft(text: string): void;
   sendChief(text: string): void;
   stopChief(): void;
@@ -1297,7 +1316,14 @@ export const useStore = create<State & Actions>((set, get) => {
     }
     if (m.type === "workspace.closed") useTerminals.getState().forgetWorkspace(m.workspaceId);
     const before = get().chats;
+    const reports = m.type === "chief.state" ? newReports(get().chief, m) : [];
     set((s) => reduce(s, m));
+    if (reports.length && !(get().chiefShown && windowFocused())) {
+      for (const r of reports) showNotification(chiefNotification(r), () => {
+        dispatch({ type: "local.revealed" });
+        get().showChief(true);
+      });
+    }
     // 탭이 사라졌거나 서버가 채팅으로 다시 열었으면 그 채팅의 터미널도 끝낸다. 되돌리는 중(local.chat.term)이면 chat.open의 fromTerm이 끝낸다.
     if (m.type !== "local.chat.term" && before !== get().chats) {
       for (const [k, c] of Object.entries(before)) if (c.term && get().chats[k]?.term?.id !== c.term.id) socket?.send({ type: "term.close", termId: c.term.id });
@@ -1329,7 +1355,7 @@ export const useStore = create<State & Actions>((set, get) => {
       if (harness) reopenChats(get(), m.workspaceId, harness).forEach((o) => socket?.send(o));
     }
     if (m.type === "chat.event" || m.type === "permission.request") {
-      const note = notificationFor(m, get(), typeof document === "undefined" || (!document.hidden && document.hasFocus()));
+      const note = notificationFor(m, get(), windowFocused());
       if (note) showNotification(note, () => {
         if (get().activeWorkspace !== note.workspaceId) dispatch({ type: "local.workspace.select", id: note.workspaceId });
         dispatch({ type: "local.chat.select", workspaceId: note.workspaceId, chatId: note.chatId });
@@ -1371,7 +1397,8 @@ export const useStore = create<State & Actions>((set, get) => {
       socket = connectSocket(dispatch, (connected) => {
         dispatch({ type: "local.connected", connected });
         if (connected) socket?.send({ type: "term.profile.get" });
-        if (connected && get().chiefOpen) socket?.send({ type: "chief.open" });
+        // 비서 화면을 열지 않아도 소식 알림과 안 읽은 수를 받는다.
+        if (connected) socket?.send({ type: "chief.open" });
         // 다시 붙은 서버는 아무것도 열려 있지 않다. 열어 두었던 워크스페이스를 다시 열고, 채팅은 workspace.ready를 받으면 잇는다.
         if (connected && get().workspaces.length) restoreMsgs(pickLayout(get())).forEach((o) => socket?.send(o));
       });
@@ -1869,11 +1896,16 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.chief", open });
       if (open) socket?.send({ type: "chief.open" });
     },
+    chiefShow: (shown) => dispatch({ type: "local.chiefShown", shown }),
+    readChief() {
+      const { chief } = get();
+      if (chief?.unread) socket?.send({ type: "chief.seen", report: lastReport(chief) });
+    },
     setChiefDraft: (text) => dispatch({ type: "local.chiefDraft", text }),
     sendChief: (text) => socket?.send({ type: "chief.send", text }),
     stopChief: () => socket?.send({ type: "chief.stop" }),
     setChiefModel: (model) => socket?.send({ type: "chief.model", model }),
-    startDraft: (draftId, content, token) => socket?.send({ type: "chief.draft.start", draftId, content, ...(token ? { token } : {}) }),
+    startDraft: (draftId, content, token) => (askNotificationPermission(), socket?.send({ type: "chief.draft.start", draftId, content, ...(token ? { token } : {}) })),
     cancelDraft: (draftId) => socket?.send({ type: "chief.draft.cancel", draftId }),
     sendReply: (replyId) => socket?.send({ type: "chief.reply.send", replyId }),
     sendControl: (controlId) => socket?.send({ type: "chief.control.send", controlId }),

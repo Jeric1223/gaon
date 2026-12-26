@@ -240,12 +240,15 @@ export interface PhoneWorkspace {
 }
 
 /** 비서 대화의 한 줄. tool은 읽은 것, notice는 가온이 알리는 말, draft는 목표 초안 카드(drafts[draftId]). */
+export type ChiefReportKind = "waiting" | "done" | "failed" | "paused";
 export interface ChiefItem {
   type: "user" | "assistant" | "tool" | "notice" | "draft" | "report" | "reply" | "control";
   text: string;
   draftId?: string;
   /** report: 목표 소식의 번호. "#번호 답"으로 답한다. */
   report?: number;
+  /** report: 무슨 소식인지(알림 제목). 예전에 저장한 소식에는 없다. */
+  kind?: ChiefReportKind;
   replyId?: string;
   controlId?: string;
 }
@@ -308,6 +311,8 @@ export interface ChiefState {
   busy: boolean;
   model: ChiefModel;
   reports: Record<string, ChiefReport>;
+  /** 아직 읽지 않은 목표 소식 수. 없으면 0. 읽은 자리는 서버가 갖고 있어 모든 창이 같다. */
+  unread?: number;
   replies: Record<string, ChiefReply>;
   controls: Record<string, ChiefControl>;
   drafts: Record<string, ChiefDraft>;
@@ -397,6 +402,8 @@ export type ClientMsg =
   | ({ type: "goal.start"; workspaceId: string; chatId: string } & GoalStart)
   /** 비서 대화를 보고, 이후의 변화를 받는다. 응답은 chief.state. */
   | { type: "chief.open" }
+  /** 이 번호의 소식까지 읽었다. */
+  | { type: "chief.seen"; report: number }
   | { type: "chief.send"; text: string }
   | { type: "chief.stop" }
   | { type: "chief.model"; model: ChiefModel }

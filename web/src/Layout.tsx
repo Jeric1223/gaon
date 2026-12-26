@@ -29,7 +29,7 @@ import { useShellUi } from "./shellUi";
 const RAIL_PRESSED = "aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs";
 
 export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
-  const { connected, notice, workspaces, activeWorkspace, openWorkspace, chiefOpen, showChief } = useStore();
+  const { connected, notice, workspaces, activeWorkspace, openWorkspace, chiefOpen, showChief, chief } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -126,6 +126,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
         <button className={cn("item chief-link", chiefOpen && "on")} aria-pressed={chiefOpen} onClick={() => showChief(true)}>
           <Briefcase size={14} aria-hidden />
           비서
+          {!!chief?.unread && <span className="chief-unread" aria-label={`안 읽은 소식 ${chief.unread}개`}>{chief.unread}</span>}
         </button>
         <ErrorBoundary name="사이드바">
           <WorkspaceList onAdd={() => void onAdd()} />

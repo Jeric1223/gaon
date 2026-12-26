@@ -564,6 +564,7 @@ export class Connection {
       case "chief.control.send":
       case "chief.goal.chat":
       case "chief.open":
+      case "chief.seen":
       case "chief.send":
       case "chief.stop":
       case "chief.model": {
@@ -575,6 +576,7 @@ export class Connection {
         // 답은 오래 걸리고 구독으로 온다. 기다리면 같은 연결의 다음 메시지(중단)가 밀린다.
         if (msg.type === "chief.send") void chief.send(msg.text).catch((e) => this.send({ type: "error", message: e instanceof Error ? e.message : String(e) }));
         else if (msg.type === "chief.stop") await chief.stop();
+        else if (msg.type === "chief.seen") await chief.seen(msg.report);
         else if (msg.type === "chief.model") await chief.setModel(msg.model);
         else if (msg.type === "chief.draft.cancel") await chief.cancel(msg.draftId);
         else if (msg.type === "chief.reply.send") await chief.sendReply(msg.replyId);

@@ -4,6 +4,7 @@ import { CHIEF_TEXT_MAX, type ChiefControl } from "../../../shared/protocol";
 import { Button } from "@/components/ui/button";
 import { ChiefDraftCard } from "../components/ChiefDraftCard";
 import { ChatMarkdown } from "../components/ChatMarkdown";
+import { windowFocused } from "../notify";
 import { useStore } from "../store";
 
 const ACTION = { pause: "일시정지", resume: "재개", stop: "중단" } as const;
@@ -27,7 +28,7 @@ function ControlCard({ card, disabled, onSend }: { card: ChiefControl; disabled:
 
 /** 총괄 비서와의 대화. 어느 프로젝트를 보고 있든 같은 대화다. */
 export function Chief() {
-  const { chief, chiefDraft, connected, sendChief, stopChief, setChiefDraft, sendReply, sendControl, openGoalChat } = useStore();
+  const { chief, chiefDraft, connected, sendChief, stopChief, setChiefDraft, sendReply, sendControl, openGoalChat, chiefShow, readChief } = useStore();
   // 이 화면을 연 뒤에 온 오류만 보인다.
   const notice = useStore((s) => s.notice);
   const before = useRef(notice);
@@ -44,6 +45,25 @@ export function Chief() {
   useEffect(() => {
     input.current?.focus();
   }, []);
+
+  useEffect(() => {
+    chiefShow(true);
+    return () => chiefShow(false);
+  }, []);
+  // 창을 떠나 있는 동안 온 소식은 돌아왔을 때 읽은 것으로 친다.
+  const unread = chief?.unread ?? 0;
+  useEffect(() => {
+    const read = () => {
+      if (windowFocused()) readChief();
+    };
+    read();
+    window.addEventListener("focus", read);
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      window.removeEventListener("focus", read);
+      document.removeEventListener("visibilitychange", read);
+    };
+  }, [unread, connected]);
 
   const send = () => {
     if (canSend) sendChief(chiefDraft);

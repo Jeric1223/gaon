@@ -232,7 +232,32 @@ async function followUp(run: Run, url: string, page: Page): Promise<void> {
   await say(`${prefix3}중단`);
   await page.waitFor(`${lines}.includes("세 번째': 중단했습니다.")`, "중단");
   expect(true, "\"#번호 중단\"은 바로 중단함");
+  await away(page, begin);
   expect(page.errors.length === 0, `페이지 예외 없음 ${page.errors.join()}`);
+}
+
+/** 비서를 보지 않는 동안 온 소식: 알림 한 번, 사이드바의 수, 알림을 누르면 설정을 닫고 비서가 열리며 수가 사라진다. */
+async function away(page: Page, begin: (project: string, text: string) => Promise<void>): Promise<void> {
+  const unread = `document.querySelector('.chief-link .chief-unread')?.textContent`;
+  // OS 알림 대신 무엇을 띄우려 했는지 적는다.
+  await page.eval(`void (window.notes = [], window.Notification = class { static permission = 'granted'; constructor(title, o) { this.title = title; this.body = o.body; window.notes.push(this); } close() {} })`);
+  await begin("gaon", "[[ask]] 네 번째");
+  await page.waitFor(`${lastReport}?.textContent.includes('네 번째') && ${lastReport}.textContent.includes('답을 기다립니다')`, "질문 소식");
+  await page.waitFor(`!document.querySelector('.chief-unread')`, "보고 있는 소식은 읽음");
+  expect((await page.eval<number>(`window.notes.length`)) === 0, "비서를 보고 있으면 알리지 않고 안 읽은 수도 남지 않음");
+  await page.click(reportButton("채팅 열기"), "채팅 열기");
+  const answer = `[...document.querySelectorAll('[aria-label="비서 질문에 답하기"]')].find((e) => e.checkVisibility())`;
+  await page.click(answer, "목표 막대의 답 칸");
+  await page.type("네");
+  await page.enter();
+  await page.waitFor(`${unread} === '1'`, "사이드바의 안 읽은 수");
+  const notes = await page.eval<string>(`window.notes.map((n) => n.title + ' / ' + n.body).join(' | ')`);
+  expect(/^비서: 목표 완료 \/ #\d+ gaon · '\[\[ask\]\] 네 번째' — 끝났습니다/.test(notes) && !notes.includes(" | "), `떠나 있으면 알림이 한 번 옴(${notes})`);
+  await openSettings(page);
+  await page.eval(`void window.notes[0].onclick()`);
+  await page.waitFor(chiefInput, "비서 화면");
+  await page.waitFor(`!document.querySelector('.chief-unread')`, "읽음");
+  expect(true, "알림을 누르면 설정을 닫고 비서가 열리며 안 읽은 수가 사라짐");
 }
 
 export async function chiefCheck(run: Run): Promise<void> {

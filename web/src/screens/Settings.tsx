@@ -241,7 +241,7 @@ function PacksSection() {
 
 /** 데스크톱 앱에서만 보인다(브라우저로 열면 폴더를 열 수 없다). */
 function ChiefSection() {
-  const { limits, loadChiefSettings, setLimits } = useStore();
+  const { limits, projects, loadChiefSettings, setLimits, describeProject, removeProject } = useStore();
   // 설정 화면에는 오류 알림 자리가 없다. 이 화면을 연 뒤에 온 오류만 보인다.
   const notice = useStore((s) => s.notice);
   const [before] = useState(notice);
@@ -253,11 +253,36 @@ function ChiefSection() {
     <Input type="number" min={1} step={1} aria-label={label} className="h-8 w-28" value={value?.[key] ?? ""} onChange={(e) => value && setDraft({ ...value, [key]: e.target.value })} />
   );
   return (
-    <Section title="비서" description="목표의 상한을 정합니다.">
+    <Section title="비서" description="목표의 상한과, 서버가 연 적 있는 프로젝트를 관리합니다.">
       <Group title="목표 상한">
         <Row label="동시에 도는 목표" description="넘으면 시작·재개·예약 실행을 하지 않고 이유를 알립니다." control={number("동시에 도는 목표", "maxConcurrent")} />
         <Row label="하루 비용($)" description={limits?.error ?? `이 컴퓨터의 날짜 기준. 오늘 $${(limits?.spentUsd ?? 0).toFixed(2)} 썼습니다. 넘으면 도는 목표는 턴이 끝난 뒤 일시정지합니다.`} control={number("하루 비용 상한", "dailyUsd")} />
         <Row label="" control={<Button size="sm" disabled={!draft} onClick={() => draft && setLimits({ maxConcurrent: Number(draft.maxConcurrent), dailyUsd: Number(draft.dailyUsd) })}>상한 저장</Button>} />
+      </Group>
+      <Group title="프로젝트">
+        {projects?.length === 0 && <Row label="아직 연 폴더가 없습니다" />}
+        {projects?.map((p) => (
+          <Row
+            key={p.id}
+            label={p.name}
+            description={<>{p.path} · {new Date(p.lastUsedAt).toLocaleDateString("ko-KR")}</>}
+            control={
+              <span className="flex items-center gap-2">
+                <Input
+                  key={p.description}
+                  aria-label={`${p.name} 설명`}
+                  className="h-8 w-64"
+                  maxLength={120}
+                  placeholder="한 줄 설명"
+                  defaultValue={p.description}
+                  onBlur={(e) => e.target.value !== p.description && describeProject(p.id, e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
+                />
+                <Button size="sm" variant="ghost" aria-label={`${p.name} 빼기`} onClick={() => removeProject(p.id)}>빼기</Button>
+              </span>
+            }
+          />
+        ))}
       </Group>
       {notice && notice !== before && <p role="alert" className="px-1 text-sm text-destructive">{notice.message}</p>}
     </Section>

@@ -1,5 +1,6 @@
 // 브라우저 칸 화면의 콘솔 오류와 실패한 요청을 webview마다 모은다. 화면에는 수만 보내고, 내용은 누를 때 대상 검사를 거쳐 준다.
 // 주소는 고르기와 같은 함수로 가리고, 비밀로 보이는 콘솔 글은 담지 않는다. 메모리에만 두고 페이지를 새로 열면 비운다.
+import { looksSecret, TOKENS } from "../shared/secretText";
 import { maskText, maskUrl } from "../shared/inspect";
 import type { PageLog, PageLogCounts } from "../shared/pageLog";
 import { checkTarget, type InspectDeps } from "./inspect";
@@ -7,15 +8,12 @@ import { checkTarget, type InspectDeps } from "./inspect";
 const KEEP = 50;
 const LINE_MAX = 300;
 export const DROPPED = "(비밀로 보이는 내용이 있어 뺌)";
-// 이름 없이도 꼴로 알 수 있는 토큰(GitHub·GitLab·sk-·AWS·Slack).
-const TOKENS = /\b(gh[pousr]_|github_pat_|glpat-|sk-|xox[abprs]-)[\w-]{8,}|\bAKIA[0-9A-Z]{16}/g;
-const SECRET = /(password|passwd|passphrase|pwd|token|secret|cookie|credential|authorization|(api|access|private)[-_ ]?key|session)[\w-]*["']?\s*[:=]|\bBearer\s+[\w.~+/-]{8,}|\beyJ[\w-]{8,}\.[\w-]{8,}\./i;
 
 /** 주소를 가리고, 경로에 든 알려진 꼴의 토큰도 지운다. */
 const cleanUrl = (url: string) => cut(maskUrl(url).replace(TOKENS, "…"));
 const cut = (s: string) => (s.length > LINE_MAX ? `${s.slice(0, LINE_MAX)}…` : s);
 /** 콘솔 글 하나를 담을 모양으로. 비밀로 보이면 일부만 지우지 않고 통째로 뺀다. */
-export const cleanMessage = (message: string) => (SECRET.test(message) || message.search(TOKENS) >= 0 ? DROPPED : cut(maskText(message).replace(/\s*\n\s*/g, " ⏎ ")));
+export const cleanMessage = (message: string) => (looksSecret(message) ? DROPPED : cut(maskText(message).replace(/\s*\n\s*/g, " ⏎ ")));
 
 type Listener = (...args: any[]) => void;
 export interface LoggedGuest {

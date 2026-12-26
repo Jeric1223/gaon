@@ -4,7 +4,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { GoalLimitSettings, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
+import type { GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { askNotificationPermission, notificationFor, showNotification } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
@@ -230,6 +230,7 @@ export interface State {
   /** 마지막으로 받은 Claude 요금제 사용량과 받은 시각(ms). 조회할 수 없으면 null. */
   usage: { claude: UsageLimits; at: number } | null;
   limits: Extract<ServerMsg, { type: "limits" }> | null;
+  projects: Project[] | null;
   /** 앱 전체 CPU(%)·메모리(MB). 상태 표시줄이 주기적으로 묻는다. */
   stats: { cpu: number; memMb: number } | null;
 }
@@ -401,6 +402,7 @@ export const initialState = (): State => ({
   notice: null,
   usage: null,
   limits: null,
+  projects: null,
   stats: null,
   history: {},
   worktrees: {},
@@ -863,6 +865,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, notice: { kind: "failed", message: m.message } };
     case "limits":
       return { ...s, limits: m };
+    case "projects":
+      return { ...s, projects: m.list };
     case "usage":
       return { ...s, usage: { claude: m.claude, at: Date.now() } };
     case "stats":
@@ -1223,6 +1227,8 @@ interface Actions {
   refreshUsage(): void;
   loadChiefSettings(): void;
   setLimits(limits: GoalLimitSettings): void;
+  describeProject(id: string, description: string): void;
+  removeProject(id: string): void;
   loadStats(): void;
   /** 폰 연결용 일회용 링크를 서버에 요청한다. 응답은 state.phonePair. */
   requestPhonePair(terminal?: boolean): void;
@@ -1800,8 +1806,11 @@ export const useStore = create<State & Actions>((set, get) => {
     refreshUsage: () => socket?.send({ type: "usage.get" }),
     loadChiefSettings() {
       socket?.send({ type: "limits.get" });
+      socket?.send({ type: "project.list" });
     },
     setLimits: ({ maxConcurrent, dailyUsd }) => socket?.send({ type: "limits.set", maxConcurrent, dailyUsd }),
+    describeProject: (id, description) => socket?.send({ type: "project.describe", id, description }),
+    removeProject: (id) => socket?.send({ type: "project.remove", id }),
     loadStats: () => socket?.send({ type: "stats.get" }),
     requestPhonePair: (terminal) => socket?.send({ type: "phone.pair", terminal: !!terminal }),
     answerPermission(id, allow, answers) {

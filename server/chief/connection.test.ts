@@ -1,4 +1,4 @@
-// 웹소켓으로 들어오는 상한 메시지와, 기존 목표 모드·분업이 상한에 막히는 모습.
+// 웹소켓으로 들어오는 상한·프로젝트 메시지와, 기존 목표 모드·분업이 상한에 막히는 모습.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import { Connection, type ConnectionDeps } from "../connection";
 import { GoalStore, SquadStore } from "../goal/store";
 import { Hub } from "../phone/hub";
 import { GoalLimits } from "./limits";
+import { ProjectStore } from "./projects";
 
 let tmp: string;
 let repo: string;
@@ -56,6 +57,7 @@ function setup(over: Partial<ConnectionDeps> = {}) {
     chatDir: path.join(tmp, "chats"),
     worktreeRoot: path.join(tmp, "wt"),
     limits,
+    projects: new ProjectStore(),
     ...over,
   };
   const c = new Connection((m) => sent.push(m), deps);
@@ -74,9 +76,24 @@ test("상한을 읽고 바꾼다. 잘못된 값은 거부하고 그대로 둔다
   expect(await t.limits.settings()).toEqual({ maxConcurrent: 1, dailyUsd: 5 });
 });
 
-test("폰은 상한을 읽거나 바꾸지 못한다", async () => {
+test("연 폴더만 프로젝트로 기억하고(일반 채팅 폴더 제외), 설명을 고치고 뺀다", async () => {
+  const t = setup();
+  await t.c.handle({ type: "workspace.open", chat: true });
+  await t.c.handle({ type: "workspace.open", dir: repo });
+  await t.c.handle({ type: "project.list" });
+  expect(t.last("projects")!.list.map((p) => [p.path, p.description])).toEqual([[repo, "가게 앱"]]);
+  const { id } = t.last("projects")!.list[0]!;
+  await t.c.handle({ type: "project.describe", id, description: "새 설명" });
+  expect(t.last("projects")!.list[0]!.description).toBe("새 설명");
+  await t.c.handle({ type: "project.remove", id: repo });
+  expect(t.last("error")!.message).toContain("목록에 없는");
+  await t.c.handle({ type: "project.remove", id });
+  expect(t.last("projects")!.list).toEqual([]);
+});
+
+test("폰은 상한과 프로젝트 목록을 읽거나 바꾸지 못한다", async () => {
   const hub = new Hub();
-  for (const type of ["limits.get", "limits.set"]) {
+  for (const type of ["limits.get", "limits.set", "project.list", "project.describe", "project.remove"]) {
     await expect(hub.route("x", { type } as ClientMsg)).rejects.toThrow("폰에서 쓸 수 없는 명령");
   }
 });

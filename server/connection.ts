@@ -57,6 +57,7 @@ import { attachPack, createBlankPack, createWorkspace, exportPack, listPackIds, 
 
 import type { AccountStore } from "./accounts";
 import type { GoalLimits } from "./chief/limits";
+import type { ProjectStore } from "./chief/projects";
 
 export interface ConnectionDeps {
   /** Claude 계정 전환. 없으면 account.*를 무시한다. */
@@ -122,6 +123,8 @@ export interface ConnectionDeps {
   judge?: Judge;
   /** 동시 목표 수·하루 비용 상한. 모든 연결이 하나를 같이 쓴다. 없으면 상한이 없다(테스트). */
   limits?: GoalLimits;
+  /** 연 적 있는 폴더 목록. 없으면 기억하지 않는다. */
+  projects?: ProjectStore;
   /** 분업(목표를 하위 작업으로 나눠 동시에 돌리기). judge와 셋 다 있을 때만 쓴다. */
   squads?: SquadStore;
   planner?: Planner;
@@ -413,6 +416,8 @@ export class Connection {
     const w: OpenWorkspace = known ?? { ws, chats: new Map(), packs: new Map() };
     if (!known) this.workspaces.set(ws.dir, w);
     this.active = ws.dir;
+    // 기억하지 못해도 폴더는 연다.
+    if (ws.dir !== this.chatDir()) await this.deps.projects?.touch(ws.dir).catch((e) => console.error("프로젝트를 기억하지 못했습니다:", e));
     // 화면은 workspace.ready를 받자마자 지난 채팅을 이어 연다. 팩을 읽기 전에 열리면 곧 닫히므로 openChat이 기다리게 한다.
     let loaded = () => {};
     if (!known) w.loading = new Promise((r) => (loaded = r));
@@ -761,6 +766,16 @@ export class Connection {
       case "limits.set":
         await this.deps.limits?.setSettings(msg);
         return this.sendLimits();
+      case "project.list":
+      case "project.describe":
+      case "project.remove": {
+        const projects = this.deps.projects;
+        if (!projects) return;
+        if (msg.type === "project.describe") await projects.describe(msg.id, msg.description);
+        if (msg.type === "project.remove") await projects.remove(msg.id);
+        this.send({ type: "projects", list: await projects.list() });
+        return;
+      }
       case "goal.pause":
         await this.goals?.pause(msg.goalId, "일시정지");
         return;

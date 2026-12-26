@@ -9,6 +9,7 @@ import { TrustStore } from "../../server/packs/trust";
 import { GoalStore, SquadStore } from "../../server/goal/store";
 import { SetupStore } from "../../server/worktreeSetup";
 import { GoalLimits } from "../../server/chief/limits";
+import { ProjectStore } from "../../server/chief/projects";
 import { BRAND } from "../../shared/brand";
 import { history } from "../perf/data";
 import { createFake, REPLY } from "./fake";
@@ -35,6 +36,7 @@ async function main() {
   const goals = new GoalStore();
   const squads = new SquadStore();
   const limits = new GoalLimits(path.join(homedir(), BRAND.settingsDir, "chief"));
+  const projects = new ProjectStore(path.join(homedir(), BRAND.settingsDir, "chief", "projects.json"));
   const server = await startServer({
     port: 0,
     localToken: process.env.GAON_SMOKE_TOKEN!,
@@ -54,6 +56,7 @@ async function main() {
         goals,
         squads,
         limits,
+        projects,
         judge: async () => ({ decision: { action: "done" as const, evidence: "가짜", note: "가짜" }, costUsd: 0 }),
         planner: async () => ({ tasks: [{ name: "one", text: "첫째" }, { name: "two", text: "둘째" }], costUsd: 0 }),
         synth: async () => ({ verdict: { achieved: true, summary: "가짜 종합: 모두 끝남" }, costUsd: 0 }),

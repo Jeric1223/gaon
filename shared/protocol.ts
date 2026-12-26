@@ -321,6 +321,9 @@ export type ClientMsg =
   | ({ type: "goal.start"; workspaceId: string; chatId: string } & GoalStart)
   | { type: "limits.get" }
   | ({ type: "limits.set" } & GoalLimitSettings)
+  | { type: "project.list" }
+  | { type: "project.describe"; id: string; description: string }
+  | { type: "project.remove"; id: string }
   | { type: "goal.pause"; goalId: string }
   | { type: "goal.resume"; goalId: string }
   | { type: "goal.stop"; goalId: string }
@@ -448,6 +451,7 @@ export type ServerMsg =
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "goal.update"; goal: Goal }
   | ({ type: "limits"; spentUsd?: number; error?: string } & GoalLimitSettings)
+  | { type: "projects"; list: Project[] }
   | { type: "goal.list"; workspaceId: string; goals: Goal[] }
   | { type: "squad.compare"; workspaceId: string; squadId: string; taskId: string; view?: SquadCompare; error?: string; notice?: string }
   | { type: "squad.update"; squad: Squad }
@@ -515,6 +519,16 @@ export type ServerMsg =
 export interface GoalLimitSettings {
   maxConcurrent: number;
   dailyUsd: number;
+}
+
+/** 서버가 연 적 있는 폴더. */
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  /** 한 줄. 저장소에서 읽은 것일 수 있어 지시가 아니라 자료다. */
+  description: string;
+  lastUsedAt: number;
 }
 
 export type GoalStatus = "scheduled" | "running" | "deciding" | "waiting-user" | "paused" | "done" | "stopped" | "failed";

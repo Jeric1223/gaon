@@ -11,6 +11,9 @@
 		26BC1185A56E7F6F57F7D4FC /* GaonModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0DB1DB497F14E2BF009567 /* GaonModel.swift */; };
 		4CF41462E67A337C3275D7EF /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9581B16ED419A52CF635A3F0 /* Keychain.swift */; };
 		53D1A0593478088571F6AD36 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDC8514D297D5ABBCAD12CF4 /* ChatView.swift */; };
+		A10000000000000000000044 /* StatusViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000043 /* StatusViews.swift */; };
+		A10000000000000000000042 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000041 /* Theme.swift */; };
+		A10000000000000000000040 /* Outbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000039 /* Outbox.swift */; };
 		A10000000000000000000038 /* ChangesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000037 /* ChangesView.swift */; };
 		A10000000000000000000036 /* Changes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000035 /* Changes.swift */; };
 		A10000000000000000000034 /* TerminalSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000033 /* TerminalSurface.swift */; };
@@ -37,6 +40,7 @@
 		A10000000000000000000011 /* UsageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* UsageView.swift */; };
 		A10000000000000000000013 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* SettingsView.swift */; };
 		A20000000000000000000001 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000002 /* SwiftTerm */; };
+		A30000000000000000000002 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000001 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -50,6 +54,9 @@
 		A84B114D9D8F8FF8388285E3 /* PushDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushDelegate.swift; sourceTree = "<group>"; };
 		B96BC6D04103AD34C579EB3D /* PairView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairView.swift; sourceTree = "<group>"; };
 		CDC8514D297D5ABBCAD12CF4 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
+		A10000000000000000000043 /* StatusViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusViews.swift; sourceTree = "<group>"; };
+		A10000000000000000000041 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		A10000000000000000000039 /* Outbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Outbox.swift; sourceTree = "<group>"; };
 		A10000000000000000000037 /* ChangesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangesView.swift; sourceTree = "<group>"; };
 		A10000000000000000000035 /* Changes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Changes.swift; sourceTree = "<group>"; };
 		A10000000000000000000033 /* TerminalSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSurface.swift; sourceTree = "<group>"; };
@@ -71,6 +78,7 @@
 		A10000000000000000000010 /* ChatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatsView.swift; sourceTree = "<group>"; };
 		A10000000000000000000012 /* UsageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageView.swift; sourceTree = "<group>"; };
 		A10000000000000000000014 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		A30000000000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -89,6 +97,9 @@
 			isa = PBXGroup;
 			children = (
 				CDC8514D297D5ABBCAD12CF4 /* ChatView.swift */,
+				A10000000000000000000043 /* StatusViews.swift */,
+				A10000000000000000000041 /* Theme.swift */,
+				A10000000000000000000039 /* Outbox.swift */,
 				A10000000000000000000037 /* ChangesView.swift */,
 				A10000000000000000000035 /* Changes.swift */,
 				A10000000000000000000033 /* TerminalSurface.swift */,
@@ -107,6 +118,7 @@
 				9B037B3ABBAD4DA41B82DA5F /* GaonApp.swift */,
 				DF0DB1DB497F14E2BF009567 /* GaonModel.swift */,
 				52C43FD54163BA02DC735B10 /* HomeView.swift */,
+				A30000000000000000000001 /* Assets.xcassets */,
 				4A44E464CF957E33C2D9434E /* Info.plist */,
 				9581B16ED419A52CF635A3F0 /* Keychain.swift */,
 				4EB8B962E861B123433B4864 /* Models.swift */,
@@ -146,6 +158,7 @@
 			buildConfigurationList = C64DAF412DD86637548B2A10 /* Build configuration list for PBXNativeTarget "Gaon" */;
 			buildPhases = (
 				CD210373B6D233936C68F546 /* Sources */,
+				A30000000000000000000003 /* Resources */,
 				A20000000000000000000004 /* Frameworks */,
 			);
 			buildRules = (
@@ -191,12 +204,26 @@
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		A30000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A30000000000000000000002 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		CD210373B6D233936C68F546 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				53D1A0593478088571F6AD36 /* ChatView.swift in Sources */,
+				A10000000000000000000044 /* StatusViews.swift in Sources */,
+				A10000000000000000000042 /* Theme.swift in Sources */,
+				A10000000000000000000040 /* Outbox.swift in Sources */,
 				A10000000000000000000038 /* ChangesView.swift in Sources */,
 				A10000000000000000000036 /* Changes.swift in Sources */,
 				A10000000000000000000034 /* TerminalSurface.swift in Sources */,

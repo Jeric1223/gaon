@@ -12,38 +12,52 @@ struct ChatView: View {
             VStack(spacing: 0) {
                 if let goal = model.goals.of(chat) { GoalBar(goal: goal).id(goal.id) }
                 conversation(chat)
-                if let notice = model.notice {
-                    Text(notice).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 6)
-                        .onTapGesture { model.notice = nil }
-                        .accessibilityHint("눌러서 닫기")
-                }
                 Composer(chat: chat) { tail.jump() }.id(chat.id)
             }
+            .statusBanner()
             .navigationTitle(chat.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .tabBar)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { ModelMenu(chat: chat) } }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if model.changesAllowed, let ws = model.workspaces.first(where: { $0.connId == chat.connId && $0.workspaceId == chat.workspaceId }), !ws.plain {
+                        NavigationLink(value: ChangesRoute(workspaceKey: ws.id, chatId: chat.worktree ? chat.chatId : nil)) { Label("변경 보기", systemImage: "plus.forwardslash.minus") }
+                    }
+                    ModelMenu(chat: chat)
+                }
+            }
             .onAppear { model.markRead(chat) }
             .onChange(of: chat.updatedAt) { model.markRead(chat) }
             .onChange(of: chat.busy) { model.markRead(chat) }
         } else if model.opening.contains(key) {
-            ProgressView("맥에서 채팅을 여는 중")
+            Loading("맥에서 채팅을 여는 중")
+        } else if let why = model.errors["chat.open"] {
+            ContentUnavailableView("채팅을 열지 못했습니다", systemImage: "exclamationmark.triangle", description: Text(why))
+        } else if model.workspaces.isEmpty {
+            EmptyState(title: "열린 워크스페이스가 없습니다", icon: "folder", text: "맥의 가온에서 워크스페이스를 여세요.")
         } else {
-            ContentUnavailableView("채팅이 닫혔습니다", systemImage: "bubble.left", description: model.notice.map { Text($0) })
+            ContentUnavailableView("채팅이 닫혔습니다", systemImage: "bubble.left", description: Text("맥에서 닫았거나 더는 열려 있지 않습니다."))
+        }
+    }
+
+    @ViewBuilder private func row(_ line: ChatLine, _ chat: ChatState) -> some View {
+        switch line {
+        case .item(let item): ItemView(item: item)
+        case .tools(let calls): ToolRun(calls: calls, chat: chat)
         }
     }
 
     private func conversation(_ chat: ChatState) -> some View {
-        ScrollViewReader { proxy in
+        let lines = chatLines(chat.items)
+        let split = lazySplit(lines.count)
+        return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(chatLines(chat.items)) { line in
-                            switch line {
-                            case .item(let item): ItemView(item: item)
-                            case .tools(let calls): ToolRun(calls: calls, chat: chat)
-                            }
-                        }
+                    if split > 0 {
+                        LazyVStack(alignment: .leading, spacing: Space.l) { ForEach(lines[..<split]) { row($0, chat) } }.padding(.bottom, Space.l)
+                    }
+                    VStack(alignment: .leading, spacing: Space.l) {
+                        ForEach(lines[split...]) { row($0, chat) }
                         ForEach(chat.pending) { p in
                             if let qs = p.questions {
                                 QuestionCard(questions: qs) { answers in model.answer(p, allow: answers != nil, answers: answers, in: chat) }
@@ -51,15 +65,18 @@ struct ChatView: View {
                                 PermissionCard(permission: p) { model.answer(p, allow: $0, in: chat) }
                             }
                         }
-                        if chat.busy && chat.pending.isEmpty {
-                            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("응답 중").font(.footnote).foregroundStyle(.secondary) }
+                        // 끊긴 채 누르면 답이 사라지므로 붙어 있을 때만 받는다.
+                        .disabled(model.link != .online)
+                        ForEach(model.outbox.list(chat)) { OutboxBubble(item: $0) }
+                        if chat.busy && chat.pending.isEmpty && model.outbox.list(chat).isEmpty {
+                            HStack(spacing: Space.m) { ProgressView().controlSize(.small); Text("응답 중").font(.footnote).foregroundStyle(.secondary) }
                                 .accessibilityElement(children: .combine)
                         }
                     }
-                    Color.clear.frame(height: 1).id("end").background { ScrollTouchProbe(touch: touch) }
+                    Color.clear.frame(height: Space.hair).id("end").background { ScrollTouchProbe(touch: touch) }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.horizontal, Space.xl)
+                .padding(.vertical, Space.l)
                 .onGeometryChange(for: TailFollow.Metrics.self) { g in
                     let f = g.frame(in: .scrollView)
                     return .init(top: f.minY, bottom: f.maxY, height: g.bounds(of: .scrollView)?.height ?? 0)
@@ -70,7 +87,7 @@ struct ChatView: View {
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .overlay {
-                if chat.items.isEmpty && chat.pending.isEmpty && !chat.busy {
+                if chat.items.isEmpty && chat.pending.isEmpty && !chat.busy && model.outbox.list(chat).isEmpty {
                     ContentUnavailableView("새 채팅", systemImage: "bubble.left.and.text.bubble.right", description: Text("맥의 이 폴더에서 할 일을 적어 보내세요."))
                 }
             }
@@ -80,11 +97,11 @@ struct ChatView: View {
                         tail.jump()
                         proxy.scrollTo("end", anchor: .bottom)
                     } label: {
-                        Image(systemName: "arrow.down").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                        Image(systemName: "arrow.down").font(.body.weight(.semibold)).iconTap()
                             .background(.regularMaterial, in: Circle())
-                            .overlay { Circle().strokeBorder(Color(.separator)) }
+                            .overlay { Circle().strokeBorder(Tone.line) }
                     }
-                    .padding(12)
+                    .padding(Space.l)
                     .accessibilityLabel("맨 아래로")
                     .transition(.opacity)
                 }
@@ -157,56 +174,90 @@ private struct ItemView: View {
     var body: some View {
         switch item {
         case .user(_, let text, let images):
-            VStack(alignment: .trailing, spacing: 4) {
-                if images > 0 { Label("사진 \(images)장", systemImage: "photo").font(.footnote).foregroundStyle(.secondary) }
-                if !text.isEmpty { Text(text).textSelection(.enabled) }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, 40)
+            UserBubble(text: text, images: images)
         case .assistant(_, let text):
             MarkdownView(text: text).equatable()
                 .contextMenu { Button("답 전체 복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = text } }
         case .tool:
             EmptyView() // 도구는 묶어서 ToolRun이 그린다.
         case .error(_, let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.red)
+            Label(message, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Tone.danger)
         }
+    }
+}
+
+private struct UserBubble: View {
+    let text: String
+    let images: Int
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: Space.xs) {
+            if images > 0 { Label("사진 \(images)장", systemImage: "photo").font(.footnote).foregroundStyle(.secondary) }
+            if !text.isEmpty { Text(text).textSelection(.enabled).accessibilityLabel("내 메시지: \(text)") }
+        }
+        .padding(.horizontal, Space.l)
+        .padding(.vertical, Space.m)
+        .background(Tone.card, in: RoundedRectangle(cornerRadius: Radius.l))
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, Space.wide)
+    }
+}
+
+/// 보냈지만 맥의 채팅에 아직 들어가지 않은 메시지. 들어가면 대화의 것으로 바뀐다.
+private struct OutboxBubble: View {
+    let item: OutboxItem
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: Space.xs) {
+            UserBubble(text: item.message.text, images: item.message.images.count)
+            switch item.status {
+            case .sending: note("보내는 중")
+            case .unconfirmed: note("맥에 들어갔는지 확인하는 중")
+            case .failed(let why):
+                VStack(alignment: .leading, spacing: Space.m) {
+                    Label { Text("보내지 못했습니다. \(why)").font(.footnote) } icon: { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Tone.danger) }
+                    OutboxActions(item: item)
+                }
+                .card(Tone.danger)
+            }
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        HStack(spacing: Space.xs) { ProgressView().controlSize(.mini); Text(text).font(.caption).foregroundStyle(.secondary) }.accessibilityElement(children: .combine)
     }
 }
 
 struct PermissionCard: View {
     let permission: PendingPermission
     let answer: (Bool) -> Void
+    @State private var answered: Bool?
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Space.m) {
             Label {
                 Text("\(permission.server.map { "\($0) · " } ?? "")\(permission.tool) 실행 허용?")
             } icon: {
-                Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+                Image(systemName: "hand.raised.fill").foregroundStyle(Tone.attention)
             }
-                .font(.subheadline.weight(.medium))
+                .font(Face.cardTitle)
             if let detail = permission.detail {
                 ScrollView {
-                    Text(verbatim: detail).font(.footnote.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(verbatim: detail).font(Face.code).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 160)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(10)
-                .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                .boxHeight(Size.boxShort)
+                .padding(Space.m)
+                .background(.background, in: RoundedRectangle(cornerRadius: Radius.s))
             } else {
                 Text("맥이 자세한 내용을 보내지 않았습니다. 맥에서 확인하세요.").font(.footnote).foregroundStyle(.secondary)
             }
-            HStack {
-                Button("거부", role: .destructive) { answer(false) }.buttonStyle(.bordered)
-                Button("허용") { answer(true) }.buttonStyle(.borderedProminent)
+            AdaptiveStack {
+                Button("거부", role: .destructive) { answered = false; answer(false) }.buttonStyle(.bordered).tint(Tone.danger)
+                Button("허용") { answered = true; answer(true) }.buttonStyle(.borderedProminent)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .card(Tone.attention)
+        .sensoryFeedback(trigger: answered) { _, now in now.map { $0 ? .success : .impact } }
     }
 }
 
@@ -221,11 +272,11 @@ struct QuestionCard: View {
     private var ready: Bool { questions.indices.allSatisfy { !answer($0).isEmpty } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Space.l) {
             ForEach(Array(questions.enumerated()), id: \.offset) { i, q in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Space.s) {
                     if let h = q.header { Text(h).font(.caption).foregroundStyle(.secondary) }
-                    Text(q.question).font(.subheadline.weight(.medium))
+                    Text(q.question).font(Face.cardTitle)
                     ForEach(q.options, id: \.label) { o in
                         let on = picked[i]?.contains(o.label) == true
                         Button { toggle(i, o.label, multi: q.multiSelect) } label: {
@@ -239,13 +290,17 @@ struct QuestionCard: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .frame(minHeight: Size.tap)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
                     }
                     TextField("직접 입력", text: Binding(get: { typed[i] ?? "" }, set: { typed[i] = $0 }))
                         .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("\(q.question) 직접 입력")
                 }
             }
-            HStack {
-                Button("건너뛰기", role: .destructive) { done(nil) }.buttonStyle(.bordered)
+            AdaptiveStack {
+                Button("건너뛰기", role: .destructive) { done(nil) }.buttonStyle(.bordered).tint(Tone.danger)
                 Button("답하기") {
                     var out: [String: String] = [:]
                     for (i, q) in questions.enumerated() { out[q.question] = answer(i) }
@@ -254,9 +309,8 @@ struct QuestionCard: View {
                 .buttonStyle(.borderedProminent).disabled(!ready)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+        .card(Tone.info)
+        .sensoryFeedback(.selection, trigger: picked)
     }
 
     private func toggle(_ i: Int, _ label: String, multi: Bool) {

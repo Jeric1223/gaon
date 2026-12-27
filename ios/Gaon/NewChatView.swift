@@ -8,6 +8,7 @@ struct NewChatView: View {
     let opened: (String) -> Void
     @Environment(GaonModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var type
     @State private var place: String?
     @State private var agent = "claude"
     @State private var modelId: String?
@@ -20,6 +21,7 @@ struct NewChatView: View {
         let picked = chosen?.models.first { $0.id == modelId }
         NavigationStack {
             Form {
+                if model.link != .online { Section { Label("맥과 끊겼습니다. 다시 붙으면 열 수 있습니다.", systemImage: "wifi.slash").foregroundStyle(Tone.attention) } }
                 Section {
                     Picker("워크스페이스", selection: Binding(get: { ws?.id }, set: { place = $0 })) {
                         ForEach(model.workspaces) { Text($0.plain ? "일반 채팅" : $0.name).tag(Optional($0.id)) }
@@ -75,6 +77,6 @@ struct NewChatView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(type.isAccessibilitySize ? [.large] : [.medium, .large])
     }
 }

@@ -56,21 +56,6 @@ enum TerminalKey: Hashable {
     static let interrupt = TerminalKey.text("\u{3}")
 }
 
-/// 터미널 색. 웹의 터미널 토큰(web/src/styles.css의 --background, --foreground, --term-*)과 같은 값이다.
-struct TerminalPalette: Equatable {
-    var background: UInt32
-    var foreground: UInt32
-    /// ANSI 16색: 검정·빨강·초록·노랑·파랑·자주·청록·흰색, 그리고 밝은 색 여덟.
-    var ansi: [UInt32]
-
-    static let light = TerminalPalette(background: 0xFFFFFF, foreground: 0x13161C, ansi: [
-        0x24292F, 0xC4242B, 0x1B7A3A, 0x8F6100, 0x0B57B8, 0x8344D4, 0x13757D, 0x6B7480,
-        0x5A636E, 0xA3141F, 0x12612B, 0x744D00, 0x0A60CF, 0x6B35B3, 0x0F5F66, 0x8A939D])
-    static let dark = TerminalPalette(background: 0x131519, foreground: 0xEDEFF2, ansi: [
-        0x4B525C, 0xF87A70, 0x45B85C, 0xD6A02C, 0x5EA8FB, 0xBD8EFB, 0x3FC2CC, 0xB4BCC6,
-        0x7D858F, 0xFFA39A, 0x5FD174, 0xE6B84A, 0x80C1FF, 0xD5ADFF, 0x5CD3DB, 0xEEF3F8])
-}
-
 /// 터미널에 나온 주소를 눌렀을 때. 화면의 글과 다른 곳을 가리킬 수 있어 웹 주소만, 확인을 받고 연다.
 func webLink(_ link: String) -> URL? {
     guard let url = URL(string: link), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host()?.isEmpty == false else { return nil }

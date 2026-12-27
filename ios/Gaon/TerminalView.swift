@@ -10,6 +10,8 @@ final class TerminalController {
     /// 누른 주소. 확인을 받고 연다.
     var link: URL?
     private(set) var state = TerminalLink()
+    /// 셸의 출력을 한 번이라도 받았다.
+    private(set) var started = false
 
     @ObservationIgnored var feed: ((_ text: String, _ replay: Bool) -> Void)?
     @ObservationIgnored var press: ((TerminalKey) -> Void)?
@@ -21,9 +23,14 @@ final class TerminalController {
     func sized(_ cols: Int, _ rows: Int) { state.sized(cols: cols, rows: rows).map { act?($0) } }
     func connected(_ on: Bool) { state.connected(on).map { act?($0) } }
     func input(_ data: String) { if !state.exited { output?(data) } }
-    func exited() { state.exit() }
+    func received(_ text: String, replay: Bool) {
+        started = true
+        feed?(text, replay)
+    }
+    func exited() { state.exit(); started = true }
 
     func restart() {
+        started = false
         feed?("", true)
         state.restart().map { act?($0) }
         focus?()
@@ -50,8 +57,16 @@ struct TerminalView: View {
         if let ws = model.workspaceState(workspaceKey), model.terminalAllowed {
             let palette = scheme == .dark ? TerminalPalette.dark : .light
             TerminalSurface(controller: controller, fontSize: fontSize, palette: palette)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, Space.xs)
                 .background(Color(hex: palette.background))
+                .overlay {
+                    if let why = model.errors["term.open"] {
+                        Failed(title: "셸을 열지 못했습니다", reason: why) { controller.restart() }.background(.background)
+                    } else if !controller.started, model.link == .online {
+                        Loading("맥에서 셸을 여는 중")
+                    }
+                }
+                .statusBanner()
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(spacing: 0) {
                         if controller.state.exited { ended }
@@ -101,7 +116,7 @@ struct TerminalView: View {
             Spacer()
             Button("다시 열기") { controller.restart() }.buttonStyle(.borderedProminent).controlSize(.small)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, Space.l).padding(.vertical, Space.m)
         .background(.bar)
     }
 }
@@ -131,7 +146,7 @@ private struct TerminalKeys: View {
     var body: some View {
         HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
+                HStack(spacing: Space.s) {
                     ForEach(Self.before) { button($0) }
                     Button { controller.toggleControl() } label: { cap("ctrl", nil, on: controller.control) }
                         .accessibilityLabel("Control")
@@ -139,14 +154,15 @@ private struct TerminalKeys: View {
                     ForEach(Self.arrows) { button($0).buttonRepeatBehavior(.enabled) }
                     ForEach(Self.after) { button($0) }
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, Space.m)
             }
             Button { controller.press?(.hideKeyboard) } label: { cap("키보드", "keyboard", on: false) }
                 .accessibilityLabel("키보드 보이기 또는 숨기기")
-                .padding(.horizontal, 8)
+                .padding(.horizontal, Space.m)
         }
         .buttonStyle(.plain)
-        .padding(.vertical, 6)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge) // 키 줄이 화면을 다 차지하지 않게
+        .padding(.vertical, Space.s)
         .background(.bar)
         .sensoryFeedback(.selection, trigger: controller.control)
     }
@@ -159,15 +175,12 @@ private struct TerminalKeys: View {
         Group {
             if let icon { Image(systemName: icon) } else { Text(label) }
         }
-        .font(.callout.monospaced())
-        .frame(minWidth: 40, minHeight: 40)
-        .padding(.horizontal, 2)
-        .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-        .background(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 8))
+        .font(Face.address)
+        .frame(minWidth: Size.tap, minHeight: Size.tap)
+        .padding(.horizontal, Space.xxs)
+        .foregroundStyle(on ? AnyShapeStyle(Tone.onAccent) : AnyShapeStyle(.primary))
+        .background(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: Radius.s))
         .contentShape(.rect)
     }
 }
 
-extension Color {
-    init(hex: UInt32) { self.init(red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255) }
-}

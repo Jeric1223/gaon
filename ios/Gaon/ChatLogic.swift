@@ -42,6 +42,10 @@ func chatLines(_ items: [ChatItem]) -> [ChatLine] {
     return out
 }
 
+/// 앞에서 몇 줄을 보일 때만 그릴지. LazyVStack은 안 보이는 줄의 높이를 어림잡아, 글자가 크면 끝으로 내렸을 때 빈 자리가 보인다.
+/// 끝의 20~39줄은 늘 그려 높이를 정확히 안다. 답이 올 때마다 줄이 옮겨 가지 않게 20줄씩 넘긴다.
+func lazySplit(_ count: Int) -> Int { max(0, count / 20 - 1) * 20 }
+
 /// 도구 줄에 붙일 한 줄 요약. 맥 화면(web/src/tools.ts의 toolSummary)과 같은 규칙.
 func toolSummary(_ name: String, _ input: JSONValue?) -> String {
     guard case .object(let o)? = input else { return "" }
@@ -101,11 +105,10 @@ func filterCommands(_ list: [SlashCommand], _ query: String) -> [SlashCommand] {
 /// 채팅별로 쓰다 만 글. 앱을 껐다 켜도 남고, 맥을 다시 켜면 바뀌는 연결 id는 쓰지 않는다.
 struct Drafts: Codable, Equatable {
     private var texts: [String: String] = [:]
-    private static func key(_ c: ChatState) -> String { "\(c.workspaceId)|\(c.chatId)" }
 
     subscript(_ c: ChatState) -> String {
-        get { texts[Self.key(c)] ?? "" }
-        set { texts[Self.key(c)] = newValue.isEmpty ? nil : newValue }
+        get { texts[c.stableKey] ?? "" }
+        set { texts[c.stableKey] = newValue.isEmpty ? nil : newValue }
     }
 }
 

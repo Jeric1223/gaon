@@ -15,9 +15,15 @@ xcrun swiftc -typecheck $SOURCES \
   -Fsystem "$SUPPORT/System/Library/Frameworks" -I "$SUPPORT/usr/lib/swift" -L "$SUPPORT/usr/lib/swift" \
   -swift-version 6 -parse-as-library -module-name Gaon
 
-echo "로직 검사(Models, Feed, ChatLogic, Markdown, PairLink, TerminalLogic, Changes)…"
+echo "모양 값이 Theme.swift에만 있는지…"
+if grep -nE '\b(Color)?\.(red|green|blue|orange|yellow|purple|pink|gray|white|black|accentColor)\b|[sS]pacing: [1-9]|cornerRadius: [0-9]|lineWidth: [0-9]|\.padding\([^)]*\b[1-9][0-9]*\)|\.system\(size:|[^a-zA-Z]opacity\([0-9.]|(width|height|Width|Height): [1-9]|minLength: [1-9]|Color\(\.|hex: 0x' $(grep -l SwiftUI Gaon/*.swift | grep -v Theme.swift); then
+  echo "위 값을 Gaon/Theme.swift의 토큰으로 바꾸세요" >&2
+  exit 1
+fi
+
+echo "로직 검사(Models, Feed, ChatLogic, Outbox, Markdown, PairLink, TerminalLogic, Changes, Theme)…"
 OUT=$(mktemp -d)
-xcrun swiftc Gaon/Models.swift Gaon/Feed.swift Gaon/ChatLogic.swift Gaon/Markdown.swift Gaon/PairLink.swift Gaon/TerminalLogic.swift Gaon/Changes.swift Tests/main.swift -o "$OUT/logic" -swift-version 6 -module-name Logic
+xcrun swiftc Gaon/Models.swift Gaon/Feed.swift Gaon/ChatLogic.swift Gaon/Outbox.swift Gaon/Markdown.swift Gaon/PairLink.swift Gaon/TerminalLogic.swift Gaon/Changes.swift Gaon/Theme.swift Tests/main.swift -o "$OUT/logic" -swift-version 6 -module-name Logic
 "$OUT/logic"
 rm -rf "$OUT"
 echo "OK"

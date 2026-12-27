@@ -7,16 +7,16 @@ struct PairView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: Space.xxl) {
                 Image(systemName: "laptopcomputer.and.iphone")
-                    .font(.system(size: 52, weight: .light))
+                    .font(Face.hero).imageScale(.large)
                     .foregroundStyle(.tint)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Space.m) {
                     Text("맥의 가온과 연결").font(.largeTitle.bold())
                     Text("맥에서 하던 채팅을 보고, 메시지를 보냅니다.").foregroundStyle(.secondary)
                 }
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: Space.l) {
                     Label("맥과 아이폰을 같은 Wi-Fi 또는 Tailscale에 둡니다", systemImage: "1.circle.fill")
                     Label("맥에서 가온 설정 → 폰 → 연결하기를 누릅니다", systemImage: "2.circle.fill")
                     Label("맥에 보이는 QR을 찍습니다", systemImage: "3.circle.fill")
@@ -24,12 +24,12 @@ struct PairView: View {
                 .font(.callout)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(24)
-            .padding(.top, 40)
+            .padding(Space.xxl)
+            .padding(.top, Space.wide)
         }
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 12) {
+            VStack(spacing: Space.l) {
                 Button { scanning = true } label: {
                     Label("QR 스캔", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
                 }
@@ -37,7 +37,7 @@ struct PairView: View {
                 Button("링크 붙여넣기") { pasting = true }
             }
             .controlSize(.large)
-            .padding(24)
+            .padding(Space.xxl)
             .background(.background)
         }
         .fullScreenCover(isPresented: $scanning) { ScanView() }
@@ -69,7 +69,7 @@ struct PasteLinkView: View {
                 } footer: {
                     Text("맥의 가온 설정 → 폰에서 '링크 복사'를 누른 뒤 붙여 넣으세요.")
                 }
-                if let error { Section { Text(error).foregroundStyle(.red) } }
+                if let error { Section { Text(error).foregroundStyle(Tone.danger) } }
             }
             .navigationTitle("링크 붙여넣기")
             .navigationBarTitleDisplayMode(.inline)

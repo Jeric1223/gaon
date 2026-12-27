@@ -109,8 +109,6 @@ struct ReadMarks: Codable, Equatable {
     private var seen: [String: Double] = [:]
     private var started = false
 
-    private static func key(_ c: ChatState) -> String { "\(c.workspaceId)|\(c.chatId)" }
-
     /// 처음 연결했을 때 이미 있던 대화는 읽은 것으로 친다. 기준을 잡았으면 true.
     mutating func begin(_ chats: [ChatState]) -> Bool {
         guard !started else { return false }
@@ -121,13 +119,13 @@ struct ReadMarks: Codable, Equatable {
 
     func isUnread(_ c: ChatState) -> Bool {
         guard started, !c.busy, let at = c.updatedAt else { return false }
-        return at > (seen[Self.key(c)] ?? 0)
+        return at > (seen[c.stableKey] ?? 0)
     }
 
     /// 지금까지의 대화를 봤다. 달라진 게 있으면 true.
     mutating func see(_ c: ChatState) -> Bool {
-        guard let at = c.updatedAt, at > (seen[Self.key(c)] ?? 0) else { return false }
-        seen[Self.key(c)] = at
+        guard let at = c.updatedAt, at > (seen[c.stableKey] ?? 0) else { return false }
+        seen[c.stableKey] = at
         return true
     }
 }

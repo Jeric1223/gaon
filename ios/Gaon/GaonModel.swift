@@ -14,7 +14,15 @@ final class GaonModel {
 
     private(set) var pairing: Pairing?
     private(set) var workspaces: [WorkspaceState] = []
-    private(set) var link: Link = .offline
+    private(set) var link: Link = .offline { didSet { if link != oldValue { linkChanged() } } }
+    /// 붙어 있다가 끊긴 채 조금 지났다. 화면은 마지막 내용을 남기고 띠로 알린다(잠깐 끊긴 것은 알리지 않는다).
+    private(set) var cut = false
+    /// 주소를 모두 시도했지만 맥에 닿지 못했다. 다시 붙거나 다시 시도하기 전까지.
+    private(set) var unreachable = false
+    /// 맥에서 마지막으로 받은 시각.
+    private(set) var heardAt: Date?
+    /// 끊겼다가 다시 붙은 횟수(햅틱).
+    private(set) var reconnects = 0
     /// 이 기기가 맥의 셸(터미널)을 쓸 수 있는지. 맥에서 링크를 만들 때 "터미널 허용"을 켠 기기만 true.
     private(set) var terminalAllowed = false
     /// 맥이 이 기기의 키를 거부했다(맥에서 연결을 해제했다). 다시 연결하기 전까지 화면이 알린다.
@@ -29,11 +37,11 @@ final class GaonModel {
     private(set) var usageAt: Date?
     /// 사용량을 물었고 아직 답이 없다.
     private(set) var usageAsked = false
-    /// 응답 중에 입력해 둔 말. 응답이 끝나면 차례로 보낸다.
-    private(set) var queue = SendQueue()
+    /// 맥에 들어갔는지 아직 모르거나 들어가지 못한 메시지와, 응답이 끝나면 보낼 말. 앱을 껐다 켜도 남는다.
+    private(set) var outbox = Outbox() { didSet { if outbox != oldValue { try? Self.outboxFile.save(outbox) } } }
     /// 채팅별로 쓰다 만 글과 붙여 둔 사진. 글만 앱을 껐다 켜도 남는다.
     private(set) var drafts = Drafts()
-    private(set) var photos: [String: [OutgoingImage]] = [:]
+    private(set) var photos: [String: [OutgoingImage]] = [:] // stableKey별
     private(set) var goals: [GoalState] = []
     /// 연결마다 고를 수 있는 에이전트와 모델.
     private(set) var agents: [String: [AgentChoice]] = [:]
@@ -45,18 +53,25 @@ final class GaonModel {
     private(set) var opening: Set<String> = []
     /// 이 기기가 바뀐 파일을 볼 수 있는지. 맥에서 언제든 켜고 끈다.
     private(set) var changesAllowed = false
-    /// 워크스페이스 키별 바뀐 파일과, 열어 본 파일의 diff(diffKey → 답).
+    /// 바뀐 파일(changesKey별)과, 열어 본 파일의 diff(diffKey별).
     private(set) var changes: [String: ChangeList] = [:]
     private(set) var diffs: [String: DiffAnswer] = [:]
     /// 지금 보고 있는 터미널 화면(termId → 화면).
     private var terminals: [String: TerminalController] = [:]
-    /// 서버가 돌려준 명령 오류(phone.error). 화면이 읽고 지운다.
+    /// 맥이 돌려준 명령 오류 가운데 보여 줄 화면이 따로 없는 것. 띠로 알리고 누르면 지운다.
     var notice: String?
+    /// 보여 줄 화면이 있는 명령의 오류(명령 → 이유). 그 명령을 다시 보내면 지운다.
+    private(set) var errors: [String: String] = [:]
+    private static let ownScreen: Set<String> = ["changes.list", "changes.diff", "chat.tool", "chat.open", "term.open"]
 
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// 스냅샷을 다시 받아도 없던 채팅.
     @ObservationIgnored private var unknown: Set<String> = []
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
+    @ObservationIgnored private var cutTimer: Task<Void, Never>?
+    /// 이번 연결에서 첫 스냅샷을 받았다.
+    @ObservationIgnored private var synced = false
+    private static let outboxFile = OutboxFile(url: URL.applicationSupportDirectory.appending(path: "outbox.json"))
 
     var isPaired: Bool { pairing != nil }
 
@@ -67,6 +82,7 @@ final class GaonModel {
             pairing = saved
             if let data = UserDefaults.standard.data(forKey: Self.marksDefaults) { marks = (try? JSONDecoder().decode(ReadMarks.self, from: data)) ?? ReadMarks() }
             if let data = UserDefaults.standard.data(forKey: Self.draftsDefaults) { drafts = (try? JSONDecoder().decode(Drafts.self, from: data)) ?? Drafts() }
+            outbox = Self.outboxFile.load()
         }
     }
 
@@ -100,7 +116,11 @@ final class GaonModel {
         workspaces = []
         terminalAllowed = false
         dropChanges()
-        queue.clear()
+        outbox = Outbox()
+        heardAt = nil
+        unreachable = false
+        errors = [:]
+        notice = nil
         terminals = [:]
         usage = nil
         usageAt = nil
@@ -137,8 +157,11 @@ final class GaonModel {
             while !Task.isCancelled {
                 guard let self else { return }
                 let reached = await self.session(pairing: pairing, key: key)
-                attempt = reached ? 0 : min(attempt + 1, 5)
+                // 끊고 새로 붙이는 중이면 새 연결의 상태를 건드리지 않는다.
+                guard !Task.isCancelled else { return }
                 self.link = .offline
+                if reached { self.lost() } else { self.unreachable = !self.revoked }
+                attempt = reached ? 0 : min(attempt + 1, 3)
                 try? await Task.sleep(for: .seconds(Double(1 << attempt)))
             }
         }
@@ -150,6 +173,64 @@ final class GaonModel {
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
         link = .offline
+        lost()
+        cutTimer?.cancel()
+        cutTimer = nil
+        cut = false
+    }
+
+    /// 기다리지 않고 지금 다시 붙인다.
+    func retry() {
+        let shown = cut
+        disconnect()
+        cut = shown
+        unreachable = false
+        connect()
+    }
+
+    /// 당겨서 새로고침. 끊겨 있으면 다시 붙인다.
+    func refresh() { if link == .online { sync() } else { retry() } }
+
+    private func linkChanged() {
+        if link == .online {
+            cutTimer?.cancel()
+            cutTimer = nil
+            if cut { reconnects += 1 }
+            cut = false
+            unreachable = false
+        } else if !cut, cutTimer == nil, heardAt != nil {
+            cutTimer = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled, let self else { return }
+                self.cutTimer = nil
+                self.cut = self.link != .online && !self.revoked
+            }
+        }
+    }
+
+    /// 연결이 끊겨 답을 받을 수 없게 된 것을 정리한다. 보이던 내용은 그대로 둔다.
+    private func lost() {
+        synced = false
+        outbox.lost()
+        usageAsked = false
+        if !opening.isEmpty {
+            opening = []
+            errors["chat.open"] = "맥과 끊겨 채팅이 열렸는지 모릅니다. 다시 붙으면 채팅 목록에서 확인하세요."
+        }
+    }
+
+    /// 답이 없는 소켓은 끊긴 줄 모르고 남는다(와이파이가 바뀌었거나 맥이 잠든 경우). 주기적으로 물어 끊는다.
+    private nonisolated static func watch(_ task: URLSessionWebSocketTask) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(15))
+            guard !Task.isCancelled else { return }
+            let alive = await withCheckedContinuation { c in
+                let once = Once { c.resume(returning: $0) }
+                task.sendPing { once($0 == nil) }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 15) { once(false) }
+            }
+            if !alive { return task.cancel(with: .goingAway, reason: nil) }
+        }
     }
 
     /// 주소를 차례로 시도해 한 번 연결해 끊길 때까지 읽는다. 스냅샷을 한 번이라도 받았으면 true.
@@ -167,6 +248,8 @@ final class GaonModel {
             link = .connecting
             task.resume()
             var reached = false
+            var beat: Task<Void, Never>?
+            defer { beat?.cancel() }
             while !Task.isCancelled, let msg = try? await task.receive() {
                 guard case .string(let text) = msg,
                       let m = try? JSONDecoder().decode(WireServerMsg.self, from: Data(text.utf8)) else { continue }
@@ -175,7 +258,9 @@ final class GaonModel {
                     link = .online
                     revoked = false
                     sendPushToken()
+                    beat = Task.detached { await Self.watch(task) }
                 }
+                heardAt = .now
                 handle(m)
             }
             task.cancel(with: .goingAway, reason: nil)
@@ -184,7 +269,11 @@ final class GaonModel {
         }
         if refused, !Task.isCancelled {
             revoked = true
+            cut = false
             workspaces = []
+            goals = []
+            toolDetails = [:]
+            dropChanges()
         }
         return false
     }
@@ -202,12 +291,22 @@ final class GaonModel {
             unknown.subtract(workspaces.flatMap(\.chats).map(\.id))
             opening.subtract(workspaces.flatMap(\.chats).map(\.id))
             if marks.begin(workspaces.flatMap(\.chats)) { saveMarks() }
+            if !synced { synced = true; verifySent() }
         case "phone.event":
             if let connId = m.connId, let msg = m.msg { apply(connId: connId, msg, at: m.at) }
         case "phone.error":
-            notice = m.message
-            opening = []
+            if let id = m.sendId {
+                outbox.fail(id, m.message ?? Outbox.notDelivered)
+            } else if let cmd = m.cmd, Self.ownScreen.contains(cmd) {
+                errors[cmd] = m.message
+            } else {
+                notice = m.message
+            }
+            // 예전 맥은 어떤 명령이 실패했는지 알려 주지 않는다.
+            if m.cmd == nil || m.cmd == "chat.open" { opening = [] }
             sync()
+        case "phone.sent":
+            outbox.checked(asked: m.asked ?? [], entered: m.ids ?? [])
         default:
             break
         }
@@ -223,6 +322,7 @@ final class GaonModel {
             chat.harness = c.harness
             chat.model = c.model
             chat.effort = c.effort
+            chat.worktree = c.worktree ?? false
             chat.pending = c.pending.map { PendingPermission($0) }
             return chat
         }
@@ -238,6 +338,7 @@ final class GaonModel {
             mutate(connId, msg) { $0.apply(event); $0.updatedAt = at ?? $0.updatedAt }
             if event.type == "done" { flushQueue(connId, msg) }
         case "chat.user":
+            outbox.entered(sendId: msg.sendId, fromPhone: msg.from == "phone", workspaceId: msg.workspaceId, chatId: msg.chatId, text: msg.text)
             mutate(connId, msg) { $0.apply(WireItem(type: "user", text: msg.text, imageCount: msg.imageCount)); $0.updatedAt = at ?? $0.updatedAt }
         case "chat.transcript":
             mutate(connId, msg) { chat in
@@ -280,16 +381,16 @@ final class GaonModel {
             usageAsked = false
         case "term.data":
             guard let id = msg.termId else { return }
-            terminals[id]?.feed?(msg.data ?? "", msg.replay == true) // 보고 있는 터미널만 그린다. 다시 열면 맥이 지난 출력을 준다.
+            terminals[id]?.received(msg.data ?? "", replay: msg.replay == true) // 보고 있는 터미널만 그린다. 다시 열면 맥이 지난 출력을 준다.
         case "term.exit":
             guard let id = msg.termId else { return }
             terminals[id]?.exited()
         case "changes":
             guard let w = msg.workspaceId else { return }
-            changes["\(connId)|\(w)"] = ChangeList(repo: msg.repo ?? false, branch: msg.branch ?? "", files: msg.files ?? [], truncated: msg.truncated ?? false)
+            changes[Self.changesKey("\(connId)|\(w)", msg.chatId)] = ChangeList(repo: msg.repo ?? false, branch: msg.branch ?? "", files: msg.files ?? [], truncated: msg.truncated ?? false)
         case "changes.diff":
             guard let w = msg.workspaceId, let path = msg.path else { return }
-            diffs["\(connId)|\(w)|\(path)"] = DiffAnswer(diff: msg.diff, error: msg.error)
+            diffs[Self.diffKey("\(connId)|\(w)", msg.chatId, path)] = DiffAnswer(diff: msg.diff, error: msg.error)
         default:
             break
         }
@@ -314,11 +415,9 @@ final class GaonModel {
 
     // MARK: 폰 → 서버
 
-    func workspaceState(_ key: String) -> WorkspaceState? { workspaces.first { $0.id == key } }
+    func workspaceState(_ key: String) -> WorkspaceState? { findKeyed(workspaces, key) }
 
-    func chat(_ key: String) -> ChatState? {
-        workspaces.lazy.flatMap(\.chats).first { $0.id == key }
-    }
+    func chat(_ key: String) -> ChatState? { findKeyed(workspaces.flatMap(\.chats), key) }
 
     /// 맥이 가진 요금제 사용량을 묻는다. 맥이 모르면 답이 오지 않으므로 잠시 뒤 기다림을 거둔다.
     func askUsage() {
@@ -353,31 +452,61 @@ final class GaonModel {
         UserDefaults.standard.set(try? JSONEncoder().encode(drafts), forKey: Self.draftsDefaults)
     }
 
-    func photos(_ chat: ChatState) -> [OutgoingImage] { photos[chat.id] ?? [] }
-    func addPhoto(_ image: OutgoingImage, in chat: ChatState) { photos[chat.id, default: []].append(image) }
-    func removePhoto(_ id: UUID, in chat: ChatState) { photos[chat.id]?.removeAll { $0.id == id } }
+    func photos(_ chat: ChatState) -> [OutgoingImage] { photos[chat.stableKey] ?? [] }
+    func addPhoto(_ image: OutgoingImage, in chat: ChatState) { photos[chat.stableKey, default: []].append(image) }
+    func removePhoto(_ id: UUID, in chat: ChatState) { photos[chat.stableKey]?.removeAll { $0.id == id } }
 
     /// 쓴 글과 사진을 보낸다. 응답 중이면 대기열에 쌓는다. 연결이 끊겨 있으면 보내지 않고 입력창에 그대로 둔다.
     func sendDraft(in chat: ChatState) {
         let message = Outgoing(text: draft(chat).trimmingCharacters(in: .whitespacesAndNewlines), images: photos(chat))
         guard link == .online, !message.text.isEmpty || !message.images.isEmpty else { return }
         setDraft("", in: chat)
-        photos[chat.id] = nil
-        if chat.busy { queue.enqueue(message, key: chat.id) } else { sendNow(message, in: chat) }
+        photos[chat.stableKey] = nil
+        if chat.busy { outbox.queue.enqueue(message, key: chat.stableKey) } else { sendNow(message, in: chat) }
     }
 
-    func dequeue(at index: Int, in chat: ChatState) { queue.remove(at: index, key: chat.id) }
+    func dequeue(at index: Int, in chat: ChatState) { outbox.queue.remove(at: index, key: chat.stableKey) }
 
     /// 응답이 실패로 끝나면 대기열은 저절로 이어지지 않는다. 사용자가 눌러 다음 말을 보낸다.
     func sendQueued(in chat: ChatState) {
-        guard link == .online, !chat.busy, let next = queue.next(chat.id) else { return }
+        guard link == .online, !chat.busy, let next = outbox.queue.next(chat.stableKey) else { return }
         sendNow(next, in: chat)
     }
 
-    private func sendNow(_ message: Outgoing, in chat: ChatState) {
-        var msg: [String: Any] = ["type": "chat.send", "text": message.text, "workspaceId": chat.workspaceId, "chatId": chat.chatId]
+    private func sendNow(_ message: Outgoing, in chat: ChatState) { transmit(outbox.add(message, to: chat), in: chat) }
+
+    /// 들어가지 못한 메시지를 같은 번호로 다시 보낸다. 사실은 들어갔었다면 맥이 다시 넣지 않고 들어갔다고만 알린다.
+    func resend(_ item: OutboxItem) {
+        guard link == .online, let chat = chat(of: item), !chat.busy, let again = outbox.resend(item.id) else { return }
+        transmit(again, in: chat)
+    }
+
+    func discard(_ item: OutboxItem) { outbox.remove(item.id) }
+
+    func chat(of item: OutboxItem) -> ChatState? { workspaces.lazy.flatMap(\.chats).first { $0.stableKey == item.key } }
+
+    /// 끊긴 사이에 보낸 것이 채팅에 들어갔는지 묻는다.
+    private func verifySent() {
+        let ids = Array(outbox.unconfirmed.prefix(100))
+        guard !ids.isEmpty else { return }
+        write(["type": "phone.sent", "ids": ids])
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            if self?.link == .online { self?.outbox.unanswered(ids) }
+        }
+    }
+
+    private func transmit(_ item: OutboxItem, in chat: ChatState) {
+        let message = item.message
+        var msg: [String: Any] = ["type": "chat.send", "text": message.text, "workspaceId": chat.workspaceId, "chatId": chat.chatId, "sendId": item.id.uuidString]
         if !message.images.isEmpty { msg["images"] = message.images.map { ["data": $0.data.base64EncodedString(), "mediaType": $0.mediaType] } }
         command(chat, msg)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            guard let self, self.outbox.late(item.id), self.link == .online else { return }
+            self.verifySent()
+            self.sync()
+        }
         // 맥의 답이 오기 전에 또 보내 거절되지 않게 응답 중으로 본다. 거절되면 스냅샷이 되돌린다.
         if let wi = workspaces.firstIndex(where: { $0.connId == chat.connId && $0.workspaceId == chat.workspaceId }),
            let ci = workspaces[wi].chats.firstIndex(where: { $0.id == chat.id }) { workspaces[wi].chats[ci].busy = true }
@@ -387,7 +516,7 @@ final class GaonModel {
     private func flushQueue(_ connId: String, _ msg: WireEventMsg) {
         guard let wid = msg.workspaceId, let cid = msg.chatId,
               let chat = workspaces.first(where: { $0.connId == connId && $0.workspaceId == wid })?.chats.first(where: { $0.chatId == cid }),
-              let next = queue.next(chat.id) else { return }
+              !outbox.holds(chat), let next = outbox.queue.next(chat.stableKey) else { return }
         sendNow(next, in: chat)
     }
 
@@ -468,16 +597,18 @@ final class GaonModel {
 
     // MARK: 변경 보기
 
-    static func diffKey(_ ws: WorkspaceState, _ path: String) -> String { "\(ws.id)|\(path)" }
+    // chatId는 worktree에서 도는 채팅일 때만. 어느 폴더인지는 맥이 안다.
+    static func changesKey(_ workspaceKey: String, _ chatId: String?) -> String { "\(workspaceKey)|\(chatId ?? "")" }
+    static func diffKey(_ workspaceKey: String, _ chatId: String?, _ path: String) -> String { "\(changesKey(workspaceKey, chatId))|\(path)" }
 
-    func askChanges(_ ws: WorkspaceState) {
-        guard changesAllowed else { return }
-        command(connId: ws.connId, ["type": "changes.list", "workspaceId": ws.workspaceId])
-    }
+    func askChanges(_ ws: WorkspaceState, _ chatId: String?) { ask("changes.list", ws, chatId, [:]) }
+    func askDiff(_ ws: WorkspaceState, _ chatId: String?, _ path: String) { ask("changes.diff", ws, chatId, ["path": path]) }
 
-    func askDiff(_ ws: WorkspaceState, _ path: String) {
-        guard changesAllowed else { return }
-        command(connId: ws.connId, ["type": "changes.diff", "workspaceId": ws.workspaceId, "path": path])
+    private func ask(_ type: String, _ ws: WorkspaceState, _ chatId: String?, _ more: [String: String]) {
+        guard changesAllowed, link == .online else { return }
+        var msg = more.merging(["type": type, "workspaceId": ws.workspaceId]) { $1 }
+        msg["chatId"] = chatId
+        command(connId: ws.connId, msg)
     }
 
     /// 맥에서 끄면 받아 둔 내용도 지운다.
@@ -504,6 +635,7 @@ final class GaonModel {
     private func command(_ chat: ChatState, _ msg: [String: Any]) { command(connId: chat.connId, msg) }
 
     private func command(connId: String, _ msg: [String: Any]) {
+        if let type = msg["type"] as? String { errors[type] = nil }
         write(["type": "phone.cmd", "connId": connId, "msg": msg])
     }
 
@@ -511,5 +643,16 @@ final class GaonModel {
         guard let socket, let data = try? JSONSerialization.data(withJSONObject: object),
               let text = String(data: data, encoding: .utf8) else { return }
         socket.send(.string(text)) { _ in }
+    }
+}
+
+/// 여러 곳에서 부를 수 있는 답을 한 번만 넘긴다. 핑의 답은 끊길 때 또 불릴 수 있다.
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done: ((Bool) -> Void)?
+    init(_ done: @escaping (Bool) -> Void) { self.done = done }
+    func callAsFunction(_ value: Bool) {
+        let run = lock.withLock { defer { done = nil }; return done }
+        run?(value)
     }
 }

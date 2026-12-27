@@ -19,15 +19,15 @@ struct ChatsView: View {
                         if ws.chats.isEmpty { Text("열린 채팅이 없습니다").foregroundStyle(.secondary) }
                         ForEach(ws.chats) { chat in
                             NavigationLink(value: chat.id) { ChatRow(chat: chat) }
-                                .swipeActions { Button("닫기", role: .destructive) { model.closeChat(chat) } }
+                                .swipeActions { Button("닫기", role: .destructive) { model.closeChat(chat) }.tint(Tone.danger).disabled(model.link != .online) }
                         }
                         if !searching {
-                            Button { creating = NewChat(workspaceKey: ws.id) } label: { Label("새 채팅", systemImage: "plus") }
+                            Button { creating = NewChat(workspaceKey: ws.id) } label: { Label("새 채팅", systemImage: "plus") }.disabled(model.link != .online)
                             if model.terminalAllowed {
                                 NavigationLink(value: TerminalRoute(workspaceKey: ws.id)) { Label("터미널", systemImage: "terminal") }
                             }
                             if model.changesAllowed, !ws.plain {
-                                NavigationLink(value: ChangesRoute(workspaceKey: ws.id)) { Label("변경 보기", systemImage: "plus.forwardslash.minus") }
+                                NavigationLink(value: ChangesRoute(workspaceKey: ws.id, chatId: nil)) { Label("변경 보기", systemImage: "plus.forwardslash.minus") }
                             }
                         }
                     }
@@ -37,12 +37,10 @@ struct ChatsView: View {
                 if model.workspaces.isEmpty { EmptyState(title: "열린 워크스페이스가 없습니다", icon: "folder", text: "맥의 가온에서 워크스페이스를 여세요.") }
                 else if shown.isEmpty { ContentUnavailableView.search(text: query) }
             }
+            .statusBanner()
             .navigationTitle("채팅")
             .searchable(text: $query, prompt: "이름이나 내용 찾기")
-            .navigationDestination(for: String.self) { ChatView(key: $0) }
-            .navigationDestination(for: TerminalRoute.self) { TerminalView(workspaceKey: $0.workspaceKey) }
-            .navigationDestination(for: ChangesRoute.self) { ChangesView(workspaceKey: $0.workspaceKey) }
-            .navigationDestination(for: DiffRoute.self) { DiffView(route: $0) }
+            .gaonDestinations()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { LinkDot(link: model.link) }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -51,7 +49,7 @@ struct ChatsView: View {
                 }
             }
             .sheet(item: $creating) { n in NewChatView(workspaceKey: n.workspaceKey) { path.append($0) } }
-            .refreshable { model.sync() }
+            .refreshable { model.refresh() }
         }
     }
 }

@@ -13,6 +13,8 @@ struct Composer: View {
     @State private var picks: [PhotosPickerItem] = []
     @State private var problem: String?
     @State private var sends = 0
+    @State private var stops = 0
+    @Environment(\.dynamicTypeSize) private var type
     @FocusState private var focused: Bool
 
     /// 서버(server/phone/command.ts)와 같은 한도.
@@ -23,55 +25,85 @@ struct Composer: View {
         let photos = model.photos(chat)
         let claude = (chat.harness ?? "claude") == "claude"
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.s) {
             if claude, let q = slashQuery(text) { commandList(filterCommands(model.commands[chat.workspaceId] ?? [], q)) }
             if let p = problem ?? dictation.problem {
-                Text(p).font(.footnote).foregroundStyle(.red).padding(.horizontal, 4)
+                Text(p).font(.footnote).foregroundStyle(Tone.danger).padding(.horizontal, Space.xs)
                     .onTapGesture { problem = nil; dictation.problem = nil }
             }
             queue
             if !photos.isEmpty { photoStrip(photos) }
-            HStack(alignment: .bottom, spacing: 6) {
-                if claude {
-                    PhotosPicker(selection: $picks, maxSelectionCount: Self.maxPhotos, matching: .images) {
-                        Image(systemName: "photo").font(.system(size: 20)).frame(width: 40, height: 40)
-                    }
-                    .accessibilityLabel("사진 붙이기")
+            if type.isAccessibilitySize {
+                // 글자가 아주 크면 입력칸이 한 줄을 다 쓰고, 버튼은 아래 줄로 내린다.
+                input
+                HStack(spacing: Space.m) {
+                    if claude { photoButton }
+                    micButton
+                    Spacer(minLength: 0)
+                    sendButtons(empty: empty)
                 }
-                HStack(alignment: .bottom, spacing: 0) {
-                    TextField(chat.busy ? "다음 말(대기열에 쌓입니다)" : "메시지", text: Binding(get: { model.draft(chat) }, set: { model.setDraft($0, in: chat) }), axis: .vertical)
-                        .lineLimit(1...6)
-                        .focused($focused)
-                        .accessibilityLabel("메시지")
-                        .accessibilityIdentifier("composer")
-                        .padding(.vertical, 9)
-                        .padding(.leading, 14)
-                    Button { toggleDictation() } label: {
-                        Image(systemName: dictation.listening ? "mic.fill" : "mic")
-                            .foregroundStyle(dictation.listening ? Color.red : Color.secondary)
-                            .symbolEffect(.pulse, isActive: dictation.listening)
-                            .frame(width: 40, height: 40)
-                    }
-                    .accessibilityLabel(dictation.listening ? "받아쓰기 끝내기" : "말로 쓰기")
-                }
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
-                if chat.busy {
-                    Button { model.interrupt(chat) } label: { Image(systemName: "stop.circle.fill").font(.system(size: 32)).foregroundStyle(.red).frame(width: 40, height: 40) }
-                        .accessibilityLabel("중단")
-                }
-                if !chat.busy || !empty {
-                    Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)).frame(width: 40, height: 40) }
-                        .disabled(empty || model.link != .online)
-                        .accessibilityLabel(chat.busy ? "대기열에 추가" : "보내기")
+            } else {
+                HStack(alignment: .bottom, spacing: Space.xs) {
+                    if claude { photoButton }
+                    input
+                    sendButtons(empty: empty)
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Space.m)
+        .padding(.vertical, Space.m)
         .sensoryFeedback(.impact(weight: .light), trigger: sends)
         .onChange(of: picks) { load() }
         .onChange(of: slashQuery(text) != nil, initial: true) { _, typing in if typing { model.askCommands(chat) } }
         .onDisappear { dictation.stop() }
+    }
+
+    private var input: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            TextField(chat.busy ? "다음 말(대기열에 쌓입니다)" : "메시지", text: Binding(get: { model.draft(chat) }, set: { model.setDraft($0, in: chat) }), axis: .vertical)
+                .lineLimit(1...(type.isAccessibilitySize ? 3 : 6))
+                .focused($focused)
+                .accessibilityLabel("메시지")
+                .accessibilityIdentifier("composer")
+                .padding(.vertical, Space.l)
+                .padding(.leading, Space.l)
+            if !type.isAccessibilitySize { micButton }
+        }
+        .background(Tone.card, in: RoundedRectangle(cornerRadius: Radius.xl))
+    }
+
+    private var photoButton: some View {
+        PhotosPicker(selection: $picks, maxSelectionCount: Self.maxPhotos, matching: .images) {
+            // PhotosPicker의 모양은 메인 액터 밖에서 만들어질 수 있어 iconTap()을 쓰지 않는다.
+            Image(systemName: "photo").font(.title3).frame(minWidth: Size.tap, minHeight: Size.tap).contentShape(.rect)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .accessibilityLabel("사진 붙이기")
+    }
+
+    private var micButton: some View {
+        Button { toggleDictation() } label: {
+            Image(systemName: dictation.listening ? "mic.fill" : "mic")
+                .foregroundStyle(dictation.listening ? Tone.danger : Tone.idle)
+                .symbolEffect(.pulse, isActive: dictation.listening)
+                .iconTap()
+        }
+        .accessibilityLabel(dictation.listening ? "받아쓰기 끝내기" : "말로 쓰기")
+        .sensoryFeedback(.selection, trigger: dictation.listening)
+    }
+
+    @ViewBuilder private func sendButtons(empty: Bool) -> some View {
+        if chat.busy {
+            Button { model.interrupt(chat); stops += 1 } label: { Image(systemName: "stop.circle.fill").font(.title).foregroundStyle(Tone.danger).iconTap() }
+                .disabled(model.link != .online)
+                .accessibilityLabel("중단")
+                .sensoryFeedback(.impact, trigger: stops)
+        }
+        if !chat.busy || !empty {
+            Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title).iconTap() }
+                .disabled(empty || model.link != .online)
+                .accessibilityLabel(chat.busy ? "대기열에 추가" : "보내기")
+        }
     }
 
     private func send() {
@@ -116,20 +148,20 @@ struct Composer: View {
 
     private func photoStrip(_ photos: [OutgoingImage]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: Space.m) {
                 ForEach(photos) { p in
-                    Image(uiImage: UIImage(data: p.data) ?? UIImage()).resizable().scaledToFill().frame(width: 64, height: 64)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    Image(uiImage: UIImage(data: p.data) ?? UIImage()).resizable().scaledToFill().frame(width: Size.photo, height: Size.photo)
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.m))
                         .accessibilityLabel("붙인 사진")
                         .overlay(alignment: .topTrailing) {
                             Button { model.removePhoto(p.id, in: chat) } label: {
-                                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6)).padding(4).contentShape(.rect)
+                                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(Tone.onCamera, Tone.cameraShade).padding(Space.xs).contentShape(.rect)
                             }
                             .accessibilityLabel("사진 빼기")
                         }
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, Space.xs)
         }
     }
 
@@ -141,21 +173,21 @@ struct Composer: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(list) { c in
                         Button { model.setDraft("/\(c.name) ", in: chat); focused = true } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("/\(c.name)").font(.subheadline.weight(.medium))
+                            VStack(alignment: .leading, spacing: Space.xxs) {
+                                Text("/\(c.name)").font(Face.cardTitle)
                                 if let d = c.description { Text(d).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                             }
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .padding(.horizontal, 12)
+                            .frame(maxWidth: .infinity, minHeight: Size.tap, alignment: .leading)
+                            .padding(.horizontal, Space.l)
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
-            .frame(maxHeight: 220)
+            .frame(maxHeight: Size.boxTall)
             .fixedSize(horizontal: false, vertical: true)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .background(Tone.card, in: RoundedRectangle(cornerRadius: Radius.m))
         }
     }
 
@@ -163,29 +195,29 @@ struct Composer: View {
 
     /// 응답이 끝나면 차례로 보낼 말. 응답이 실패로 끝났으면 눌러서 보낸다.
     @ViewBuilder private var queue: some View {
-        let items = model.queue.list(chat.id)
+        let items = model.outbox.queue.list(chat.stableKey)
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 HStack {
                     Text("대기 중 \(items.count)개").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if !chat.busy { Button("다음 말 보내기") { model.sendQueued(in: chat) }.font(.caption).disabled(model.link != .online) }
                 }
                 ForEach(Array(items.enumerated()), id: \.offset) { i, m in
-                    HStack(spacing: 6) {
+                    HStack(spacing: Space.s) {
                         if !m.images.isEmpty { Label("\(m.images.count)", systemImage: "photo").font(.caption).foregroundStyle(.secondary) }
                         Text(m.text.isEmpty ? "사진" : m.text).font(.footnote).lineLimit(1)
                         Spacer(minLength: 0)
-                        Button { model.dequeue(at: i, in: chat) } label: { Image(systemName: "xmark").font(.caption).frame(width: 32, height: 28).contentShape(.rect) }
+                        Button { model.dequeue(at: i, in: chat) } label: { Image(systemName: "xmark").font(.caption).iconTap() }
                             .buttonStyle(.borderless)
                             .accessibilityLabel("대기 중인 메시지 빼기: \(m.text)")
                     }
                 }
             }
-            .padding(.leading, 12)
-            .padding(.trailing, 6)
-            .padding(.vertical, 6)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.leading, Space.l)
+            .padding(.trailing, Space.s)
+            .padding(.vertical, Space.s)
+            .background(Tone.card, in: RoundedRectangle(cornerRadius: Radius.m))
         }
     }
 }

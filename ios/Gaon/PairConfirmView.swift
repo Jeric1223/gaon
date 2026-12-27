@@ -6,14 +6,17 @@ struct PairConfirmView: View {
     @Environment(GaonModel.self) private var model
     @State private var busy = false
     @State private var error: String?
+    @State private var fails = 0
+    /// 만료됐거나 쓴 QR은 다시 시도해도 되지 않는다.
+    @State private var spent = false
 
     var body: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: Space.xxl) {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: Space.xl) {
                     Image(systemName: failure == nil ? "laptopcomputer" : "exclamationmark.triangle")
-                        .font(.system(size: 52, weight: .light))
-                        .foregroundStyle(failure == nil ? AnyShapeStyle(.tint) : AnyShapeStyle(.orange))
+                        .font(Face.hero).imageScale(.large)
+                        .foregroundStyle(failure == nil ? AnyShapeStyle(.tint) : AnyShapeStyle(Tone.attention))
                         .accessibilityHidden(true)
                     Text(failure == nil ? "이 맥과 연결할까요?" : "연결하지 못했습니다").font(.title.bold())
                     if let failure {
@@ -23,22 +26,22 @@ struct PairConfirmView: View {
                             .foregroundStyle(.secondary)
                     }
                     if let link = incoming.link {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: Space.s) {
                             Text("맥 주소").font(.footnote).foregroundStyle(.secondary)
-                            ForEach(link.hosts, id: \.self) { Text(verbatim: "\($0):\(link.port)").font(.callout.monospaced()) }
+                            ForEach(link.hosts, id: \.self) { Text(verbatim: "\($0):\(link.port)").font(Face.address) }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+                        .padding(Space.xl)
+                        .background(Tone.faint, in: RoundedRectangle(cornerRadius: Radius.m))
                         .accessibilityElement(children: .combine)
                     }
                 }
                 .multilineTextAlignment(.center)
-                .padding(.top, 60)
+                .padding(.top, Space.wide)
             }
             .scrollBounceBehavior(.basedOnSize)
-            VStack(spacing: 12) {
-                if let link = incoming.link {
+            VStack(spacing: Space.l) {
+                if let link = incoming.link, !spent {
                     Button { Task { await pair(link) } } label: {
                         Group { if busy { ProgressView() } else { Text(error == nil ? "연결" : "다시 시도") } }.frame(maxWidth: .infinity)
                     }
@@ -49,7 +52,9 @@ struct PairConfirmView: View {
             .controlSize(.large)
             .disabled(busy)
         }
-        .padding(24)
+        .padding(Space.xxl)
+        .sensoryFeedback(.error, trigger: fails)
+        .onChange(of: failure, initial: true) { if failure != nil { fails += 1 } }
     }
 
     private var failure: String? { incoming.link == nil ? PairError.badCode.errorDescription : error }
@@ -62,6 +67,9 @@ struct PairConfirmView: View {
             try await model.pair(with: link)
             // 연결하는 동안 다른 주소로 또 열렸으면 그 확인 화면은 남긴다.
             if model.incoming?.id == incoming.id { model.incoming = nil }
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            if case PairError.rejected = error { spent = true }
+            self.error = error.localizedDescription
+        }
     }
 }

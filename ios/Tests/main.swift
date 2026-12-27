@@ -1,6 +1,6 @@
 import Foundation
 
-// Models.swift, Feed.swift, ChatLogic.swift, Markdown.swift, PairLink.swift, TerminalLogic.swift, Changes.swift(Foundation만 씀)를 UI 없이 맥 네이티브로 컴파일해 돌리는 로직 검사. check.sh가 실행한다.
+// Models.swift, Feed.swift, ChatLogic.swift, Outbox.swift, Markdown.swift, PairLink.swift, TerminalLogic.swift, Changes.swift, Theme.swift(Foundation만 씀)를 UI 없이 맥 네이티브로 컴파일해 돌리는 로직 검사. check.sh가 실행한다.
 var failed = 0
 @MainActor func expect(_ ok: Bool, _ what: String, line: Int = #line) {
     if !ok { failed += 1; print("FAIL(\(line)): \(what)") }
@@ -311,5 +311,58 @@ expect(!move(-355, 540, user: true) && tf.following, "손을 대고 있는 동�
 expect(move(-355, 505, 300) && tf.following, "키보드가 올라와도 끝을 따라감")
 _ = move(100, 960, 300, user: true); tf.jump()
 expect(move(130, 990, 300) && tf.following, "맨 아래로를 누르면 다시 따라감")
+
+// 전송함: 맥이 넣었다고 할 때까지 갖고 있고, 실패해도 사라지지 않으며, 다시 보내도 번호가 같다
+let oc = ChatState(connId: "c1", workspaceId: "/w", chatId: "main"), oc2 = ChatState(connId: "c2", workspaceId: "/w", chatId: "main")
+var ob = Outbox()
+let m1 = ob.add("안녕", to: oc)
+expect(ob.list(oc2).map(\.id) == [m1.id], "맥을 다시 켜 연결 id가 바뀌어도 그 채팅의 것")
+expect(ob.holds(oc) && ob.failed.isEmpty, "보내는 중에는 대기열의 다음 말을 붙들어 둠")
+ob.entered(sendId: m1.id.uuidString.lowercased(), fromPhone: true, workspaceId: "/w", chatId: "main", text: "안녕")
+expect(ob.items.isEmpty, "번호로 확인하면 비움")
+let m2 = ob.add("a", to: oc)
+ob.entered(sendId: UUID().uuidString, fromPhone: true, workspaceId: "/w", chatId: "main", text: "a")
+ob.entered(sendId: nil, fromPhone: false, workspaceId: "/w", chatId: "main", text: "a")
+expect(ob.items.map(\.id) == [m2.id], "다른 폰이 보냈거나 맥에서 친 같은 글로 지우지 않음")
+ob.lost()
+expect(ob.unconfirmed == [m2.id.uuidString], "끊기면 들어갔는지 모름")
+expect(ob.resend(m2.id)?.id == m2.id && ob.resend(m2.id) == nil, "같은 번호로 다시 보내고, 보내는 중에 또 누르면 무시")
+ob.checked(asked: [m2.id.uuidString], entered: [])
+expect(ob.item(m2.id)?.status == .sending, "다시 보내는 사이에 온 옛 답은 무시")
+ob.lost(); ob.checked(asked: [m2.id.uuidString], entered: [])
+expect(ob.failed.first?.reason == Outbox.notDelivered && ob.items.count == 1, "들어가지 않았으면 실패로 남음")
+ob.fail(m2.id.uuidString, "응답 중입니다"); expect(ob.item(m2.id)?.reason == "응답 중입니다", "맥이 거절한 이유")
+_ = ob.resend(m2.id); expect(ob.late(m2.id) && !ob.late(m2.id), "오래 답이 없으면 한 번만 다시 확인")
+ob.unanswered([m2.id.uuidString]); expect(ob.item(m2.id)?.reason == Outbox.unknown, "물어도 답이 없으면 모른다고 알림")
+_ = ob.resend(m2.id); ob.lost(); ob.checked(asked: [m2.id.uuidString], entered: [m2.id.uuidString])
+expect(ob.items.isEmpty, "사실 들어갔던 것이면 비움")
+let old = ob.add("옛 맥", to: oc); ob.entered(sendId: nil, fromPhone: true, workspaceId: "/w", chatId: "main", text: "옛 맥")
+expect(ob.item(old.id) == nil, "번호를 돌려주지 않는 예전 맥은 같은 글로 확인")
+
+// 앱을 다시 켜도 보내지 못한 것과 대기열이 남고, 다 비우면 파일도 지운다
+let box = OutboxFile(url: FileManager.default.temporaryDirectory.appending(path: "gaon-\(UUID())/outbox.json"))
+expect(box.load() == Outbox(), "파일이 없으면 빈 전송함")
+let photo = OutgoingImage(id: UUID(), data: Data([1, 2, 3]), mediaType: "image/jpeg")
+let m3 = ob.add(Outgoing(text: "사진", images: [photo]), to: oc); let m4 = ob.add("실패한 것", to: oc)
+ob.fail(m4.id.uuidString, "이유"); ob.queue.enqueue("다음 말", key: oc.stableKey)
+try box.save(ob)
+let kept = box.load()
+expect(kept.item(m3.id)?.status == .unconfirmed && kept.item(m3.id)?.message.images == [photo], "보내던 것은 확인할 것으로, 사진도 그대로")
+expect(kept.item(m4.id)?.reason == "이유" && kept.queue.list(oc2.stableKey) == ["다음 말"], "실패한 것과 대기열도 남음")
+try box.save(Outbox())
+expect(!FileManager.default.fileExists(atPath: box.url.path), "비우면 파일을 남기지 않음")
+try Data("깨짐".utf8).write(to: box.url); expect(box.load() == Outbox(), "깨진 파일은 빈 전송함")
+try? FileManager.default.removeItem(at: box.url.deletingLastPathComponent())
+
+// 전송 확인 디코딩과, 맥을 다시 켠 뒤에도 열어 둔 화면을 잇는 키
+let pj = try? JSONDecoder().decode(WireServerMsg.self, from: Data(#"{"type":"phone.sent","ids":["A"],"asked":["A","B"]}"#.utf8))
+expect(pj?.ids == ["A"] && pj?.asked == ["A", "B"], "phone.sent 디코딩")
+let pe = try? JSONDecoder().decode(WireServerMsg.self, from: Data(#"{"type":"phone.error","message":"m","cmd":"chat.send","sendId":"A"}"#.utf8))
+expect(pe?.cmd == "chat.send" && pe?.sendId == "A", "phone.error의 명령과 번호")
+expect(findKeyed([oc2], oc.id)?.connId == "c2" && findKeyed([oc, oc2], oc2.id)?.connId == "c2", "연결 id만 바뀐 채팅을 찾고, 똑같은 것이 있으면 그것을")
+expect(findKeyed([oc], "c9|/w|other") == nil && findKeyed([oc], "main") == nil, "다른 채팅은 찾지 않음")
+
+// 긴 대화: 끝의 20~39줄은 늘 그리고 나머지만 보일 때 그린다
+expect([0, 19, 39, 40, 59, 60, 2000].map(lazySplit) == [0, 0, 0, 20, 20, 40, 1980], "보일 때만 그릴 줄 수")
 
 if failed == 0 { print("로직 검사 통과") } else { print("실패 \(failed)건"); exit(1) }

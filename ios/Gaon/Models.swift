@@ -67,22 +67,22 @@ struct PendingPermission: Identifiable, Equatable {
 }
 
 /// 보낼 사진. 서버로는 base64로 간다.
-struct OutgoingImage: Equatable, Identifiable {
+struct OutgoingImage: Codable, Equatable, Identifiable {
     let id: UUID
     let data: Data
     let mediaType: String
 }
 
 /// 보낼 말 한 번.
-struct Outgoing: Equatable, ExpressibleByStringLiteral {
+struct Outgoing: Codable, Equatable, ExpressibleByStringLiteral {
     var text: String
     var images: [OutgoingImage] = []
     init(text: String, images: [OutgoingImage] = []) { self.text = text; self.images = images }
     init(stringLiteral value: String) { text = value }
 }
 
-/// 채팅별로 쌓아 두는 보낼 말. 응답 중에 입력한 것을 응답이 끝나면 차례로 보낸다.
-struct SendQueue: Equatable {
+/// 채팅별(stableKey)로 쌓아 두는 보낼 말. 응답 중에 입력한 것을 응답이 끝나면 차례로 보낸다.
+struct SendQueue: Codable, Equatable {
     private var items: [String: [Outgoing]] = [:]
 
     func list(_ key: String) -> [Outgoing] { items[key] ?? [] }
@@ -117,8 +117,13 @@ struct ChatState: Identifiable, Equatable {
     var harness: String?
     var model: String?
     var effort: String?
+    /// 워크스페이스 폴더가 아닌 worktree에서 돈다. 바뀐 파일을 그 채팅의 것으로 본다.
+    var worktree = false
 
     var id: String { ChatState.key(connId, workspaceId, chatId) }
+    /// 맥을 다시 켜면 바뀌는 연결 id를 뺀 키. 폰에 남겨 두는 것은 이 키로 찾는다.
+    var stableKey: String { Self.stableKey(workspaceId, chatId) }
+    static func stableKey(_ workspaceId: String, _ chatId: String) -> String { "\(workspaceId)|\(chatId)" }
     static func key(_ connId: String, _ workspaceId: String, _ chatId: String) -> String { "\(connId)|\(workspaceId)|\(chatId)" }
 
     /// 서버 이벤트 한 건을 대화에 반영한다. 이어지는 text 조각은 한 말풍선으로 합친다.
@@ -221,6 +226,7 @@ struct WireChat: Decodable {
     var harness: String?
     var model: String?
     var effort: String?
+    var worktree: Bool?
     var busy: Bool
     var items: [WireItem]
     var pending: [WirePending]
@@ -263,6 +269,9 @@ struct WireEventMsg: Decodable {
     var replay: Bool?
     // chat.user: 폰에서 보낸 사진 수
     var imageCount: Int?
+    // chat.user: 폰이 붙인 번호와, 폰에서 온 글인지
+    var sendId: String?
+    var from: String?
     // chat.tool
     var name: String?
     var output: String?
@@ -297,6 +306,12 @@ struct WireServerMsg: Decodable {
     var connId: String?
     var msg: WireEventMsg?
     var message: String?
+    /// phone.error: 실패한 명령과, 채팅에 들어가지 못한 메시지의 번호.
+    var cmd: String?
+    var sendId: String?
+    /// phone.sent: 물어본 번호와 그 가운데 채팅에 들어간 것.
+    var asked: [String]?
+    var ids: [String]?
     /// phone.event: 맥이 보낸 시각(epoch ms).
     var at: Double?
     /// phone.snapshot: 이 기기가 터미널을 쓸 수 있는지.
@@ -352,4 +367,12 @@ func describeInput(_ value: JSONValue, limit: Int = 2000) -> String? {
     let keys = first.filter { o[$0] != nil } + o.keys.filter { !first.contains($0) }.sorted()
     let lines = keys.map { key in key == keys.first && first.contains(key) ? cut(o[key]!.text) : "\(key): \(cut(o[key]!.text))" }
     return lines.isEmpty ? nil : lines.joined(separator: "\n")
+}
+
+/// 키로 찾는다. 맥의 가온을 다시 켜면 맨 앞의 연결 id가 바뀌므로, 없으면 그 뒤가 같은 것을 찾아 열어 둔 화면을 이어 간다.
+func findKeyed<T: Identifiable>(_ list: [T], _ key: String) -> T? where T.ID == String {
+    if let hit = list.first(where: { $0.id == key }) { return hit }
+    guard let bar = key.firstIndex(of: "|") else { return nil }
+    let rest = key[bar...]
+    return list.first { item in item.id.firstIndex(of: "|").map { item.id[$0...] == rest } ?? false }
 }

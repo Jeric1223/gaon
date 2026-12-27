@@ -35,9 +35,9 @@ struct ScanView: View {
     @ViewBuilder private var content: some View {
         switch phase {
         case .asking:
-            ProgressView()
+            Loading("카메라를 준비하는 중")
         case .connecting:
-            ProgressView("맥에 연결하는 중…")
+            Loading("맥에 연결하는 중")
         case .denied:
             message("카메라가 꺼져 있습니다", "camera.fill", "QR을 찍으려면 설정에서 가온의 카메라를 켜세요. 링크를 붙여 넣어도 됩니다.") {
                 Button("설정 열기") {
@@ -54,19 +54,19 @@ struct ScanView: View {
             ZStack(alignment: .bottom) {
                 // 붙여넣기 시트 뒤에서는 찍지 않는다.
                 QrCamera(running: !pasting, onCode: scanned, onUnavailable: { phase = .noCamera }).ignoresSafeArea()
-                RoundedRectangle(cornerRadius: 28)
-                    .strokeBorder(.white, lineWidth: 4)
-                    .frame(width: 250, height: 250)
+                RoundedRectangle(cornerRadius: Radius.xl)
+                    .strokeBorder(Tone.onCamera, lineWidth: Size.scanLine)
+                    .frame(width: Size.scanFrame, height: Size.scanFrame)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityHidden(true)
-                VStack(spacing: 16) {
+                VStack(spacing: Space.xl) {
                     Text("맥의 가온 설정 → 폰에 있는 QR을 비추세요").font(.callout).multilineTextAlignment(.center)
-                    Button("링크 붙여넣기") { pasting = true }.buttonStyle(.bordered).tint(.white)
+                    Button("링크 붙여넣기") { pasting = true }.buttonStyle(.bordered).tint(Tone.onCamera)
                 }
-                .foregroundStyle(.white)
-                .padding(24)
+                .foregroundStyle(Tone.onCamera)
+                .padding(Space.xxl)
                 .frame(maxWidth: .infinity)
-                .background(.black.opacity(0.6))
+                .background(Tone.cameraShade)
             }
         }
     }

@@ -13,7 +13,7 @@ struct MarkdownView: View, Equatable {
 private struct BlocksView: View {
     let blocks: [MarkdownBlock]
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Space.m) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in BlockView(block: b).equatable() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -30,13 +30,13 @@ private struct BlockView: View, Equatable {
         case .heading(let level, let text):
             Text(inlineMarkdown(text))
                 .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
-                .padding(.top, 4)
+                .padding(.top, Space.xs)
                 .textSelection(.enabled)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
             Text(inlineMarkdown(text)).textSelection(.enabled)
         case .list(let items):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Space.s) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, i in ListRow(item: i) }
             }
         case .code(let language, let text):
@@ -44,8 +44,8 @@ private struct BlockView: View, Equatable {
         case .quote(let inner):
             BlocksView(blocks: inner)
                 .foregroundStyle(.secondary)
-                .padding(.leading, 12)
-                .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 3) }
+                .padding(.leading, Space.l)
+                .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: Size.quoteBar) }
         case .table(let header, let align, let rows):
             TableBlock(header: header, align: align, rows: rows)
         case .rule:
@@ -57,7 +57,7 @@ private struct BlockView: View, Equatable {
 private struct ListRow: View {
     let item: MarkdownBlock.Item
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: Space.m) {
             if let done = item.done {
                 Image(systemName: done ? "checkmark.square.fill" : "square")
                     .foregroundStyle(done ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
@@ -67,7 +67,8 @@ private struct ListRow: View {
             }
             Text(inlineMarkdown(item.text)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.leading, CGFloat(min(item.depth, 5)) * 18)
+        .accessibilityElement(children: .combine)
+        .padding(.leading, Space.indent(item.depth))
     }
 }
 
@@ -83,15 +84,15 @@ struct CodeBlock: View {
                 Spacer()
                 CopyButton(text: text)
             }
-            .padding(.leading, 12)
-            .padding(.trailing, 4)
+            .padding(.leading, Space.l)
+            .padding(.trailing, Space.xs)
             Divider()
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(verbatim: text).font(.footnote.monospaced()).textSelection(.enabled).fixedSize().padding(12)
+                Text(verbatim: text).font(Face.code).textSelection(.enabled).fixedSize().padding(Space.l)
             }
         }
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color(.separator).opacity(0.5)) }
+        .background(Tone.card, in: RoundedRectangle(cornerRadius: Radius.m))
+        .overlay { RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Tone.line) }
     }
 }
 
@@ -106,7 +107,7 @@ struct CopyButton: View {
             copied += 1
             shown = true
         } label: {
-            Label(shown ? "복사됨" : "복사", systemImage: shown ? "checkmark" : "doc.on.doc").font(.caption).padding(8).contentShape(.rect)
+            Label(shown ? "복사됨" : "복사", systemImage: shown ? "checkmark" : "doc.on.doc").font(.caption).padding(Space.m).contentShape(.rect)
         }
         .buttonStyle(.borderless)
         .sensoryFeedback(.success, trigger: copied)
@@ -126,15 +127,15 @@ private struct TableBlock: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                row(header, bold: true).background(Color(.secondarySystemBackground))
+                row(header, bold: true).background(Tone.card)
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
                     Divider()
                     row(r, bold: false)
                 }
             }
             .fixedSize(horizontal: true, vertical: true)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color(.separator)) }
+            .clipShape(RoundedRectangle(cornerRadius: Radius.s))
+            .overlay { RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Tone.line) }
         }
     }
 
@@ -144,10 +145,10 @@ private struct TableBlock: View {
                 Text(inlineMarkdown(c))
                     .font(.subheadline.weight(bold ? .semibold : .regular))
                     .textSelection(.enabled)
-                    .frame(maxWidth: 260, alignment: alignment(i))
+                    .frame(maxWidth: Size.tableCell, alignment: alignment(i))
                     .gridColumnAlignment(i < align.count && align[i] == .trailing ? .trailing : i < align.count && align[i] == .center ? .center : .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
+                    .padding(.horizontal, Space.m)
+                    .padding(.vertical, Space.s)
             }
         }
     }

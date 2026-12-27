@@ -16,6 +16,7 @@ struct GaonApp: App {
             }
             .onOpenURL { model.incoming = IncomingLink(url: $0) }
             .environment(model)
+            .tint(Tone.accent)
             .onAppear {
                 PushDelegate.onToken = { [model] in model.pushToken = $0 }
                 model.connect()

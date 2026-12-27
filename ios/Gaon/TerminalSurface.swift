@@ -35,14 +35,10 @@ struct TerminalSurface: UIViewRepresentable {
         guard coordinator.palette != palette else { return }
         coordinator.palette = palette
         view.installColors(palette.ansi.map { SwiftTerm.Color(red8: UInt16($0 >> 16 & 255), green8: UInt16($0 >> 8 & 255), blue8: UInt16($0 & 255)) })
-        view.nativeBackgroundColor = Self.color(palette.background)
-        view.nativeForegroundColor = Self.color(palette.foreground)
-        view.caretColor = Self.color(palette.foreground)
-        view.caretTextColor = Self.color(palette.background)
-    }
-
-    private static func color(_ hex: UInt32) -> UIColor {
-        UIColor(red: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+        view.nativeBackgroundColor = UIColor(hex: palette.background)
+        view.nativeForegroundColor = UIColor(hex: palette.foreground)
+        view.caretColor = UIColor(hex: palette.foreground)
+        view.caretTextColor = UIColor(hex: palette.background)
     }
 
     final class Emulator: SwiftTerm.TerminalView {

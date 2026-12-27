@@ -260,6 +260,8 @@ export interface GoalDraftContent {
   maxUsd?: number;
   maxSteps: number;
   autonomy: "ask-user" | "auto";
+  /** 프로젝트 폴더가 아니라 새 git worktree에서 한다. 사용자가 카드에서만 고른다. */
+  worktree?: true;
 }
 export interface ChiefDraft extends Omit<GoalDraftContent, "projectId"> {
   id: string;

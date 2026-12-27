@@ -5,7 +5,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ChatEvent, ChiefItem, ServerMsg } from "../../shared/protocol";
+import type { ChatEvent, ChiefItem, GoalDraftContent, ServerMsg } from "../../shared/protocol";
 import { Connection, type ConnectionDeps } from "../connection";
 import type { Decision } from "../goal/judge";
 import { GoalStore, SquadStore } from "../goal/store";
@@ -42,7 +42,7 @@ export const until = async (cond: () => boolean | Promise<boolean>) => {
  * 판단: 목표 글의 [[ask]]는 묻고(답을 받으면 끝냄), [[fail]]은 턴이 실패하고, [[perm]]은 작업 턴이 권한을 묻고,
  * [[work]]는 끝나지 않는 턴, [[echo]]는 작업 채팅의 답(EVIL)에 속은 판단이 그 글을 질문·기록으로 옮기고, 그 밖은 한 번 시키고 끝낸다. 비서 모델의 도구 호출은 말 뒤의 "[[t]]"에 싣는다.
  */
-export function app() {
+export function app(over: Partial<ConnectionDeps> = {}) {
   const worked: { cwd: string; text: string; resume?: string }[] = [];
   const judged: { text: string; notes: string[] }[] = [];
   const answers: boolean[] = [];
@@ -105,6 +105,7 @@ export function app() {
     worktreeRoot: path.join(tmp, "wt"),
     limits,
     projects,
+    ...over,
   });
 
   /** 앱을 한 번 켠 것. 같은 파일을 읽는다. */
@@ -148,8 +149,8 @@ export function app() {
       return { c, sent, all };
     };
     /** 비서가 그 프로젝트에 목표를 시작한다. */
-    const start = async (text: string, project = "shop") => {
-      const content = { projectId: ids[project]!, text, maxSteps: 30, autonomy: "ask-user" as const };
+    const start = async (text: string, project = "shop", over: Partial<GoalDraftContent> = {}) => {
+      const content = { projectId: ids[project]!, text, maxSteps: 30, autonomy: "ask-user" as const, ...over };
       await chief.send(`${project}에 부탁[[t]]${JSON.stringify([["propose_goal", { project_id: ids[project], text }]])}`);
       const id = (await chief.state()).items.filter((i) => i.type === "draft").at(-1)!.draftId!;
       await chief.start(id, content);

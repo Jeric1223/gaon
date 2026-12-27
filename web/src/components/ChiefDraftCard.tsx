@@ -22,6 +22,7 @@ const content = (f: Fields): GoalDraftContent => ({
   ...(f.maxUsd.trim() ? { maxUsd: Number(f.maxUsd) } : {}),
   maxSteps: Number(f.maxSteps),
   autonomy: f.autonomy,
+  ...(f.worktree ? { worktree: true as const } : {}),
 });
 
 interface Fields {
@@ -31,6 +32,7 @@ interface Fields {
   maxUsd: string;
   maxSteps: string;
   autonomy: "ask-user" | "auto";
+  worktree: boolean;
 }
 
 /** 비서가 올린 목표 초안. 여기서 고치고 "시작"을 눌러야 실행된다. */
@@ -44,6 +46,7 @@ export function ChiefDraftCard({ draft, projects }: { draft: ChiefDraft; project
     maxUsd: draft.maxUsd === undefined ? "" : String(draft.maxUsd),
     maxSteps: String(draft.maxSteps),
     autonomy: draft.autonomy,
+    worktree: !!draft.worktree,
   });
   const set = (patch: Partial<Fields>) => setFields((f) => ({ ...f, ...patch }));
   const project = projects.find((p) => p.id === (draft.status === "open" ? fields.projectId : draft.projectId));
@@ -51,7 +54,7 @@ export function ChiefDraftCard({ draft, projects }: { draft: ChiefDraft; project
   if (draft.status !== "open") {
     return (
       <div className="chief-draft" aria-label="목표 초안">
-        <b>{project?.name ?? "목록에서 빠진 프로젝트"} · {draft.status === "cancelled" ? "버림" : draft.status === "starting" ? "시작을 확인하지 못함" : STATUS[draft.goalStatus ?? "running"]}</b>
+        <b>{project?.name ?? "목록에서 빠진 프로젝트"}{draft.worktree && draft.status !== "cancelled" ? " (worktree)" : ""} · {draft.status === "cancelled" ? "버림" : draft.status === "starting" ? "시작을 확인하지 못함" : STATUS[draft.goalStatus ?? "running"]}</b>
         <p className="chief-draft-text">{draft.text}</p>
         {draft.status === "starting" && <p className="chief-tool">시작하는 중이거나 시작하다 앱이 꺼졌습니다. 다시 시작하지 않습니다. 프로젝트의 목표를 확인해 주세요.</p>}
         {draft.goalReason && <p className="warn">{draft.goalReason}</p>}
@@ -93,10 +96,14 @@ export function ChiefDraftCard({ draft, projects }: { draft: ChiefDraft; project
         <input type="radio" name={`autonomy-${draft.id}`} checked={fields.autonomy === "auto"} onChange={() => set({ autonomy: "auto" })} /> 권한까지 맡기기
       </label>
       {fields.autonomy === "auto" && <p className="warn">작업 채팅의 파일 수정과 명령 실행을 확인 없이 허용합니다. 위험한 명령과 삭제·배포를 묻는 질문은 그대로 나에게 묻습니다.</p>}
+      <label className="chief-draft-check">
+        <input type="checkbox" checked={fields.worktree} onChange={(e) => set({ worktree: e.target.checked })} /> worktree에서 하기
+      </label>
+      {fields.worktree && <p className="chief-tool">프로젝트 폴더와 섞이지 않는 새 작업 폴더에서 합니다. 마지막 커밋에서 시작하므로 커밋하지 않은 변경은 들어가지 않습니다.</p>}
       {draft.error && <p className="attach-error" role="alert">{draft.error}</p>}
       {confirming ? (
         <div className="chief-confirm" role="alertdialog" aria-label="완료 검사 명령 확인">
-          <p><b>{confirming.project.name}</b> ({confirming.project.path})에서 이 명령을 실행합니다.</p>
+          <p><b>{confirming.project.name}</b> ({confirming.project.path}){confirming.content.worktree ? "의 새 worktree" : ""}에서 이 명령을 실행합니다.</p>
           <pre>{confirming.content.verify}</pre>
           <Button size="sm" disabled={!connected} onClick={() => startDraft(draft.id, confirming.content, confirming.token)}>이대로 시작</Button>
         </div>

@@ -24,6 +24,7 @@ export function draftContent(raw: unknown): GoalDraftContent {
   if (maxUsd !== undefined && !(typeof maxUsd === "number" && maxUsd > 0 && maxUsd <= 10_000)) throw new Error("비용 상한은 0보다 크고 $10000 이하여야 합니다");
   if (!(Number.isInteger(maxSteps) && (maxSteps as number) >= 1 && (maxSteps as number) <= MAX_STEPS)) throw new Error(`지시 상한은 1~${MAX_STEPS}입니다`);
   if (autonomy !== "ask-user" && autonomy !== "auto") throw new Error("알 수 없는 권한 방식입니다");
+  if (c.worktree !== undefined && typeof c.worktree !== "boolean") throw new Error("worktree 여부가 올바르지 않습니다");
   return {
     projectId: c.projectId,
     text: words(c.text, "목표", MAX_GOAL_TEXT),
@@ -31,6 +32,7 @@ export function draftContent(raw: unknown): GoalDraftContent {
     ...(maxUsd !== undefined ? { maxUsd: maxUsd as number } : {}),
     maxSteps: maxSteps as number,
     autonomy,
+    ...(c.worktree ? { worktree: true as const } : {}),
   };
 }
 

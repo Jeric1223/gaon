@@ -22,7 +22,7 @@ import { appStats } from "./stats";
 import { gitDiff, gitDiffAll, gitImageDiff, gitStatus, root as gitRoot } from "./git/status";
 import { changeSummary } from "./goal/changes";
 import type { Judge } from "./goal/judge";
-import { GoalRunner, type TurnResult } from "./goal/runner";
+import { byChief, GoalRunner, type TurnResult } from "./goal/runner";
 import { type Planner, SetupFailed, SquadRunner, type Synth } from "./goal/squad";
 import { GoalStore, SquadStore } from "./goal/store";
 import { runCheck } from "./goal/verify";
@@ -1765,34 +1765,53 @@ export class Connection {
     await chat()?.session.interrupt();
   }
 
-  /** 호스트: 폴더의 새 Claude 채팅을 열고 목표를 시작한다. 상한에 막히면 채팅도 남기지 않고 던진다. */
-  async hostStart(dir: string, chatId: string, start: GoalStart): Promise<Goal> {
+  /** 호스트: 폴더의 새 Claude 채팅을 열고 목표를 시작한다. worktree를 주면 그 이름의 새 worktree에서 한다. 막히면 채팅도 worktree도 남기지 않고 던진다. */
+  async hostStart(dir: string, chatId: string, start: GoalStart, worktree?: string): Promise<Goal> {
     if (!this.goals) throw new Error("목표 모드를 쓸 수 없는 서버입니다");
     const ws = await openWorkspace(dir);
     if (ws.dir !== dir || ws.dir === this.chatDir()) throw new Error("이 폴더에서는 목표를 시작할 수 없습니다");
     await this.addWorkspace(ws);
-    await this.openChat("claude", ws.dir, chatId);
-    const chat = this.workspaces.get(ws.dir)?.chats.get(chatId);
-    if (!chat) throw new Error("채팅을 열지 못했습니다");
-    this.askFirst(chat);
+    // 상한에 막힐 목표로 worktree를 만들고 준비 명령까지 돌리지 않는다. 시작할 때 다시 확인한다.
+    if (worktree) await this.goals.precheck(start);
     try {
+      const opened = await this.openChat("claude", ws.dir, chatId, undefined, worktree);
+      if (opened) throw new SetupFailed(`worktree 준비에 실패했습니다: ${opened.setupFailed}`);
+      const chat = this.workspaces.get(ws.dir)?.chats.get(chatId);
+      if (!chat) throw new Error("채팅을 열지 못했습니다");
+      this.askFirst(chat);
       return await this.goals.start({ ...start, workspaceId: ws.dir, chatId, cwd: chat.cwd, lastReply: "" });
     } catch (e) {
       await this.closeChat(ws.dir, chatId);
+      if (worktree) await this.dropWorktree(ws.dir, worktree);
       throw e;
     }
   }
 
-  /** 호스트: 지난 채팅을 다시 연다. 목록에 없는 폴더는 열지 않는다. */
-  async hostOpen(dir: string, chatId: string, sessionId?: string): Promise<void> {
+  /** 시작하지 못한 목표의 worktree와 빈 가지를 치운다. 변경이나 새 커밋이 있으면 git이 거절해 남는다. */
+  private async dropWorktree(dir: string, name: string): Promise<void> {
+    try {
+      // 만들기 전에 막혔다(git 저장소가 아님 등).
+      if (!(await listWorktrees(dir, this.deps.worktreeRoot!)).some((x) => x.name === name)) return;
+      await removeWorktree(dir, this.deps.worktreeRoot!, name);
+      await exec(dir, ["branch", "-d", `gaon/${name}`]);
+    } catch (e) {
+      console.error("시작하지 못한 목표의 worktree를 치우지 못했습니다:", e);
+    }
+  }
+
+  /** 호스트: 지난 채팅을 다시 연다. 목록에 없는 폴더는 열지 않는다. worktree가 없어졌으면 새로 만들지 않고 던진다(다른 내용에서 이어 가지 않게). */
+  async hostOpen(dir: string, chatId: string, sessionId?: string, worktree?: string): Promise<void> {
     const listed = (await this.deps.projects?.list())?.find((p) => p.path === dir);
     if (!listed) throw new Error("목록에 없는 프로젝트의 채팅입니다");
     await this.deps.projects!.resolve(listed.id);
     const ws = await openWorkspace(dir);
     if (ws.dir !== dir || ws.dir === this.chatDir()) throw new Error("이 폴더의 채팅은 열 수 없습니다");
+    if (worktree && !this.deps.worktreeRoot) throw new Error("worktree 폴더가 정해지지 않았습니다");
+    const cwd = worktree ? await worktreeCwd(ws.dir, this.deps.worktreeRoot!, worktree) : ws.dir;
     await this.addWorkspace(ws);
-    const lost = !!sessionId && !!this.deps.history?.has && !(await this.deps.history.has(ws.dir, sessionId));
-    await this.openChat("claude", ws.dir, chatId, lost ? undefined : sessionId);
+    const lost = !!sessionId && !!this.deps.history?.has && !(await this.deps.history.has(cwd, sessionId));
+    const opened = await this.openChat("claude", ws.dir, chatId, lost ? undefined : sessionId, worktree);
+    if (opened) throw new SetupFailed(opened.setupFailed);
     const chat = this.workspaces.get(ws.dir)?.chats.get(chatId);
     if (chat) this.askFirst(chat);
   }
@@ -1900,7 +1919,10 @@ export class Connection {
     const inUse = [...this.workspaces.values()].some((o) => [...o.chats.values()].some((chat) => chat.cwd === wt.path || chat.cwd.startsWith(wt.path + path.sep)));
     if (overlaps(activeRewinds, wt.path)) throw new Error(`파일을 바꾸는 중이라 지우지 않았습니다: ${wt.branch}`);
     if (preparingIn(wt.path)) throw new Error(`준비 중이라 지우지 않았습니다: ${wt.branch}`);
-    if (inUse) throw new Error(`채팅이 열려 있어 지우지 않았습니다. 그 채팅을 먼저 닫아 주세요: ${wt.branch}`);
+    // 비서의 목표는 이 창이 아니라 호스트가 연다. 멈춰 있어도 이어서 할 곳이라 지우지 않는다.
+    const unfinished = ((await this.deps.goals?.all()) ?? []).some((g) => byChief(g) && !["done", "stopped", "failed"].includes(g.status) && (g.cwd === wt.path || g.cwd.startsWith(wt.path + path.sep)));
+    if (unfinished) throw new Error(`비서의 끝나지 않은 목표가 쓰고 있어 지우지 않았습니다: ${wt.branch}`);
+    if (inUse || this.deps.host?.usesDir(wt.path)) throw new Error(`채팅이 열려 있어 지우지 않았습니다. 그 채팅을 먼저 닫아 주세요: ${wt.branch}`);
     if (this.terminals.usesDir(wt.path)) throw new Error(`터미널이 열려 있어 지우지 않았습니다. 그 탭을 먼저 닫아 주세요: ${wt.branch}`);
     await removeWorktree(w.ws.dir, root!, name);
   }

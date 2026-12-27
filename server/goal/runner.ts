@@ -43,6 +43,9 @@ interface Run {
   timer?: ReturnType<typeof setTimeout>;
 }
 
+/** 비서가 돌리는 채팅의 목표. 채팅 id는 호스트가 정한다(chief/host.ts). */
+export const byChief = (g: Pick<Goal, "chatId">) => g.chatId.startsWith("chief-");
+
 /** 실패한 판단이 이미 쓴 비용. */
 const costOf = (e: unknown) => (e as { costUsd?: number } | null)?.costUsd ?? 0;
 const unknownOf = (e: unknown) => (e as { costUnknown?: boolean } | null)?.costUnknown === true;
@@ -66,6 +69,13 @@ export class GoalRunner {
       if (!refused) await save();
       return refused;
     });
+  }
+
+  /** 지금 시작하면 상한에 막히는지 미리 본다. 막히면 던진다. 시작할 때 다시 확인한다. */
+  async precheck(a: GoalStart): Promise<void> {
+    const next = { id: "", costUsd: 0, ...(a.maxUsd && a.maxUsd > 0 ? { maxUsd: a.maxUsd } : {}) } as Goal;
+    const refused = await this.limits?.refusal(await this.store.all(), next);
+    if (refused) throw new LimitError(refused);
   }
 
   /** 비용은 들어오는 즉시 목표와 하루 장부에 더한다. */

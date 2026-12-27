@@ -280,7 +280,15 @@ export class ChiefService {
    * 사용자가 카드에서 "시작"을 눌렀다. 받은 내용 그대로 시작한다. 완료 검사 명령이 있으면 먼저 되묻고,
    * 같은 내용·같은 프로젝트 폴더에 그 확인이 함께 와야 시작한다.
    */
-  start(draftId: unknown, raw: unknown, token?: unknown): Promise<StartAnswer> {
+  async start(draftId: unknown, raw: unknown, token?: unknown): Promise<StartAnswer> {
+    const next = await this.claim(draftId, raw, token);
+    if (typeof next !== "function") return next;
+    await next();
+    return undefined;
+  }
+
+  /** 초안을 "starting"으로 잡고 남은 일을 돌려준다. worktree 준비는 오래 걸릴 수 있어 그동안 다른 초안을 막지 않는다. */
+  private claim(draftId: unknown, raw: unknown, token?: unknown): Promise<StartAnswer | (() => Promise<void>)> {
     return this.deciding(async () => {
       const chat = await this.load();
       const draft = this.openDraft(chat, draftId);
@@ -299,6 +307,7 @@ export class ChiefService {
       if (!this.deps.start) throw new Error("목표를 시작할 수 없는 서버입니다");
       delete draft.verify;
       delete draft.maxUsd;
+      delete draft.worktree;
       delete draft.error;
       Object.assign(draft, content, { status: "starting" });
       // 시작하기 전에 적는다: 적지 못하면 시작하지 않고, 여기서 앱이 꺼져도 다시 시작하지 않는다.
@@ -308,16 +317,19 @@ export class ChiefService {
         draft.status = "open";
         throw e;
       }
-      try {
-        draft.goalId = (await this.deps.start(project.path, content)).id;
-        draft.status = "started";
-      } catch (e) {
-        draft.status = "open";
-        draft.error = (e instanceof Error ? e.message : String(e)).slice(0, 500);
-      }
-      await this.save(chat);
-      await this.publish();
-      return undefined;
+      const { start } = this.deps;
+      return async () => {
+        await this.publish();
+        try {
+          draft.goalId = (await start(project.path, content)).id;
+          draft.status = "started";
+        } catch (e) {
+          draft.status = "open";
+          draft.error = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+        }
+        await this.save(chat);
+        await this.publish();
+      };
     });
   }
 

@@ -1,0 +1,87 @@
+import { expect, test } from "bun:test";
+import { MAX_IMAGE_BYTES, phoneCommand } from "./command";
+
+const at = { workspaceId: "/w", chatId: "main" };
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)]).toString("base64");
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(20)]).toString("base64");
+const ok = (m: unknown, terminal = false) => phoneCommand(m, { terminal });
+const no = (m: unknown, why: string | RegExp = "올바르지 않습니다", terminal = false) => expect(() => phoneCommand(m, { terminal })).toThrow(why);
+
+test("보내기: 글과 사진을 받고, 모르는 칸은 버린다", () => {
+  expect(ok({ type: "chat.send", text: "안녕", ...at, extra: 1, origin: "goal" }) as unknown).toEqual({ type: "chat.send", text: "안녕", ...at });
+  const images = [{ data: PNG, mediaType: "image/png", path: "/etc/passwd" }, { data: JPEG, mediaType: "image/jpeg" }];
+  expect(ok({ type: "chat.send", text: "", images, ...at }) as unknown).toEqual({ type: "chat.send", text: "", images: [{ data: PNG, mediaType: "image/png" }, { data: JPEG, mediaType: "image/jpeg" }], ...at });
+});
+
+test("보내기: 비었거나 너무 길거나 글이 아니면 거부한다", () => {
+  no({ type: "chat.send", text: "  ", ...at }, "비어 있습니다");
+  no({ type: "chat.send", text: "가".repeat(100_001), ...at }, "너무 깁니다");
+  for (const text of [undefined, 3, { a: 1 }]) no({ type: "chat.send", text, ...at });
+  no({ type: "chat.send", text: "a", workspaceId: 3 });
+  no({ type: "chat.send", text: "a", workspaceId: "/w", chatId: "x".repeat(301) });
+});
+
+test("사진: 형식·내용·장수·크기를 확인한다", () => {
+  const one = (image: unknown) => ({ type: "chat.send", text: "a", images: [image], ...at });
+  no(one({ data: PNG, mediaType: "image/svg+xml" }), "PNG·JPEG·GIF·WebP");
+  no(one({ data: PNG, mediaType: "constructor" }), "PNG·JPEG·GIF·WebP");
+  no(one(null), "PNG·JPEG·GIF·WebP");
+  no(one({ data: PNG, mediaType: "image/jpeg" }));
+  no(one({ data: "%%%%", mediaType: "image/png" }));
+  no(one({ data: 3, mediaType: "image/png" }));
+  no({ type: "chat.send", text: "a", images: "x", ...at });
+  no(one({ data: "A".repeat(Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 4), mediaType: "image/png" }), "5MB");
+  no({ type: "chat.send", text: "a", images: Array(6).fill({ data: PNG, mediaType: "image/png" }), ...at }, "5장");
+});
+
+test("채팅 열기: 에이전트·모델만 고르고, 권한 모드·가지·가르기·터미널 넘겨받기는 거부한다", () => {
+  expect(ok({ type: "chat.open", harness: "codex", ...at, settings: { model: "m", effort: "high", other: 1 } }) as unknown).toEqual({ type: "chat.open", harness: "codex", ...at, settings: { model: "m", effort: "high" } });
+  // 예전 폰 앱이 보내는 모양.
+  expect(ok({ type: "chat.open", harness: "claude", ...at }) as unknown).toEqual({ type: "chat.open", harness: "claude", ...at });
+  for (const harness of [undefined, "gemini", 3]) no({ type: "chat.open", harness, ...at });
+  no({ type: "chat.open", harness: "claude", ...at, settings: { permissionMode: "bypassPermissions" } }, "맥에서만");
+  no({ type: "chat.open", harness: "claude", ...at, settings: [] });
+  for (const extra of [{ fork: true }, { branch: "main" }, { fromTerm: "t" }]) no({ type: "chat.open", harness: "claude", ...at, ...extra }, "폰에서는 할 수 없는");
+});
+
+test("모델 바꾸기: 모델과 추론 강도만 받는다", () => {
+  expect(ok({ type: "chat.configure", ...at, settings: { model: "m" } }) as unknown).toEqual({ type: "chat.configure", ...at, settings: { model: "m" } });
+  for (const mode of ["bypassPermissions", "default", undefined]) no({ type: "chat.configure", ...at, settings: { model: "m", permissionMode: mode } }, "맥에서만");
+  for (const settings of [undefined, null, "m", { model: 3 }, { effort: "x".repeat(51) }]) no({ type: "chat.configure", ...at, settings });
+  no({ type: "chat.configure", settings: { model: "m" } });
+});
+
+test("도구 상세·명령 목록·권한 답·목표의 모양을 확인한다", () => {
+  expect(ok({ type: "chat.tool", ...at, id: "t1", path: "/etc" }) as unknown).toEqual({ type: "chat.tool", ...at, id: "t1" });
+  no({ type: "chat.tool", ...at });
+  no({ type: "chat.tool", id: "t1" });
+  expect(ok({ type: "commands.list", workspaceId: "/w" }) as unknown).toEqual({ type: "commands.list", workspaceId: "/w" });
+  no({ type: "commands.list" });
+  expect(ok({ type: "permission.answer", id: "p", allow: true, answers: { q: "a" } }) as unknown).toEqual({ type: "permission.answer", id: "p", allow: true, answers: { q: "a" } });
+  no({ type: "permission.answer", id: "p", allow: "true" });
+  for (const answers of [[], null, { q: 1 }, { q: "x".repeat(10_001) }]) no({ type: "permission.answer", id: "p", allow: true, answers });
+  for (const type of ["goal.pause", "goal.resume", "goal.stop"]) {
+    expect(ok({ type, goalId: "g", force: true }) as unknown).toEqual({ type, goalId: "g" });
+    no({ type });
+  }
+  expect(ok({ type: "goal.reply", goalId: "g", text: " 네 " }) as unknown).toEqual({ type: "goal.reply", goalId: "g", text: "네" });
+  for (const text of [undefined, "", "  ", 3, "x".repeat(10_001)]) no({ type: "goal.reply", goalId: "g", text });
+});
+
+test("폰에서 막는 명령은 터미널을 허용해도 그대로 막는다", () => {
+  for (const type of ["goal.start", "git.push", "git.pr", "git.discard", "chat.rewind", "approval.approve", "chat.setup.answer", "chat.setup.retry", "worktree.setup.save", "file.view", "file.save", "tree.list", "workspace.open", "chief.send", "phone.pair", "constructor", "toString", undefined]) {
+    no({ type, workspaceId: "/w" }, "폰에서 쓸 수 없는 명령", true);
+  }
+  for (const m of [null, 3, "x"]) no(m, "폰에서 쓸 수 없는 명령");
+});
+
+test("터미널 명령은 허용한 기기만, 크기와 입력을 확인한다", () => {
+  const open = { type: "term.open", termId: "t", workspaceId: "/w", cols: 80, rows: 24 };
+  no(open, "폰에서 쓸 수 없는 명령");
+  expect(ok({ ...open, agent: { session: "x" }, run: "rm" }, true) as unknown).toEqual(open);
+  for (const cols of [0, 1.5, 1001, "80", undefined]) {
+    no({ ...open, cols }, undefined, true);
+    no({ type: "term.resize", termId: "t", cols, rows: 24 }, undefined, true);
+  }
+  for (const data of [undefined, 3, "x".repeat(100_001)]) no({ type: "term.input", termId: "t", data }, undefined, true);
+});

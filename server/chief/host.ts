@@ -208,7 +208,7 @@ export class ChiefHost {
         // 보낸 창은 이미 그렸다.
         this.toScreens({ type: "chat.user", workspaceId: chat.workspaceId, chatId: chat.chatId, text: msg.text }, chat.workspaceId, screen);
         // 응답이 끝날 때까지 창의 다음 메시지(중단·권한 답)를 막지 않는다.
-        void forward();
+        void forward().catch((e) => console.error("비서 채팅에 보내지 못했습니다:", e));
         return true;
       }
       case "chat.interrupt":

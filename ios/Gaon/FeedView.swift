@@ -5,18 +5,19 @@ struct FeedView: View {
     @Environment(GaonModel.self) private var model
 
     var body: some View {
-        let feed = Feed(model.workspaces)
+        let feed = Feed(model.workspaces, goals: model.goals)
         NavigationStack {
             List {
-                if !feed.asks.isEmpty {
+                if feed.waiting > 0 {
                     Section("답이 필요함") {
+                        ForEach(feed.questions) { q in GoalRow(ask: q) }
                         ForEach(feed.asks) { ask in AskRow(ask: ask) }
                     }
                 }
                 rows("진행 중", feed.working)
                 rows("최근 완료", feed.recent)
             }
-            .animation(.default, value: feed.asks.map(\.id))
+            .animation(.default, value: feed.questions.map(\.id) + feed.asks.map(\.id))
             .overlay {
                 if feed.isEmpty { EmptyState(title: "아직 볼 것이 없습니다", icon: "tray", text: "채팅이 답을 기다리거나 일을 마치면 여기에 모입니다.") }
             }
@@ -32,6 +33,26 @@ struct FeedView: View {
             Section(title) {
                 ForEach(chats) { c in NavigationLink(value: c.id) { ChatRow(chat: c.chat, workspace: c.workspace) } }
             }
+        }
+    }
+}
+
+/// 목표의 비서가 묻는 질문. 그 자리에서 답한다.
+private struct GoalRow: View {
+    let ask: FeedQuestion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let chat = ask.chat { NavigationLink(value: chat.id) { title } } else { title }
+            GoalAnswer(goal: ask.goal)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("목표: \(ask.goal.goal.text)").font(.headline).lineLimit(2)
+            if !ask.workspace.isEmpty { Text(ask.workspace).font(.caption).foregroundStyle(.secondary) }
         }
     }
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CHAT_ONLY, claudeDecision, claudeEvents, claudeModelOptions, codexModelOptions, contextTokens, openSession, claudeParity } from "./manager";
+import { CHAT_ONLY, claudeDecision, claudeEvents, toolOutput, claudeModelOptions, codexModelOptions, contextTokens, openSession, claudeParity } from "./manager";
 
 const base = {
   cwd: "/tmp",
@@ -58,9 +58,18 @@ test("claudeEvents: user 메시지의 tool_result는 그 id의 완료·실패", 
     { type: "tool_result", tool_use_id: "t2", content: "boom", is_error: true },
   ] } };
   expect(claudeEvents(m)).toEqual([
-    { type: "tool", id: "t1", name: "", status: "completed" },
-    { type: "tool", id: "t2", name: "", status: "failed" },
+    { type: "tool", id: "t1", name: "", status: "completed", output: "ok" },
+    { type: "tool", id: "t2", name: "", status: "failed", output: "boom" },
   ]);
+});
+
+test("toolOutput: 글 조각을 잇고, 사진은 표시만 하고, 길면 잘랐다고 적는다", () => {
+  expect(toolOutput([{ type: "text", text: "a" }, { type: "image", source: { data: "x".repeat(99) } }, { type: "text", text: "b" }])).toBe("a\n[이미지]\nb");
+  expect(toolOutput({ output: "나옴", exitCode: 0 })).toBe("나옴");
+  expect(toolOutput({ output: "나옴", exitCode: 2 })).toBe("나옴\n(종료 코드 2)");
+  expect(toolOutput({ a: 1 })).toBe('{"a":1}');
+  for (const none of [undefined, null, "", []]) expect(toolOutput(none)).toBeUndefined();
+  expect(toolOutput("가".repeat(20_005))).toBe(`${"가".repeat(20_000)}\n… (5자 더 있음)`);
 });
 
 test("claudeEvents: 서브에이전트 메시지는 주 대화에 내보내지 않는다", () => {

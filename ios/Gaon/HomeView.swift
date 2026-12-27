@@ -11,7 +11,7 @@ struct HomeView: View {
         TabView(selection: $tab) {
             FeedView()
                 .tabItem { Label("피드", systemImage: "tray.full") }
-                .badge(Feed(model.workspaces).asks.count)
+                .badge(Feed(model.workspaces, goals: model.goals).waiting)
                 .tag(Tab.feed)
             ChatsView().tabItem { Label("채팅", systemImage: "bubble.left.and.bubble.right") }.tag(Tab.chats)
             UsageView().tabItem { Label("사용량", systemImage: "gauge.with.dots.needle.33percent") }.tag(Tab.usage)

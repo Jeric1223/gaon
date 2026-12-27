@@ -14,16 +14,38 @@ struct FeedAsk: Identifiable, Equatable {
     var id: String { permission.id }
 }
 
+/// 목표를 돌리는 비서가 묻는 질문. 그 채팅이 폰 목록에 없을 수도 있다(맥의 비서가 연 채팅).
+struct FeedQuestion: Identifiable, Equatable {
+    let workspace: String
+    let chat: ChatState?
+    let goal: GoalState
+    var id: String { goal.id }
+}
+
 /// 피드에 보일 것: 답을 기다리는 요청, 진행 중인 채팅, 최근에 끝난 채팅. 한 채팅은 한 곳에만 나온다.
 struct Feed: Equatable {
     var asks: [FeedAsk] = []
+    var questions: [FeedQuestion] = []
     var working: [FeedChat] = []
     var recent: [FeedChat] = []
 
-    init(_ workspaces: [WorkspaceState], recentLimit: Int = 10) {
+    init(_ workspaces: [WorkspaceState], goals: [GoalState] = [], recentLimit: Int = 10) {
+        var asked: Set<String> = []
+        for g in goals where g.question != nil {
+            let w = workspaces.first { $0.connId == g.connId && $0.workspaceId == g.goal.workspaceId }
+            let chat = w?.chats.first { $0.chatId == g.goal.chatId }
+            // 맥의 창마다 같은 목표를 알린다. 채팅이 보이는 쪽을 남긴다.
+            if let i = questions.firstIndex(where: { $0.id == g.id }) {
+                if questions[i].chat == nil, let chat { questions[i] = FeedQuestion(workspace: w?.name ?? "", chat: chat, goal: g) }
+            } else {
+                questions.append(FeedQuestion(workspace: w?.name ?? "", chat: chat, goal: g))
+            }
+        }
+        for q in questions { if let c = q.chat { asked.insert(c.id) } }
         for w in workspaces {
             for c in w.chats {
                 if !c.pending.isEmpty { asks += c.pending.map { FeedAsk(workspace: w.name, chat: c, permission: $0) } }
+                else if asked.contains(c.id) { continue }
                 else if c.busy { working.append(FeedChat(workspace: w.name, chat: c)) }
                 else if c.updatedAt != nil { recent.append(FeedChat(workspace: w.name, chat: c)) }
             }
@@ -31,14 +53,16 @@ struct Feed: Equatable {
         recent = Array(recent.sorted { $0.chat.updatedAt! > $1.chat.updatedAt! }.prefix(recentLimit))
     }
 
-    var isEmpty: Bool { asks.isEmpty && working.isEmpty && recent.isEmpty }
+    /// 답이 필요한 것의 수.
+    var waiting: Int { asks.count + questions.count }
+    var isEmpty: Bool { asks.isEmpty && questions.isEmpty && working.isEmpty && recent.isEmpty }
 }
 
 extension ChatState {
     /// 목록에 보일 이름. 맥에서 준 이름이 없으면 맥 화면과 같은 규칙(첫 메시지의 첫 줄, 40자)으로 정한다.
     var name: String {
         if let title, !title.isEmpty { return title }
-        for case .user(_, let text) in items {
+        for case .user(_, let text, _) in items {
             guard let line = text.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: .whitespaces) }).first(where: { !$0.isEmpty }) else { continue }
             return line.count > 40 ? "\(line.prefix(40))…" : line
         }
@@ -49,7 +73,7 @@ extension ChatState {
     var preview: String? {
         for item in items.reversed() {
             switch item {
-            case .assistant(_, let t), .user(_, let t):
+            case .assistant(_, let t), .user(_, let t, _):
                 let flat = t.split(whereSeparator: \.isWhitespace).joined(separator: " ")
                 if !flat.isEmpty { return String(flat.prefix(200)) }
             case .error(_, let m): return m
@@ -71,7 +95,7 @@ func search(_ workspaces: [WorkspaceState], _ query: String) -> [WorkspaceState]
         hit.chats = w.chats.filter { c in
             has(c.name) || c.items.contains { item in
                 switch item {
-                case .assistant(_, let t), .user(_, let t): has(t)
+                case .assistant(_, let t), .user(_, let t, _): has(t)
                 default: false
                 }
             }

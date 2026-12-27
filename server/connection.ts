@@ -45,7 +45,7 @@ import { readSshConfig, sshCommand, sshHosts } from "./terminal/ssh";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack, PackManifest } from "../shared/pack";
-import type { GoalStart, Goal, PhoneChat, ChatImage, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SetupAsk, SquadSeen, SquadTask, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView } from "../shared/protocol";
+import type { GoalStart, Goal, PhoneAgent, PhoneChat, ChatImage, ChatSettings, ModelOption, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SetupAsk, SquadSeen, SquadTask, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
@@ -53,6 +53,7 @@ import type { startGateway } from "./gateway/gateway";
 import { getGuard, type CommitRequest, type Read } from "./guards";
 import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
+import { forMac, toolDetail } from "./phone/view";
 import type { Hub } from "./phone/hub";
 import type { PhoneService } from "./phone/service";
 import type { BotService } from "./bots/service";
@@ -183,6 +184,9 @@ interface Chat {
   spend?: SpendLedger;
   busy: boolean;
   instructed: boolean;
+  harness: string;
+  /** 마지막으로 정한 설정. 폰이 모델만 바꿀 때 권한 모드를 그대로 두려고 기억한다. */
+  settings: ChatSettings;
   /** 사용자에게 보여 준 되돌리기 미리보기. 같은 것을 확인했을 때만 실행한다. */
   rewindPreview?: { uuid: string; fingerprint: string };
 }
@@ -219,6 +223,10 @@ type SetupAnswer = { id: string; allow: boolean };
 
 /** 폰에게 이유를 돌려줘야 하는 거절. 다른 오류와 달리 hub까지 던져 폰에 phone.error로 보낸다. */
 class PhoneRefusal extends Error {}
+/** 실패를 보낸 폰에 알리는 명령. 맥 화면에서 한 일이 아니므로 맥에는 띄우지 않는다. */
+const TELL_PHONE = new Set<ClientMsg["type"]>(["chat.send", "chat.open", "chat.configure", "chat.tool", "commands.list", "goal.pause", "goal.resume", "goal.stop", "goal.reply"]);
+/** 폰이 새 채팅에서 고를 에이전트(openSession이 여는 것). */
+const PHONE_AGENTS = ["claude", "codex"];
 
 /** WebSocket 한 연결의 상태와 메시지 처리. 전송 수단은 send 콜백으로 주입한다. */
 export class Connection {
@@ -245,6 +253,9 @@ export class Connection {
   private termOpening = new Map<string, Promise<void>>();
   private transcripts = new Map<string, TranscriptItem[]>();
   /** 채팅 이름(맥에서 붙인 것과 첫 메시지에서 뽑은 것)과 마지막으로 글이 오간 시각. 기록은 앞이 잘리므로 따로 둔다. */
+  /** 하네스가 알려 준 모델 목록과, 화면에 알린 목표. 폰이 나중에 붙어도 볼 수 있게 둔다. */
+  private models = new Map<string, ModelOption[]>();
+  private seenGoals = new Map<string, Goal>();
   private chatInfo = new Map<string, { title?: string; auto?: string; updatedAt?: number }>();
   private hubId?: string;
   private send: (m: ServerMsg) => void;
@@ -258,11 +269,12 @@ export class Connection {
 
   constructor(rawSend: (m: ServerMsg) => void, private deps: ConnectionDeps) {
     this.send = (m) => {
-      rawSend(m);
+      // 비서 채팅(headless)의 소식은 창의 Connection을 다시 거치므로 거기서 덜어 낸다.
+      rawSend(deps.headless ? m : forMac(m));
       this.observe(m);
     };
     if (deps.hub) {
-      const reg = deps.hub.register({ snapshot: () => this.phoneSnapshot(), handle: (msg, origin) => this.handle(msg, origin) });
+      const reg = deps.hub.register({ snapshot: () => this.phoneSnapshot(), extras: () => this.phoneExtras(), handle: (msg, origin) => this.handle(msg, origin) });
       this.hubId = reg.id;
       this.unregister = reg.unregister;
     }
@@ -320,13 +332,39 @@ export class Connection {
   private observe(m: ServerMsg): void {
     if (m.type === "chat.event" || m.type === "chat.user" || m.type === "chat.transcript") {
       const k = this.tkey(m.workspaceId, m.chatId);
-      const items = m.type === "chat.transcript" ? [...m.items] : [...(this.transcripts.get(k) ?? []), m.type === "chat.user" ? ({ type: "user", text: m.text } as const) : m.event];
+      const items = m.type === "chat.transcript" ? [...m.items] : [...(this.transcripts.get(k) ?? []), m.type === "chat.user" ? ({ type: "user", text: m.text, ...(m.images?.length ? { imageCount: m.images.length } : {}) } as const) : m.event];
       this.transcripts.set(k, items.slice(-MAX_TRANSCRIPT_ITEMS));
       const info = this.chatInfo.get(k) ?? {};
       const first = m.type === "chat.transcript" || !info.auto ? items.find((i) => i.type === "user") : undefined;
       this.chatInfo.set(k, { ...info, ...(first?.type === "user" ? { auto: autoTitle(first.text) } : {}), ...(m.type === "chat.transcript" ? {} : { updatedAt: Date.now() }) });
     }
+    if (m.type === "goal.update") this.seenGoals.set(m.goal.id, m.goal);
+    if (m.type === "goal.list") for (const g of m.goals) this.seenGoals.set(g.id, g);
     if (this.hubId) this.deps.hub!.emit(this.hubId, m);
+  }
+
+  /** 폰의 새 채팅 화면과 목표 띠에 쓸 것. 목표는 채팅마다 마지막 것만 보낸다. */
+  private phoneExtras(): { agents: PhoneAgent[]; goals: Goal[] } {
+    const list = this.deps.harness.list();
+    const agents = PHONE_AGENTS.flatMap((id) => {
+      const h = list.find((x) => x.id === id);
+      return h ? [{ id, label: h.label, installed: h.installed, models: this.models.get(id) ?? [] }] : [];
+    });
+    const last = new Map<string, Goal>();
+    for (const g of this.seenGoals.values()) {
+      if (!this.workspaces.has(g.workspaceId)) continue;
+      const k = this.tkey(g.workspaceId, g.chatId);
+      if ((last.get(k)?.createdAt ?? -1) <= g.createdAt) last.set(k, g);
+    }
+    return { agents, goals: [...last.values()] };
+  }
+
+  /** 폰이 고른 모델·추론 강도가 그 에이전트가 알려 준 목록에 있는지 본다. */
+  private checkModel(harness: string, s: { model?: string; effort?: string }): void {
+    const models = this.models.get(harness) ?? [];
+    const model = models.find((m) => m.id === s.model);
+    if (s.model !== undefined && !model) throw new PhoneRefusal("고를 수 없는 모델입니다");
+    if (s.effort !== undefined && !(model ? model.efforts : models.flatMap((m) => m.efforts)).includes(s.effort)) throw new PhoneRefusal("고를 수 없는 추론 강도입니다");
   }
 
   /** 폰에 보여 줄 이 연결의 워크스페이스·채팅 상태. */
@@ -334,9 +372,13 @@ export class Connection {
     return [...this.workspaces].map(([id, w]) => ({
       workspaceId: id,
       name: path.basename(w.ws.dir),
+      ...(w.ws.dir === this.chatDir() ? { plain: true as const } : {}),
       chats: [...w.chats].map(([chatId, chat]) => ({
         chatId,
         ...this.phoneInfo(id, chatId),
+        harness: chat.harness,
+        ...(chat.settings.model ? { model: chat.settings.model } : {}),
+        ...(chat.settings.effort ? { effort: chat.settings.effort } : {}),
         busy: chat.busy,
         items: this.transcripts.get(this.tkey(id, chatId)) ?? [],
         pending: [...this.permissions]
@@ -411,7 +453,7 @@ export class Connection {
       if (this.screen && (await this.deps.host!.relay(msg, this.screen, origin))) return;
       await this.dispatch(msg, origin);
     } catch (e) {
-      if (origin === "phone" && e instanceof PhoneRefusal) throw e;
+      if (origin === "phone" && (e instanceof PhoneRefusal || TELL_PHONE.has(msg.type))) throw e;
       this.send({ type: "error", message: e instanceof Error ? e.message : String(e) });
     }
   }
@@ -841,7 +883,8 @@ export class Connection {
         this.harnessId = msg.harness;
         if (msg.fork && (msg.harness !== "claude" || !msg.resume)) throw new Error("대화 갈라지기는 Claude 채팅의 지난 세션에서만 됩니다");
         if (msg.branch !== undefined && !msg.worktree) throw new Error("가지를 고르면 worktree 이름도 줘야 합니다");
-        await this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork, msg.branch, msg.fromTerm, origin);
+        if (origin === "phone" && msg.settings) this.checkModel(msg.harness, msg.settings);
+        await this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork, msg.branch, msg.fromTerm, origin, undefined, origin === "phone" ? (msg.settings ?? {}) : undefined);
         return;
       case "chat.setup.retry": {
         if (origin === "phone") throw new Error("worktree 준비는 맥에서 해 주세요");
@@ -867,6 +910,8 @@ export class Connection {
       case "chat.send": {
         const w = this.requireWorkspace(msg.workspaceId);
         const chatId = msg.chatId ?? DEFAULT_CHAT;
+        // 에이전트가 던지면 채팅이 "응답 중"으로 보이다 만다. 보내기 전에 거절한다.
+        if (origin === "phone" && msg.images?.length && (w.chats.get(chatId)?.harness ?? "claude") !== "claude") throw new PhoneRefusal("사진은 Claude 채팅에만 보낼 수 있습니다");
         // 응답 중이면 어차피 보내지 못하므로 목표를 멈추지 않는다.
         if (w.chats.get(chatId)?.busy === false) await this.goals?.intervene(w.id, chatId, msg.text);
         await this.sendChat(w, chatId, msg.text, msg.images, origin);
@@ -975,7 +1020,23 @@ export class Connection {
         const mode = msg.settings.permissionMode;
         // 웹소켓 값을 그대로 SDK에 넘기지 않는다.
         if (mode && !PERMISSION_MODES.includes(mode)) throw new Error(`알 수 없는 권한 모드: ${mode}`);
-        w.chats.get(msg.chatId ?? DEFAULT_CHAT)?.session.configure?.(msg.settings);
+        const chat = w.chats.get(msg.chatId ?? DEFAULT_CHAT);
+        if (origin === "phone") {
+          if (!chat) throw new PhoneRefusal("채팅이 열려 있지 않습니다");
+          this.checkModel(chat.harness, msg.settings);
+          this.phoneSettings(w.id, msg.chatId ?? DEFAULT_CHAT, chat, msg.settings);
+          return;
+        }
+        if (!chat) return;
+        chat.settings = { ...msg.settings };
+        chat.session.configure?.(msg.settings);
+        this.observe({ type: "chat.settings", workspaceId: w.id, chatId: msg.chatId ?? DEFAULT_CHAT, harness: chat.harness, settings: chat.settings });
+        return;
+      }
+      case "chat.tool": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        const detail = toolDetail(this.transcripts.get(this.tkey(w.id, msg.chatId)) ?? [], msg.id);
+        this.observe({ type: "chat.tool", workspaceId: w.id, chatId: msg.chatId, id: msg.id, ...detail });
         return;
       }
       case "permission.answer": {
@@ -1286,7 +1347,7 @@ export class Connection {
     this.send({ type: "secrets", workspaceId, packId: pack.manifest.id, names });
   }
 
-  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true, branch?: string, fromTerm?: string, origin?: "phone", answer?: SetupAnswer): Promise<{ setupFailed: string } | void> {
+  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true, branch?: string, fromTerm?: string, origin?: "phone", answer?: SetupAnswer, phone?: { model?: string; effort?: string }): Promise<{ setupFailed: string } | void> {
     const w = this.requireWorkspace(workspaceId);
     const { ws } = w;
     if (w.loading) await w.loading;
@@ -1318,7 +1379,7 @@ export class Connection {
 
     if (wt) {
       // fromTerm의 터미널은 이미 닫았으므로 다시 열 때는 넘기지 않는다.
-      const again = (next?: SetupAnswer) => this.openChat(harness, w.id, chatId, resume, worktree, fork, branch, undefined, undefined, next);
+      const again = (next?: SetupAnswer) => this.openChat(harness, w.id, chatId, resume, worktree, fork, branch, undefined, undefined, next, phone);
       const failed = await this.prepareWorktree(w, chatId, worktree!, wt, origin, again, answer);
       if (failed === "cancelled") return;
       if (failed) return { setupFailed: failed.message };
@@ -1391,14 +1452,26 @@ export class Connection {
       ...(this.deps.limits ? { costs: this.deps.limits.sessions } : {}),
     });
     // 이어 연 세션은 처음 열 때 이미 안내문을 받았다.
-    w.chats.set(chatId, { session, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly });
+    const opened: Chat = { session, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly, harness, settings: {} };
+    w.chats.set(chatId, opened);
     if (resume) {
       const past = await this.deps.history?.read(cwd, resume, MAKER_INSTRUCTION);
       if (past) this.send({ type: "chat.transcript", workspaceId: w.id, chatId, items: past.items });
     }
     this.send({ type: "chat.ready", workspaceId: w.id, chatId, ...(wt ? { worktree: wt } : {}), ...(fresh ? { fresh: true as const } : {}) });
+    // 폰이 연 채팅의 에이전트와 모델을 맥 화면은 모른다.
+    if (phone) this.phoneSettings(w.id, chatId, opened, phone);
     const options = await session.options?.();
+    if (options?.models.length) this.models.set(harness, options.models);
     if (options) this.send({ type: "chat.options", workspaceId: w.id, chatId, ...options });
+  }
+
+  /** 폰이 정한 모델·추론 강도를 적용한다. 권한 모드는 맥에서 정한 그대로 둔다. */
+  private phoneSettings(workspaceId: string, chatId: string, chat: Chat, s: { model?: string; effort?: string }): void {
+    const { permissionMode } = chat.settings;
+    chat.settings = { ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), ...(permissionMode ? { permissionMode } : {}) };
+    if (Object.keys(chat.settings).length) chat.session.configure?.(chat.settings);
+    this.send({ type: "chat.settings", workspaceId, chatId, harness: chat.harness, settings: chat.settings });
   }
 
   /** 끝난 분업의 하위 작업 하나를 비교하거나 합친다. 합치는 길은 사용자가 보낸 squad.merge 하나뿐이다. */
@@ -1576,9 +1649,9 @@ export class Connection {
       chat.instructed = true;
       // 맥에서 보낸 글은 화면이 이미 그렸으니 hub(폰)에만 알리고, 폰에서 온 글·예약 실행은 맥 화면에도 알린다.
       const user = { type: "chat.user", workspaceId: w.id, chatId, text: userText } as const;
-      if (origin === "phone") this.send({ ...user, from: "phone" });
+      if (origin === "phone") this.send({ ...user, from: "phone", ...(images?.length ? { images } : {}) });
       else if (origin === "schedule" || origin === "goal") this.send(user);
-      else this.observe(user);
+      else this.observe({ ...user, ...(images?.length ? { images } : {}) });
       let reply = "";
       const result: TurnResult = { reply: "" };
       for await (const event of chat.session.send(text, images)) {

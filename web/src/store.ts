@@ -1072,9 +1072,13 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     }
     // 서버는 폰에서 보낸 글만 알린다(맥에서 보낸 글은 이미 그려져 있다).
     case "chat.user":
-      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, streaming: true, notice: null, messages: [...c.messages, userMsg(m.text)] }));
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, streaming: true, notice: null, messages: [...c.messages, userMsg(m.text, m.images)] }));
+    // 폰이 에이전트나 모델을 정했다.
+    case "chat.settings":
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, harness: m.harness, settings: m.settings }));
     // 폰에만 가는 알림이다.
     case "chat.title":
+    case "chat.tool":
     case "chat.closed":
       return s;
     case "phone.pair":

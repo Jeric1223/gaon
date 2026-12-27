@@ -2,14 +2,16 @@ import Foundation
 
 /// 대화창에 그리는 한 줄. 서버 TranscriptItem(shared/protocol.ts)을 폰에서 쓰는 만큼만 옮긴 것.
 enum ChatItem: Identifiable, Equatable {
-    case user(id: Int, text: String)
+    /// images: 같이 보낸 사진 수.
+    case user(id: Int, text: String, images: Int = 0)
     case assistant(id: Int, text: String)
-    case tool(id: Int, toolId: String?, name: String, status: String)
+    /// summary: 입력에서 뽑은 한 줄(실행한 명령, 고친 파일).
+    case tool(id: Int, toolId: String?, name: String, status: String, summary: String = "")
     case error(id: Int, message: String)
 
     var id: Int {
         switch self {
-        case .user(let id, _), .assistant(let id, _), .tool(let id, _, _, _), .error(let id, _): id
+        case .user(let id, _, _), .assistant(let id, _), .tool(let id, _, _, _, _), .error(let id, _): id
         }
     }
 }
@@ -64,13 +66,28 @@ struct PendingPermission: Identifiable, Equatable {
     }
 }
 
+/// 보낼 사진. 서버로는 base64로 간다.
+struct OutgoingImage: Equatable, Identifiable {
+    let id: UUID
+    let data: Data
+    let mediaType: String
+}
+
+/// 보낼 말 한 번.
+struct Outgoing: Equatable, ExpressibleByStringLiteral {
+    var text: String
+    var images: [OutgoingImage] = []
+    init(text: String, images: [OutgoingImage] = []) { self.text = text; self.images = images }
+    init(stringLiteral value: String) { text = value }
+}
+
 /// 채팅별로 쌓아 두는 보낼 말. 응답 중에 입력한 것을 응답이 끝나면 차례로 보낸다.
 struct SendQueue: Equatable {
-    private var items: [String: [String]] = [:]
+    private var items: [String: [Outgoing]] = [:]
 
-    func list(_ key: String) -> [String] { items[key] ?? [] }
-    mutating func enqueue(_ text: String, key: String) { items[key, default: []].append(text) }
-    mutating func next(_ key: String) -> String? {
+    func list(_ key: String) -> [Outgoing] { items[key] ?? [] }
+    mutating func enqueue(_ message: Outgoing, key: String) { items[key, default: []].append(message) }
+    mutating func next(_ key: String) -> Outgoing? {
         guard var xs = items[key], !xs.isEmpty else { return nil }
         let first = xs.removeFirst()
         items[key] = xs.isEmpty ? nil : xs
@@ -96,6 +113,10 @@ struct ChatState: Identifiable, Equatable {
     var title: String?
     /// 마지막으로 글이 오간 시각(맥의 시계, epoch ms). 지난 대화를 이어 연 것처럼 모르면 nil.
     var updatedAt: Double?
+    /// 에이전트와 고른 모델·추론 강도. 맥이 알려 주지 않았거나 고르지 않았으면 nil.
+    var harness: String?
+    var model: String?
+    var effort: String?
 
     var id: String { ChatState.key(connId, workspaceId, chatId) }
     static func key(_ connId: String, _ workspaceId: String, _ chatId: String) -> String { "\(connId)|\(workspaceId)|\(chatId)" }
@@ -104,7 +125,7 @@ struct ChatState: Identifiable, Equatable {
     mutating func apply(_ w: WireItem) {
         switch w.type {
         case "user":
-            items.append(.user(id: take(), text: w.text ?? ""))
+            items.append(.user(id: take(), text: w.text ?? "", images: w.imageCount ?? 0))
             busy = true
         case "text":
             if case .assistant(let id, let old)? = items.last {
@@ -115,11 +136,11 @@ struct ChatState: Identifiable, Equatable {
             busy = true
         case "tool":
             // 같은 id의 started → completed/failed는 한 줄로 합친다. 완료 이벤트의 name은 비어 있을 수 있다.
-            if let tid = w.id, let i = items.lastIndex(where: { if case .tool(_, tid, _, _) = $0 { true } else { false } }),
-               case .tool(let id, _, let name, _) = items[i] {
-                items[i] = .tool(id: id, toolId: tid, name: (w.name?.isEmpty == false ? w.name! : name), status: w.status ?? "completed")
+            if let tid = w.id, let i = items.lastIndex(where: { if case .tool(_, tid, _, _, _) = $0 { true } else { false } }),
+               case .tool(let id, _, let name, _, let summary) = items[i] {
+                items[i] = .tool(id: id, toolId: tid, name: (w.name?.isEmpty == false ? w.name! : name), status: w.status ?? "completed", summary: w.input == nil ? summary : toolSummary(name, w.input))
             } else {
-                items.append(.tool(id: take(), toolId: w.id, name: w.name ?? "", status: w.status ?? "started"))
+                items.append(.tool(id: take(), toolId: w.id, name: w.name ?? "", status: w.status ?? "started", summary: toolSummary(w.name ?? "", w.input)))
             }
             busy = true
         case "error":
@@ -142,6 +163,8 @@ struct WorkspaceState: Identifiable, Equatable {
     let connId: String
     let workspaceId: String
     var name: String
+    /// 폴더 없는 일반 채팅(Claude만 쓴다).
+    var plain = false
     var chats: [ChatState]
     var id: String { "\(connId)|\(workspaceId)" }
 }
@@ -156,6 +179,8 @@ struct WireItem: Decodable {
     var name: String?
     var status: String?
     var message: String?
+    var input: JSONValue?
+    var imageCount: Int?
 }
 
 /// 도구 입력. 질문(questions)은 따로 읽고, 나머지는 도구마다 제각각이라 있는 그대로(value) 둔다.
@@ -193,6 +218,9 @@ struct WireChat: Decodable {
     var chatId: String
     var title: String?
     var updatedAt: Double?
+    var harness: String?
+    var model: String?
+    var effort: String?
     var busy: Bool
     var items: [WireItem]
     var pending: [WirePending]
@@ -201,12 +229,20 @@ struct WireChat: Decodable {
 struct WireWorkspace: Decodable {
     var workspaceId: String
     var name: String
+    var plain: Bool?
     var chats: [WireChat]
 }
 
 struct WireConn: Decodable {
     var connId: String
     var workspaces: [WireWorkspace]
+    var agents: [AgentChoice]?
+    var goals: [WireGoal]?
+}
+
+struct WireSettings: Decodable {
+    var model: String?
+    var effort: String?
 }
 
 /// phone.event의 msg. 종류별로 쓰는 필드만 선택값으로 둔다.
@@ -225,6 +261,21 @@ struct WireEventMsg: Decodable {
     var termId: String?
     var data: String?
     var replay: Bool?
+    // chat.user: 폰에서 보낸 사진 수
+    var imageCount: Int?
+    // chat.tool
+    var name: String?
+    var output: String?
+    var hidden: Bool?
+    // chat.settings / chat.options
+    var harness: String?
+    var settings: WireSettings?
+    var models: [ModelChoice]?
+    // commands
+    var list: [SlashCommand]?
+    // goal.update / goal.list
+    var goal: WireGoal?
+    var goals: [WireGoal]?
     // chat.title
     var title: String?
     // usage

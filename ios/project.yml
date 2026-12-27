@@ -27,6 +27,8 @@ targets:
             CFBundleURLName: pro.cntech.gaon.pair
             CFBundleURLSchemes: [gaon]
         NSCameraUsageDescription: 맥의 가온에 보이는 연결 QR을 찍습니다.
+        NSMicrophoneUsageDescription: 말로 메시지를 쓸 때 마이크를 씁니다.
+        NSSpeechRecognitionUsageDescription: 말한 내용을 글로 받아씁니다.
         NSLocalNetworkUsageDescription: 같은 네트워크에 있는 맥의 가온에 연결합니다.
         # 맥은 평문 HTTP/WS(포트 7778)로 받는다. 로컬 네트워크·IP 주소 접속만 허용한다 — Tailscale 주소(100.x)가 이 예외에 드는지는 실기기 확인 필요.
         NSAppTransportSecurity:

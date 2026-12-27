@@ -1,6 +1,6 @@
 import Foundation
 
-// Models.swift, Feed.swift, PairLink.swift, TerminalScreen.swift(Foundation만 씀)를 UI 없이 맥 네이티브로 컴파일해 돌리는 로직 검사. check.sh가 실행한다.
+// Models.swift, Feed.swift, ChatLogic.swift, Markdown.swift, PairLink.swift, TerminalScreen.swift(Foundation만 씀)를 UI 없이 맥 네이티브로 컴파일해 돌리는 로직 검사. check.sh가 실행한다.
 var failed = 0
 @MainActor func expect(_ ok: Bool, _ what: String, line: Int = #line) {
     if !ok { failed += 1; print("FAIL(\(line)): \(what)") }
@@ -42,7 +42,7 @@ if case .assistant(_, let t) = c.items[1] { expect(t == "안녕", "text 조각 �
 c.apply(item(#"{"type":"tool","id":"t1","name":"Bash","status":"started"}"#))
 c.apply(item(#"{"type":"tool","id":"t1","name":"","status":"completed"}"#))
 expect(c.items.count == 3, "started/completed가 한 줄")
-if case .tool(_, _, let name, let status) = c.items[2] { expect(name == "Bash" && status == "completed", "완료 이벤트의 빈 name은 이전 이름 유지") } else { expect(false, "tool 아님") }
+if case .tool(_, _, let name, let status, _) = c.items[2] { expect(name == "Bash" && status == "completed", "완료 이벤트의 빈 name은 이전 이름 유지") } else { expect(false, "tool 아님") }
 c.apply(item(#"{"type":"text","text":"끝"}"#))
 expect(c.items.count == 4, "도구 뒤의 text는 새 말풍선")
 c.apply(item(#"{"type":"done"}"#))
@@ -170,5 +170,132 @@ capped.append(String(repeating: "x", count: 25))
 expect(capped.text.count == 10, "상한을 넘으면 앞을 버린다")
 capped.reset()
 expect(capped.text.isEmpty && !capped.exited, "reset")
+
+// 마크다운: 제목·글·목록·할 일·코드·인용·표·가로줄
+let md = parseMarkdown("""
+# 제목 #
+첫 줄
+둘째 줄
+
+- 하나
+  이어진 글
+  - 안쪽
+- [x] 끝냄
+
+1. 첫째
+2) 둘째
+
+```swift
+let a = 1
+
+  들여쓰기
+```
+> 인용
+> - 안의 목록
+
+| 이름 | 값 |
+|:--|--:|
+| `a|b` | 1 |
+| c \\| d |
+
+---
+끝
+""")
+expect(md == [
+    .heading(1, "제목"),
+    .paragraph("첫 줄\n둘째 줄"),
+    .list([.init(depth: 0, marker: "•", text: "하나\n이어진 글"), .init(depth: 1, marker: "•", text: "안쪽"), .init(depth: 0, marker: "•", text: "끝냄", done: true),
+           .init(depth: 0, marker: "1.", text: "첫째"), .init(depth: 0, marker: "2.", text: "둘째")]),
+    .code(language: "swift", text: "let a = 1\n\n  들여쓰기"),
+    .quote([.paragraph("인용"), .list([.init(depth: 0, marker: "•", text: "안의 목록")])]),
+    .table(header: ["이름", "값"], align: [.leading, .trailing], rows: [["`a|b`", "1"], ["c | d", ""]]),
+    .rule,
+    .paragraph("끝"),
+], "마크다운 덩어리: \(md)")
+expect(parseMarkdown("앞\n```js\nlet x") == [.paragraph("앞"), .code(language: "js", text: "let x")], "오는 중이라 닫히지 않은 코드")
+expect(parseMarkdown("````\n```\n안\n```\n````") == [.code(language: "", text: "```\n안\n```")], "긴 울타리 안의 짧은 울타리")
+expect(parseMarkdown("| a | b |") == [.paragraph("| a | b |")], "구분 줄이 오기 전의 표는 글")
+expect(parseMarkdown("#태그\n2024년\n-5도\na*b") == [.paragraph("#태그\n2024년\n-5도\na*b")], "비슷하지만 아닌 것은 글 그대로")
+expect(parseMarkdown("- a\n\n글") == [.list([.init(depth: 0, marker: "•", text: "a")]), .paragraph("글")], "빈 줄 뒤의 글은 목록이 아님")
+expect(parseMarkdown("").isEmpty, "빈 글")
+func links(_ s: String) -> [String] { inlineMarkdown(s).runs.compactMap { $0.link?.absoluteString } }
+expect(links("[웹](https://a.com) [앱](gaon://pair?host=h) [파일](file:///etc) <me@a.com>") == ["https://a.com", "mailto:me@a.com"], "웹·메일 주소만 누를 수 있음")
+expect(String(inlineMarkdown("**굵게** `코드`\n다음").characters) == "굵게 코드\n다음", "줄 안의 꾸밈")
+
+// 도구: 이어진 호출을 묶고, 요약과 이름을 맥과 같은 규칙으로
+var tc = ChatState(connId: "c", workspaceId: "/w", chatId: "tools")
+for j in [#"{"type":"user","text":"q","imageCount":2}"#, #"{"type":"tool","id":"a","name":"Bash","status":"started","input":{"command":"ls\npwd"}}"#,
+          #"{"type":"tool","id":"b","name":"mcp__git__log_all","status":"started","input":{"file_path":"/x/y.ts"}}"#, #"{"type":"tool","id":"a","name":"","status":"completed"}"#,
+          #"{"type":"text","text":"끝"}"#, #"{"type":"tool","id":"c","name":"Read","status":"failed","input":{"file_path":"/x/y.ts"}}"#] { tc.apply(item(j)) }
+let lines = chatLines(tc.items)
+expect(lines.count == 4, "글·묶음·글·도구")
+if case .tools(let g) = lines[1] {
+    expect(g.map(\.label) == ["Bash", "log_all"] && g.map(\.summary) == ["ls …", "y.ts"] && g.map(\.running) == [false, true], "묶음의 이름·요약·상태: \(g)")
+} else { expect(false, "묶지 않음") }
+if case .user(_, _, let n) = tc.items[0] { expect(n == 2, "사진 수") }
+expect(toolSummary("shell", .object(["command": .string("npm test")])) == "npm test", "Codex 명령")
+expect(toolSummary("apply_patch", .object(["changes": .array([.object(["path": .string("a/b.ts")]), .object(["path": .string("c.ts")])])])) == "b.ts, c.ts", "Codex 파일 고침")
+expect(toolSummary("TodoWrite", .object(["todos": .array([.object(["status": .string("completed")]), .object(["status": .string("pending")])])])) == "1/2 완료", "할 일")
+expect(toolSummary("X", nil).isEmpty && toolSummary("X", .array([])).isEmpty, "모르는 입력은 비움")
+
+// 슬래시 명령
+expect(slashQuery("/Com") == "com" && slashQuery("/") == "" && slashQuery("/a b") == nil && slashQuery("a/b") == nil && slashQuery("/a/b") == nil, "슬래시 검색어")
+let cmds = ["recompact", "compact", "goal"].map { SlashCommand(name: $0, kind: $0 == "goal" ? "gaon" : "harness", description: nil) }
+expect(filterCommands(cmds, "com").map(\.name) == ["compact", "recompact"], "앞부분 일치 먼저")
+expect(filterCommands(cmds, "").count == 2, "맥 화면 전용 명령은 뺌")
+
+// 초안: 채팅마다 따로, 연결이 바뀌어도 남음
+var dr = Drafts()
+dr[chat("a")] = "쓰다 만 글"
+expect(dr[chat("a")] == "쓰다 만 글" && dr[chat("b")].isEmpty, "채팅마다 따로")
+let back = try! JSONDecoder().decode(Drafts.self, from: JSONEncoder().encode(dr))
+expect(back[ChatState(connId: "다른 연결", workspaceId: chat("a").workspaceId, chatId: "a")] == "쓰다 만 글", "저장했다 읽고 연결 id가 바뀌어도 남음")
+dr[chat("a")] = ""
+expect(dr == Drafts(), "비우면 지움")
+expect(appendDictation("", "말") == "말" && appendDictation("글", "말") == "글 말" && appendDictation("글\n", "말") == "글\n말" && appendDictation("글", "") == "글", "받아쓴 말 붙이기")
+
+// 새 채팅의 선택
+let ag = [AgentChoice(id: "claude", label: "Claude", installed: true, models: [ModelChoice(id: "opus", label: "Opus", efforts: ["high"]), ModelChoice(id: "haiku", label: "Haiku", efforts: [])]), AgentChoice(id: "codex", label: "Codex", installed: true, models: [])]
+expect(agentChoices(ag, plain: false).count == 2 && agentChoices(ag, plain: true).map(\.id) == ["claude"], "일반 채팅은 Claude만")
+expect(agentChoices([], plain: false).map(\.id) == ["claude"], "예전 맥이면 Claude")
+expect(chatSettings(model: "opus", effort: "high", in: ag[0].models) == ["model": "opus", "effort": "high"], "모델과 강도")
+expect(chatSettings(model: "haiku", effort: "high", in: ag[0].models) == ["model": "haiku"], "모델이 모르는 강도는 뺌")
+expect(chatSettings(model: nil, effort: "high", in: ag[0].models).isEmpty && chatSettings(model: "없음", effort: nil, in: ag[0].models).isEmpty, "고르지 않았거나 없는 모델")
+
+// 목표: 질문은 피드의 "답이 필요함"에 오르고, 같은 목표는 한 번만
+func goal(_ id: String, conn: String = "c", chat: String = "a", status: String = "waiting-user", question: String? = "뭘로?", created: Double = 1, updated: Double = 1) -> GoalState {
+    GoalState(connId: conn, goal: WireGoal(id: id, workspaceId: "/w", chatId: chat, text: "목표", status: status, step: 2, maxSteps: 20, costUsd: 0.5, maxUsd: 3, question: question, createdAt: created, updatedAt: updated))
+}
+let gw = [WorkspaceState(connId: "c", workspaceId: "/w", name: "gaon", chats: [chat("a", busy: true, at: 1), chat("b", busy: true, at: 1)])]
+expect(gw[0].chats[0].workspaceId == "/w" && gw[0].chats[0].connId == "c", "검사용 채팅의 자리")
+let gf = Feed(gw, goals: [goal("g", conn: "다른 창"), goal("g"), goal("p", question: nil), goal("r", status: "running")])
+expect(gf.questions.map(\.id) == ["g"] && gf.questions[0].chat?.chatId == "a" && gf.waiting == 1, "질문만, 한 번만, 채팅이 보이는 쪽으로")
+expect(gf.working.map(\.chat.chatId) == ["b"], "질문이 있는 채팅은 진행 중에 또 나오지 않음")
+expect(Feed([], goals: [goal("h")]).questions.count == 1, "채팅이 목록에 없어도 질문은 보임")
+expect(goal("g").progress == "지시 2/20 · $0.50 / $3" && goal("g").statusText == "답 대기", "진행 표시")
+let merged = mergeGoal(mergeGoal([goal("g", updated: 5)], goal("g", status: "running", updated: 3)), goal("n", created: 9))
+expect(merged.count == 2 && merged[0].goal.status == "waiting-user", "늦게 온 옛 소식은 무시")
+expect(merged.of(chat("a"))?.id == "n", "채팅의 마지막 목표")
+let gj = #"{"type":"phone.event","connId":"a","msg":{"type":"goal.update","goal":{"id":"g","workspaceId":"/w","chatId":"m","cwd":"/w","text":"t","autonomy":"auto","model":"opus","step":1,"maxSteps":5,"costUsd":0.1,"status":"paused","pauseReason":"일시정지","log":[{"at":1,"step":1,"action":"instruct","note":"n"}],"createdAt":1,"updatedAt":2}}}"#
+expect((try? JSONDecoder().decode(WireServerMsg.self, from: Data(gj.utf8)))?.msg?.goal?.log?.first?.note == "n", "목표 디코딩")
+let sj = #"{"type":"phone.snapshot","conns":[{"connId":"a","agents":[{"id":"claude","label":"Claude","installed":true,"models":[{"id":"o","label":"O","efforts":[],"defaultEffort":"x"}]}],"goals":[],"workspaces":[{"workspaceId":"/w","name":"w","plain":true,"chats":[]}]}]}"#
+let sd = try? JSONDecoder().decode(WireServerMsg.self, from: Data(sj.utf8))
+expect(sd?.conns?.first?.agents?.first?.models.first?.id == "o" && sd?.conns?.first?.workspaces.first?.plain == true, "에이전트와 모델 디코딩")
+
+// 스크롤: 내용이 늘면 따라가고, 손으로 올리면 멈추고, 끝에 닿으면 다시 따라간다
+var tf = TailFollow()
+@MainActor func move(_ top: CGFloat, _ bottom: CGFloat, _ height: CGFloat = 500, user: Bool = false) -> Bool { tf.moved(.init(top: top, bottom: bottom, height: height), byUser: user) }
+expect(!move(0, 500), "끝에 있으면 가만히")
+expect(move(0, 560) && tf.following, "답이 늘면 따라감")
+expect(!move(-60, 500), "따라간 뒤")
+expect(move(-40, 540) && tf.following, "손대지 않고 흔들린 것은 따라감을 끊지 않음")
+expect(!move(40, 600, user: true) && !tf.following && tf.showsJump, "손으로 올리면 멈추고 버튼을 보임")
+expect(!move(40, 900) && !tf.following, "읽는 중에 답이 늘어도 내리지 않음")
+expect(!move(-300, 560, user: true) && !tf.following && !tf.showsJump, "끝 가까이면 버튼을 감춤")
+expect(!move(-355, 505, user: true) && tf.following, "끝에 닿으면 다시 따라감")
+expect(!move(-355, 540, user: true) && tf.following, "손을 대고 있는 동안은 옮기지 않음")
+expect(move(-355, 505, 300) && tf.following, "키보드가 올라와도 끝을 따라감")
+_ = move(100, 960, 300, user: true); tf.jump()
+expect(move(130, 990, 300) && tf.following, "맨 아래로를 누르면 다시 따라감")
 
 if failed == 0 { print("로직 검사 통과") } else { print("실패 \(failed)건"); exit(1) }

@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { ClientMsg } from "../../shared/protocol";
 import type { DeviceStore } from "../devices/store";
+import { MAX_PHONE_MESSAGE } from "./command";
 import type { Hub } from "./hub";
 import type { Pairing } from "./pairing";
 import type { Push } from "./push";
@@ -85,7 +86,7 @@ export async function startPhoneServer(opts: {
     );
   });
 
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PHONE_MESSAGE });
   http.on("upgrade", (req, socket, head) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
     const auth = path === "/phone" ? phoneAuth(req, devices) : null;
@@ -111,6 +112,8 @@ export async function startPhoneServer(opts: {
       mine.set(ws, drop);
       opts.onPresence?.();
       ws.on("close", drop);
+      // 너무 큰 글을 보낸 소켓은 ws가 닫는다. 듣지 않으면 앱 전체의 uncaught 예외가 된다.
+      ws.on("error", () => {});
       ws.on("message", (data) => {
         // 해제한 뒤에 도착한, 이미 받아 둔 글은 버린다.
         if (!mine.has(ws)) return;

@@ -79,7 +79,7 @@ export type ChatEvent =
   /** 이번 턴에 보낸 내 메시지의 uuid. 파일을 이 메시지 전으로 되돌릴 때 쓴다(Claude). */
   | { type: "checkpoint"; uuid: string }
   /** id가 있으면 같은 id의 started와 completed/failed가 짝이다. 완료 이벤트의 name은 비어 있을 수 있다. */
-  | { type: "tool"; id?: string; name: string; status: "started" | "completed" | "failed"; input?: unknown }
+  | { type: "tool"; id?: string; name: string; status: "started" | "completed" | "failed"; input?: unknown; /** 끝난 도구의 결과(앞부분). 서버가 기록에만 두고, 폰이 chat.tool로 물을 때만 보낸다. */ output?: string }
   /** 서브에이전트(Task/Agent 도구) 안에서 부른 도구. parent는 그 Task 도구의 id. */
   | { type: "subtool"; parent: string; name: string; input?: unknown }
   /** 턴이 끝날 때 지금 대화가 차지한 토큰. window를 모르면 생략. */
@@ -106,7 +106,7 @@ export type RewindView =
   | { state: "error"; message: string };
 
 /** 지난 대화 기록 한 줄. 사용자 글이거나 채팅 이벤트. */
-export type TranscriptItem = { type: "user"; text: string; uuid?: string } | ChatEvent;
+export type TranscriptItem = { type: "user"; text: string; uuid?: string; /** 같이 보낸 사진 수. */ imageCount?: number } | ChatEvent;
 /** 이어 열 수 있는 지난 세션. updatedAt은 epoch ms. */
 export interface SessionSummary {
   id: string;
@@ -246,13 +246,26 @@ export interface PhoneChat {
   title?: string;
   /** 마지막으로 글이 오간 시각(epoch ms). 이어 연 지난 대화처럼 모르면 생략. */
   updatedAt?: number;
+  /** 이 채팅의 에이전트와, 고른 모델·추론 강도(고르지 않았으면 생략). */
+  harness?: string;
+  model?: string;
+  effort?: string;
   busy: boolean;
   items: TranscriptItem[];
   pending: { id: string; tool: string; server?: string; input?: unknown }[];
 }
+/** 폰이 새 채팅에서 고를 에이전트. models는 그 에이전트의 채팅을 한 번 연 뒤에 안다. */
+export interface PhoneAgent {
+  id: string;
+  label: string;
+  installed: boolean;
+  models: ModelOption[];
+}
 export interface PhoneWorkspace {
   workspaceId: string;
   name: string;
+  /** 폴더 없는 일반 채팅(Claude만 쓴다). */
+  plain?: true;
   chats: PhoneChat[];
 }
 
@@ -379,7 +392,7 @@ export type ClientMsg =
   /** worktree: 이 이름의 git worktree(가지 gaon/<이름>)를 만들거나 다시 써서 그 안에서 채팅한다. 영소문자·숫자·하이픈. */
   /** fork: resume 세션을 그대로 잇지 않고 갈라 새 세션으로 연다(Claude만). */
   /** branch: worktree를 새 가지 대신 이 가지(로컬 또는 "origin/이름")로 만든다. worktree와 같이 준다. */
-  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string; worktree?: string; fork?: true; branch?: string; /** 터미널로 보던 세션을 채팅으로 연다. 이 터미널이 완전히 끝난 뒤에 연다. */ fromTerm?: string }
+  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string; worktree?: string; fork?: true; branch?: string; /** 터미널로 보던 세션을 채팅으로 연다. 이 터미널이 완전히 끝난 뒤에 연다. */ fromTerm?: string; /** 여는 채팅의 모델·추론 강도(폰). 맥 화면은 연 뒤에 chat.configure로 알린다. */ settings?: { model?: string; effort?: string } }
   /** images: Claude 채팅만 받는다. */
   | { type: "chat.send"; text: string; images?: ChatImage[]; workspaceId?: string; chatId?: string }
   | { type: "chat.interrupt"; workspaceId?: string; chatId?: string }
@@ -388,6 +401,8 @@ export type ClientMsg =
   | { type: "chat.close"; workspaceId?: string; chatId?: string }
   /** settings는 원하는 전체 설정(부분 갱신 아님). */
   | { type: "chat.configure"; settings: ChatSettings; workspaceId?: string; chatId?: string }
+  /** 폰: 도구 줄을 눌러 입력과 결과를 본다. */
+  | { type: "chat.tool"; workspaceId: string; chatId: string; id: string }
   /** answers: AskUserQuestion 같은 질문 도구에 대한 답(질문 → 고른 라벨). */
   | { type: "permission.answer"; id: string; allow: boolean; answers?: Record<string, string> }
   /** termId는 웹이 정한다. 이미 떠 있는 셸이면 크기만 맞추고 지난 출력을 replay로 돌려준다. */
@@ -519,7 +534,11 @@ export type ServerMsg =
   /** 연결된 폰 목록. paired는 방금 링크를 쓴 폰이 있을 때만(어느 링크인지는 pairId). */
   | { type: "phone.devices"; list: PhoneDevice[]; paired?: PhonePaired }
   /** 채팅에 사용자 글이 들어왔다. from = "phone"이면 폰에서 보낸 것(이 화면은 모르는 글). */
-  | { type: "chat.user"; workspaceId: string; chatId: string; text: string; from?: "phone" }
+  | { type: "chat.user"; workspaceId: string; chatId: string; text: string; from?: "phone"; /** 폰에서 보낸 사진(맥 화면에만). 폰에는 장수만 간다. */ images?: ChatImage[]; imageCount?: number }
+  /** 폰에만. 도구 하나의 입력과 결과. hidden이면 팩 데이터라 맥에서만 본다. name이 없으면 기록에 없는 도구. */
+  | { type: "chat.tool"; workspaceId: string; chatId: string; id: string; name?: string; input?: unknown; output?: string; hidden?: true }
+  /** 폰이 채팅의 에이전트나 모델을 정했다. 맥 화면과 다른 폰이 따라간다. */
+  | { type: "chat.settings"; workspaceId: string; chatId: string; harness: string; settings: ChatSettings }
   | { type: "packs"; list: PackSummary[] }
   | { type: "harnesses"; list: HarnessInfo[] }
   /**

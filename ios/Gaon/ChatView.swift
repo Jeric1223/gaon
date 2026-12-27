@@ -1,121 +1,178 @@
 import SwiftUI
 
-/// 채팅 한 개: 대화, 권한 요청 카드, 입력창. 맥에서 하던 대화가 그대로 실시간으로 보인다.
+/// 채팅 한 개: 목표 띠, 대화, 권한 요청 카드, 입력창. 맥에서 하던 대화가 그대로 실시간으로 보인다.
 struct ChatView: View {
     let key: String
     @Environment(GaonModel.self) private var model
-    @State private var draft = ""
+    @State private var tail = TailFollow()
+    @State private var touch = ScrollTouch()
 
     var body: some View {
         if let chat = model.chat(key) {
             VStack(spacing: 0) {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 10) {
-                            ForEach(chat.items) { ItemView(item: $0) }
-                            ForEach(chat.pending) { p in
-                                if let qs = p.questions {
-                                    QuestionCard(questions: qs) { answers in
-                                        model.answer(p, allow: answers != nil, answers: answers, in: chat)
-                                    }
-                                } else {
-                                    PermissionCard(permission: p) { model.answer(p, allow: $0, in: chat) }
-                                }
-                            }
-                            Color.clear.frame(height: 1).id("end")
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                    }
-                    .onChange(of: chat.items.count) { proxy.scrollTo("end") }
-                    .onChange(of: chat.items.last) { proxy.scrollTo("end") }
-                    .onAppear { proxy.scrollTo("end") }
-                }
+                if let goal = model.goals.of(chat) { GoalBar(goal: goal).id(goal.id) }
+                conversation(chat)
                 if let notice = model.notice {
-                    Text(notice).font(.footnote).foregroundStyle(.red).padding(.horizontal, 16).padding(.top, 6)
+                    Text(notice).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 6)
                         .onTapGesture { model.notice = nil }
+                        .accessibilityHint("눌러서 닫기")
                 }
-                queueChips(chat)
-                composer(chat)
+                Composer(chat: chat) { tail.jump() }.id(chat.id)
             }
             .navigationTitle(chat.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { ModelMenu(chat: chat) } }
             .onAppear { model.markRead(chat) }
             .onChange(of: chat.updatedAt) { model.markRead(chat) }
             .onChange(of: chat.busy) { model.markRead(chat) }
-            .navigationBarTitleDisplayMode(.inline)
+        } else if model.opening.contains(key) {
+            ProgressView("맥에서 채팅을 여는 중")
         } else {
-            ContentUnavailableView("채팅이 닫혔습니다", systemImage: "bubble.left")
+            ContentUnavailableView("채팅이 닫혔습니다", systemImage: "bubble.left", description: model.notice.map { Text($0) })
         }
     }
 
-    /// 응답이 끝나면 차례로 보낼 말. 탭하면 뺀다.
-    @ViewBuilder
-    private func queueChips(_ chat: ChatState) -> some View {
-        let items = model.queue.list(chat.id)
-        if !items.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { i, text in
-                        Button { model.dequeue(at: i, in: chat) } label: {
-                            Label(text, systemImage: "xmark.circle.fill").labelStyle(.titleAndIcon).lineLimit(1).font(.footnote)
+    private func conversation(_ chat: ChatState) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(chatLines(chat.items)) { line in
+                            switch line {
+                            case .item(let item): ItemView(item: item)
+                            case .tools(let calls): ToolRun(calls: calls, chat: chat)
+                            }
                         }
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("대기 중인 메시지 빼기: \(text)")
+                        ForEach(chat.pending) { p in
+                            if let qs = p.questions {
+                                QuestionCard(questions: qs) { answers in model.answer(p, allow: answers != nil, answers: answers, in: chat) }
+                            } else {
+                                PermissionCard(permission: p) { model.answer(p, allow: $0, in: chat) }
+                            }
+                        }
+                        if chat.busy && chat.pending.isEmpty {
+                            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("응답 중").font(.footnote).foregroundStyle(.secondary) }
+                                .accessibilityElement(children: .combine)
+                        }
                     }
+                    Color.clear.frame(height: 1).id("end").background { ScrollTouchProbe(touch: touch) }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .onGeometryChange(for: TailFollow.Metrics.self) { g in
+                    let f = g.frame(in: .scrollView)
+                    return .init(top: f.minY, bottom: f.maxY, height: g.bounds(of: .scrollView)?.height ?? 0)
+                } action: { m in
+                    if tail.moved(m, byUser: touch.active) { proxy.scrollTo("end", anchor: .bottom) }
+                }
             }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+            .overlay {
+                if chat.items.isEmpty && chat.pending.isEmpty && !chat.busy {
+                    ContentUnavailableView("새 채팅", systemImage: "bubble.left.and.text.bubble.right", description: Text("맥의 이 폴더에서 할 일을 적어 보내세요."))
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if tail.showsJump {
+                    Button {
+                        tail.jump()
+                        proxy.scrollTo("end", anchor: .bottom)
+                    } label: {
+                        Image(systemName: "arrow.down").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                            .background(.regularMaterial, in: Circle())
+                            .overlay { Circle().strokeBorder(Color(.separator)) }
+                    }
+                    .padding(12)
+                    .accessibilityLabel("맨 아래로")
+                    .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: tail.showsJump)
         }
     }
+}
 
-    private func composer(_ chat: ChatState) -> some View {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return HStack(alignment: .bottom, spacing: 8) {
-            TextField(chat.busy ? "응답 중 — 보내면 대기열에 쌓임" : "메시지", text: $draft, axis: .vertical)
-                .lineLimit(1...5)
-                .padding(10)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 18))
-            if chat.busy && text.isEmpty {
-                Button { model.interrupt(chat) } label: { Image(systemName: "stop.circle.fill").font(.system(size: 32)) }
-                    .accessibilityLabel("중단")
-            } else {
-                Button {
-                    guard !text.isEmpty else { return }
-                    draft = ""
-                    model.send(text, in: chat)
-                } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)) }
-                    .disabled(text.isEmpty)
-                    .accessibilityLabel(chat.busy ? "대기열에 추가" : "보내기")
-            }
+/// 사용자가 지금 화면을 밀고 있는지. SwiftUI의 onScrollPhaseChange는 iOS 18부터라 UIScrollView에 직접 묻는다.
+@MainActor private final class ScrollTouch {
+    weak var view: UIScrollView?
+    var active: Bool { view.map { $0.isTracking || $0.isDragging || $0.isDecelerating } ?? false }
+}
+
+private struct ScrollTouchProbe: UIViewRepresentable {
+    let touch: ScrollTouch
+
+    final class Probe: UIView {
+        var touch: ScrollTouch?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var v = superview
+            while let now = v, !(now is UIScrollView) { v = now.superview }
+            if let found = v as? UIScrollView { touch?.view = found }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+    }
+    func makeUIView(context: Context) -> Probe {
+        let p = Probe()
+        p.touch = touch
+        p.isUserInteractionEnabled = false
+        return p
+    }
+    func updateUIView(_ p: Probe, context: Context) {}
+}
+
+/// 이 채팅의 에이전트와 모델. 바꾸면 다음 말부터 쓴다.
+private struct ModelMenu: View {
+    let chat: ChatState
+    @Environment(GaonModel.self) private var model
+
+    var body: some View {
+        let models = model.models(for: chat)
+        if !models.isEmpty {
+            let current = models.first { $0.id == chat.model }
+            Menu {
+                Picker("모델", selection: Binding(get: { chat.model }, set: { model.configure(chat, model: $0, effort: chat.effort) })) {
+                    Text("기본 모델").tag(String?.none)
+                    ForEach(models) { Text($0.label).tag(Optional($0.id)) }
+                }
+                if let current, !current.efforts.isEmpty {
+                    Picker("추론 강도", selection: Binding(get: { chat.effort }, set: { model.configure(chat, model: current.id, effort: $0) })) {
+                        Text("기본 강도").tag(String?.none)
+                        ForEach(current.efforts, id: \.self) { Text($0).tag(Optional($0)) }
+                    }
+                    .pickerStyle(.menu)
+                }
+            } label: {
+                Label(current?.label ?? "모델", systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
+            }
+            .disabled(model.link != .online)
+            .accessibilityLabel("모델: \(current?.label ?? "기본값")")
+        }
     }
 }
 
 private struct ItemView: View {
     let item: ChatItem
 
-    /// 굵게·기울임·코드·링크 같은 인라인 마크다운만 그린다. 제목·목록·코드 블록은 원문 그대로 보인다.
-    static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
-    }
-
     var body: some View {
         switch item {
-        case .user(_, let text):
-            Text(text)
-                .padding(10)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
-                .frame(maxWidth: .infinity, alignment: .trailing)
+        case .user(_, let text, let images):
+            VStack(alignment: .trailing, spacing: 4) {
+                if images > 0 { Label("사진 \(images)장", systemImage: "photo").font(.footnote).foregroundStyle(.secondary) }
+                if !text.isEmpty { Text(text).textSelection(.enabled) }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 40)
         case .assistant(_, let text):
-            Text(Self.markdown(text)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-        case .tool(_, _, let name, let status):
-            Label(name.isEmpty ? "도구" : name, systemImage: status == "failed" ? "xmark.circle" : status == "completed" ? "checkmark.circle" : "gearshape")
-                .font(.footnote)
-                .foregroundStyle(status == "failed" ? .red : .secondary)
+            MarkdownView(text: text).equatable()
+                .contextMenu { Button("답 전체 복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = text } }
+        case .tool:
+            EmptyView() // 도구는 묶어서 ToolRun이 그린다.
         case .error(_, let message):
-            Text(message).font(.footnote).foregroundStyle(.red)
+            Label(message, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.red)
         }
     }
 }

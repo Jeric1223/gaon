@@ -12,6 +12,14 @@
 		26BC1185A56E7F6F57F7D4FC /* GaonModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0DB1DB497F14E2BF009567 /* GaonModel.swift */; };
 		4CF41462E67A337C3275D7EF /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9581B16ED419A52CF635A3F0 /* Keychain.swift */; };
 		53D1A0593478088571F6AD36 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDC8514D297D5ABBCAD12CF4 /* ChatView.swift */; };
+		A10000000000000000000030 /* NewChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000029 /* NewChatView.swift */; };
+		A10000000000000000000028 /* GoalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027 /* GoalViews.swift */; };
+		A10000000000000000000026 /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000025 /* Composer.swift */; };
+		A10000000000000000000024 /* Dictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000023 /* Dictation.swift */; };
+		A10000000000000000000022 /* ToolViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000021 /* ToolViews.swift */; };
+		A10000000000000000000020 /* MarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* MarkdownView.swift */; };
+		A10000000000000000000018 /* ChatLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* ChatLogic.swift */; };
+		A10000000000000000000016 /* Markdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* Markdown.swift */; };
 		681F329808331CA444BED750 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52C43FD54163BA02DC735B10 /* HomeView.swift */; };
 		7960D2AF2272CE2A95767A86 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EB8B962E861B123433B4864 /* Models.swift */; };
 		81B103AC901B67EB1E2FB7E4 /* PairLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C95DE84345C9D44C7617C8E /* PairLink.swift */; };
@@ -39,6 +47,14 @@
 		A84B114D9D8F8FF8388285E3 /* PushDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushDelegate.swift; sourceTree = "<group>"; };
 		B96BC6D04103AD34C579EB3D /* PairView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairView.swift; sourceTree = "<group>"; };
 		CDC8514D297D5ABBCAD12CF4 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
+		A10000000000000000000029 /* NewChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewChatView.swift; sourceTree = "<group>"; };
+		A10000000000000000000027 /* GoalViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoalViews.swift; sourceTree = "<group>"; };
+		A10000000000000000000025 /* Composer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Composer.swift; sourceTree = "<group>"; };
+		A10000000000000000000023 /* Dictation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Dictation.swift; sourceTree = "<group>"; };
+		A10000000000000000000021 /* ToolViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolViews.swift; sourceTree = "<group>"; };
+		A10000000000000000000019 /* MarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownView.swift; sourceTree = "<group>"; };
+		A10000000000000000000017 /* ChatLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatLogic.swift; sourceTree = "<group>"; };
+		A10000000000000000000015 /* Markdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Markdown.swift; sourceTree = "<group>"; };
 		DF0DB1DB497F14E2BF009567 /* GaonModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GaonModel.swift; sourceTree = "<group>"; };
 		F34359337661EBD6DAF2448E /* TerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalView.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* PairConfirmView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairConfirmView.swift; sourceTree = "<group>"; };
@@ -55,6 +71,14 @@
 			isa = PBXGroup;
 			children = (
 				CDC8514D297D5ABBCAD12CF4 /* ChatView.swift */,
+				A10000000000000000000029 /* NewChatView.swift */,
+				A10000000000000000000027 /* GoalViews.swift */,
+				A10000000000000000000025 /* Composer.swift */,
+				A10000000000000000000023 /* Dictation.swift */,
+				A10000000000000000000021 /* ToolViews.swift */,
+				A10000000000000000000019 /* MarkdownView.swift */,
+				A10000000000000000000017 /* ChatLogic.swift */,
+				A10000000000000000000015 /* Markdown.swift */,
 				A10000000000000000000010 /* ChatsView.swift */,
 				A10000000000000000000006 /* Feed.swift */,
 				A10000000000000000000008 /* FeedView.swift */,
@@ -147,6 +171,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				53D1A0593478088571F6AD36 /* ChatView.swift in Sources */,
+				A10000000000000000000030 /* NewChatView.swift in Sources */,
+				A10000000000000000000028 /* GoalViews.swift in Sources */,
+				A10000000000000000000026 /* Composer.swift in Sources */,
+				A10000000000000000000024 /* Dictation.swift in Sources */,
+				A10000000000000000000022 /* ToolViews.swift in Sources */,
+				A10000000000000000000020 /* MarkdownView.swift in Sources */,
+				A10000000000000000000018 /* ChatLogic.swift in Sources */,
+				A10000000000000000000016 /* Markdown.swift in Sources */,
 				A10000000000000000000009 /* ChatsView.swift in Sources */,
 				A10000000000000000000005 /* Feed.swift in Sources */,
 				A10000000000000000000007 /* FeedView.swift in Sources */,

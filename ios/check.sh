@@ -14,9 +14,9 @@ xcrun swiftc -typecheck $SOURCES \
   -Fsystem "$SUPPORT/System/Library/Frameworks" -I "$SUPPORT/usr/lib/swift" -L "$SUPPORT/usr/lib/swift" \
   -swift-version 6 -parse-as-library -module-name Gaon
 
-echo "로직 검사(Models, Feed, PairLink, TerminalScreen)…"
+echo "로직 검사(Models, Feed, ChatLogic, Markdown, PairLink, TerminalScreen)…"
 OUT=$(mktemp -d)
-xcrun swiftc Gaon/Models.swift Gaon/Feed.swift Gaon/PairLink.swift Gaon/TerminalScreen.swift Tests/main.swift -o "$OUT/logic" -swift-version 6 -module-name Logic
+xcrun swiftc Gaon/Models.swift Gaon/Feed.swift Gaon/ChatLogic.swift Gaon/Markdown.swift Gaon/PairLink.swift Gaon/TerminalScreen.swift Tests/main.swift -o "$OUT/logic" -swift-version 6 -module-name Logic
 "$OUT/logic"
 rm -rf "$OUT"
 echo "OK"

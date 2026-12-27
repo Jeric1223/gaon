@@ -1,0 +1,245 @@
+import Foundation
+
+// MARK: 도구
+
+struct ToolCall: Identifiable, Equatable {
+    let id: Int
+    let toolId: String?
+    let name: String
+    let status: String
+    let summary: String
+
+    var running: Bool { status == "started" }
+    var failed: Bool { status == "failed" }
+    /// mcp__서버__도구에서 도구 이름만.
+    var label: String {
+        guard name.hasPrefix("mcp__") else { return name.isEmpty ? "도구" : name }
+        let parts = name.components(separatedBy: "__")
+        return parts.count > 2 ? parts.dropFirst(2).joined(separator: "__") : name
+    }
+}
+
+/// 대화에 그릴 한 줄. 이어진 도구 호출은 하나로 묶는다.
+enum ChatLine: Identifiable, Equatable {
+    case item(ChatItem)
+    case tools([ToolCall])
+
+    var id: Int {
+        switch self {
+        case .item(let i): i.id
+        case .tools(let t): t[0].id
+        }
+    }
+}
+
+func chatLines(_ items: [ChatItem]) -> [ChatLine] {
+    var out: [ChatLine] = []
+    for item in items {
+        guard case .tool(let id, let toolId, let name, let status, let summary) = item else { out.append(.item(item)); continue }
+        let call = ToolCall(id: id, toolId: toolId, name: name, status: status, summary: summary)
+        if case .tools(let before)? = out.last { out[out.count - 1] = .tools(before + [call]) } else { out.append(.tools([call])) }
+    }
+    return out
+}
+
+/// 도구 줄에 붙일 한 줄 요약. 맥 화면(web/src/tools.ts의 toolSummary)과 같은 규칙.
+func toolSummary(_ name: String, _ input: JSONValue?) -> String {
+    guard case .object(let o)? = input else { return "" }
+    func s(_ k: String) -> String? { if case .string(let v)? = o[k], !v.isEmpty { v } else { nil } }
+    func line(_ t: String) -> String {
+        let all = t.split(separator: "\n", omittingEmptySubsequences: true)
+        return all.count > 1 ? "\(all[0]) …" : String(all.first ?? "")
+    }
+    func file(_ p: String) -> String { p.split(separator: "/").last.map(String.init) ?? p }
+    if let c = s("command") { return line(c) }
+    if name == "Task" || name == "Agent" { return [s("subagent_type"), s("description")].compactMap { $0 }.joined(separator: ": ") }
+    if name == "TodoWrite", case .array(let todos)? = o["todos"] {
+        let done = todos.filter { if case .object(let t) = $0 { t["status"] == .string("completed") } else { false } }.count
+        return "\(done)/\(todos.count) 완료"
+    }
+    if let p = s("file_path") ?? s("notebook_path") { return file(p) }
+    if case .array(let changes)? = o["changes"] {
+        let names = changes.compactMap { c -> String? in if case .object(let x) = c, case .string(let p)? = x["path"] { file(p) } else { nil } }
+        return names.joined(separator: ", ")
+    }
+    return line(s("pattern") ?? s("url") ?? s("query") ?? s("path") ?? "")
+}
+
+/// 도구 줄을 눌렀을 때 맥에서 받은 입력과 결과.
+struct ToolDetail: Equatable {
+    var input: String?
+    var output: String?
+    /// 팩 데이터라 맥에서만 볼 수 있다.
+    var hidden = false
+    /// 기록에서 밀려나 맥도 모른다.
+    var missing = false
+}
+
+// MARK: 입력창
+
+struct SlashCommand: Decodable, Equatable, Identifiable {
+    let name: String
+    let kind: String
+    let description: String?
+    var id: String { name }
+}
+
+/// 입력이 "/이름"뿐이면 찾을 이름, 아니면 nil(맥 화면의 slashQuery와 같다).
+func slashQuery(_ text: String) -> String? {
+    guard text.range(of: #"^/[\p{L}\p{N}_:.-]*$"#, options: .regularExpression) != nil else { return nil }
+    return text.dropFirst().lowercased()
+}
+
+/// 앞부분이 맞는 이름 다음에 중간이 맞는 이름. 맥 화면이 직접 처리하는 명령(gaon)은 폰에서 쓸 수 없어 뺀다.
+func filterCommands(_ list: [SlashCommand], _ query: String) -> [SlashCommand] {
+    let usable = list.filter { $0.kind != "gaon" }
+    let q = query.lowercased()
+    let head = usable.filter { $0.name.lowercased().hasPrefix(q) }
+    return head + usable.filter { !$0.name.lowercased().hasPrefix(q) && $0.name.lowercased().contains(q) }
+}
+
+/// 채팅별로 쓰다 만 글. 앱을 껐다 켜도 남고, 맥을 다시 켜면 바뀌는 연결 id는 쓰지 않는다.
+struct Drafts: Codable, Equatable {
+    private var texts: [String: String] = [:]
+    private static func key(_ c: ChatState) -> String { "\(c.workspaceId)|\(c.chatId)" }
+
+    subscript(_ c: ChatState) -> String {
+        get { texts[Self.key(c)] ?? "" }
+        set { texts[Self.key(c)] = newValue.isEmpty ? nil : newValue }
+    }
+}
+
+/// 받아쓴 글을 이미 쓴 글 뒤에 붙인다.
+func appendDictation(_ base: String, _ spoken: String) -> String {
+    guard !spoken.isEmpty else { return base }
+    return base.isEmpty || base.last!.isWhitespace ? base + spoken : "\(base) \(spoken)"
+}
+
+// MARK: 새 채팅
+
+struct ModelChoice: Decodable, Equatable, Identifiable {
+    let id: String
+    let label: String
+    let efforts: [String]
+}
+
+struct AgentChoice: Decodable, Equatable, Identifiable {
+    let id: String
+    let label: String
+    let installed: Bool
+    var models: [ModelChoice]
+}
+
+/// 그 워크스페이스에서 고를 수 있는 에이전트. 일반 채팅은 Claude만 된다. 맥이 목록을 주지 않으면(예전 버전) Claude로 연다.
+func agentChoices(_ agents: [AgentChoice], plain: Bool) -> [AgentChoice] {
+    let all = agents.isEmpty ? [AgentChoice(id: "claude", label: "Claude", installed: true, models: [])] : agents
+    return plain ? all.filter { $0.id == "claude" } : all
+}
+
+/// 모델과 추론 강도를 맥에 보낼 모양으로. 그 모델이 모르는 강도는 뺀다.
+func chatSettings(model: String?, effort: String?, in models: [ModelChoice]) -> [String: String] {
+    guard let m = models.first(where: { $0.id == model }) else { return [:] }
+    var out = ["model": m.id]
+    if let effort, m.efforts.contains(effort) { out["effort"] = effort }
+    return out
+}
+
+// MARK: 목표
+
+struct WireGoal: Decodable, Equatable {
+    struct Log: Decodable, Equatable { var step: Int; var action: String; var note: String }
+    var id: String
+    var workspaceId: String
+    var chatId: String
+    var text: String
+    var status: String
+    var step: Int?
+    var maxSteps: Int?
+    var costUsd: Double?
+    var costUnknown: Bool?
+    var maxUsd: Double?
+    var pauseReason: String?
+    var question: String?
+    var startAt: Double?
+    var createdAt: Double?
+    var updatedAt: Double?
+    var log: [Log]?
+}
+
+struct GoalState: Identifiable, Equatable {
+    let connId: String
+    var goal: WireGoal
+    var id: String { goal.id }
+
+    var finished: Bool { ["done", "stopped", "failed"].contains(goal.status) }
+    /// 비서가 묻는 질문. 권한 요청을 기다리는 것은 권한 카드가 따로 있다.
+    var question: String? { goal.status == "waiting-user" ? goal.question : nil }
+    var statusText: String {
+        switch goal.status {
+        case "scheduled": "예약됨"
+        case "running": "작업 중"
+        case "deciding": "판단 중"
+        case "waiting-user": "답 대기"
+        case "paused": "일시정지"
+        case "done": "완료"
+        case "stopped": "중단됨"
+        case "failed": "실패"
+        default: goal.status
+        }
+    }
+    var progress: String {
+        var out: [String] = []
+        if let s = goal.step, let m = goal.maxSteps { out.append("지시 \(s)/\(m)") }
+        if let c = goal.costUsd {
+            var t = String(format: "$%.2f", c)
+            if let m = goal.maxUsd { t += " / $\(m == m.rounded() ? String(Int(m)) : String(m))" }
+            if goal.costUnknown == true { t += " + 알 수 없음" }
+            out.append(t)
+        }
+        return out.joined(separator: " · ")
+    }
+}
+
+/// 목표를 넣거나 바꾼다. 창마다 같은 목표를 알리므로 늦게 온 옛 소식으로 되돌리지 않는다.
+func mergeGoal(_ list: [GoalState], _ new: GoalState) -> [GoalState] {
+    guard let i = list.firstIndex(where: { $0.connId == new.connId && $0.id == new.id }) else { return list + [new] }
+    if let a = list[i].goal.updatedAt, let b = new.goal.updatedAt, b < a { return list }
+    var out = list
+    out[i] = new
+    return out
+}
+
+extension [GoalState] {
+    /// 그 채팅의 마지막 목표.
+    func of(_ chat: ChatState) -> GoalState? {
+        filter { $0.connId == chat.connId && $0.goal.workspaceId == chat.workspaceId && $0.goal.chatId == chat.chatId }
+            .max { ($0.goal.createdAt ?? 0) < ($1.goal.createdAt ?? 0) }
+    }
+}
+
+// MARK: 스크롤
+
+/// 대화 끝을 따라갈지. 내용이 늘어난 것과 사용자가 위로 올린 것을 구분한다.
+struct TailFollow: Equatable {
+    /// 보이는 창을 기준으로 한 내용의 위 끝과 아래 끝, 창의 높이.
+    struct Metrics: Equatable { var top: CGFloat; var bottom: CGFloat; var height: CGFloat }
+
+    private(set) var following = true
+    /// 끝까지 남은 거리.
+    private(set) var distance: CGFloat = 0
+    private var last: Metrics?
+
+    var showsJump: Bool { !following && distance > 80 }
+
+    /// 자리가 바뀔 때마다 부른다. byUser는 손으로 밀고 있거나 민 힘으로 움직이는 중인지. 끝으로 옮겨야 하면 true.
+    mutating func moved(_ m: Metrics, byUser: Bool) -> Bool {
+        defer { last = m }
+        distance = m.bottom - m.height
+        if distance <= 8 { following = true; return false }
+        // 내용의 위 끝이 내려왔다 = 위로 올려 읽는다. 손을 대지 않았으면 줄 높이를 다시 재며 흔들린 것이다.
+        if byUser, let last, m.top > last.top + 0.5 { following = false }
+        return following && !byUser
+    }
+
+    mutating func jump() { following = true }
+}

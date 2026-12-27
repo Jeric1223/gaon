@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { ClientMsg, PhoneWorkspace, ServerMsg } from "../../shared/protocol";
+import type { ClientMsg, Goal, PhoneAgent, PhoneWorkspace, ServerMsg } from "../../shared/protocol";
+import { phoneCommand } from "./command";
+import { forPhone, phoneGoal, snapshotForPhone } from "./view";
 
-/** 폰에 알리는 서버 메시지. 파일 내용·팩 데이터는 폰으로 보내지 않는다(터미널 출력은 허용한 기기에만). */
+/** 폰에 알리는 서버 메시지. 맥 화면이 연 파일과 팩 데이터는 폰으로 보내지 않는다(터미널 출력은 허용한 기기에만). */
 const PHONE_EVENTS = new Set<ServerMsg["type"]>([
   "workspace.ready",
   "workspace.closed",
@@ -15,16 +17,18 @@ const PHONE_EVENTS = new Set<ServerMsg["type"]>([
   "chat.closed",
   "usage",
   "goal.update",
+  "goal.list",
+  "chat.options",
+  "chat.settings",
+  "chat.tool",
+  "commands",
 ]);
-/** 폰이 보낼 수 있는 명령. 채팅(보내기·중단·권한/질문 답·열기·닫기)과 요금제 사용량 조회만 — 터미널(셸), 파일, 팩, 승인, 목표 시작은 맥에서만 한다. */
-const PHONE_COMMANDS = new Set<ClientMsg["type"]>(["chat.send", "chat.interrupt", "permission.answer", "chat.open", "chat.close", "goal.pause", "goal.resume", "goal.stop", "goal.reply", "usage.get"]);
-
-/** 터미널을 허용한 폰만 보내는 명령. 셸을 여는 것과 같으므로 기기별로 따로 허용한다. */
-const TERMINAL_COMMANDS = new Set<ClientMsg["type"]>(["term.open", "term.input", "term.resize", "term.close"]);
 const TERMINAL_EVENTS = new Set<ServerMsg["type"]>(["term.data", "term.exit"]);
 
 export interface HubMember {
   snapshot(): PhoneWorkspace[];
+  /** 새 채팅에서 고를 에이전트와, 이 연결이 아는 목표. */
+  extras?(): { agents: PhoneAgent[]; goals: Goal[] };
   handle(msg: ClientMsg, origin?: "phone"): Promise<void>;
 }
 export interface HubEvent {
@@ -54,17 +58,22 @@ export class Hub {
   emit(connId: string, msg: ServerMsg): void {
     const term = TERMINAL_EVENTS.has(msg.type);
     if (!term && !PHONE_EVENTS.has(msg.type)) return;
-    for (const [fn, o] of this.listeners) if (!term || o.terminal) fn({ connId, msg });
+    const out = forPhone(msg);
+    for (const [fn, o] of this.listeners) if (!term || o.terminal) fn({ connId, msg: out });
   }
 
-  snapshot(): { connId: string; workspaces: PhoneWorkspace[] }[] {
-    return [...this.members].map(([connId, m]) => ({ connId, workspaces: m.snapshot() }));
+  snapshot(): { connId: string; workspaces: PhoneWorkspace[]; agents?: PhoneAgent[]; goals?: Goal[] }[] {
+    return [...this.members].map(([connId, m]) => {
+      const x = m.extras?.();
+      return { connId, workspaces: snapshotForPhone(m.snapshot()), ...(x ? { agents: x.agents, goals: x.goals.map(phoneGoal) } : {}) };
+    });
   }
 
+  /** 폰의 명령을 확인한 뒤(command.ts) 그 연결로 보낸다. */
   async route(connId: string, msg: ClientMsg, opts: { terminal?: boolean } = {}): Promise<void> {
-    if (!PHONE_COMMANDS.has(msg.type) && !(opts.terminal && TERMINAL_COMMANDS.has(msg.type))) throw new Error(`폰에서 쓸 수 없는 명령: ${msg.type}`);
+    const checked = phoneCommand(msg, opts);
     const m = this.members.get(connId);
     if (!m) throw new Error("연결을 찾을 수 없습니다");
-    await m.handle(msg, "phone");
+    await m.handle(checked, "phone");
   }
 }

@@ -676,6 +676,17 @@ test("local.user에 chatId를 주면 활성이 아닌 그 채팅에 메시지가
   expect(selectChat(s).messages).toEqual([]);
 });
 
+test("폰이 연 채팅의 에이전트와 모델, 폰에서 보낸 사진을 맥 화면이 따라간다", () => {
+  const images = [{ data: "AAAA", mediaType: "image/png" }];
+  const c = selectChat(inW([
+    { type: "chat.settings", workspaceId: "/w", chatId: "main", harness: "codex", settings: { model: "m", permissionMode: "plan" } },
+    { type: "chat.user", workspaceId: "/w", chatId: "main", text: "봐", from: "phone", images },
+  ]));
+  expect(c.harness).toBe("codex");
+  expect(c.settings).toEqual({ model: "m", permissionMode: "plan" });
+  expect(c.messages.at(-1)).toMatchObject({ role: "user", text: "봐", images });
+});
+
 test("폰에서 보낸 글(chat.user)은 사용자 메시지로 들어가고 응답 중이 된다", () => {
   const s = inW([{ type: "chat.user", workspaceId: "/w", chatId: "main", text: "폰에서", from: "phone" }, ev(text("답"))]);
   expect(selectChat(s).messages).toMatchObject([{ role: "user", text: "폰에서" }, { role: "assistant", text: "답" }]);

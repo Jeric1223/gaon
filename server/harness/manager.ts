@@ -210,7 +210,28 @@ function turnFailure(r: ResultMessage, apiError?: string): { kind: ErrorKind; me
   return { kind: "failed", message };
 }
 
-type Block = { type: string; text?: string; id?: string; name?: string; input?: unknown; tool_use_id?: string; is_error?: boolean };
+type Block = { type: string; text?: string; id?: string; name?: string; input?: unknown; tool_use_id?: string; is_error?: boolean; content?: unknown };
+
+/** 기록에 둘 도구 결과의 상한(글자). */
+const MAX_OUTPUT = 20_000;
+
+/** 도구 결과에서 글만 꺼낸다. 사진은 "[이미지]"로 적고, 모르는 모양은 JSON으로 둔다. 비었으면 undefined. */
+export function toolOutput(content: unknown): string | undefined {
+  if (content === undefined || content === null) return undefined;
+  const one = (b: unknown): string => {
+    if (typeof b === "string") return b;
+    const x = (b ?? {}) as { type?: unknown; text?: unknown };
+    return typeof x.text === "string" ? x.text : x.type === "image" ? "[이미지]" : JSON.stringify(b);
+  };
+  const shell = content as { output?: unknown; exitCode?: unknown };
+  const text = Array.isArray(content)
+    ? content.map(one).join("\n")
+    : typeof shell.output === "string"
+      ? `${shell.output}${typeof shell.exitCode === "number" && shell.exitCode !== 0 ? `\n(종료 코드 ${shell.exitCode})` : ""}`
+      : one(content);
+  if (!text) return undefined;
+  return text.length > MAX_OUTPUT ? `${text.slice(0, MAX_OUTPUT)}\n… (${text.length - MAX_OUTPUT}자 더 있음)` : text;
+}
 
 /** Claude SDK 메시지 하나를 채팅 이벤트로. 서브에이전트(parent_tool_use_id) 메시지는 주 대화가 아니라 도구 호출만 진행 표시용 subtool로 내보낸다. */
 export function claudeEvents(m: { type: string; parent_tool_use_id?: string | null; message?: { content?: unknown } }): ChatEvent[] {
@@ -226,7 +247,8 @@ export function claudeEvents(m: { type: string; parent_tool_use_id?: string | nu
     if (m.type === "assistant" && b.type === "text" && b.text) out.push({ type: "text", text: b.text });
     if (m.type === "assistant" && b.type === "tool_use" && b.name) out.push({ type: "tool", id: b.id, name: b.name, status: "started", input: b.input });
     if (m.type === "user" && b.type === "tool_result" && b.tool_use_id) {
-      out.push({ type: "tool", id: b.tool_use_id, name: "", status: b.is_error ? "failed" : "completed" });
+      const output = toolOutput(b.content);
+      out.push({ type: "tool", id: b.tool_use_id, name: "", status: b.is_error ? "failed" : "completed", ...(output === undefined ? {} : { output }) });
     }
   }
   return out;
@@ -451,7 +473,8 @@ function openEngine(o: OpenSessionOptions, id: string): ChatSession {
           for await (const ev of s.send(text)) {
             if (ev.type === "text") yield { type: "text", text: ev.text };
             else if (ev.type === "tool_call" && ev.status !== "updated") {
-              yield { type: "tool", id: ev.id, name: ev.name, status: ev.status, ...(ev.input !== undefined ? { input: ev.input } : {}) };
+              const output = toolOutput(ev.output);
+              yield { type: "tool", id: ev.id, name: ev.name, status: ev.status, ...(ev.input !== undefined ? { input: ev.input } : {}), ...(output === undefined ? {} : { output }) };
             } else if (ev.type === "done") {
               if (ev.usage) {
                 const model = models.find((m) => m.id === applied.model) ?? models.find((m) => m.is_default);

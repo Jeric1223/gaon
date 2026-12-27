@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ClientMsg, Goal, PhoneAgent, PhoneWorkspace, ServerMsg } from "../../shared/protocol";
 import { phoneCommand, type PhoneAllow } from "./command";
+import { SentLog } from "./sent";
 import { forPhone, phoneGoal, snapshotForPhone } from "./view";
 
 /** 폰에 알리는 서버 메시지. 맥 화면이 연 파일과 팩 데이터는 폰으로 보내지 않는다(터미널 출력은 허용한 기기에만). */
@@ -44,6 +45,10 @@ export interface HubEvent {
 export class Hub {
   private members = new Map<string, HubMember>();
   private listeners = new Map<(e: HubEvent) => void, PhoneAllow>();
+  /** 지금 넘기는 중이라 아직 채팅에 들어갔는지 모르는 전송 번호. */
+  private sending = new Set<string>();
+
+  constructor(private log = new SentLog()) {}
 
   register(member: HubMember): { id: string; unregister(): void } {
     const id = randomUUID();
@@ -58,6 +63,7 @@ export class Hub {
   }
 
   emit(connId: string, msg: ServerMsg): void {
+    if (msg.type === "chat.user" && msg.sendId) this.log.add(msg.sendId);
     const term = TERMINAL_EVENTS.has(msg.type);
     const changes = CHANGES_EVENTS.has(msg.type);
     if (!term && !changes && !PHONE_EVENTS.has(msg.type)) return;
@@ -77,6 +83,21 @@ export class Hub {
     const checked = phoneCommand(msg, opts);
     const m = this.members.get(connId);
     if (!m) throw new Error("연결을 찾을 수 없습니다");
-    await m.handle(checked, "phone");
+    const id = checked.type === "chat.send" ? checked.sendId : undefined;
+    if (!id) return m.handle(checked, "phone");
+    // 같은 메시지를 다시 보냈다. 넘기는 중이면 chat.user가 곧 알리고, 이미 들어갔으면 부른 쪽이 sent로 확인해 알린다.
+    if (this.sending.has(id) || this.log.has(id)) return;
+    this.sending.add(id);
+    try {
+      await m.handle(checked, "phone");
+    } finally {
+      this.sending.delete(id);
+    }
+    if (!this.log.has(id)) throw new Error("맥이 메시지를 받지 않았습니다. 잠시 뒤에 다시 보내 주세요");
+  }
+
+  /** 준 전송 번호 가운데 채팅에 들어간 것. */
+  sent(ids: string[]): string[] {
+    return ids.filter((id) => this.log.has(id));
   }
 }

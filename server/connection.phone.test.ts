@@ -382,3 +382,38 @@ test("바뀐 파일과 diff는 허용한 폰에만 가고 맥 화면에는 가�
   expect(sent.length).toBe(n);
   expect([...off, ...sent].some((m) => m.type === "changes" || m.type === "changes.diff")).toBe(false);
 });
+
+test("worktree 채팅의 변경은 채팅 id로만 고르고, 그 worktree에서 바뀐 파일만 읽는다", async () => {
+  const { c, hub } = setup();
+  const deps = (c as unknown as { deps: ConnectionDeps }).deps;
+  deps.worktreeRoot = path.join(tmp, "wt");
+  const dir = await open(c);
+  const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, stdio: "ignore" });
+  git("init");
+  await writeFile(path.join(dir, "a.txt"), "1\n");
+  git("add", ".");
+  git("commit", "-m", "init");
+  await writeFile(path.join(dir, "main-only.txt"), "본래 폴더의 변경\n");
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: dir, chatId: "w1", worktree: "one" });
+  const wt = path.join(tmp, "wt", "proj", "one");
+  await writeFile(path.join(wt, "a.txt"), "worktree에서 고침\n");
+  const on: ServerMsg[] = [];
+  const off: ServerMsg[] = [];
+  hub.subscribe((e) => on.push(e.msg), { changes: true });
+  hub.subscribe((e) => off.push(e.msg));
+  const { connId, workspaces } = hub.snapshot()[0]!;
+  expect(workspaces[0]!.chats.map((x) => [x.chatId, x.worktree])).toEqual([["main", undefined], ["w1", true]]);
+  // 폰에는 폴더 경로를 알리지 않는다.
+  expect(JSON.stringify(workspaces)).not.toContain(wt);
+  const ask = (m: Record<string, unknown>, allow = { changes: true }) => hub.route(connId, { workspaceId: dir, ...m } as never, allow);
+  await ask({ type: "changes.list", chatId: "w1" });
+  expect(on.at(-1)).toMatchObject({ type: "changes", chatId: "w1", branch: "gaon/one", files: [{ path: "a.txt", xy: " M" }] });
+  await ask({ type: "changes.diff", chatId: "w1", path: "a.txt" });
+  expect(on.at(-1)).toMatchObject({ type: "changes.diff", chatId: "w1", path: "a.txt", diff: { added: 1, removed: 1 } });
+  // 서로의 파일은 읽지 못한다.
+  await expect(ask({ type: "changes.diff", chatId: "w1", path: "main-only.txt" })).rejects.toThrow("목록에 없는");
+  await expect(ask({ type: "changes.diff", path: "a.txt" })).rejects.toThrow("목록에 없는");
+  for (const chatId of ["없음", wt, "../one"]) await expect(ask({ type: "changes.list", chatId })).rejects.toThrow("채팅이 열려 있지 않습니다");
+  await expect(ask({ type: "changes.list", chatId: "w1" }, { changes: false })).rejects.toThrow("폰에서 쓸 수 없는 명령");
+  expect(off.some((m) => m.type === "changes" || m.type === "changes.diff")).toBe(false);
+});

@@ -252,6 +252,8 @@ export interface PhoneChat {
   harness?: string;
   model?: string;
   effort?: string;
+  /** worktree에서 돈다. 바뀐 파일이 워크스페이스 폴더가 아니라 따로 있다. */
+  worktree?: true;
   busy: boolean;
   items: TranscriptItem[];
   pending: { id: string; tool: string; server?: string; input?: unknown }[];
@@ -360,9 +362,9 @@ export type ClientMsg =
   /** 연결된 폰의 "변경 보기 허용"을 켜거나 끈다(맥에서만). 응답은 phone.devices. */
   | { type: "phone.changes"; id: string; allow: boolean }
   /** 폰의 변경 보기(읽기 전용). 허용한 폰만 보낼 수 있다. 응답은 changes. */
-  | { type: "changes.list"; workspaceId: string }
+  | { type: "changes.list"; workspaceId: string; /** worktree에서 도는 채팅이면 그 채팅의 폴더를 본다. 폴더는 맥이 정한다. */ chatId?: string }
   /** path는 방금 받은 목록에 있는 것만. 응답은 changes.diff. */
-  | { type: "changes.diff"; workspaceId: string; path: string }
+  | { type: "changes.diff"; workspaceId: string; path: string; chatId?: string }
   | { type: "data.get"; source: string; workspaceId?: string }
   | { type: "files.list"; dir: string; workspaceId?: string }
   /** 폴더 선택창용. path 생략 = 홈. 워크스페이스와 무관한 절대 경로를 탐색한다. */
@@ -402,7 +404,7 @@ export type ClientMsg =
   /** branch: worktree를 새 가지 대신 이 가지(로컬 또는 "origin/이름")로 만든다. worktree와 같이 준다. */
   | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string; worktree?: string; fork?: true; branch?: string; /** 터미널로 보던 세션을 채팅으로 연다. 이 터미널이 완전히 끝난 뒤에 연다. */ fromTerm?: string; /** 여는 채팅의 모델·추론 강도(폰). 맥 화면은 연 뒤에 chat.configure로 알린다. */ settings?: { model?: string; effort?: string } }
   /** images: Claude 채팅만 받는다. */
-  | { type: "chat.send"; text: string; images?: ChatImage[]; workspaceId?: string; chatId?: string }
+  | { type: "chat.send"; text: string; images?: ChatImage[]; workspaceId?: string; chatId?: string; /** 폰이 붙인 번호. 같은 번호는 한 번만 채팅에 넣는다. */ sendId?: string }
   | { type: "chat.interrupt"; workspaceId?: string; chatId?: string }
   /** 파일을 그 메시지 전으로 되돌린다. apply가 없으면 바뀔 내용만 본다. apply는 같은 메시지를 미리 본 뒤에만 실행한다. */
   | { type: "chat.rewind"; workspaceId: string; chatId: string; uuid: string; apply?: true }
@@ -542,11 +544,11 @@ export type ServerMsg =
   /** 연결된 폰 목록. paired는 방금 링크를 쓴 폰이 있을 때만(어느 링크인지는 pairId). */
   | { type: "phone.devices"; list: PhoneDevice[]; paired?: PhonePaired }
   /** 폰의 changes.list 응답(허용한 폰에만). 워크스페이스 폴더 안에서 바뀐 파일만 담는다. repo가 false면 git 저장소가 아니다. */
-  | { type: "changes"; workspaceId: string; repo: boolean; branch: string; files: GitStatus["files"]; truncated?: true }
+  | { type: "changes"; workspaceId: string; chatId?: string; repo: boolean; branch: string; files: GitStatus["files"]; truncated?: true }
   /** 폰의 changes.diff 응답(허용한 폰에만). diff가 null이면 글로 보여 줄 변경이 없다(바이너리 등). */
-  | { type: "changes.diff"; workspaceId: string; path: string; diff: FileDiff | null; error?: string }
+  | { type: "changes.diff"; workspaceId: string; chatId?: string; path: string; diff: FileDiff | null; error?: string }
   /** 채팅에 사용자 글이 들어왔다. from = "phone"이면 폰에서 보낸 것(이 화면은 모르는 글). */
-  | { type: "chat.user"; workspaceId: string; chatId: string; text: string; from?: "phone"; /** 폰에서 보낸 사진(맥 화면에만). 폰에는 장수만 간다. */ images?: ChatImage[]; imageCount?: number }
+  | { type: "chat.user"; workspaceId: string; chatId: string; text: string; from?: "phone"; /** 폰에서 보낸 사진(맥 화면에만). 폰에는 장수만 간다. */ images?: ChatImage[]; imageCount?: number; /** 폰이 붙인 번호. 그 폰은 이것으로 보낸 메시지가 들어갔는지 안다. */ sendId?: string }
   /** 폰에만. 도구 하나의 입력과 결과. hidden이면 팩 데이터라 맥에서만 본다. name이 없으면 기록에 없는 도구. */
   | { type: "chat.tool"; workspaceId: string; chatId: string; id: string; name?: string; input?: unknown; output?: string; hidden?: true }
   /** 폰이 채팅의 에이전트나 모델을 정했다. 맥 화면과 다른 폰이 따라간다. */

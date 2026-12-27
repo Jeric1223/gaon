@@ -11,6 +11,7 @@ import { listHarnesses, openSession } from "./harness/manager";
 import { listPacks } from "./packs/loader";
 import { installErrorLog } from "./log";
 import { Hub } from "./phone/hub";
+import { SentLog } from "./phone/sent";
 import { createPhoneService } from "./phone/service";
 import { createBotService } from "./bots/service";
 import { apnsSendFromEnv, createPush } from "./phone/push";
@@ -48,8 +49,8 @@ const setups = new SetupStore(path.join(homedir(), BRAND.settingsDir, "worktree-
 const trust = new TrustStore(path.join(homedir(), BRAND.settingsDir, "trusted-packs.json"));
 
 // 폰 미러링: 연결마다 Connection이 hub에 등록되고, 폰 리스너(별도 포트)는 "폰 연결"을 누르거나 페어링된 기기가 있을 때 연다.
-const hub = new Hub();
 const settingsDir = path.join(homedir(), BRAND.settingsDir);
+const hub = new Hub(new SentLog(path.join(settingsDir, "phone-sent.json")));
 const goals = new GoalStore(path.join(settingsDir, "goals.json"));
 const squads = new SquadStore(path.join(settingsDir, "squads.json"));
 const accounts = new AccountStore(settingsDir);

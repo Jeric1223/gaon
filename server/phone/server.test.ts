@@ -183,3 +183,45 @@ test("phone.push는 올바른 모양의 토큰만 그 기기 id로 등록하고,
   await Bun.sleep(60);
   expect(open).toBe(0);
 });
+
+test("보낸 메시지가 들어갔는지 답한다: 다시 보내면 바로 알리고, 묻는 번호는 UUID만, 거절되면 그 번호로 이유를 알린다", async () => {
+  const hub = new Hub();
+  let refuse = true;
+  const got: string[] = [];
+  const reg = hub.register({
+    snapshot: () => [],
+    handle: async (m) => {
+      if (m.type !== "chat.send") throw new Error("다른 실패");
+      if (refuse) throw new Error("응답 중입니다");
+      got.push(m.text);
+      hub.emit(reg.id, { type: "chat.user", workspaceId: "/w", chatId: "main", text: m.text, sendId: m.sendId });
+      if (m.text === "뒤에 실패") throw new Error("에이전트가 멈춤");
+    },
+  });
+  const devices = new DeviceStore(tmp);
+  const s = await startPhoneServer({ port: 0, host: "127.0.0.1", hub, devices, pairing: new Pairing() });
+  closer = s.close;
+  const { ws, msgs } = await connect(s.port, (await devices.create("p", "phone")).key);
+  const [a, b] = ["0f8fad5b-d9cb-469f-a165-70867728950e", "0f8fad5b-d9cb-469f-a165-70867728950f"];
+  await Bun.sleep(40); // 첫 스냅샷이 온 뒤부터 본다
+  const say = async (msg: unknown) => {
+    msgs.length = 0;
+    ws.send(JSON.stringify(msg));
+    await Bun.sleep(40);
+    return msgs.map(({ at: _, connId: __, ...m }) => m);
+  };
+  const cmd = (sendId: string, text = "가") => ({ type: "phone.cmd", connId: reg.id, msg: { type: "chat.send", text, workspaceId: "/w", chatId: "main", sendId } });
+  expect(await say(cmd(a))).toEqual([{ type: "phone.error", message: "응답 중입니다", cmd: "chat.send", sendId: a }]);
+  expect(await say({ type: "phone.sent", ids: [a] })).toEqual([{ type: "phone.sent", ids: [], asked: [a] }]);
+  refuse = false;
+  expect((await say(cmd(a))).map((m) => m.msg.sendId)).toEqual([a]);
+  // 끊긴 사이에 들어간 것을 모르고 다시 보냈다.
+  expect(await say(cmd(a))).toEqual([{ type: "phone.sent", ids: [a], asked: [a] }]);
+  expect(got).toEqual(["가"]);
+  expect(await say({ type: "phone.sent", ids: [a, b] })).toEqual([{ type: "phone.sent", ids: [a], asked: [a, b] }]);
+  for (const ids of [undefined, "x", [3], ["../x"], Array(101).fill(a)]) expect(await say({ type: "phone.sent", ids })).toEqual([]);
+  // 채팅에 들어간 뒤의 실패는 다시 보낼 메시지가 아니다.
+  expect((await say(cmd(b, "뒤에 실패"))).at(-1)).toEqual({ type: "phone.error", message: "에이전트가 멈춤", cmd: "chat.send" });
+  expect((await say({ type: "phone.cmd", connId: reg.id, msg: { type: "commands.list", workspaceId: "/w" } })).at(-1)).toEqual({ type: "phone.error", message: "다른 실패", cmd: "commands.list" });
+  ws.close();
+});

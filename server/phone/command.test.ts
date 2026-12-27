@@ -102,3 +102,13 @@ test("터미널 명령은 허용한 기기만, 크기와 입력을 확인한다"
   }
   for (const data of [undefined, 3, "x".repeat(100_001)]) no({ type: "term.input", termId: "t", data }, undefined, true);
 });
+
+test("메시지 번호는 UUID만 받고, 변경 보기의 채팅 id는 모양을 확인한다", () => {
+  const sendId = "0F8FAD5B-D9CB-469F-A165-70867728950E";
+  expect(ok({ type: "chat.send", text: "a", ...at, sendId }) as unknown).toEqual({ type: "chat.send", text: "a", ...at, sendId });
+  for (const bad of ["", "1", 3, null, `${sendId}x`, "../../etc/passwd", sendId.replaceAll("-", "")]) no({ type: "chat.send", text: "a", ...at, sendId: bad });
+  const on = (m: unknown) => phoneCommand(m, { changes: true }) as unknown;
+  expect(on({ type: "changes.list", ...at, cwd: "/etc" })).toEqual({ type: "changes.list", ...at });
+  expect(on({ type: "changes.diff", ...at, path: "a", cwd: "/etc" })).toEqual({ type: "changes.diff", ...at, path: "a" });
+  for (const type of ["changes.list", "changes.diff"]) for (const chatId of ["", 3, "x".repeat(301)]) expect(() => on({ type, workspaceId: "/w", chatId, path: "a" })).toThrow("올바르지 않습니다");
+});

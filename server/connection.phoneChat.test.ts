@@ -153,3 +153,21 @@ test("스냅샷에 채팅마다 마지막 목표가 실리고, 닫힌 폴더의 
   expect(t.hub.snapshot()[0]!.goals!.map((g) => g.id)).toEqual(["new"]);
   expect(t.phone.filter((m) => m.type.startsWith("goal.")).map((m) => m.type)).toEqual(["goal.list", "goal.update"]);
 });
+
+test("폰이 붙인 번호는 chat.user로 돌아오고, 응답 중이라 거절된 메시지는 들어간 것으로 치지 않는다", async () => {
+  const t = await setup();
+  const [a, b] = ["0f8fad5b-d9cb-469f-a165-70867728950e", "0f8fad5b-d9cb-469f-a165-70867728950f"];
+  let go = () => {};
+  t.block(new Promise<void>((r) => (go = r)));
+  const first = t.route({ type: "chat.send", text: "첫째", sendId: a });
+  await Bun.sleep(10);
+  expect(t.phone.find((m) => m.type === "chat.user")).toMatchObject({ text: "첫째", sendId: a });
+  await expect(t.route({ type: "chat.send", text: "둘째", sendId: b })).rejects.toThrow("이전 응답이 끝나지 않았습니다");
+  await t.route({ type: "chat.send", text: "첫째", sendId: a });
+  go();
+  await first;
+  expect(t.hub.sent([a, b])).toEqual([a]);
+  await t.route({ type: "chat.send", text: "둘째", sendId: b });
+  expect(t.chat()!.items.flatMap((i) => (i.type === "user" ? [i.text] : []))).toEqual(["첫째", "둘째"]);
+  expect(t.sentImages).toHaveLength(2);
+});

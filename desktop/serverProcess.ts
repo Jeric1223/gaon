@@ -4,6 +4,7 @@ import path from "node:path";
 import { BRAND } from "../shared/brand";
 import { DeviceStore } from "../server/devices/store";
 import { Hub } from "../server/phone/hub";
+import { SentLog } from "../server/phone/sent";
 import { createPhoneService } from "../server/phone/service";
 import { createBotService } from "../server/bots/service";
 import { apnsSendFromEnv, createPush } from "../server/phone/push";
@@ -33,8 +34,8 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   applyLoginPath();
   const packs = await listPacks([...opts.packsDirs, opts.userPacksDir]);
   const token = randomBytes(32).toString("hex");
-  const hub = new Hub();
   const settingsDir = path.join(homedir(), BRAND.settingsDir);
+  const hub = new Hub(new SentLog(path.join(settingsDir, "phone-sent.json")));
   // 팩·스킬 승인을 파일에 남긴다(개발 서버와 같은 파일). 없으면 연결마다 메모리에만 있어 앱을 켤 때마다 다시 물었다.
   const trust = new TrustStore(path.join(settingsDir, "trusted-packs.json"));
   const setups = new SetupStore(path.join(settingsDir, "worktree-setup.json"));

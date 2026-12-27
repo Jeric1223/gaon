@@ -10,6 +10,9 @@ const MAX_ID = 300;
 const MAX_PATH = 4096;
 const HARNESSES = new Set(["claude", "codex"]);
 
+/** 폰이 메시지마다 붙이는 번호(UUID). 같은 번호는 한 번만 채팅에 넣는다. */
+export const isSendId = (v: unknown): v is string => typeof v === "string" && /^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$/.test(v);
+
 type Raw = Record<string, unknown>;
 const bad = (what: string): never => {
   throw new Error(`${what} 올바르지 않습니다`);
@@ -48,7 +51,8 @@ function send(m: Raw): ClientMsg {
   const list = (m.images as unknown[] | undefined) ?? [];
   if (list.length > MAX_IMAGES) throw new Error(`사진은 한 번에 ${MAX_IMAGES}장까지 보낼 수 있습니다`);
   if (!m.text.trim() && !list.length) throw new Error("보낼 글이 비어 있습니다");
-  return { type: "chat.send", text: m.text, ...(list.length ? { images: list.map(image) } : {}), ...at(m) };
+  if (m.sendId !== undefined && !isSendId(m.sendId)) return bad("메시지 번호가");
+  return { type: "chat.send", text: m.text, ...(m.sendId !== undefined ? { sendId: m.sendId as string } : {}), ...(list.length ? { images: list.map(image) } : {}), ...at(m) };
 }
 
 function answer(m: Raw): ClientMsg {
@@ -117,8 +121,8 @@ const TERMINAL: Partial<Record<ClientMsg["type"], (m: Raw) => ClientMsg>> = {
 
 /** 변경 보기를 허용한 폰만 보내는 명령. 읽기만 하며, 어떤 파일을 읽을 수 있는지는 Connection이 git 상태로 다시 확인한다. */
 const CHANGES: Partial<Record<ClientMsg["type"], (m: Raw) => ClientMsg>> = {
-  "changes.list": (m) => ({ type: "changes.list", workspaceId: str(m.workspaceId, MAX_PATH, "워크스페이스가") }),
-  "changes.diff": (m) => ({ type: "changes.diff", workspaceId: str(m.workspaceId, MAX_PATH, "워크스페이스가"), path: str(m.path, MAX_PATH, "파일이") }),
+  "changes.list": (m) => ({ type: "changes.list", workspaceId: str(m.workspaceId, MAX_PATH, "워크스페이스가"), ...maybe(m, "chatId", MAX_ID, "채팅이") }),
+  "changes.diff": (m) => ({ type: "changes.diff", workspaceId: str(m.workspaceId, MAX_PATH, "워크스페이스가"), ...maybe(m, "chatId", MAX_ID, "채팅이"), path: str(m.path, MAX_PATH, "파일이") }),
 };
 
 /** 이 폰에 따로 허용한 것. 둘 다 기본은 꺼짐. */

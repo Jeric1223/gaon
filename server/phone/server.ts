@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { ClientMsg } from "../../shared/protocol";
 import type { DeviceStore } from "../devices/store";
-import { MAX_PHONE_MESSAGE, type PhoneAllow } from "./command";
+import { isSendId, MAX_PHONE_MESSAGE, type PhoneAllow } from "./command";
 import type { Hub } from "./hub";
 import type { Pairing } from "./pairing";
 import type { Push } from "./push";
@@ -132,6 +132,12 @@ export async function startPhoneServer(opts: {
           return;
         }
         if (m.type === "phone.sync") return void snapshot();
+        // 끊긴 사이에 보낸 메시지가 채팅에 들어갔는지 묻는다. 들어간 것만 답한다.
+        if (m.type === "phone.sent") {
+          const { ids } = m as { ids?: unknown };
+          if (Array.isArray(ids) && ids.length <= 100 && ids.every(isSendId)) send({ type: "phone.sent", ids: hub.sent(ids), asked: ids });
+          return;
+        }
         if (m.type === "phone.push") {
           const token = (m as { token?: unknown }).token;
           // APNs 기기 토큰은 16진수 문자열. URL 경로에 쓰이므로 모양을 확인한다.
@@ -139,7 +145,16 @@ export async function startPhoneServer(opts: {
           return;
         }
         if (m.type === "phone.cmd" && typeof m.connId === "string" && m.msg && typeof (m.msg as { type?: unknown }).type === "string") {
-          hub.route(m.connId, m.msg as ClientMsg, auth.allow).catch((e) => send({ type: "phone.error", message: e instanceof Error ? e.message : String(e) }));
+          const { type: cmd, sendId } = m.msg as { type: string; sendId?: unknown };
+          const id = cmd === "chat.send" && isSendId(sendId) ? sendId : undefined;
+          // 이미 들어간 메시지면 chat.user가 다시 오지 않으므로 바로 알린다.
+          if (id && hub.sent([id]).length) return send({ type: "phone.sent", ids: [id], asked: [id] });
+          // 무엇이 실패했는지도 알려, 폰이 그 화면이나 그 메시지에 이유를 붙이게 한다.
+          hub.route(m.connId, m.msg as ClientMsg, auth.allow).catch((e) => {
+            // 채팅에 들어간 뒤의 실패다(응답 중 오류). 다시 보낼 메시지가 아니다.
+            const lost = id && !hub.sent([id]).length;
+            send({ type: "phone.error", message: e instanceof Error ? e.message : String(e), cmd: cmd.slice(0, 50), ...(lost ? { sendId: id } : {}) });
+          });
         }
       });
       snapshot();

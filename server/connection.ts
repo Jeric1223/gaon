@@ -380,6 +380,7 @@ export class Connection {
         harness: chat.harness,
         ...(chat.settings.model ? { model: chat.settings.model } : {}),
         ...(chat.settings.effort ? { effort: chat.settings.effort } : {}),
+        ...(chat.cwd !== w.ws.dir ? { worktree: true as const } : {}),
         busy: chat.busy,
         items: this.transcripts.get(this.tkey(id, chatId)) ?? [],
         pending: [...this.permissions]
@@ -387,6 +388,14 @@ export class Connection {
           .map(([id, p]) => ({ id, ...p.req })),
       })),
     }));
+  }
+
+  /** 변경을 볼 폴더. 채팅을 주면 그 채팅이 도는 폴더(worktree)다. 폰은 폴더를 고르지 못하고, 열려 있는 채팅의 id만 준다. */
+  private changesAt(w: OpenWorkspace, chatId?: string): { dir: string; chat: { chatId?: string } } {
+    if (chatId === undefined) return { dir: w.ws.dir, chat: {} };
+    const chat = w.chats.get(chatId);
+    if (!chat) throw new Error("채팅이 열려 있지 않습니다");
+    return { dir: chat.cwd, chat: { chatId } };
   }
 
   private phoneInfo(workspaceId: string, chatId: string): { title?: string; updatedAt?: number } {
@@ -699,13 +708,15 @@ export class Connection {
       }
       case "changes.list": {
         const w = this.requireWorkspace(msg.workspaceId);
+        const at = this.changesAt(w, msg.chatId);
         // 답은 hub로만 간다. 허용한 폰만 받고, 맥 화면에는 보내지 않는다.
-        this.observe({ type: "changes", workspaceId: w.id, ...(await phoneChanges(w.ws.dir)) });
+        this.observe({ type: "changes", workspaceId: w.id, ...at.chat, ...(await phoneChanges(at.dir)) });
         return;
       }
       case "changes.diff": {
         const w = this.requireWorkspace(msg.workspaceId);
-        this.observe({ type: "changes.diff", workspaceId: w.id, path: msg.path, ...(await phoneDiff(w.ws.dir, msg.path)) });
+        const at = this.changesAt(w, msg.chatId);
+        this.observe({ type: "changes.diff", workspaceId: w.id, ...at.chat, path: msg.path, ...(await phoneDiff(at.dir, msg.path)) });
         return;
       }
       case "phone.pair": {
@@ -934,7 +945,7 @@ export class Connection {
         if (origin === "phone" && msg.images?.length && (w.chats.get(chatId)?.harness ?? "claude") !== "claude") throw new PhoneRefusal("사진은 Claude 채팅에만 보낼 수 있습니다");
         // 응답 중이면 어차피 보내지 못하므로 목표를 멈추지 않는다.
         if (w.chats.get(chatId)?.busy === false) await this.goals?.intervene(w.id, chatId, msg.text);
-        await this.sendChat(w, chatId, msg.text, msg.images, origin);
+        await this.sendChat(w, chatId, msg.text, msg.images, origin, origin === "phone" ? msg.sendId : undefined);
         return;
       }
       case "goal.start": {
@@ -1650,7 +1661,7 @@ export class Connection {
     if (replay) this.send({ type: "term.data", termId: msg.termId, data: replay, replay: true });
   }
 
-  private async sendChat(w: { id: string } & OpenWorkspace, chatId: string, userText: string, images: ChatImage[] | undefined, origin?: "phone" | "schedule" | "goal"): Promise<TurnResult> {
+  private async sendChat(w: { id: string } & OpenWorkspace, chatId: string, userText: string, images: ChatImage[] | undefined, origin?: "phone" | "schedule" | "goal", sendId?: string): Promise<TurnResult> {
     const chat = w.chats.get(chatId);
     if (!chat) throw new Error("채팅이 열려 있지 않습니다");
     if (chat.busy) throw new Error("이전 응답이 끝나지 않았습니다");
@@ -1669,7 +1680,7 @@ export class Connection {
       chat.instructed = true;
       // 맥에서 보낸 글은 화면이 이미 그렸으니 hub(폰)에만 알리고, 폰에서 온 글·예약 실행은 맥 화면에도 알린다.
       const user = { type: "chat.user", workspaceId: w.id, chatId, text: userText } as const;
-      if (origin === "phone") this.send({ ...user, from: "phone", ...(images?.length ? { images } : {}) });
+      if (origin === "phone") this.send({ ...user, from: "phone", ...(sendId ? { sendId } : {}), ...(images?.length ? { images } : {}) });
       else if (origin === "schedule" || origin === "goal") this.send(user);
       else this.observe({ ...user, ...(images?.length ? { images } : {}) });
       let reply = "";

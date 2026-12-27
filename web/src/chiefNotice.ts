@@ -20,5 +20,8 @@ export function newReports(before: Items | null, after: Items): ChiefItem[] {
 /** 소식의 OS 알림. 번호가 tag라 창이 여럿이어도 하나만 남는다. 답하는 법을 적은 둘째 줄은 뺀다. */
 export const chiefNotification = (i: ChiefItem) => ({ title: i.kind ? TITLE[i.kind] : "비서 소식", body: i.text.split("\n")[0]!, tag: `chief\n${i.report}` });
 
+/** 비서가 돌리는 채팅. 목표 소식이 채팅보다 먼저 올 수 있어 id로도 본다(server/chief/host.ts가 붙인다). */
+export const byChief = (chatId: string, hosted: boolean | undefined): boolean => !!hosted || chatId.startsWith("chief-");
+
 /** 비서가 돌리는 채팅에서 목표가 도는 중이다. 이때의 턴·권한은 비서 소식이 알리므로 채팅 알림을 겹쳐 띄우지 않는다. */
 export const chiefReports = (hosted: boolean | undefined, goal: Goal | undefined): boolean => !!hosted && (goal?.status === "running" || goal?.status === "deciding" || goal?.status === "waiting-user");

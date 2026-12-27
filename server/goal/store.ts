@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { APP_PAUSE } from "../../shared/goalNotice";
 import type { Goal, GoalStatus, Squad } from "../../shared/protocol";
 
 /** id가 있는 항목 목록을 JSON 파일에 둔다. file이 없으면 메모리에만 둔다(테스트용). revive는 읽을 때 한 번 고친다. */
@@ -62,7 +63,7 @@ export class GoalStore extends JsonStore<Goal> {
   private listener?: (moving: number) => void;
 
   constructor(file?: string) {
-    super(file, (g) => (g.status === "scheduled" || g.status === "running" || g.status === "deciding" || g.status === "waiting-user" ? { ...g, status: "paused", pauseReason: "앱 재시작" } : g));
+    super(file, (g) => (g.status === "scheduled" || g.status === "running" || g.status === "deciding" || g.status === "waiting-user" ? { ...g, status: "paused", pauseReason: APP_PAUSE.restart } : g));
   }
 
   /** 도는 목표 수(창·비서·분업의 것 모두)를 지금 한 번, 그 뒤로는 바뀔 때마다 알린다. */

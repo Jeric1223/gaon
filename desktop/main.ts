@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, session, shell, webContents, nativeImage } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, session, shell, Tray, webContents, nativeImage } from "electron";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import { installErrorLog } from "../server/log";
@@ -14,6 +14,7 @@ import { LOCAL_PARTITION } from "./navigation";
 import { appWebPreferences, guardWebviews } from "./webviewGuard";
 import { createKeychainSecretStore } from "./secrets";
 import { startEmbeddedServer } from "./serverProcess";
+import { parseTrayItems, trayMenu, trayTitle, trayTooltip } from "./tray";
 import { showWindow } from "./window";
 
 // 이 파일은 dist/main/main.js 로 번들된다. 웹은 dist/web, 팩은 개발 중 ./packs, 패키징 후 resources/packs.
@@ -76,6 +77,30 @@ async function createWindow() {
   // 알림을 누르면 숨기거나 최소화한 창을 다시 띄운다.
   ipcMain.on("gaon:show", (e) => {
     if (e.sender === win.webContents) showWindow(win);
+  });
+  // 메뉴 막대: 창을 숨겨도 도는 것·기다리는 것을 보여 준다. 고르면 그 채팅을 열기만 하고, 종료는 창 닫기와 같은 확인을 거친다.
+  const tray = new Tray(path.join(import.meta.dirname, "trayTemplate.png"));
+  const drawTray = (raw: unknown) => {
+    const items = parseTrayItems(raw);
+    if (!items) return;
+    tray.setTitle(trayTitle(items));
+    tray.setToolTip(trayTooltip(items));
+    tray.setContextMenu(
+      Menu.buildFromTemplate(
+        trayMenu(items, {
+          open: () => showWindow(win),
+          quit: () => app.quit(),
+          reveal: ({ workspaceId, chatId }) => {
+            showWindow(win);
+            win.webContents.send("gaon:reveal", { workspaceId, chatId });
+          },
+        }),
+      ),
+    );
+  };
+  drawTray([]);
+  ipcMain.on("gaon:tray", (e, raw: unknown) => {
+    if (e.sender === win.webContents) drawTray(raw);
   });
   guardWebviews({ app, win, session, openExternal: (url) => shell.openExternal(url) });
   // 브라우저 칸의 "요소 고르기". 이 창의 브라우저 칸 webview만 읽는다.

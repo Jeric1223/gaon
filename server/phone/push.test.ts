@@ -124,3 +124,12 @@ test("목표는 상태가 바뀔 때 한 번만 알리고, 목표가 도는 채�
   await tick();
   expect(sent.map((s) => s.title)).toEqual(["목표 확인 필요", "목표 완료", "응답 완료"]);
 });
+
+test("멈춘 이유를 가리지 않고 알린다(연결 끊김 포함)", async () => {
+  const { hub, push, sent } = setup();
+  await push.register("d1", "tok1");
+  for (const [id, pauseReason] of [["g1", "연결 끊김"], ["g2", "일시정지"]])
+    hub.emit("c", { type: "goal.update", goal: { id, workspaceId: "/w", chatId: id, text: "t", status: "paused", pauseReason } } as unknown as ServerMsg);
+  await tick();
+  expect(sent.map((s) => s.title)).toEqual(["목표 일시정지", "목표 일시정지"]);
+});

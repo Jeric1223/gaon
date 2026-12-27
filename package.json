@@ -11,6 +11,7 @@
     "test:fast": "bun scripts/test-fast.ts",
     "smoke": "bun scripts/smoke.ts",
     "check:ui": "bun scripts/ui-check.ts",
+    "check:tray": "bun run build:web && bun run build:main && bun scripts/tray-check.ts",
     "perf": "bun scripts/perf.ts",
     "build:web": "vite build",
     "build:main": "bun scripts/build-main.ts",

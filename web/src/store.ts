@@ -7,7 +7,8 @@ import type { PackManifest } from "../../shared/pack";
 import type { ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { chiefNotification, lastReport, newReports } from "./chiefNotice";
-import { askNotificationPermission, notificationFor, showNotification, windowFocused } from "./notify";
+import { goalAlert, goalMoving } from "../../shared/goalNotice";
+import { askNotificationPermission, goalNotificationFor, notificationFor, showNotification, windowFocused } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
 import { usePanes } from "./panes/store";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
@@ -133,6 +134,8 @@ export interface State {
   phonePair: { link: string; expiresAt: number } | null;
   /** entryKey(워크스페이스, entry) → 위젯 HTML */
   entries: Record<string, { html?: string; error?: string }>;
+  /** 알림 등 화면 밖에서 채팅이나 비서를 열 때마다 1 는다. 설정 화면을 닫고 채팅 탭을 앞으로 가져온다. */
+  revealed: number;
   /** chatKey → 그 채팅의 가장 최근 목표. */
   goals: Record<string, Goal>;
   /** 워크스페이스별 목표 전체(지난 것 포함). */
@@ -247,8 +250,6 @@ export interface State {
   chiefOpen: boolean;
   /** 비서 화면이 실제로 그려져 있다(설정 화면이 덮으면 false). */
   chiefShown: boolean;
-  /** 알림 등 화면 밖에서 무엇을 열 때마다 1 는다. 설정 화면을 닫는다. */
-  revealed: number;
   chiefDraft: string;
   /** 초안 → 시작하기 전에 서버가 되물은 것(완료 검사 명령 확인). */
   chiefConfirm: Record<string, Extract<ServerMsg, { type: "chief.draft.confirm" }>>;
@@ -391,6 +392,17 @@ export type LocalMsg =
   | { type: "local.fileRoot"; workspaceId: string; worktree?: string }
   | { type: "local.history.search"; workspaceId: string; query: string };
 
+/**
+ * 이 메시지로 알릴 상태가 된 목표와 그 전 모습. s는 메시지를 반영하기 전이다.
+ * goal.list는 이 화면이 알던 목표만 본다: 연결이 끊긴 사이 바뀐 것은 알리고, 앱을 켤 때 읽은 지난 목표는 알리지 않는다(폰 푸시도 goal.update만 알린다).
+ */
+function goalChanges(s: State, m: Extract<ServerMsg, { type: "goal.update" | "goal.list" }>): { goal: Goal; before?: Goal }[] {
+  return (m.type === "goal.update" ? [m.goal] : m.goals).flatMap((goal) => {
+    const before = s.goalHistory[goal.workspaceId]?.find((x) => x.id === goal.id);
+    return (before || m.type === "goal.update") && goalAlert(before, goal) ? [{ goal, before }] : [];
+  });
+}
+
 /** 채팅마다 가장 나중에 만든 목표만 둔다. 늦게 온 옛 목표의 알림이 새 목표를 덮지 않는다. */
 function withGoals(s: State, list: Goal[]): State {
   const goals = { ...s.goals };
@@ -408,6 +420,7 @@ function withGoals(s: State, list: Goal[]): State {
 }
 
 export const initialState = (): State => ({
+  revealed: 0,
   rewind: null,
   goals: {},
   goalHistory: {},
@@ -428,7 +441,6 @@ export const initialState = (): State => ({
   chief: null,
   chiefOpen: false,
   chiefShown: false,
-  revealed: 0,
   chiefDraft: "",
   chiefConfirm: {},
   activeWorkspace: null,
@@ -745,6 +757,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.chat.select":
       // 채팅을 바꾸면 파일 탐색기도 그 채팅이 일하는 곳을 따라간다(직접 고른 곳은 지운다).
       return markSeen({ ...s, fileRoot: omit(s.fileRoot, m.workspaceId), packTab: omit(s.packTab, m.workspaceId), workspaces: s.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.chatId) ? { ...w, activeChat: m.chatId } : w)) });
+    case "local.revealed":
+      return { ...s, revealed: s.revealed + 1 };
     case "local.chat.term":
       return withChat(s, m.workspaceId, m.chatId, ({ term: _term, ...c }) => ({
         ...c, requested: true, ready: false, streaming: false, pendingPermissions: [], notice: null,
@@ -920,8 +934,6 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, chiefOpen: m.open };
     case "local.chiefShown":
       return { ...s, chiefShown: m.shown };
-    case "local.revealed":
-      return { ...s, revealed: s.revealed + 1 };
     case "local.chiefDraft":
       return { ...s, chiefDraft: m.text };
     case "projects":
@@ -1035,9 +1047,12 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "files.all":
       return { ...s, allFiles: { ...s.allFiles, [fileRootKey(m.workspaceId, m.worktree)]: m.truncated ? { paths: m.paths, truncated: true } : { paths: m.paths } } };
     case "goal.update":
-      return withGoals(s, [m.goal]);
     case "goal.list":
-      return withGoals(s, m.goals);
+      // 도는 동안의 턴은 안 읽음으로 세지 않으므로, 끝난 순간에 한 번 표시한다.
+      return goalChanges(s, m).reduce(
+        (acc, { goal: g }) => ((g.status === "done" || g.status === "failed") && s.chats[chatKey(g.workspaceId, g.chatId)] && !isVisibleChat(s, g.workspaceId, g.chatId) ? withChat(acc, g.workspaceId, g.chatId, (c) => ({ ...c, unread: true })) : acc),
+        withGoals(s, m.type === "goal.update" ? [m.goal] : m.goals),
+      );
     case "squad.update": {
       const list = s.squads[m.squad.workspaceId] ?? [];
       const next = list.some((x) => x.id === m.squad.id) ? list.map((x) => (x.id === m.squad.id ? m.squad : x)) : [...list, m.squad];
@@ -1094,7 +1109,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         ),
       );
     case "chat.event": {
-      const ended = (m.event.type === "done" || m.event.type === "error") && !isVisibleChat(s, m.workspaceId, m.chatId);
+      const ended = (m.event.type === "done" || m.event.type === "error") && !isVisibleChat(s, m.workspaceId, m.chatId) && !goalMoving(s.goals[chatKey(m.workspaceId, m.chatId)]);
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...onChatEvent(c, m.event, Date.now()), ...(ended ? { unread: true } : {}) }));
     }
     // 서버는 폰에서 보낸 글만 알린다(맥에서 보낸 글은 이미 그려져 있다).
@@ -1240,6 +1255,8 @@ interface Actions {
   /** 비교에서 본 내용 그대로일 때만 현재 가지에 합친다. */
   mergeChiefGoal(goalId: string, seen: SquadSeen): void;
   selectChat(chatId: string): void;
+  /** 알림처럼 화면 밖에서 채팅을 연다. 다른 워크스페이스·비서 화면·설정 화면·앞에 있는 파일 탭에서도 그 채팅이 보인다. */
+  revealChat(workspaceId: string, chatId: string): void;
   renameChat(chatId: string, title: string): void;
   closeChat(chatId: string): void;
   /** 보고 있는 채팅의 설정을 바꾼다. 다음 턴부터 적용된다. */
@@ -1337,6 +1354,7 @@ export const useStore = create<State & Actions>((set, get) => {
     if (m.type === "workspace.closed") useTerminals.getState().forgetWorkspace(m.workspaceId);
     const before = get().chats;
     const reports = m.type === "chief.state" ? newReports(get().chief, m) : [];
+    const goals = m.type === "goal.update" || m.type === "goal.list" ? goalChanges(get(), m) : [];
     set((s) => reduce(s, m));
     if (reports.length && !(get().chiefShown && windowFocused())) {
       for (const r of reports) showNotification(chiefNotification(r), () => {
@@ -1374,12 +1392,10 @@ export const useStore = create<State & Actions>((set, get) => {
       const { harness } = get();
       if (harness) reopenChats(get(), m.workspaceId, harness).forEach((o) => socket?.send(o));
     }
-    if (m.type === "chat.event" || m.type === "permission.request") {
-      const note = notificationFor(m, get(), windowFocused());
-      if (note) showNotification(note, () => {
-        if (get().activeWorkspace !== note.workspaceId) dispatch({ type: "local.workspace.select", id: note.workspaceId });
-        dispatch({ type: "local.chat.select", workspaceId: note.workspaceId, chatId: note.chatId });
-      });
+    if (m.type === "chat.event" || m.type === "permission.request" || goals.length) {
+      const focused = windowFocused();
+      const notes = goals.length ? goals.map((g) => goalNotificationFor(g.goal, g.before, get(), focused)) : [notificationFor(m as ServerMsg, get(), focused)];
+      for (const note of notes) if (note) showNotification(note, () => get().revealChat(note.workspaceId, note.chatId));
     }
     // 입력창이 보이게 그 채팅 탭을 앞으로 가져온다.
     if (m.type === "git.ciLog" && get().ciBox[m.workspaceId]?.filled) {
@@ -1761,6 +1777,13 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.chief", open: false });
       const w = activeWorkspaceView(get());
       if (w) dispatch({ type: "local.chat.select", workspaceId: w.id, chatId });
+    },
+    revealChat(workspaceId, chatId) {
+      if (!get().workspaces.some((w) => w.id === workspaceId && w.chats.includes(chatId))) return;
+      dispatch({ type: "local.chief", open: false });
+      if (get().activeWorkspace !== workspaceId) dispatch({ type: "local.workspace.select", id: workspaceId });
+      dispatch({ type: "local.chat.select", workspaceId, chatId });
+      dispatch({ type: "local.revealed" });
     },
     closeChat(chatId) {
       const w = activeWorkspaceView(get());

@@ -27,7 +27,8 @@ export function chatTitle(c: ChatState | undefined): string {
   return first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX)}…` : first;
 }
 
-function goalLabel(g: Goal | undefined): string | undefined {
+/** 끝나지 않은 목표의 짧은 상태. */
+export function goalLabel(g: Goal | undefined): string | undefined {
   if (!g || g.status === "done" || g.status === "stopped" || g.status === "failed") return undefined;
   if (g.status === "scheduled") return "목표 예약";
   if (g.status === "waiting-user") return "목표 답 대기";

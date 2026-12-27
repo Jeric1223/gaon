@@ -25,6 +25,7 @@ import type { Judge } from "./goal/judge";
 import { byChief, GoalRunner, type TurnResult } from "./goal/runner";
 import { type Planner, SetupFailed, SquadRunner, type Synth } from "./goal/squad";
 import { GoalStore, SquadStore } from "./goal/store";
+import { APP_PAUSE, USER_PAUSE } from "../shared/goalNotice";
 import { runCheck } from "./goal/verify";
 import { exec } from "./git/status";
 import { compareOrMerge, worktreeTarget } from "./compareMerge";
@@ -895,7 +896,7 @@ export class Connection {
       }
       case "chat.interrupt": {
         const w = this.requireWorkspace(msg.workspaceId);
-        await this.goals?.halt(w.id, msg.chatId ?? DEFAULT_CHAT, "사용자 중단");
+        await this.goals?.halt(w.id, msg.chatId ?? DEFAULT_CHAT, USER_PAUSE.interrupt);
         await w.chats.get(msg.chatId ?? DEFAULT_CHAT)?.session.interrupt();
         return;
       }
@@ -1677,7 +1678,7 @@ export class Connection {
         if (chat.busy) throw new Error("응답이 끝난 뒤에 재개해 주세요");
         await goals().resume(goal.id, this.lastReply(goal.workspaceId, goal.chatId));
       },
-      pauseGoal: (id) => goals().pause(id, "분업 일시정지"),
+      pauseGoal: (id) => goals().pause(id, USER_PAUSE.squad),
       stopGoal: async (id) => {
         const goal = await goals().find(id);
         const running = goal.status === "running" || goal.status === "waiting-user";
@@ -1716,7 +1717,7 @@ export class Connection {
   /** 목표의 일시정지·재개·중단. 화면의 단추와 비서의 명령이 같은 길을 쓴다. 못 하면 던진다. */
   async controlGoal(goalId: string, action: "pause" | "resume" | "stop"): Promise<void> {
     if (!this.goals) return;
-    if (action === "pause") return this.goals.pause(goalId, "일시정지");
+    if (action === "pause") return this.goals.pause(goalId, USER_PAUSE.pause);
     const goal = await this.goals.find(goalId);
     const chat = () => this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);
     if (action === "resume") {
@@ -1850,7 +1851,7 @@ export class Connection {
     const w = this.workspaces.get(workspaceId);
     const chat = w?.chats.get(chatId);
     if (!w || !chat) return;
-    await this.goals?.halt(workspaceId, chatId, "채팅을 다시 열었거나 닫았습니다");
+    await this.goals?.halt(workspaceId, chatId, APP_PAUSE.reopen);
     w.chats.delete(chatId);
     this.transcripts.delete(this.tkey(workspaceId, chatId));
     for (const [id, p] of this.permissions) {
@@ -1923,7 +1924,7 @@ export class Connection {
     this.detach?.();
     this.cancelOpening("");
     const terminals = this.terminals.closeAll();
-    await this.goals?.closeAll("연결 끊김");
+    await this.goals?.closeAll(APP_PAUSE.disconnect);
     for (const w of this.workspaces.values()) await this.closePacks(w);
     await this.closeAllChats();
     await terminals;

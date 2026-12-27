@@ -138,7 +138,7 @@ export function app(over: Partial<ConnectionDeps> = {}) {
       interrupt: async () => {},
       close: async () => {},
     });
-    const chief = new ChiefService({ dir: path.join(tmp, "chief"), open, projects, goals, limits, start: (d, c) => host.start(d, c), reply: (g, t) => host.reply(g, t), control: (g, a) => host.control(g, a) });
+    const chief = new ChiefService({ dir: path.join(tmp, "chief"), worktreeRoot: path.join(tmp, "wt"), open, projects, goals, limits, start: (d, c) => host.start(d, c), reply: (g, t) => host.reply(g, t), control: (g, a) => host.control(g, a) });
     host.onGoal = (goal) => void chief.observe(goal);
     await chief.restore();
 

@@ -84,7 +84,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   // 호스트는 hub에 올리지 않는다(폰·봇의 대상이 아니다). 분업도 돌리지 않는다.
   const host = new ChiefHost((send) => new Connection(send, { ...shared, hub: undefined, planner: undefined, headless: true }), path.join(settingsDir, "chief", "hosted.json"));
   const chief = new ChiefService({
-    dir: path.join(settingsDir, "chief"), open: openSession, projects, goals, limits, hasSession: claudeHistory.has,
+    dir: path.join(settingsDir, "chief"), worktreeRoot: path.join(settingsDir, "worktrees"), open: openSession, projects, goals, limits, hasSession: claudeHistory.has,
     hub: { snapshot: () => [...hub.snapshot(), { workspaces: host.snapshot() }] },
     start: (dir, content) => host.start(dir, content),
     reply: (goalId, text) => host.reply(goalId, text),

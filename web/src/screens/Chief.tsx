@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Briefcase } from "lucide-react";
 import { CHIEF_TEXT_MAX, type ChiefControl } from "../../../shared/protocol";
 import { Button } from "@/components/ui/button";
-import { ChiefDraftCard } from "../components/ChiefDraftCard";
+import { ChiefDraftCard, CompareButton } from "../components/ChiefDraftCard";
+import { ChiefCompareDialog } from "../components/SquadCompareDialog";
 import { ChatMarkdown } from "../components/ChatMarkdown";
 import { windowFocused } from "../notify";
 import { useStore } from "../store";
@@ -34,6 +35,9 @@ export function Chief() {
   const before = useRef(notice);
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  /** 비교 창을 연 목표. */
+  const [comparing, setComparing] = useState<string>();
+  const compared = comparing ? chief?.compares?.[comparing] : undefined;
   const items = chief?.items ?? [];
   const busy = !!chief?.busy;
   const canSend = connected && !!chief && !busy && !!chiefDraft.trim();
@@ -80,7 +84,7 @@ export function Chief() {
         {items.length === 0 && !busy && <p className="chief-empty">“지금 뭐 돌고 있어?”처럼 물어보세요.</p>}
         {items.map((item, i) =>
           item.type === "draft" ? (
-            chief?.drafts[item.draftId ?? ""] && <ChiefDraftCard key={item.draftId} draft={chief.drafts[item.draftId!]!} projects={chief.projects} />
+            chief?.drafts[item.draftId ?? ""] && <ChiefDraftCard key={item.draftId} draft={chief.drafts[item.draftId!]!} projects={chief.projects} compare={chief.compares?.[chief.drafts[item.draftId!]!.goalId ?? ""]} onCompare={setComparing} />
           ) : item.type === "report" ? (
             <div key={i} className="chief-report">
               <p>{item.text}</p>
@@ -90,6 +94,7 @@ export function Chief() {
                   {chief.reports[item.report!]!.open && (
                     <Button size="sm" variant="outline" onClick={() => (setChiefDraft(`#${item.report} `), input.current?.focus())}>답하기</Button>
                   )}
+                  <CompareButton compare={chief.compares?.[chief.reports[item.report!]!.goalId]} disabled={!connected} onClick={() => setComparing(chief.reports[item.report!]!.goalId)} />
                 </div>
               )}
             </div>
@@ -118,6 +123,7 @@ export function Chief() {
         {busy && <p className="chief-tool">답하는 중…</p>}
         <div ref={end} />
       </div>
+      {comparing && compared && <ChiefCompareDialog key={comparing} goalId={comparing} {...compared} onClose={() => setComparing(undefined)} />}
       {notice && notice !== before.current && <p className="attach-error" role="alert">{notice.message}</p>}
       <div className="chief-input">
         <textarea

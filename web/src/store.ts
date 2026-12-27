@@ -16,6 +16,13 @@ import { connectSocket } from "./ws";
 import type { Attachment } from "./attach";
 
 export type NoticeKind = "needs-login" | "not-installed" | "limit" | "refused" | "failed";
+/** 비교 창 하나의 상태. busy는 답을 기다리는 중. */
+export interface CompareState {
+  view?: SquadCompare;
+  error?: string;
+  notice?: string;
+  busy?: boolean;
+}
 export interface Permission {
   id: string;
   tool: string;
@@ -133,7 +140,9 @@ export interface State {
   /** 워크스페이스별 분업(지난 것 포함). */
   squads: Record<string, Squad[]>;
   /** 열어 본 분업 하위 작업의 비교(열쇠 = 분업 id/작업 id). busy면 답을 기다리는 중. */
-  squadCompare: Record<string, { view?: SquadCompare; error?: string; notice?: string; busy?: boolean }>;
+  squadCompare: Record<string, CompareState>;
+  /** 비서의 끝난 worktree 목표(goalId)의 비교. */
+  chiefCompare: Record<string, CompareState>;
   accounts?: Accounts;
   /** 워크스페이스별 지난 세션 목록(history.list 응답). */
   history: Record<string, SessionSummary[]>;
@@ -343,6 +352,7 @@ export type LocalMsg =
   | { type: "local.packTab"; workspaceId: string; tab: { packId: string; tabId: string } | null }
   | { type: "local.first"; workspaceId: string; text: string | null }
   | { type: "local.chat.closed"; workspaceId: string; chatId: string }
+  | { type: "local.chief.compare"; goalId: string; keep?: boolean }
   | { type: "local.squad.compare"; squadId: string; taskId: string; keep?: boolean }
   | { type: "local.chat.configure"; workspaceId: string; chatId: string; settings: ChatSettings }
   | { type: "local.queue.add"; workspaceId: string; chatId: string; text: string; images?: ChatImage[] }
@@ -403,6 +413,7 @@ export const initialState = (): State => ({
   goalHistory: {},
   squads: {},
   squadCompare: {},
+  chiefCompare: {},
   connected: false,
   packs: [],
   harnesses: [],
@@ -677,7 +688,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], setup: undefined, stale: true as const } : c]),
       );
       // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
-      return { ...s, connected: false, chats, chief: s.chief && { ...s.chief, busy: false }, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {}, squadCompare: {} };
+      return { ...s, connected: false, chats, chief: s.chief && { ...s.chief, busy: false }, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {}, squadCompare: {}, chiefCompare: {} };
     }
     case "local.rewind.open":
       return { ...s, rewind: { workspaceId: m.workspaceId, chatId: m.chatId, uuid: m.uuid, ...(m.blocked ? { result: { state: "error" as const, message: m.blocked } } : {}) } };
@@ -1032,6 +1043,12 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const next = list.some((x) => x.id === m.squad.id) ? list.map((x) => (x.id === m.squad.id ? m.squad : x)) : [...list, m.squad];
       return { ...s, squads: { ...s.squads, [m.squad.workspaceId]: next } };
     }
+    case "local.chief.compare":
+      return { ...s, chiefCompare: { ...s.chiefCompare, [m.goalId]: { ...(m.keep ? s.chiefCompare[m.goalId] : {}), busy: true } } };
+    case "chief.compare": {
+      const { view, error, notice } = m;
+      return { ...s, chiefCompare: { ...s.chiefCompare, [m.goalId]: { ...(view && { view }), ...(error && { error }), ...(notice && { notice }) } } };
+    }
     case "local.squad.compare":
       return { ...s, squadCompare: { ...s.squadCompare, [`${m.squadId}/${m.taskId}`]: { ...(m.keep ? s.squadCompare[`${m.squadId}/${m.taskId}`] : {}), busy: true } } };
     case "squad.compare": {
@@ -1219,6 +1236,9 @@ interface Actions {
   compareSquadTask(squadId: string, taskId: string): void;
   /** 비교에서 본 내용 그대로일 때만 현재 가지에 합친다. */
   mergeSquadTask(squadId: string, taskId: string, seen: SquadSeen): void;
+  compareChiefGoal(goalId: string): void;
+  /** 비교에서 본 내용 그대로일 때만 현재 가지에 합친다. */
+  mergeChiefGoal(goalId: string, seen: SquadSeen): void;
   selectChat(chatId: string): void;
   renameChat(chatId: string, title: string): void;
   closeChat(chatId: string): void;
@@ -1807,6 +1827,14 @@ export const useStore = create<State & Actions>((set, get) => {
     },
     approveSquad: (squadId, tasks, options) => socket?.send({ type: "squad.approve", squadId, tasks, ...options }),
     squadAction: (squadId, action) => socket?.send({ type: `squad.${action}`, squadId }),
+    compareChiefGoal(goalId) {
+      dispatch({ type: "local.chief.compare", goalId });
+      socket?.send({ type: "chief.compare", goalId });
+    },
+    mergeChiefGoal(goalId, { into, head, tip, tree }) {
+      dispatch({ type: "local.chief.compare", goalId, keep: true });
+      socket?.send({ type: "chief.merge", goalId, seen: { into, head, tip, tree } });
+    },
     compareSquadTask(squadId, taskId) {
       dispatch({ type: "local.squad.compare", squadId, taskId });
       socket?.send({ type: "squad.compare", squadId, taskId });

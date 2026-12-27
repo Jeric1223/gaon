@@ -1,6 +1,7 @@
 // 설정 → 비서: 연 폴더가 프로젝트로 보이고, 저장한 목표 상한이 기존 목표 모드의 시작을 막으며 이유와 바꾸는 곳을 보여 준다.
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, realpath } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { serveApp } from "../smoke/app";
 import { openChrome, type Page } from "../smoke/chrome";
@@ -273,6 +274,50 @@ async function folders(run: Run, page: Page, begin: (project: string, text: stri
     await page.enter();
     await page.waitFor(`${lines}.includes("${text}': 중단했습니다.")`, `중단 ${i}`);
   }
+  await compare(page, site, git, n);
+}
+
+const dialog = `document.querySelector('.squad-compare')`;
+const inDialog = (label: string) => `[...(${dialog}?.querySelectorAll('button') ?? [])].find((b) => b.textContent === ${JSON.stringify(label)})`;
+
+/** 끝난 worktree 목표(카드 n): 비교를 보고, 눌러야만 합치고, 충돌하면 합칠 수 없다. */
+async function compare(page: Page, site: string, git: (...args: string[]) => string, n: number): Promise<void> {
+  const worktree = /^worktree (.*chief-[0-9a-f]{8})$/m.exec(git("worktree", "list", "--porcelain"))![1]!;
+  // 합치기 커밋은 앱이 만든다.
+  git("config", "user.name", "t");
+  git("config", "user.email", "t@t");
+  // 가짜 작업 채팅은 파일을 고치지 않으므로 결과를 여기서 만든다.
+  await writeFile(path.join(worktree, "a.txt"), "비서\n");
+  const settled = `${dialog}.getAnimations({ subtree: true }).every((a) => a.playState === 'finished')`;
+  const open = async () => {
+    await page.waitFor(`!!${cardButton(n, "비교")}`, "비교 단추");
+    await page.click(cardButton(n, "비교"), "비교");
+    await page.waitFor(`${dialog}?.querySelector('.squad-files') && ${settled}`, "비교 창", 20_000);
+  };
+  const close = async () => {
+    await page.click(inDialog("닫기"), "닫기");
+    await page.waitFor(`!${dialog} && !document.querySelector('[data-slot="dialog-overlay"]')`, "창 닫힘");
+  };
+  expect(!(await page.eval<boolean>(`!!${cardButton(0, "비교")}`)), "worktree에서 하지 않은 목표에는 비교가 없음");
+  const head = git("rev-parse", "HEAD");
+  await open();
+  const text = await page.eval<string>(`${dialog}.textContent`);
+  expect(text.includes("겹치는 일") && text.includes("끝내지 못한 목표입니다(중단)") && text.includes("추가a.txt커밋 안 됨"), "어느 목표의 무엇이 바뀌었는지 보임");
+  expect(git("rev-parse", "HEAD") === head && !existsSync(path.join(site, "a.txt")), "비교를 봐도 합쳐지지 않음");
+  await page.click(inDialog("main에 합치기"), "main에 합치기");
+  await page.waitFor(`${dialog}.textContent.includes('main에 합쳤습니다')`, "합친 알림", 20_000);
+  expect(git("rev-parse", "HEAD") !== head && (await readFile(path.join(site, "a.txt"), "utf8")) === "비서\n" && (await page.eval<boolean>(`${inDialog("main에 합치기")}.disabled`)), "누르면 합치고, 합친 것은 다시 누를 수 없음");
+  await close();
+  expect(await page.eval<boolean>(`${card(n)}.textContent.includes('main에 합침') && ${lines}.includes("겹치는 일': main에 합쳤습니다")`), "카드와 대화에 합쳤다고 남음");
+
+  await writeFile(path.join(worktree, "a.txt"), "비서가 또 고침\n");
+  await writeFile(path.join(site, "a.txt"), "내가 고침\n");
+  git("commit", "-qam", "mine");
+  const mine = git("rev-parse", "HEAD");
+  await open();
+  await page.waitFor(`${dialog}.textContent.includes('합치면 충돌합니다: a.txt')`, "충돌 표시");
+  expect((await page.eval<boolean>(`${inDialog("main에 합치기")}.disabled`)) && git("rev-parse", "HEAD") === mine && git("status", "--porcelain") === "", "충돌하면 알려 주고 합칠 수 없으며 프로젝트 폴더는 그대로");
+  await close();
 }
 
 /** 비서를 보지 않는 동안 온 소식: 알림 한 번, 사이드바의 수, 알림을 누르면 설정을 닫고 비서가 열리며 수가 사라진다. */

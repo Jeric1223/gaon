@@ -320,6 +320,8 @@ export interface ChiefState {
   replies: Record<string, ChiefReply>;
   controls: Record<string, ChiefControl>;
   drafts: Record<string, ChiefDraft>;
+  /** 끝난 worktree 목표(goalId): 비교하고 합칠 수 있다. merged는 합친 기록. 하나도 없으면 없다. */
+  compares?: Record<string, { target: string; status: GoalStatus; merged?: Merged }>;
   /** 초안 카드에서 고를 수 있는 프로젝트. */
   projects: { id: string; name: string; path: string }[];
 }
@@ -418,6 +420,10 @@ export type ClientMsg =
   | { type: "chief.control.send"; controlId: string }
   /** 그 목표의 채팅을 이 창에 연다. */
   | { type: "chief.goal.chat"; goalId: string }
+  /** 끝난 worktree 목표의 변경을 비교한다. 응답은 chief.compare(누른 창에만). */
+  | { type: "chief.compare"; goalId: string }
+  /** 본 것(seen)과 지금이 같을 때만 현재 가지에 합친다. 사용자가 비교 창에서 눌러야만 온다. */
+  | { type: "chief.merge"; goalId: string; seen: SquadSeen }
   | { type: "limits.get" }
   | ({ type: "limits.set" } & GoalLimitSettings)
   | { type: "project.list" }
@@ -551,6 +557,7 @@ export type ServerMsg =
   | { type: "goal.update"; goal: Goal }
   | ({ type: "limits"; spentUsd?: number; error?: string } & GoalLimitSettings)
   | ({ type: "chief.state" } & ChiefState)
+  | { type: "chief.compare"; goalId: string; view?: SquadCompare; error?: string; notice?: string }
   | { type: "chief.chat"; workspaceId: string; chatId: string }
   | { type: "chief.draft.confirm"; draftId: string; token: string; content: GoalDraftContent; project: { name: string; path: string } }
   | { type: "projects"; list: Project[] }
@@ -684,9 +691,15 @@ export interface SquadTask {
   /** 시작·재개하지 못한 이유. */
   error?: string;
   /** 현재 가지에 합친 기록. tree가 지금 하위 작업의 트리와 같으면 다시 합치지 않는다. */
-  merged?: { into: string; commit: string; tree: string };
+  merged?: Merged;
 }
 
+/** 현재 가지(into)에 합친 기록. tree는 합친 내용. */
+export interface Merged {
+  into: string;
+  commit: string;
+  tree: string;
+}
 /** 목표 하나를 하위 작업 여러 개로 나눠 동시에(최대 3개) 돌린다. */
 /** 합치기 전에 확인 창에 보인 것. */
 export interface SquadSeen {

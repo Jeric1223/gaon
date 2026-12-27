@@ -27,7 +27,7 @@ import { type Planner, SetupFailed, SquadRunner, type Synth } from "./goal/squad
 import { GoalStore, SquadStore } from "./goal/store";
 import { runCheck } from "./goal/verify";
 import { exec } from "./git/status";
-import { compareSquadTask, mergeSquadTask, type Target } from "./git/squadMerge";
+import { compareOrMerge, worktreeTarget } from "./compareMerge";
 import { headOf, isPrepared, prepare, preparingIn, sha } from "./worktreePrepare";
 import { SetupStore } from "./worktreeSetup";
 import { ensureWorktree, listBranches, listWorktrees, removeWorktree, worktreeCwd } from "./git/worktree";
@@ -45,7 +45,7 @@ import { readSshConfig, sshCommand, sshHosts } from "./terminal/ssh";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack, PackManifest } from "../shared/pack";
-import type { GoalStart, Goal, PhoneChat, ChatImage, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SetupAsk, SquadSeen, SquadTask, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView } from "../shared/protocol";
+import type { GoalStart, Goal, PhoneChat, ChatImage, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SetupAsk, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
@@ -563,6 +563,8 @@ export class Connection {
       case "chief.reply.send":
       case "chief.control.send":
       case "chief.goal.chat":
+      case "chief.compare":
+      case "chief.merge":
       case "chief.open":
       case "chief.seen":
       case "chief.send":
@@ -582,6 +584,9 @@ export class Connection {
         else if (msg.type === "chief.reply.send") await chief.sendReply(msg.replyId);
         else if (msg.type === "chief.control.send") await chief.sendControl(msg.controlId);
         else if (msg.type === "chief.goal.chat") await this.showGoalChat(msg.goalId);
+        // 누른 창에만 답한다. 합친 기록은 모든 창에 chief.state로 간다.
+        else if (msg.type === "chief.compare") this.send({ type: "chief.compare", goalId: msg.goalId, ...(await chief.compare(msg.goalId)) });
+        else if (msg.type === "chief.merge") this.send({ type: "chief.compare", goalId: msg.goalId, ...(await chief.merge(msg.goalId, msg.seen)) });
         else if (msg.type === "chief.draft.start") {
           // 되묻는 것은 누른 창에만 보낸다.
           const ask = await chief.start(msg.draftId, msg.content, msg.token);
@@ -1352,45 +1357,13 @@ export class Connection {
     if (!this.squads || !this.deps.worktreeRoot) throw new Error("분업을 쓸 수 없는 서버입니다");
     const { squad, task } = await this.squads.finishedTask(msg.squadId, msg.taskId);
     const w = this.requireWorkspace(squad.workspaceId);
-    const branch = `gaon/${task.name}`;
-    const worktree = (await listWorktrees(w.ws.dir, this.deps.worktreeRoot)).find((x) => x.name === task.name)?.path;
-    const target: Target = { dir: w.ws.dir, branch, ...(worktree && { worktree }) };
-    let error: string | undefined;
-    let notice: string | undefined;
-    if (msg.type === "squad.merge") {
-      let committed = false;
-      try {
-        notice = await this.mergeTask(w, squad.id, task, target, msg.seen, () => (committed = true));
-      } catch (e) {
-        error = e instanceof Error ? e.message : String(e);
-        if (committed) error += `\n\n커밋하지 않았던 변경은 ${branch}에 커밋해 두었고 그대로 남아 있습니다. 다시 비교해 합칠 수 있습니다.`;
-      }
-    }
-    const view = await compareSquadTask(target).catch((e: Error) => {
-      error ??= e.message;
-      return undefined;
-    });
-    this.send({ type: "squad.compare", workspaceId: w.id, squadId: squad.id, taskId: task.id, ...(view && { view }), ...(error && { error }), ...(notice && { notice }) });
-  }
-
-  private async mergeTask(w: OpenWorkspace & { id: string }, squadId: string, task: SquadTask, target: Target, seen: SquadSeen, committed: () => void): Promise<string> {
-    if (!seen || [seen.into, seen.head, seen.tip, seen.tree].some((v) => typeof v !== "string")) throw new Error("확인한 내용이 없습니다. 다시 비교해 주세요");
-    const top = await gitRoot(w.ws.dir);
-    const dirs = [top, ...(target.worktree ? [target.worktree] : [])];
-    if (dirs.some((d) => overlaps(activeTurns, d))) throw new Error("현재 폴더나 하위 작업의 채팅이 응답 중입니다. 끝난 뒤에 합쳐 주세요");
-    if (dirs.some((d) => overlaps(activeRewinds, d))) throw new Error("이 폴더의 파일을 바꾸는 중입니다. 잠시 뒤에 다시 눌러 주세요");
-    // 확인과 잠금 사이에 await가 없어 겹쳐 온 요청은 하나만 지나간다. 잠근 동안에는 그 폴더의 채팅도 보내지 못한다.
-    const locks = dirs.map((cwd) => ({ cwd }));
-    for (const lock of locks) activeRewinds.add(lock);
-    try {
-      if (await this.goalIn(w, top)) throw new Error("이 폴더에서 목표가 진행 중입니다. 목표를 멈춘 뒤에 합쳐 주세요");
-      if (task.merged && task.merged.tree === seen.tree) throw new Error(`이미 ${task.merged.into}에 합쳤습니다`);
-      const merged = await mergeSquadTask(target, task.name, seen, committed);
-      await this.squads!.markMerged(squadId, task.id, { into: merged.into, commit: merged.commit, tree: merged.tree });
-      return merged.warning ?? `${merged.into}에 합쳤습니다`;
-    } finally {
-      for (const lock of locks) activeRewinds.delete(lock);
-    }
+    const target = await worktreeTarget(w.ws.dir, this.deps.worktreeRoot, task.name);
+    const squads = this.squads;
+    const answer = await compareOrMerge(
+      target,
+      msg.type === "squad.merge" ? { seen: msg.seen, name: task.name, merged: task.merged, goalIn: (top) => this.goalIn(w, top), mark: (merged) => squads.markMerged(squad.id, task.id, merged) } : undefined,
+    );
+    this.send({ type: "squad.compare", workspaceId: w.id, squadId: squad.id, taskId: task.id, ...answer });
   }
 
   /** 저장된 준비를 마친 뒤에 채팅을 연다. 열지 말아야 하면 이유를 돌려준다. */

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ChiefDraft, ChiefState, GoalDraftContent, GoalStatus } from "../../../shared/protocol";
+import type { ChiefDraft, ChiefState, GoalDraftContent, GoalStatus, Merged } from "../../../shared/protocol";
 import { Button } from "@/components/ui/button";
 import { useStore } from "../store";
 
@@ -35,8 +35,19 @@ interface Fields {
   worktree: boolean;
 }
 
+/** 끝난 worktree 목표에만 보인다. 누르면 비교 창이 열리고, 합치기는 그 창에서 따로 누른다. */
+export function CompareButton({ compare, disabled, onClick }: { compare?: { merged?: Merged }; disabled: boolean; onClick(): void }) {
+  if (!compare) return null;
+  return (
+    <>
+      <Button size="sm" variant="outline" disabled={disabled} onClick={onClick}>비교</Button>
+      {compare.merged && <span className="chief-tool">{compare.merged.into}에 합침</span>}
+    </>
+  );
+}
+
 /** 비서가 올린 목표 초안. 여기서 고치고 "시작"을 눌러야 실행된다. */
-export function ChiefDraftCard({ draft, projects }: { draft: ChiefDraft; projects: ChiefState["projects"] }) {
+export function ChiefDraftCard({ draft, projects, compare, onCompare }: { draft: ChiefDraft; projects: ChiefState["projects"]; compare?: { merged?: Merged }; onCompare(goalId: string): void }) {
   const { startDraft, cancelDraft, openGoalChat, connected } = useStore();
   const asked = useStore((s) => s.chiefConfirm[draft.id]);
   const [fields, setFields] = useState<Fields>({
@@ -58,7 +69,7 @@ export function ChiefDraftCard({ draft, projects }: { draft: ChiefDraft; project
         <p className="chief-draft-text">{draft.text}</p>
         {draft.status === "starting" && <p className="chief-tool">시작하는 중이거나 시작하다 앱이 꺼졌습니다. 다시 시작하지 않습니다. 프로젝트의 목표를 확인해 주세요.</p>}
         {draft.goalReason && <p className="warn">{draft.goalReason}</p>}
-        {draft.goalId && <div className="chief-draft-row"><Button size="sm" variant="outline" disabled={!connected} onClick={() => openGoalChat(draft.goalId!)}>채팅 열기</Button></div>}
+        {draft.goalId && <div className="chief-draft-row"><Button size="sm" variant="outline" disabled={!connected} onClick={() => openGoalChat(draft.goalId!)}>채팅 열기</Button><CompareButton compare={compare} disabled={!connected} onClick={() => onCompare(draft.goalId!)} /></div>}
       </div>
     );
   }

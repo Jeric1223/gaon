@@ -83,6 +83,7 @@ async function main() {
   let host: ChiefHost | undefined;
   const chief = new ChiefService({
     dir: path.join(homedir(), BRAND.settingsDir, "chief"),
+    worktreeRoot: path.join(homedir(), BRAND.settingsDir, "worktrees"),
     limits,
     ...source,
     hub: { snapshot: () => [...hub.snapshot(), { workspaces: host?.snapshot() ?? [] }] },

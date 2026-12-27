@@ -1,11 +1,13 @@
 // 총괄 비서의 대화. 서버에 하나라 어느 창에서 열어도 같은 대화·같은 세션이고, 창이 닫혀도 남는다.
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, rename } from "node:fs/promises";
+import { mkdir, realpath, rename } from "node:fs/promises";
 import path from "node:path";
-import { CHIEF_MODELS, CHIEF_TEXT_MAX, type ChiefControl, type ChiefDraft, type ChiefItem, type ChiefModel, type ChiefReply, type ChiefReportKind, type ChiefState, type Goal, type GoalAction, type GoalDraftContent, type ServerMsg } from "../../shared/protocol";
+import { CHIEF_MODELS, CHIEF_TEXT_MAX, type ChiefControl, type ChiefDraft, type ChiefItem, type ChiefModel, type ChiefReply, type ChiefReportKind, type ChiefState, type Goal, type GoalAction, type GoalDraftContent, type Merged, type ServerMsg } from "../../shared/protocol";
+import { compareOrMerge, worktreeTarget, type CompareAnswer } from "../compareMerge";
 import { ranWithoutCost } from "../goal/cost";
 import { FolderBusyError } from "../goal/runner";
 import type { ChatSession, OpenSessionOptions } from "../harness/manager";
+import { overlaps } from "../rewind";
 import { clearProject, draftContent, mentions } from "./drafts";
 import { readJson, serial, writeJson } from "./jsonFile";
 import type { GoalLimits } from "./limits";
@@ -46,6 +48,9 @@ function cannot(goal: Goal, action: GoalAction): string | undefined {
   return undefined;
 }
 
+/** worktree에서 끝난 목표. worktree 이름은 채팅 id와 같다(host.ts). */
+const comparable = (g: Goal) => FINISHED.has(g.status) && g.cwd.split(path.sep).includes(g.chatId);
+
 const signature = (g: Goal) => (g.status === "waiting-user" ? `waiting:${g.step}:${g.question ?? ""}` : g.status === "paused" ? `paused:${g.pauseReason ?? ""}` : g.status);
 
 export interface ChiefDeps extends ChiefSources {
@@ -61,6 +66,8 @@ export interface ChiefDeps extends ChiefSources {
   reply?: (goalId: string, text: string) => Promise<void>;
   /** 비서가 돌린 목표의 일시정지·재개·중단(host.ts). 못 하면 던진다. */
   control?: (goalId: string, action: GoalAction) => Promise<void>;
+  /** worktree 목표의 worktree가 있는 곳. 없으면 비교·합치기를 할 수 없다. */
+  worktreeRoot?: string;
 }
 
 /** 비서가 돌린 목표의 마지막으로 본 모습. pending은 지금 답을 기다리는 소식의 번호. */
@@ -81,12 +88,14 @@ interface Saved {
   reports: Record<string, { goalId: string }>;
   replies: Record<string, ChiefReply>;
   controls: Record<string, ChiefControl>;
+  /** 목표 → 합친 기록. */
+  merged: Record<string, Merged>;
   seq: number;
   /** 여기까지의 소식은 읽었다. */
   seen: number;
 }
 
-const EMPTY = () => ({ drafts: {}, watched: {}, reports: {}, replies: {}, controls: {}, seq: 0, seen: 0 });
+const EMPTY = () => ({ drafts: {}, watched: {}, reports: {}, replies: {}, controls: {}, merged: {}, seq: 0, seen: 0 });
 const record = <T>(v: unknown): Record<string, T> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, T>) : {});
 
 const isModel = (v: unknown): v is ChiefModel => CHIEF_MODELS.includes(v as ChiefModel);
@@ -121,7 +130,7 @@ export class ChiefService {
         if (!Array.isArray(v.items) || !v.items.every((i) => typeof i?.text === "string" && ["user", "assistant", "tool", "notice", "draft", "report", "reply", "control"].includes(i.type))) throw new Error("형식이 다릅니다");
         const seq = Number.isSafeInteger(v.seq) ? v.seq : 0;
         // 읽은 자리를 적지 않던 때의 대화는 모두 읽은 것으로 본다.
-        return { seen: Number.isSafeInteger(v.seen) ? v.seen : seq, items: v.items, drafts: record(v.drafts), watched: record(v.watched), reports: record(v.reports), replies: record(v.replies), controls: record(v.controls), seq, model: isModel(v.model) ? v.model : "sonnet", ...(typeof v.sessionId === "string" ? { sessionId: v.sessionId } : {}) };
+        return { seen: Number.isSafeInteger(v.seen) ? v.seen : seq, items: v.items, drafts: record(v.drafts), watched: record(v.watched), reports: record(v.reports), replies: record(v.replies), controls: record(v.controls), merged: record(v.merged), seq, model: isModel(v.model) ? v.model : "sonnet", ...(typeof v.sessionId === "string" ? { sessionId: v.sessionId } : {}) };
       } catch (e) {
         console.error("비서 대화를 읽지 못해 .bad로 옮깁니다:", e);
         await rename(this.file, `${this.file}.bad`).catch(() => {});
@@ -163,8 +172,15 @@ export class ChiefService {
         return [id, { ...c, open: c.status === "open" && !!goal && !cannot(goal, c.action) }];
       }),
     );
+    const compares: NonNullable<ChiefState["compares"]> = {};
+    for (const g of goals) {
+      const project = projects.find((p) => p.path === g.workspaceId);
+      if (!chat.watched[g.id] || !project || !comparable(g)) continue;
+      const merged = chat.merged[g.id];
+      compares[g.id] = { target: `${oneLine(project.name, 80)} · '${oneLine(g.text, 80)}'`, status: g.status, ...(merged ? { merged } : {}) };
+    }
     const unread = chat.items.filter((i) => i.type === "report" && i.report! > chat.seen).length;
-    return { ...(unread ? { unread } : {}), items: [...chat.items], model: chat.model, busy: this.busy, drafts, reports, replies, controls, projects };
+    return { ...(unread ? { unread } : {}), items: [...chat.items], model: chat.model, busy: this.busy, drafts, reports, replies, controls, ...(Object.keys(compares).length ? { compares } : {}), projects };
   }
 
   /** 사용자가 이 번호의 소식까지 봤다. 뒤로 가지 않고, 아직 없는 소식을 미리 읽지 않는다. */
@@ -443,6 +459,52 @@ export class ChiefService {
     if (!chat.watched[goal.id]) throw new Error("비서가 시작한 목표가 아닙니다. 아무것도 하지 않았습니다");
     await this.projectOf(goal);
     return goal;
+  }
+
+  /** 끝난 worktree 목표에서 바뀐 것. 아무것도 바꾸지 않는다. */
+  compare(goalId: unknown): Promise<CompareAnswer> {
+    return this.compareOr(goalId);
+  }
+
+  /** 사용자가 비교 창에서 "합치기"를 눌렀다. 비서 모델의 도구와 "#번호" 명령에는 이 길이 없다. */
+  merge(goalId: unknown, seen: unknown): Promise<CompareAnswer> {
+    return this.compareOr(goalId, { seen });
+  }
+
+  /** 할 수 없는 이유도 비교 창에 보이게 답으로 돌려준다. */
+  private compareOr(goalId: unknown, merge?: { seen: unknown }): Promise<CompareAnswer> {
+    return this.compareGoal(goalId, merge).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+  }
+
+  private async compareGoal(goalId: unknown, merge?: { seen: unknown }): Promise<CompareAnswer> {
+    const chat = await this.load();
+    const goal = await this.controllable(chat, goalId as string);
+    if (!FINISHED.has(goal.status)) throw new Error("목표가 끝난 뒤에 비교하고 합칠 수 있습니다");
+    if (!comparable(goal)) throw new Error("worktree에서 한 목표가 아니라 비교할 수 없습니다");
+    if (!this.deps.worktreeRoot) throw new Error("worktree를 쓸 수 없는 서버입니다");
+    const target = await worktreeTarget(goal.workspaceId, this.deps.worktreeRoot, goal.chatId, "비서");
+    if (!merge) return compareOrMerge(target);
+    return compareOrMerge(target, {
+      seen: merge.seen,
+      name: oneLine(goal.text, 60),
+      merged: chat.merged[goal.id],
+      goalIn: (top) => this.goalIn([top, ...(target.worktree ? [target.worktree] : [])]),
+      mark: async (merged) => {
+        chat.merged[goal.id] = merged;
+        await this.add(chat, "notice", `${await this.label(goal)}: ${merged.into}에 합쳤습니다(${merged.commit.slice(0, 10)}).`);
+        await this.save(chat);
+      },
+    });
+  }
+
+  /** 이 폴더들에서 도는 목표가 있는가(창·비서·분업 모두). 창은 링크를 거친 경로로 열었을 수 있다. */
+  private async goalIn(dirs: string[]): Promise<boolean> {
+    for (const g of await this.deps.goals.all()) {
+      if (!MOVING.test(g.status)) continue;
+      const at = new Set([{ cwd: await realpath(g.cwd).catch(() => g.cwd) }]);
+      if (dirs.some((d) => overlaps(at, d))) return true;
+    }
+    return false;
   }
 
   private async perform(chat: Saved, goalId: string, action: GoalAction): Promise<void> {

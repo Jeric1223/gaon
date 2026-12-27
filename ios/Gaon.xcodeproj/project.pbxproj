@@ -192,7 +192,7 @@
 			mainGroup = 688E58B393465F94F122B054;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				A20000000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+				A20000000000000000000003 /* XCLocalSwiftPackageReference "Vendor/SwiftTerm" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B55E5BBFAF536C417B0DF0D2 /* Products */;
@@ -421,7 +421,7 @@
 				83C94C487ED3BCCF81F017D7 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Debug;
+			defaultConfigurationName = Release;
 		};
 		C64DAF412DD86637548B2A10 /* Build configuration list for PBXNativeTarget "Gaon" */ = {
 			isa = XCConfigurationList;
@@ -430,25 +430,20 @@
 				F023CC0E564B0E81CE9B11D6 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Debug;
+			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		A20000000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
-			requirement = {
-				kind = exactVersion;
-				version = 1.99.6;
-			};
+/* Begin XCLocalSwiftPackageReference section */
+		A20000000000000000000003 /* XCLocalSwiftPackageReference "Vendor/SwiftTerm" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Vendor/SwiftTerm;
 		};
-/* End XCRemoteSwiftPackageReference section */
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		A20000000000000000000002 /* SwiftTerm */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = A20000000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
 			productName = SwiftTerm;
 		};
 /* End XCSwiftPackageProductDependency section */

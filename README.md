@@ -41,7 +41,7 @@ Claude Code 위에서 도는 에이전트 작업 환경(ADE). 워크스페이스
 | electron | ^45.5.0 | 데스크톱 셸 |
 | electron-builder | ^26.18.0 | .dmg 패키징 |
 | @xterm/xterm (+ addon-fit·search·web-links·webgl) | 5.5.0 (addon-webgl 0.18.0) | 터미널 화면, WebGL 렌더링 |
-| SwiftTerm(iOS 앱) | 1.99.6 | 폰의 터미널 화면. vim·top·claude처럼 커서를 옮겨 그리는 프로그램을 보이려면 VT 해석기 전체가 필요해 직접 만들지 않았다. 웹뷰에 xterm.js를 올리는 것보다 한글 입력·선택·VoiceOver가 iOS 방식으로 된다. MIT. 1.18 이하는 Xcode의 Metal 도구를 따로 받아야 빌드돼 그 뒤 판을 쓴다. 정확한 판으로 고정했고, Xcode에서 처음 빌드할 때 SwiftTermBuildInfoPlugin을 한 번 “Trust & Enable” 해야 한다 |
+| SwiftTerm(iOS 앱) | 1.99.6 | 폰의 터미널 화면. vim·top·claude처럼 커서를 옮겨 그리는 프로그램을 보이려면 VT 해석기 전체가 필요해 직접 만들지 않았다. 웹뷰에 xterm.js를 올리는 것보다 한글 입력·선택·VoiceOver가 iOS 방식으로 된다. MIT. 1.18 이하는 Xcode의 Metal 도구를 따로 받아야 빌드되고, 그 뒤 판은 빌드 플러그인을 사람이 신뢰해 줘야 해서 `xcodebuild`가 막힌다. 그래서 소스를 고치지 않고 `ios/Vendor/SwiftTerm`에 두고 플러그인만 뺐다(플러그인이 만들던 두 파일은 `Generated/`에 있다) |
 | uqr | 0.1.3 | 폰 연결 QR 만들기(의존성 없음. 링크에 일회용 비밀이 있어 외부 서비스를 쓰지 않는다) |
 | node-pty | 1.1.0 | 터미널 pty(네이티브 모듈, darwin prebuild 사용) |
 | typescript / tsx / concurrently | ^7.0.2 / ^4.23.15 / ^10.0.7 | 개발 도구 |

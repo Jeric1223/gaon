@@ -1,6 +1,8 @@
 # XcodeGen 명세. `xcodegen generate`로 Gaon.xcodeproj를 만든다(프로젝트 파일은 커밋하지 않는다).
 name: Gaon
 options:
+  # 구성을 정하지 않은 `xcodebuild -target`은 패키지를 Release로 빌드한다. 앱도 같아야 SwiftTerm을 찾는다.
+  defaultConfig: Release
   bundleIdPrefix: pro.cntech
   deploymentTarget:
     iOS: "17.0"
@@ -10,8 +12,7 @@ settings:
 packages:
   # 터미널 화면. 고른 이유는 README의 의존성 표에 있다.
   SwiftTerm:
-    url: https://github.com/migueldeicaza/SwiftTerm
-    exactVersion: 1.99.6
+    path: Vendor/SwiftTerm
 targets:
   Gaon:
     type: application

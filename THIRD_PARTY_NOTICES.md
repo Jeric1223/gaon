@@ -183,7 +183,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## SwiftTerm — https://github.com/migueldeicaza/SwiftTerm
 
-iOS 앱의 터미널 화면에 1.99.6을 수정 없이 Swift 패키지로 쓴다(`ios/Gaon/TerminalSurface.swift`). 코드 복사 없음. 패키지가 함께 받는 swift-argument-parser, swift-png, h는 iOS 앱에 들어가지 않는다.
+iOS 앱의 터미널 화면에 1.99.6(커밋 `2ac12e98beadedc67cd56e622285a38f369075b8`)을 쓴다(`ios/Gaon/TerminalSurface.swift`). `Sources/SwiftTerm`의 Swift 소스를 고치지 않고 `ios/Vendor/SwiftTerm`에 복사했다. 문서와 Metal 셰이더는 뺐고, `Package.swift`는 새로 썼으며, 원본의 빌드 플러그인이 만드는 두 파일을 `Generated/`에 넣었다. swift-argument-parser, swift-png는 쓰지 않는다.
 
 ```
 MIT License

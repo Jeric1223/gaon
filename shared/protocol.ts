@@ -270,6 +270,8 @@ export interface ChiefDraft extends Omit<GoalDraftContent, "projectId"> {
   /** starting은 시작하는 중이거나, 시작하다 앱이 꺼진 것. 어느 쪽이든 다시 시작하지 않는다. */
   status: "open" | "starting" | "started" | "cancelled";
   error?: string;
+  /** 같은 폴더에서 도는 목표가 있어 시작하지 못했다. worktree에서는 할 수 있다. */
+  folderBusy?: true;
   goalId?: string;
   goalStatus?: GoalStatus;
   /** 목표가 멈춘 이유(바꾸는 곳 포함). */

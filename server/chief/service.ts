@@ -4,6 +4,7 @@ import { mkdir, rename } from "node:fs/promises";
 import path from "node:path";
 import { CHIEF_MODELS, CHIEF_TEXT_MAX, type ChiefControl, type ChiefDraft, type ChiefItem, type ChiefModel, type ChiefReply, type ChiefReportKind, type ChiefState, type Goal, type GoalAction, type GoalDraftContent, type ServerMsg } from "../../shared/protocol";
 import { ranWithoutCost } from "../goal/cost";
+import { FolderBusyError } from "../goal/runner";
 import type { ChatSession, OpenSessionOptions } from "../harness/manager";
 import { clearProject, draftContent, mentions } from "./drafts";
 import { readJson, serial, writeJson } from "./jsonFile";
@@ -309,6 +310,7 @@ export class ChiefService {
       delete draft.maxUsd;
       delete draft.worktree;
       delete draft.error;
+      delete draft.folderBusy;
       Object.assign(draft, content, { status: "starting" });
       // 시작하기 전에 적는다: 적지 못하면 시작하지 않고, 여기서 앱이 꺼져도 다시 시작하지 않는다.
       try {
@@ -326,6 +328,7 @@ export class ChiefService {
         } catch (e) {
           draft.status = "open";
           draft.error = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+          if (e instanceof FolderBusyError) draft.folderBusy = true;
         }
         await this.save(chat);
         await this.publish();

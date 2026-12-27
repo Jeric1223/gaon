@@ -1,5 +1,6 @@
 // 설정 → 비서: 연 폴더가 프로젝트로 보이고, 저장한 목표 상한이 기존 목표 모드의 시작을 막으며 이유와 바꾸는 곳을 보여 준다.
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { serveApp } from "../smoke/app";
 import { openChrome, type Page } from "../smoke/chrome";
@@ -232,8 +233,46 @@ async function followUp(run: Run, url: string, page: Page): Promise<void> {
   await say(`${prefix3}중단`);
   await page.waitFor(`${lines}.includes("세 번째': 중단했습니다.")`, "중단");
   expect(true, "\"#번호 중단\"은 바로 중단함");
+  await folders(run, page, begin);
   await away(page, begin);
   expect(page.errors.length === 0, `페이지 예외 없음 ${page.errors.join()}`);
+}
+
+/** 같은 폴더에서 도는 목표가 있으면 막고, 카드에서 worktree로 시작한다. */
+async function folders(run: Run, page: Page, begin: (project: string, text: string) => Promise<void>): Promise<void> {
+  const home = path.join(await realpath(run.dir), "home");
+  const site = path.join(home, "site");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: site, env: { PATH: process.env.PATH, HOME: home }, encoding: "utf8" }).trim();
+  await mkdir(site);
+  git("init", "-q", "-b", "main");
+  git("commit", "-q", "--allow-empty", "-m", "init");
+  await ask(page, `site ${draft({ project: "site", other: "site", text: "버릴 것" })}`);
+  const first = (await page.eval<number>(`document.querySelectorAll('.chief-draft').length`)) - 1;
+  await page.click(cardButton(first, "버리기"), "버리기");
+  await begin("site", "[[ask]] 먼저 도는 일");
+
+  const n = await page.eval<number>(`document.querySelectorAll('.chief-draft').length`);
+  await ask(page, `site 작업 ${draft({ project: "site", text: "[[ask]] 겹치는 일" })}`);
+  expect(!(await page.eval<boolean>(`${card(n)}.querySelector('input[type="checkbox"]').checked`)), "worktree는 고르지 않은 채로 올라옴");
+  await page.click(cardButton(n, "시작"), "시작");
+  await page.waitFor(`${card(n)}.querySelector('.attach-error')?.textContent.includes("이미 도는 목표가 있어 시작하지 않았습니다: '[[ask]] 먼저 도는 일'")`, "막힌 이유");
+  expect(git("worktree", "list").split("\n").length === 1, "같은 폴더에서 도는 목표가 있으면 시작하지 않고 이유가 보임");
+  await page.click(cardButton(n, "worktree에서 시작"), "worktree에서 시작");
+  await page.waitFor(`${card(n)}.querySelector('b').textContent.startsWith('site (worktree) · ') && !!${cardButton(n, "채팅 열기")}`, "시작됨");
+  const trees = git("worktree", "list").split("\n");
+  expect(trees.length === 2 && /\[gaon\/chief-[0-9a-f]{8}\]$/.test(trees[1]!), "카드의 단추로 새 worktree에서 시작함");
+  await page.click(cardButton(n, "채팅 열기"), "채팅 열기");
+  await page.waitFor(`!document.querySelector('.chief') && ${visibleBar}?.textContent.includes('겹치는 일')`, "worktree 채팅");
+  expect(true, "worktree에서 도는 목표의 채팅으로 감");
+  for (const [text, i] of [["먼저 도는 일", 0], ["겹치는 일", 1]] as const) {
+    await page.click(chiefLink, "비서");
+    await page.waitFor(chiefInput, "비서 화면");
+    const id = await page.eval<string>(`${reports}.find((r) => r.textContent.includes('${text}')).textContent.match(/^#\\d+/)[0]`);
+    await fill(page, chiefInput, `${id} 중단`);
+    await page.waitFor(enabledSend, "보낼 수 있음");
+    await page.enter();
+    await page.waitFor(`${lines}.includes("${text}': 중단했습니다.")`, `중단 ${i}`);
+  }
 }
 
 /** 비서를 보지 않는 동안 온 소식: 알림 한 번, 사이드바의 수, 알림을 누르면 설정을 닫고 비서가 열리며 수가 사라진다. */

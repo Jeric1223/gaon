@@ -101,6 +101,11 @@ export function ChiefDraftCard({ draft, projects }: { draft: ChiefDraft; project
       </label>
       {fields.worktree && <p className="chief-tool">프로젝트 폴더와 섞이지 않는 새 작업 폴더에서 합니다. 마지막 커밋에서 시작하므로 커밋하지 않은 변경은 들어가지 않습니다.</p>}
       {draft.error && <p className="attach-error" role="alert">{draft.error}</p>}
+      {draft.folderBusy && !fields.worktree && (
+        <div className="chief-draft-row">
+          <Button size="sm" variant="outline" disabled={!ready} onClick={() => (set({ worktree: true }), startDraft(draft.id, { ...next, worktree: true }))}>worktree에서 시작</Button>
+        </div>
+      )}
       {confirming ? (
         <div className="chief-confirm" role="alertdialog" aria-label="완료 검사 명령 확인">
           <p><b>{confirming.project.name}</b> ({confirming.project.path}){confirming.content.worktree ? "의 새 worktree" : ""}에서 이 명령을 실행합니다.</p>

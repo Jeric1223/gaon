@@ -242,6 +242,10 @@ export interface PhonePaired {
 /** 폰이 받는 채팅 하나의 지금 상태. items = 지난 대화(사용자 글과 채팅 이벤트), pending = 답을 기다리는 권한 요청. */
 export interface PhoneChat {
   chatId: string;
+  /** 맥에서 붙인 이름, 없으면 첫 메시지의 첫 줄. 아직 말한 게 없으면 생략. */
+  title?: string;
+  /** 마지막으로 글이 오간 시각(epoch ms). 이어 연 지난 대화처럼 모르면 생략. */
+  updatedAt?: number;
   busy: boolean;
   items: TranscriptItem[];
   pending: { id: string; tool: string; server?: string; input?: unknown }[];
@@ -332,6 +336,8 @@ export type ClientMsg =
   | { type: "ping" }
   /** 폰 연결용 일회용 링크를 만든다(서버가 폰 접속 포트를 연다). terminal이면 이 링크로 붙는 폰이 셸을 쓸 수 있다. 응답은 phone.pair. */
   | { type: "phone.pair"; terminal?: boolean }
+  /** 맥에서 붙인 채팅 이름(빈 글이면 지움). 폰 목록에 같은 이름을 보이려고 알린다. */
+  | { type: "chat.title"; workspaceId: string; chatId: string; title: string }
   /** 연결된 폰 목록을 보고, 이후의 변화(연결·접속·해제)를 받는다. 응답은 phone.devices. */
   | { type: "phone.list" }
   /** 폰 연결을 해제한다. 기기 키를 지우고 열려 있는 소켓도 바로 끊는다. */
@@ -568,6 +574,11 @@ export type ServerMsg =
   | { type: "squad.list"; workspaceId: string; squads: Squad[] }
   | ({ type: "accounts" } & Accounts)
   | { type: "permission.request"; workspaceId: string; chatId: string; id: string; tool: string; server?: string; input?: unknown }
+  /** 권한 요청이 끝났다(맥이나 폰에서 답했거나, 채팅이 닫혔거나, 목표가 멈췄다). 다른 화면에 남은 카드를 치운다. */
+  | { type: "permission.done"; workspaceId: string; chatId: string; id: string }
+  /** 폰에만 알린다: 채팅 이름이 바뀌었다 / 채팅이 닫혔다. */
+  | { type: "chat.title"; workspaceId: string; chatId: string; title?: string }
+  | { type: "chat.closed"; workspaceId: string; chatId: string }
   /** replay = 다시 붙은 화면에 보내는 지난 출력 전체(화면을 비우고 그린다). */
   | { type: "term.data"; termId: string; data: string; replay?: true }
   /** 셸이 스스로 끝났다(exit, ^D). code: 종료 코드(신호로 끝났으면 없음). */

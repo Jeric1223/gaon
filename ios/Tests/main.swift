@@ -1,6 +1,6 @@
 import Foundation
 
-// Models.swift, PairLink.swift, TerminalScreen.swift(Foundation만 씀)를 UI 없이 맥 네이티브로 컴파일해 돌리는 로직 검사. check.sh가 실행한다.
+// Models.swift, Feed.swift, PairLink.swift, TerminalScreen.swift(Foundation만 씀)를 UI 없이 맥 네이티브로 컴파일해 돌리는 로직 검사. check.sh가 실행한다.
 var failed = 0
 @MainActor func expect(_ ok: Bool, _ what: String, line: Int = #line) {
     if !ok { failed += 1; print("FAIL(\(line)): \(what)") }
@@ -76,6 +76,68 @@ if askPending.count == 3 {
 expect(joinAnswer(["A", "B"], typed: "  ") == "A, B", "고른 것만")
 expect(joinAnswer(["A"], typed: " 직접 ") == "A, 직접", "고른 것 + 직접 입력")
 expect(joinAnswer([], typed: "") == "", "아무것도 없으면 빈 답")
+
+// 권한 카드의 내용: 명령이 먼저, 나머지도 빠지지 않고, 자르면 잘랐다고 적는다
+func detail(_ input: String) -> String? {
+    let w = try! JSONDecoder().decode(WirePending.self, from: Data(#"{"id":"p","tool":"Bash","input":\#(input)}"#.utf8))
+    return PendingPermission(w).detail
+}
+expect(detail(#"{"description":"지우기","command":"rm -rf build","timeout":5000}"#) == "rm -rf build\ndescription: 지우기\ntimeout: 5000", "명령을 맨 앞에")
+expect(detail(#"{"file_path":"/a.ts","edits":[{"old":"x"}]}"#) == "/a.ts\nedits: [{old: x}]", "파일과 중첩된 값")
+expect(detail(#"{"query":"select 1"}"#) == "query: select 1", "모르는 도구는 항목 이름을 함께")
+expect(detail(#""ls""#) == "ls" && detail("null") == nil && detail("{}") == nil, "글·없음·빈 객체")
+let long = describeInput(.object(["command": .string(String(repeating: "a", count: 30))]), limit: 10)
+expect(long == "aaaaaaaaaa\n… (20자 더 있음)", "긴 명령은 잘랐다고 알림: \(long ?? "")")
+
+// 피드: 답이 필요함 / 진행 중 / 최근 완료
+func chat(_ id: String, busy: Bool = false, at: Double? = nil, asks: Int = 0, said: String? = "q") -> ChatState {
+    var c = ChatState(connId: "c", workspaceId: "/w", chatId: id)
+    if let said { c.apply(item(#"{"type":"user","text":"\#(said)"}"#)) }
+    c.busy = busy; c.updatedAt = at
+    c.pending = (0..<asks).map { PendingPermission(id: "\(id)-\($0)", tool: "Bash", server: nil, input: nil) }
+    return c
+}
+let feed = Feed([WorkspaceState(connId: "c", workspaceId: "/w", name: "w", chats: [
+    chat("old", at: 10), chat("ask", busy: true, at: 5, asks: 2), chat("run", busy: true, at: 20), chat("new", at: 30), chat("resumed"), chat("empty", said: nil),
+])])
+expect(feed.asks.map { $0.permission.id } == ["ask-0", "ask-1"], "권한 요청을 하나씩")
+expect(feed.working.map(\.chat.chatId) == ["run"], "답을 기다리는 채팅은 진행 중에 겹쳐 넣지 않음")
+expect(feed.recent.map(\.chat.chatId) == ["new", "old"], "최근 것부터, 시각을 모르는 것은 넣지 않음")
+expect(Feed([WorkspaceState(connId: "c", workspaceId: "/w", name: "w", chats: (0..<30).map { chat("\($0)", at: Double($0)) })]).recent.count == 10, "최근 완료는 10개까지")
+
+// 이름과 검색
+var named = chat("p1a2b3", said: #"\n  로그인 고쳐줘\n둘째"#)
+expect(named.name == "로그인 고쳐줘", "내부 id 대신 첫 메시지: \(named.name)")
+named.title = "맥 이름"
+expect(named.name == "맥 이름", "맥에서 준 이름이 먼저")
+expect(chat("x", said: nil).name == "새 채팅", "말한 게 없으면 새 채팅")
+let spaces = [WorkspaceState(connId: "c", workspaceId: "/w", name: "Gaon", chats: [named, chat("b", said: "배포")]), WorkspaceState(connId: "c", workspaceId: "/x", name: "other", chats: [chat("c", said: "Deploy")])]
+expect(search(spaces, " ").map(\.chats.count) == [2, 1], "빈 검색은 전부")
+expect(search(spaces, "맥 이").map(\.chats.count) == [1], "이름으로")
+expect(search(spaces, "deploy").map(\.name) == ["other"], "본문을 대소문자 없이")
+expect(search(spaces, "gaon").map(\.chats.count) == [2], "워크스페이스 이름이면 그 안을 모두")
+expect(search(spaces, "없는말").isEmpty, "맞는 것이 없음")
+
+// 안 읽음: 처음 붙었을 때 있던 것은 읽은 것으로 치고, 그 뒤에 끝난 것만 표시한다
+var marks = ReadMarks()
+expect(!marks.isUnread(chat("a", at: 10)), "첫 스냅샷 전에는 표시하지 않음")
+expect(marks.begin([chat("a", at: 10)]), "처음 한 번 기준을 잡음")
+expect(!marks.begin([chat("a", at: 99)]), "다시 붙을 때는 기준을 바꾸지 않음")
+expect(!marks.isUnread(chat("a", at: 10)) && marks.isUnread(chat("a", at: 11)), "그 뒤의 답은 안 읽음")
+expect(!marks.isUnread(chat("a", busy: true, at: 11)), "응답 중에는 아직 아님")
+expect(marks.isUnread(chat("later", at: 5)), "나중에 생긴 채팅의 답도 안 읽음")
+expect(marks.see(chat("a", at: 11)) && !marks.isUnread(chat("a", at: 11)), "보면 읽음")
+expect(!marks.see(chat("a", at: 11)), "달라진 게 없으면 저장하지 않음")
+expect((try? JSONDecoder().decode(ReadMarks.self, from: JSONEncoder().encode(marks))) == marks, "저장했다 읽어도 같음")
+
+// 지난 시간
+let t0 = 1_000_000_000_000.0
+expect([0, 59, 60, 3599, 3600, 86399, 86400, 86400 * 9].map { ago(t0, now: t0 + $0 * 1000) } == ["방금", "방금", "1분", "59분", "1시간", "23시간", "1일", "9일"], "지난 시간")
+expect(ago(t0, now: t0 - 5000) == "방금", "맥 시계가 조금 빨라도 방금")
+
+// 새 이벤트와 사용량 디코딩
+let use = try? JSONDecoder().decode(WireServerMsg.self, from: Data(#"{"type":"phone.event","connId":"a","at":5,"msg":{"type":"usage","claude":{"fiveHour":12.5,"scoped":{"label":"Opus","percent":3},"resets":{"fiveHour":9}}}}"#.utf8))
+expect(use?.at == 5 && use?.msg?.claude == UsageLimits(fiveHour: 12.5, weekly: nil, scoped: .init(label: "Opus", percent: 3), resets: .init(fiveHour: 9)), "사용량: 없는 값은 비워 둠")
 
 // 전송 큐: 채팅별 FIFO
 var q = SendQueue()

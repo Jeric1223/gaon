@@ -92,7 +92,7 @@ test("붙으면 스냅샷을 받고, 채팅 이벤트가 phone.event로 온다",
   hub.emit(connId, { type: "term.data", termId: "t", data: "secret" });
   await Bun.sleep(50);
   expect(msgs.slice(1)).toEqual([
-    { type: "phone.event", connId, msg: { type: "chat.event", workspaceId: "/w", chatId: "main", event: { type: "text", text: "hi" } } },
+    { type: "phone.event", connId, msg: { type: "chat.event", workspaceId: "/w", chatId: "main", event: { type: "text", text: "hi" } }, at: expect.any(Number) },
   ]);
   ws.close();
 });

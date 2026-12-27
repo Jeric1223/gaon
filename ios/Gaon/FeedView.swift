@@ -1,0 +1,71 @@
+import SwiftUI
+
+/// 지금 볼 것: 답이 필요한 요청을 맨 위에 모아 그 자리에서 답하고, 그 아래에 진행 중과 최근 완료를 둔다.
+struct FeedView: View {
+    @Environment(GaonModel.self) private var model
+
+    var body: some View {
+        let feed = Feed(model.workspaces)
+        NavigationStack {
+            List {
+                if !feed.asks.isEmpty {
+                    Section("답이 필요함") {
+                        ForEach(feed.asks) { ask in AskRow(ask: ask) }
+                    }
+                }
+                rows("진행 중", feed.working)
+                rows("최근 완료", feed.recent)
+            }
+            .animation(.default, value: feed.asks.map(\.id))
+            .overlay {
+                if feed.isEmpty { EmptyState(title: "아직 볼 것이 없습니다", icon: "tray", text: "채팅이 답을 기다리거나 일을 마치면 여기에 모입니다.") }
+            }
+            .navigationTitle("피드")
+            .navigationDestination(for: String.self) { ChatView(key: $0) }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { LinkDot(link: model.link) } }
+            .refreshable { model.sync() }
+        }
+    }
+
+    @ViewBuilder private func rows(_ title: String, _ chats: [FeedChat]) -> some View {
+        if !chats.isEmpty {
+            Section(title) {
+                ForEach(chats) { c in NavigationLink(value: c.id) { ChatRow(chat: c.chat, workspace: c.workspace) } }
+            }
+        }
+    }
+}
+
+private struct AskRow: View {
+    @Environment(GaonModel.self) private var model
+    let ask: FeedAsk
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            NavigationLink(value: ask.chat.id) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ask.chat.name).font(.headline).lineLimit(1)
+                    Text(ask.workspace).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let qs = ask.permission.questions {
+                QuestionCard(questions: qs) { model.answer(ask.permission, allow: $0 != nil, answers: $0, in: ask.chat) }
+            } else {
+                PermissionCard(permission: ask.permission) { model.answer(ask.permission, allow: $0, in: ask.chat) }
+            }
+        }
+        .padding(.vertical, 4)
+        // 목록의 한 줄에 버튼이 여럿이면, 줄을 누를 때 모두 눌리지 않게 버튼 모양을 따로 정해야 한다(카드가 정한다).
+        .disabled(model.link != .online)
+    }
+}
+
+struct LinkDot: View {
+    let link: GaonModel.Link
+    var body: some View {
+        Circle()
+            .fill(link == .online ? .green : link == .connecting ? .orange : .gray)
+            .frame(width: 10, height: 10)
+            .accessibilityLabel(link == .online ? "연결됨" : link == .connecting ? "연결 중" : "끊김")
+    }
+}

@@ -97,7 +97,7 @@ export async function startPhoneServer(opts: {
     wss.handleUpgrade(req, socket, head, (ws) => {
       const send = (m: unknown) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m));
       const snapshot = () => send({ type: "phone.snapshot", conns: hub.snapshot(), terminal: auth.terminal });
-      const off = hub.subscribe(({ connId, msg }) => send({ type: "phone.event", connId, msg }), { terminal: auth.terminal });
+      const off = hub.subscribe(({ connId, msg }) => send({ type: "phone.event", connId, msg, at: Date.now() }), { terminal: auth.terminal });
       const closed = push?.opened();
       const mine = live.get(auth.id) ?? new Map<WebSocket, () => void>();
       live.set(auth.id, mine);

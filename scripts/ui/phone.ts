@@ -76,8 +76,10 @@ export async function phoneCheck(run: Run): Promise<void> {
   await page.click(button("해제"), "해제");
   await closed;
   await page.waitFor(text("아직 연결된 폰이 없습니다"), "목록에서 사라짐");
-  const saved = JSON.parse(await readFile(path.join(run.dir, "home", ".gaon", "devices.json"), "utf8"));
-  expect(saved.length === 0, "해제하면 소켓이 끊기고 기기 키가 파일에서도 지워짐");
+  // 소켓을 먼저 끊고 파일은 그 뒤에 쓴다. 파일까지 지워지는지 2초 안에서 기다려 본다.
+  const saved = async () => JSON.parse(await readFile(path.join(run.dir, "home", ".gaon", "devices.json"), "utf8")).length as number;
+  for (const end = Date.now() + 2000; (await saved()) !== 0 && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+  expect((await saved()) === 0, "해제하면 소켓이 끊기고 기기 키가 파일에서도 지워짐");
 
   await page.click(button("다른 폰 연결"), "다른 폰 연결");
   await page.waitFor(qr, "새 QR");

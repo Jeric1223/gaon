@@ -262,3 +262,83 @@ test("phone.pair의 terminal은 true일 때만 켜진다", async () => {
   await c.handle({ type: "phone.pair", terminal: "false" } as never);
   expect(got).toEqual([{ terminal: false }]);
 });
+
+const chatOf = (hub: Hub, i = 0) => hub.snapshot()[0]!.workspaces[0]!.chats[i]!;
+
+test("스냅샷의 채팅 이름은 첫 메시지의 첫 줄이고, 맥에서 붙인 이름이 있으면 그것이다", async () => {
+  const { c, hub, events, sent } = setup();
+  const dir = await open(c);
+  expect(chatOf(hub).title).toBeUndefined();
+  expect(chatOf(hub).updatedAt).toBeUndefined();
+  const before = Date.now();
+  await c.handle({ type: "chat.send", text: `\n  ${"가".repeat(50)}\n둘째 줄` });
+  await c.handle({ type: "chat.send", text: "다음 말" });
+  expect(chatOf(hub).title).toBe(`${"가".repeat(40)}…`);
+  expect(chatOf(hub).updatedAt).toBeGreaterThanOrEqual(before);
+  await c.handle({ type: "chat.title", workspaceId: dir, chatId: "main", title: " 로그인 고치기 " });
+  expect(chatOf(hub).title).toBe("로그인 고치기");
+  await c.handle({ type: "chat.title", workspaceId: dir, chatId: "main", title: "" });
+  expect(chatOf(hub).title).toBe(`${"가".repeat(40)}…`);
+  expect(events.flatMap((e) => (e.msg.type === "chat.title" ? [e.msg.title] : []))).toEqual(["로그인 고치기", `${"가".repeat(40)}…`]);
+  // 맥 화면에는 되돌리지 않는다.
+  expect(sent.some((m) => m.type === "chat.title")).toBe(false);
+});
+
+test("chat.title은 모양이 틀리거나 폰에서 오면 거부하고, 길면 자르고, 없는 채팅은 무시한다", async () => {
+  const { c, hub, sent } = setup();
+  const dir = await open(c);
+  await c.handle({ type: "chat.title", workspaceId: dir, chatId: "main", title: { a: 1 } } as never);
+  await c.handle({ type: "chat.title", workspaceId: dir, chatId: "main", title: "폰" }, "phone");
+  expect(sent.filter((m) => m.type === "error")).toHaveLength(2);
+  expect(chatOf(hub).title).toBeUndefined();
+  await c.handle({ type: "chat.title", workspaceId: dir, chatId: "없음", title: "x" });
+  await c.handle({ type: "chat.title", workspaceId: dir, chatId: "main", title: "x".repeat(1000) });
+  expect(chatOf(hub).title).toHaveLength(200);
+});
+
+test("이어 연 대화는 이름은 있지만 마지막 시각은 모른다고 둔다", async () => {
+  const { c, hub } = setup();
+  const dir = path.join(tmp, "proj");
+  await mkdir(dir, { recursive: true });
+  (c as unknown as { deps: ConnectionDeps }).deps.history = { list: async () => [], read: async () => ({ items: [{ type: "user", text: "예전 질문" }] }) };
+  await c.handle({ type: "workspace.open", dir });
+  await c.handle({ type: "chat.open", harness: "claude", resume: "s1" });
+  expect(chatOf(hub).title).toBe("예전 질문");
+  expect(chatOf(hub).updatedAt).toBeUndefined();
+});
+
+test("권한 요청은 어디서 답하든 양쪽에 끝났다고 한 번 알리고, 없는 id에는 알리지 않는다", async () => {
+  const { c, hub, sent, events, ask } = setup();
+  const dir = await open(c);
+  const answered = ask("Bash");
+  const id = chatOf(hub).pending[0]!.id;
+  await c.handle({ type: "permission.answer", id, allow: false });
+  expect(await answered).toEqual({ allow: false });
+  await c.handle({ type: "permission.answer", id, allow: true });
+  const done = { type: "permission.done", workspaceId: dir, chatId: "main", id } as const;
+  expect(sent.filter((m) => m.type === "permission.done")).toEqual([done]);
+  expect(events.filter((e) => e.msg.type === "permission.done").map((e) => e.msg)).toEqual([done]);
+});
+
+test("채팅을 닫으면 기다리던 권한을 거절해 알리고, 닫힘은 폰에만 알린다", async () => {
+  const { c, hub, sent, events, ask } = setup();
+  await open(c);
+  const pending = ask("Bash");
+  await c.handle({ type: "chat.close" });
+  expect(await pending).toEqual({ allow: false });
+  expect(events.map((e) => e.msg.type).slice(-2)).toEqual(["permission.done", "chat.closed"]);
+  expect(sent.some((m) => m.type === "chat.closed")).toBe(false);
+  expect(hub.snapshot()[0]!.workspaces[0]!.chats).toEqual([]);
+});
+
+test("폰이 물은 사용량은 서버가 아는 값만 폰에 오고, 모르면 아무것도 보내지 않는다", async () => {
+  const { c, hub, events } = setup();
+  const deps = (c as unknown as { deps: ConnectionDeps }).deps;
+  const connId = hub.snapshot()[0]!.connId;
+  deps.usage = async () => null;
+  await hub.route(connId, { type: "usage.get" });
+  expect(events).toEqual([]);
+  deps.usage = async () => ({ fiveHour: 12, resets: { fiveHour: 5 } });
+  await hub.route(connId, { type: "usage.get" });
+  expect(events.map((e) => e.msg)).toEqual([{ type: "usage", claude: { fiveHour: 12, resets: { fiveHour: 5 } } }]);
+});

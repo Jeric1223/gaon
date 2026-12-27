@@ -891,3 +891,9 @@ test("phone.devices는 목록을 바꾸고, 이 창의 링크로 붙었을 때�
   expect(reduce(s, { ...pair, pairId: "p2" }).phonePair?.paired).toBeUndefined();
   expect(reduce(s, { type: "local.phonePair.clear" }).phonePair).toBeNull();
 });
+
+test("폰에서 답한 권한 요청(permission.done)은 맥의 카드도 치운다", () => {
+  const ask = (id: string) => ({ type: "permission.request", workspaceId: "/a", chatId: "main", id, tool: "Bash" }) as const;
+  const s = apply([open("/a"), { type: "chat.ready", workspaceId: "/a", chatId: "main" }, ask("p1"), ask("p2"), { type: "permission.done", workspaceId: "/a", chatId: "main", id: "p1" }]);
+  expect(Object.values(s.chats).flatMap((c) => c.pendingPermissions.map((p) => p.id))).toEqual(["p2"]);
+});

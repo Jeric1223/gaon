@@ -699,6 +699,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       if (!w) return s;
       return withChat({ ...s, notice: null }, w.id, m.chatId ?? w.activeChat, (c) => ({ ...c, streaming: true, notice: null, messages: [...c.messages, userMsg(m.text, m.images)] }));
     }
+    case "permission.done":
     case "local.permission.answered": {
       const chats: Record<string, ChatState> = {};
       for (const [k, c] of Object.entries(s.chats)) chats[k] = { ...c, pendingPermissions: c.pendingPermissions.filter((p) => p.id !== m.id) };
@@ -1072,6 +1073,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     // 서버는 폰에서 보낸 글만 알린다(맥에서 보낸 글은 이미 그려져 있다).
     case "chat.user":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, streaming: true, notice: null, messages: [...c.messages, userMsg(m.text)] }));
+    // 폰에만 가는 알림이다.
+    case "chat.title":
+    case "chat.closed":
+      return s;
     case "phone.pair":
       return { ...s, phonePair: { link: m.link, expiresAt: m.expiresAt, ...(m.pairId ? { pairId: m.pairId } : {}) } };
     case "phone.devices": {
@@ -1316,6 +1321,11 @@ export const useStore = create<State & Actions>((set, get) => {
     // 탭이 사라졌거나 서버가 채팅으로 다시 열었으면 그 채팅의 터미널도 끝낸다. 되돌리는 중(local.chat.term)이면 chat.open의 fromTerm이 끝낸다.
     if (m.type !== "local.chat.term" && before !== get().chats) {
       for (const [k, c] of Object.entries(before)) if (c.term && get().chats[k]?.term?.id !== c.term.id) socket?.send({ type: "term.close", termId: c.term.id });
+    }
+    // 맥에서 붙인 이름을 폰에서도 보이게 알린다. 서버는 이름을 저장하지 않으므로 채팅이 열릴 때마다 다시 알린다.
+    if (m.type === "local.chat.rename" || m.type === "chat.ready") {
+      const title = get().chats[chatKey(m.workspaceId, m.chatId)]?.title;
+      if (title || m.type === "local.chat.rename") socket?.send({ type: "chat.title", workspaceId: m.workspaceId, chatId: m.chatId, title: title ?? "" });
     }
     // 팩을 만들며 말해 둔 첫 문장은 새 채팅이 열리는 때 한 번만 보낸다.
     if (m.type === "chat.ready") {

@@ -124,3 +124,20 @@ test("연결된 폰 목록(phone.devices)과 링크(phone.pair)는 폰으로 보
   hub.emit(id, { type: "phone.pair", link: "gaon://pair?x", expiresAt: 1 });
   expect(got).toEqual([]);
 });
+
+test("채팅 이름·닫힘·권한 끝남·사용량은 폰에 알리고, 폰은 사용량을 물을 수 있지만 이름은 못 바꾼다", async () => {
+  const hub = new Hub();
+  const got: string[] = [];
+  hub.subscribe((e) => got.push(e.msg.type));
+  const { m, handled } = member();
+  const { id } = hub.register(m);
+  hub.emit(id, { type: "chat.title", workspaceId: "/w", chatId: "main", title: "이름" });
+  hub.emit(id, { type: "chat.closed", workspaceId: "/w", chatId: "main" });
+  hub.emit(id, { type: "permission.done", workspaceId: "/w", chatId: "main", id: "p" });
+  hub.emit(id, { type: "usage", claude: { weekly: 3 } });
+  hub.emit(id, { type: "accounts", active: null, list: [{ name: "회사", dir: "/d" }] });
+  expect(got).toEqual(["chat.title", "chat.closed", "permission.done", "usage"]);
+  await hub.route(id, { type: "usage.get" });
+  await expect(hub.route(id, { type: "chat.title", workspaceId: "/w", chatId: "main", title: "x" })).rejects.toThrow("폰에서 쓸 수 없는 명령");
+  expect(handled.map((h) => h.msg.type)).toEqual(["usage.get"]);
+});

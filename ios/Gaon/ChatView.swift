@@ -38,7 +38,10 @@ struct ChatView: View {
                 queueChips(chat)
                 composer(chat)
             }
-            .navigationTitle(chat.chatId)
+            .navigationTitle(chat.name)
+            .onAppear { model.markRead(chat) }
+            .onChange(of: chat.updatedAt) { model.markRead(chat) }
+            .onChange(of: chat.busy) { model.markRead(chat) }
             .navigationBarTitleDisplayMode(.inline)
         } else {
             ContentUnavailableView("채팅이 닫혔습니다", systemImage: "bubble.left")
@@ -117,13 +120,28 @@ private struct ItemView: View {
     }
 }
 
-private struct PermissionCard: View {
+struct PermissionCard: View {
     let permission: PendingPermission
     let answer: (Bool) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("\(permission.server.map { "\($0) · " } ?? "")\(permission.tool) 실행 허용?", systemImage: "hand.raised.fill")
+            Label {
+                Text("\(permission.server.map { "\($0) · " } ?? "")\(permission.tool) 실행 허용?")
+            } icon: {
+                Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+            }
                 .font(.subheadline.weight(.medium))
+            if let detail = permission.detail {
+                ScrollView {
+                    Text(verbatim: detail).font(.footnote.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 160)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(10)
+                .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+            } else {
+                Text("맥이 자세한 내용을 보내지 않았습니다. 맥에서 확인하세요.").font(.footnote).foregroundStyle(.secondary)
+            }
             HStack {
                 Button("거부", role: .destructive) { answer(false) }.buttonStyle(.bordered)
                 Button("허용") { answer(true) }.buttonStyle(.borderedProminent)
@@ -136,7 +154,7 @@ private struct PermissionCard: View {
 }
 
 /// 에이전트의 질문. 답하면 질문 → 답 맵을, 건너뛰면 nil을 돌려준다.
-private struct QuestionCard: View {
+struct QuestionCard: View {
     let questions: [Question]
     let done: ([String: String]?) -> Void
     @State private var picked: [Int: [String]] = [:]

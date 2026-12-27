@@ -149,6 +149,12 @@ export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "cha
 
 /** 폰이 붙을 때 보내는 지난 대화의 채팅당 상한(오래된 것부터 버린다). */
 const MAX_TRANSCRIPT_ITEMS = 500;
+const MAX_TITLE = 200;
+/** 화면(web/src/chatGroups.ts)과 같은 규칙: 첫 메시지에서 글이 있는 첫 줄을 40자까지. */
+const autoTitle = (text: string): string | undefined => {
+  const line = text.split("\n").map((l) => l.trim()).find(Boolean);
+  return line && line.length > 40 ? `${line.slice(0, 40)}…` : line;
+};
 
 const DEFAULT_CHAT = "main";
 
@@ -238,6 +244,8 @@ export class Connection {
   /** 여는 중인 터미널(termId → 끝나면 풀린다). */
   private termOpening = new Map<string, Promise<void>>();
   private transcripts = new Map<string, TranscriptItem[]>();
+  /** 채팅 이름(맥에서 붙인 것과 첫 메시지에서 뽑은 것)과 마지막으로 글이 오간 시각. 기록은 앞이 잘리므로 따로 둔다. */
+  private chatInfo = new Map<string, { title?: string; auto?: string; updatedAt?: number }>();
   private hubId?: string;
   private send: (m: ServerMsg) => void;
   /** 마지막으로 채팅을 연 하네스. 예약 실행이 같은 하네스로 새 채팅을 연다. */
@@ -314,6 +322,9 @@ export class Connection {
       const k = this.tkey(m.workspaceId, m.chatId);
       const items = m.type === "chat.transcript" ? [...m.items] : [...(this.transcripts.get(k) ?? []), m.type === "chat.user" ? ({ type: "user", text: m.text } as const) : m.event];
       this.transcripts.set(k, items.slice(-MAX_TRANSCRIPT_ITEMS));
+      const info = this.chatInfo.get(k) ?? {};
+      const first = m.type === "chat.transcript" || !info.auto ? items.find((i) => i.type === "user") : undefined;
+      this.chatInfo.set(k, { ...info, ...(first?.type === "user" ? { auto: autoTitle(first.text) } : {}), ...(m.type === "chat.transcript" ? {} : { updatedAt: Date.now() }) });
     }
     if (this.hubId) this.deps.hub!.emit(this.hubId, m);
   }
@@ -325,6 +336,7 @@ export class Connection {
       name: path.basename(w.ws.dir),
       chats: [...w.chats].map(([chatId, chat]) => ({
         chatId,
+        ...this.phoneInfo(id, chatId),
         busy: chat.busy,
         items: this.transcripts.get(this.tkey(id, chatId)) ?? [],
         pending: [...this.permissions]
@@ -332,6 +344,21 @@ export class Connection {
           .map(([id, p]) => ({ id, ...p.req })),
       })),
     }));
+  }
+
+  private phoneInfo(workspaceId: string, chatId: string): { title?: string; updatedAt?: number } {
+    const { title, auto, updatedAt } = this.chatInfo.get(this.tkey(workspaceId, chatId)) ?? {};
+    const name = title ?? auto;
+    return { ...(name ? { title: name } : {}), ...(updatedAt ? { updatedAt } : {}) };
+  }
+
+  /** 권한 요청 하나를 끝내고, 카드를 띄운 화면 모두에 알린다. */
+  private settle(id: string, reply: PermissionReply): void {
+    const p = this.permissions.get(id);
+    if (!p) return;
+    this.permissions.delete(id);
+    p.resolve(reply);
+    this.send({ type: "permission.done", workspaceId: p.workspaceId, chatId: p.chatId, id });
   }
 
   /** 열려 있는 채팅 중 첫 승인 대기열(팩 채팅이 하나일 때의 편의 접근자). */
@@ -588,6 +615,19 @@ export class Connection {
           if (ask) this.send(ask);
         }
         else this.send({ type: "chief.state", ...(await chief.state()) });
+        return;
+      }
+      case "chat.title": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        if (typeof msg.title !== "string" || typeof msg.workspaceId !== "string" || typeof msg.chatId !== "string") throw new Error("채팅 이름이 올바르지 않습니다");
+        // 아직 열리지 않은 채팅이면 화면이 chat.ready 뒤에 다시 알린다.
+        if (!this.workspaces.get(msg.workspaceId)?.chats.has(msg.chatId)) return;
+        const k = this.tkey(msg.workspaceId, msg.chatId);
+        const { title: _old, ...info } = this.chatInfo.get(k) ?? {};
+        const title = msg.title.trim().slice(0, MAX_TITLE);
+        this.chatInfo.set(k, { ...info, ...(title ? { title } : {}) });
+        const shown = title || info.auto;
+        this.observe({ type: "chat.title", workspaceId: msg.workspaceId, chatId: msg.chatId, ...(shown ? { title: shown } : {}) });
         return;
       }
       case "phone.list":
@@ -944,8 +984,7 @@ export class Connection {
           throw new Error("answers는 질문 → 문자열 맵이어야 합니다");
         }
         const pending = this.permissions.get(msg.id);
-        pending?.resolve(answers ? { allow: msg.allow, answers } : { allow: msg.allow });
-        this.permissions.delete(msg.id);
+        this.settle(msg.id, answers ? { allow: msg.allow, answers } : { allow: msg.allow });
         if (pending) await this.goals?.answered(pending.workspaceId, pending.chatId);
         return;
       }
@@ -1774,8 +1813,7 @@ export class Connection {
     // 멈춘 턴이 기다리던 권한은 거절한다.
     for (const [id, p] of this.permissions) {
       if (p.workspaceId !== goal.workspaceId || p.chatId !== goal.chatId) continue;
-      p.resolve({ allow: false });
-      this.permissions.delete(id);
+      this.settle(id, { allow: false });
     }
     await chat()?.session.interrupt();
   }
@@ -1878,10 +1916,12 @@ export class Connection {
     this.transcripts.delete(this.tkey(workspaceId, chatId));
     for (const [id, p] of this.permissions) {
       if (p.workspaceId === workspaceId && p.chatId === chatId) {
-        p.resolve({ allow: false });
-        this.permissions.delete(id);
+        this.settle(id, { allow: false });
       }
     }
+    this.chatInfo.delete(key);
+    // 맥 화면은 스스로 닫은 탭을 이미 안다. 폰에만 알린다.
+    this.observe({ type: "chat.closed", workspaceId, chatId });
     await chat.session.close();
     for (const p of chat.pools) await p.gateway.close();
   }

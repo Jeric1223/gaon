@@ -14,7 +14,7 @@ export interface Screen {
 }
 
 /** 창에 그대로 전하는 채팅의 소식. 이 밖의 것(승인·팩·설정)은 호스트에서 나가지 않는다. */
-const SHOWN = new Set<ServerMsg["type"]>(["chat.event", "chat.user", "chat.options", "permission.request"]);
+const SHOWN = new Set<ServerMsg["type"]>(["chat.event", "chat.user", "chat.options", "permission.request", "permission.done"]);
 const key = (workspaceId: string, chatId: string) => `${workspaceId}\0${chatId}`;
 
 /** 창이 아는 폴더 id로 바꿔서 보낸다. 그 폴더를 열지 않은 창에는 보내지 않는다. */

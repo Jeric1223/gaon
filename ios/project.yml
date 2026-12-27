@@ -16,6 +16,9 @@ targets:
       path: Gaon/Info.plist
       properties:
         CFBundleDisplayName: 가온
+        # 글이 모두 한국어다. 날짜와 시스템 버튼도 한국어로 나오게 한다.
+        CFBundleDevelopmentRegion: ko
+        CFBundleLocalizations: [ko]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # 아이폰 기본 카메라로 맥의 연결 QR을 찍어도 앱이 열리게 한다. 연결은 앱에서 확인한 뒤에만 한다.

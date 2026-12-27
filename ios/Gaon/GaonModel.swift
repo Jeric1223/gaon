@@ -9,6 +9,7 @@ final class GaonModel {
 
     private static let keyAccount = "device-key"
     private static let pairingDefaults = "gaon.pairing"
+    private static let marksDefaults = "gaon.marks"
 
     private(set) var pairing: Pairing?
     private(set) var workspaces: [WorkspaceState] = []
@@ -19,6 +20,14 @@ final class GaonModel {
     private(set) var revoked = false
     /// gaon:// 주소로 앱이 열렸을 때. 사용자가 확인하기 전에는 연결하지 않는다.
     var incoming: IncomingLink?
+    /// 연결에 성공한 횟수. 같은 맥에 다시 연결해도 화면이 알아챌 수 있게 센다.
+    private(set) var pairCount = 0
+    /// 채팅마다 어디까지 봤는지. 앱을 껐다 켜도 남는다.
+    private(set) var marks = ReadMarks()
+    private(set) var usage: UsageLimits?
+    private(set) var usageAt: Date?
+    /// 사용량을 물었고 아직 답이 없다.
+    private(set) var usageAsked = false
     /// 응답 중에 입력해 둔 말. 응답이 끝나면 차례로 보낸다.
     private(set) var queue = SendQueue()
     /// 폰에서 연 터미널 화면(termId → 화면).
@@ -36,6 +45,7 @@ final class GaonModel {
            let saved = try? JSONDecoder().decode(Pairing.self, from: data),
            Keychain.read(account: Self.keyAccount) != nil {
             pairing = saved
+            if let data = UserDefaults.standard.data(forKey: Self.marksDefaults) { marks = (try? JSONDecoder().decode(ReadMarks.self, from: data)) ?? ReadMarks() }
         }
     }
 
@@ -51,6 +61,7 @@ final class GaonModel {
         let saved = Pairing(hosts: hosts, port: link.port)
         UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: Self.pairingDefaults)
         pairing = saved
+        pairCount += 1
         connect()
     }
 
@@ -69,7 +80,23 @@ final class GaonModel {
         terminalAllowed = false
         queue.clear()
         terminals = [:]
+        usage = nil
+        usageAt = nil
+        usageAsked = false
+        marks = ReadMarks()
+        UserDefaults.standard.removeObject(forKey: Self.marksDefaults)
     }
+
+    // MARK: 읽음
+
+    func isUnread(_ chat: ChatState) -> Bool { marks.isUnread(chat) }
+
+    func markRead(_ chat: ChatState) {
+        guard marks.see(chat) else { return }
+        saveMarks()
+    }
+
+    private func saveMarks() { UserDefaults.standard.set(try? JSONEncoder().encode(marks), forKey: Self.marksDefaults) }
 
     // MARK: 연결
 
@@ -137,8 +164,9 @@ final class GaonModel {
         case "phone.snapshot":
             workspaces = (m.conns ?? []).flatMap { c in c.workspaces.map { Self.workspace(connId: c.connId, $0) } }
             terminalAllowed = m.terminal ?? false
+            if marks.begin(workspaces.flatMap(\.chats)) { saveMarks() }
         case "phone.event":
-            if let connId = m.connId, let msg = m.msg { apply(connId: connId, msg) }
+            if let connId = m.connId, let msg = m.msg { apply(connId: connId, msg, at: m.at) }
         case "phone.error":
             notice = m.message
         default:
@@ -151,22 +179,24 @@ final class GaonModel {
             var chat = ChatState(connId: connId, workspaceId: w.workspaceId, chatId: c.chatId)
             c.items.forEach { chat.apply($0) }
             chat.busy = c.busy
+            chat.title = c.title
+            chat.updatedAt = c.updatedAt
             chat.pending = c.pending.map { PendingPermission($0) }
             return chat
         }
         return WorkspaceState(connId: connId, workspaceId: w.workspaceId, name: w.name, chats: chats)
     }
 
-    private func apply(connId: String, _ msg: WireEventMsg) {
+    private func apply(connId: String, _ msg: WireEventMsg, at: Double?) {
         switch msg.type {
         case "workspace.ready", "workspace.closed", "chat.ready":
             sync() // 목록이 바뀌었다. 스냅샷을 다시 받는다.
         case "chat.event":
             guard let event = msg.event else { return }
-            mutate(connId, msg) { $0.apply(event) }
+            mutate(connId, msg) { $0.apply(event); $0.updatedAt = at ?? $0.updatedAt }
             if event.type == "done" { flushQueue(connId, msg) }
         case "chat.user":
-            mutate(connId, msg) { $0.apply(WireItem(type: "user", text: msg.text)) }
+            mutate(connId, msg) { $0.apply(WireItem(type: "user", text: msg.text)); $0.updatedAt = at ?? $0.updatedAt }
         case "chat.transcript":
             mutate(connId, msg) { chat in
                 chat.items = []
@@ -177,6 +207,17 @@ final class GaonModel {
         case "permission.request":
             guard let id = msg.id, let tool = msg.tool else { return }
             mutate(connId, msg) { $0.pending.append(PendingPermission(id: id, tool: tool, server: msg.server, input: msg.input)) }
+        case "permission.done":
+            guard let id = msg.id else { return }
+            mutate(connId, msg) { $0.pending.removeAll { $0.id == id } }
+        case "chat.title":
+            mutate(connId, msg) { $0.title = msg.title }
+        case "chat.closed":
+            drop(connId, msg.workspaceId, msg.chatId)
+        case "usage":
+            usage = msg.claude
+            usageAt = .now
+            usageAsked = false
         case "term.data":
             guard let id = msg.termId, var screen = terminals[id] else { return } // 폰이 연 터미널만 그린다
             if msg.replay == true { screen.reset() }
@@ -188,6 +229,11 @@ final class GaonModel {
         default:
             break
         }
+    }
+
+    private func drop(_ connId: String, _ workspaceId: String?, _ chatId: String?) {
+        guard let wi = workspaces.firstIndex(where: { $0.connId == connId && $0.workspaceId == workspaceId }) else { return }
+        workspaces[wi].chats.removeAll { $0.chatId == chatId }
     }
 
     /// 이벤트가 가리키는 채팅을 고친다. 모르는 채팅이면 스냅샷을 다시 받는다.
@@ -204,6 +250,17 @@ final class GaonModel {
 
     func chat(_ key: String) -> ChatState? {
         workspaces.lazy.flatMap(\.chats).first { $0.id == key }
+    }
+
+    /// 맥이 가진 요금제 사용량을 묻는다. 맥이 모르면 답이 오지 않으므로 잠시 뒤 기다림을 거둔다.
+    func askUsage() {
+        guard link == .online, !usageAsked, let connId = workspaces.first?.connId else { return }
+        usageAsked = true
+        command(connId: connId, ["type": "usage.get"])
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            self?.usageAsked = false
+        }
     }
 
     func sync() { write(["type": "phone.sync"]) }
@@ -245,6 +302,7 @@ final class GaonModel {
 
     func closeChat(_ chat: ChatState) {
         command(chat, ["type": "chat.close", "workspaceId": chat.workspaceId, "chatId": chat.chatId])
+        drop(chat.connId, chat.workspaceId, chat.chatId)
     }
 
     // MARK: 터미널

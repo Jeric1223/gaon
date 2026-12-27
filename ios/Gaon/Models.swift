@@ -39,12 +39,15 @@ struct PendingPermission: Identifiable, Equatable {
     let server: String?
     /// AskUserQuestion이고 모양이 맞을 때만. 아니면 nil(허용/거부 카드로 보여 준다).
     let questions: [Question]?
+    /// 무엇을 허용하는지 보여 줄 글(실행할 명령, 고칠 파일 등). 맥이 입력을 주지 않았으면 nil.
+    let detail: String?
 
     init(id: String, tool: String, server: String?, input: WireInput?) {
         self.id = id
         self.tool = tool
         self.server = server
         questions = tool == "AskUserQuestion" ? Self.parse(input) : nil
+        detail = input?.value.flatMap { describeInput($0) }
     }
 
     init(_ w: WirePending) { self.init(id: w.id, tool: w.tool, server: w.server, input: w.input) }
@@ -89,6 +92,10 @@ struct ChatState: Identifiable, Equatable {
     var items: [ChatItem] = []
     var pending: [PendingPermission] = []
     var nextId = 0
+    /// 맥에서 붙인 이름이나 첫 메시지. 모르면 폰이 가진 첫 메시지로 정한다.
+    var title: String?
+    /// 마지막으로 글이 오간 시각(맥의 시계, epoch ms). 지난 대화를 이어 연 것처럼 모르면 nil.
+    var updatedAt: Double?
 
     var id: String { ChatState.key(connId, workspaceId, chatId) }
     static func key(_ connId: String, _ workspaceId: String, _ chatId: String) -> String { "\(connId)|\(workspaceId)|\(chatId)" }
@@ -151,11 +158,13 @@ struct WireItem: Decodable {
     var message: String?
 }
 
-/// 도구 입력. 질문(questions)만 읽고, 객체가 아니거나 다른 모양이면 비워 둔다(다른 도구의 input은 제각각).
+/// 도구 입력. 질문(questions)은 따로 읽고, 나머지는 도구마다 제각각이라 있는 그대로(value) 둔다.
 struct WireInput: Decodable {
     var questions: [WireQuestion]?
+    var value: JSONValue?
     private enum Key: String, CodingKey { case questions }
     init(from decoder: Decoder) throws {
+        value = try? JSONValue(from: decoder)
         let c = try? decoder.container(keyedBy: Key.self)
         questions = try? c?.decode([WireQuestion].self, forKey: .questions)
     }
@@ -182,6 +191,8 @@ struct WirePending: Decodable {
 
 struct WireChat: Decodable {
     var chatId: String
+    var title: String?
+    var updatedAt: Double?
     var busy: Bool
     var items: [WireItem]
     var pending: [WirePending]
@@ -214,6 +225,10 @@ struct WireEventMsg: Decodable {
     var termId: String?
     var data: String?
     var replay: Bool?
+    // chat.title
+    var title: String?
+    // usage
+    var claude: UsageLimits?
 }
 
 /// 서버 → 폰 메시지(phone.snapshot / phone.event / phone.error).
@@ -223,6 +238,57 @@ struct WireServerMsg: Decodable {
     var connId: String?
     var msg: WireEventMsg?
     var message: String?
+    /// phone.event: 맥이 보낸 시각(epoch ms).
+    var at: Double?
     /// phone.snapshot: 이 기기가 터미널을 쓸 수 있는지.
     var terminal: Bool?
+}
+
+/// 요금제 사용량(%). 맥이 모르는 창은 비어 있다. shared/protocol.ts의 UsageLimits와 같은 모양.
+struct UsageLimits: Decodable, Equatable {
+    struct Scoped: Decodable, Equatable { var label: String; var percent: Double }
+    struct Resets: Decodable, Equatable { var fiveHour: Double?; var weekly: Double?; var scoped: Double? }
+    var fiveHour: Double?
+    var weekly: Double?
+    var scoped: Scoped?
+    var resets: Resets?
+}
+
+/// 모양을 모르는 JSON.
+indirect enum JSONValue: Decodable, Equatable {
+    case null, bool(Bool), number(Double), string(String), array([JSONValue]), object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode([JSONValue].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+
+    var text: String {
+        switch self {
+        case .null: "null"
+        case .bool(let v): v ? "true" : "false"
+        case .number(let v): v == v.rounded() && abs(v) < 1e15 ? String(Int64(v)) : String(v)
+        case .string(let v): v
+        case .array(let v): "[" + v.map(\.text).joined(separator: ", ") + "]"
+        case .object(let v): "{" + v.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value.text)" }.joined(separator: ", ") + "}"
+        }
+    }
+}
+
+/// 권한 카드에 보일 도구 입력. 명령·파일 경로를 맨 앞에 두고 나머지 항목도 빠뜨리지 않는다. 긴 값은 자르되 잘랐다고 적는다.
+func describeInput(_ value: JSONValue, limit: Int = 2000) -> String? {
+    func cut(_ s: String) -> String { s.count > limit ? "\(s.prefix(limit))\n… (\(s.count - limit)자 더 있음)" : s }
+    guard case .object(let o) = value else {
+        let t = value.text
+        return value == .null || t.isEmpty ? nil : cut(t)
+    }
+    let first = ["command", "file_path", "path", "url"]
+    let keys = first.filter { o[$0] != nil } + o.keys.filter { !first.contains($0) }.sorted()
+    let lines = keys.map { key in key == keys.first && first.contains(key) ? cut(o[key]!.text) : "\(key): \(cut(o[key]!.text))" }
+    return lines.isEmpty ? nil : lines.joined(separator: "\n")
 }

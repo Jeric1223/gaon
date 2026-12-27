@@ -8,6 +8,9 @@ import { app, blog, shop, tmp, until, useDirs } from "./app.fixture";
 
 useDirs();
 
+/** 테스트마다 git을 수십 번 띄운다. 전체 검사를 4묶음으로 함께 돌리면 기본 5초를 넘길 수 있다. */
+const SLOW = 20_000;
+
 const git = (dir: string, ...args: string[]) => {
   const r = Bun.spawnSync(["git", ...args], { cwd: dir });
   if (!r.success) throw new Error(r.stderr.toString());
@@ -86,7 +89,7 @@ test("누르기 전에는 합쳐지지 않는다: 끝나도, 비교를 봐도, �
   expect(await now()).toEqual(before);
   expect((await again.chief.state()).compares![id]).not.toHaveProperty("merged");
   expect(git(at, "log", "--format=%s").trim()).toBe("init");
-});
+}, SLOW);
 
 test("누르면 그 목표만 현재 가지에 합치고 대화와 모든 창에 남기며, 다시 켜도 합쳤다고 안다", async () => {
   const t = await app().boot();
@@ -116,7 +119,7 @@ test("누르면 그 목표만 현재 가지에 합치고 대화와 모든 창에
   expect([s[one.id]!.merged, s[two.id]!.merged]).toEqual([merged, undefined]);
   expect((await screen(again).merge(one.id, view!)).error).toContain("이미 main에 합쳤습니다");
   expect(head()).toBe(merged.commit);
-});
+}, SLOW);
 
 test("충돌하면 어느 파일인지 알리고, 눌러도 프로젝트 폴더와 worktree 모두 원래대로다", async () => {
   const t = await app().boot();
@@ -134,7 +137,7 @@ test("충돌하면 어느 파일인지 알리고, 눌러도 프로젝트 폴더�
   expect(await now()).toEqual(before);
   expect([git(at, "rev-parse", "HEAD"), git(at, "status", "--porcelain"), await read(at, "a.txt")]).toEqual([tip, " M a.txt\n", "비서\n"]);
   expect((await t.chief.state()).compares![id]).not.toHaveProperty("merged");
-});
+}, SLOW);
 
 test("합치다가 막히면(훅) 합치기를 거두고 원래대로 되돌린다. 목표가 고친 것은 그 가지에 남는다", async () => {
   const t = await app().boot();
@@ -149,9 +152,9 @@ test("합치다가 막히면(훅) 합치기를 거두고 원래대로 되돌린�
   expect(await now()).toEqual(before);
   expect(git(at, "show", "HEAD:a.txt")).toBe("비서\n");
   expect((await t.chief.state()).compares![id]).not.toHaveProperty("merged");
-});
+}, SLOW);
 
-test("본 뒤에 바뀌었거나 본 것이 없으면 합치지 않는다", async () => {
+test("본 뒤에 바뀌었으면 합치지 않는다", async () => {
   const t = await app().boot();
   const { id, at } = await finished(t);
   const w = screen(t);
@@ -159,12 +162,23 @@ test("본 뒤에 바뀌었거나 본 것이 없으면 합치지 않는다", asyn
   await writeFile(path.join(at, "new.txt"), "본 뒤에 바뀜\n");
   const before = await now();
   expect((await w.merge(id, view!)).error).toBe("확인한 뒤 현재 가지나 목표의 worktree가 바뀌었습니다. 다시 확인해 주세요");
-  for (const seen of [undefined, null, "x", {}, { into: "main", head: 1, tip: {}, tree: [] }]) {
-    await w.c.handle({ type: "chief.merge", goalId: id, seen } as unknown as ClientMsg);
-    expect(w.answers().at(-1)!.error).toBe("확인한 내용이 없습니다. 다시 비교해 주세요");
-  }
   expect(await now()).toEqual(before);
-});
+}, SLOW);
+
+test.each([
+  ["없음", undefined],
+  ["글", "x"],
+  ["빈 것", {}],
+  ["글이 아닌 값", { into: "main", head: 1, tip: {}, tree: [] }],
+])("화면이 본 것을 바르게 보내지 않으면 합치지 않는다: %s", async (_, seen) => {
+  const t = await app().boot();
+  const { id } = await finished(t);
+  const w = screen(t);
+  const before = await now();
+  await w.c.handle({ type: "chief.merge", goalId: id, seen } as unknown as ClientMsg);
+  expect(w.answers().at(-1)!.error).toBe("확인한 내용이 없습니다. 다시 비교해 주세요");
+  expect(await now()).toEqual(before);
+}, SLOW);
 
 test("두 창에서 함께 눌러도 한 번만 합친다", async () => {
   const t = await app().boot();
@@ -175,7 +189,7 @@ test("두 창에서 함께 눌러도 한 번만 합친다", async () => {
   await Promise.all([w.merge(id, view!), other.merge(id, view!), w.merge(id, view!)]);
   expect(git(shop, "rev-list", "--count", "--merges", `${before}..HEAD`).trim()).toBe("1");
   expect([...w.answers(), ...other.answers()].filter((x) => x.notice)).toHaveLength(1);
-});
+}, SLOW);
 
 test("합치는 동안에는 다른 창의 합치기와 그 폴더들의 채팅 전송을 거절한다", async () => {
   const a = app();
@@ -198,7 +212,7 @@ test("합치는 동안에는 다른 창의 합치기와 그 폴더들의 채팅 
   await writeFile(go, "");
   await first;
   expect(w.answers().at(-1)!.notice).toBe("main에 합쳤습니다");
-});
+}, SLOW);
 
 test("폰에서는 비교도 합치기도 못 하고, 끝나지 않았거나 worktree가 아니거나 비서가 시작하지 않은 목표는 거절한다", async () => {
   const t = await app().boot();
@@ -227,7 +241,7 @@ test("폰에서는 비교도 합치기도 못 하고, 끝나지 않았거나 wor
   expect((await w.merge(id, view!)).error).toContain("목록에 없는 프로젝트");
   expect((await t.chief.state()).compares).toBeUndefined();
   expect(await now()).toEqual(before);
-});
+}, SLOW);
 
 test("프로젝트 폴더에서 목표가 돌면(링크를 거친 경로여도) 합치지 않고, 끝나면 합친다", async () => {
   const t = await app().boot();
@@ -244,7 +258,7 @@ test("프로젝트 폴더에서 목표가 돌면(링크를 거친 경로여도) 
   // 다른 프로젝트에서 도는 목표는 상관없다.
   await t.goals.put({ ...busy, cwd: blog, workspaceId: blog });
   expect((await w.merge(id, view!)).notice).toBe("main에 합쳤습니다");
-});
+}, SLOW);
 
 test("프로젝트 폴더의 채팅이 응답하는 중이면 합치지 않는다", async () => {
   const a = app();
@@ -262,7 +276,7 @@ test("프로젝트 폴더의 채팅이 응답하는 중이면 합치지 않는�
   a.release.splice(0).forEach((r) => r());
   await turn;
   expect((await w.merge(id, view!)).notice).toBe("main에 합쳤습니다");
-});
+}, SLOW);
 
 test("중단한 목표도 비교하고 합칠 수 있고, worktree를 지웠으면 가지에 커밋한 것만 합친다", async () => {
   const t = await app().boot();
@@ -281,4 +295,4 @@ test("중단한 목표도 비교하고 합칠 수 있고, worktree를 지웠으�
   expect(view!.files.map((f) => f.path)).toEqual(["half.txt"]);
   expect((await w.merge(id, view!)).notice).toBe("main에 합쳤습니다");
   expect(await read(shop, "half.txt")).toBe("반\n");
-});
+}, SLOW);

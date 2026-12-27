@@ -4,6 +4,8 @@ files:
   - dist/main/**
   - dist/web/**
   - package.json
+  # 가온은 사용자가 설치한 claude를 쓴다. SDK에 딸려 오는 Claude Code 실행 파일(약 366MB)은 다시 배포하지 않는다.
+  - "!node_modules/@anthropic-ai/claude-agent-sdk-*/**"
 extraResources:
   - from: packs
     to: packs
@@ -11,4 +13,5 @@ extraResources:
 mac:
   target: dmg
   icon: build/icon.icns # 원본 1024px: build/icon.png
-  identity: null # 서명하지 않는다(개인용)
+  identity: "-" # 임시(ad-hoc) 서명. 서명이 없으면 내려받은 앱이 "손상됨"으로 막힌다. 공증은 하지 않는다
+  hardenedRuntime: false # 임시 서명과 같이 켜면 Electron 프레임워크를 읽지 못해 앱이 뜨지 않는다

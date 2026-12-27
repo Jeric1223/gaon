@@ -148,3 +148,12 @@ test("전송이 꺼져 있어도 forget은 저장된 토큰을 지운다", async
   await tick();
   expect(b.sent).toEqual([]);
 });
+
+test("멈춘 이유를 가리지 않고 알린다(연결 끊김 포함)", async () => {
+  const { hub, push, sent } = setup();
+  await push.register("d1", "tok1");
+  for (const [id, pauseReason] of [["g1", "연결 끊김"], ["g2", "일시정지"]])
+    hub.emit("c", { type: "goal.update", goal: { id, workspaceId: "/w", chatId: id, text: "t", status: "paused", pauseReason } } as unknown as ServerMsg);
+  await tick();
+  expect(sent.map((s) => s.title)).toEqual(["목표 일시정지", "목표 일시정지"]);
+});

@@ -51,3 +51,24 @@ test("돌던 분업은 paused(앱 재시작)로, 나누던 분업은 failed로 �
   expect(all[0]!.pauseReason).toBe("앱 재시작");
   expect(all[0]!.tasks.map((t) => t.status)).toEqual(["paused", "done"]);
 });
+
+test("도는 목표 수를 바뀔 때만 알리고, 다시 켜서 멈춘 목표는 세지 않는다", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "goal-moving-"));
+  try {
+    const file = path.join(dir, "goals.json");
+    const g = (id: string, status: string) => ({ id, status }) as Goal;
+    const seen: number[] = [];
+    const store = new GoalStore(file);
+    store.watchMoving((n) => seen.push(n));
+    for (const [id, status] of [["a", "scheduled"], ["b", "running"], ["b", "deciding"], ["c", "waiting-user"], ["d", "paused"], ["a", "stopped"], ["b", "failed"]] as const) await store.put(g(id, status));
+    expect(seen).toEqual([0, 1, 2, 3, 2, 1]);
+
+    const again: number[] = [];
+    const next = new GoalStore(file);
+    next.watchMoving((n) => again.push(n));
+    await next.put(g("e", "running"));
+    expect(again).toEqual([0, 1]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -1057,3 +1057,21 @@ test("stats.get은 앱 CPU·메모리를 보낸다", async () => {
   expect(s.memMb).toBeGreaterThan(0);
   expect(s.cpu).toBeGreaterThanOrEqual(0);
 });
+
+test("앱 CPU·메모리를 한 번 못 읽으면 오류를 보내지 않고, 다음에 읽히면 보낸다", async () => {
+  const bin = await mkdtemp(path.join(tmpdir(), "gaon-ps-"));
+  const PATH = process.env.PATH;
+  try {
+    await writeFile(path.join(bin, "ps"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const { c, sent } = setup();
+    process.env.PATH = `${bin}:${PATH}`;
+    await c.handle({ type: "stats.get" });
+    expect(sent).toEqual([]);
+    process.env.PATH = PATH;
+    await c.handle({ type: "stats.get" });
+    expect(sent.map((m) => m.type)).toEqual(["stats"]);
+  } finally {
+    process.env.PATH = PATH;
+    await rm(bin, { recursive: true, force: true });
+  }
+});

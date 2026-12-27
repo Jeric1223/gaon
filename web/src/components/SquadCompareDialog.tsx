@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { SquadFile, SquadTask } from "../../../shared/protocol";
-import { useStore } from "../store";
+import type { GoalStatus, Merged, SquadCompare, SquadFile, SquadTask } from "../../../shared/protocol";
+import { useStore, type CompareState } from "../store";
 import { DiffView } from "./DiffView";
 
 const STATUS: Record<SquadFile["status"], string> = { A: "추가", M: "수정", D: "삭제", R: "이름 변경", C: "복사", T: "종류 변경" };
@@ -13,15 +13,49 @@ export function SquadCompareDialog({ squadId, task, status, onClose }: { squadId
   const compare = useStore((s) => s.compareSquadTask);
   const merge = useStore((s) => s.mergeSquadTask);
   useEffect(() => compare(squadId, task.id), [squadId, task.id, compare]);
+  return (
+    <CompareDialog
+      title={`${task.name} 비교 · ${status}`}
+      warning={task.status !== "done" ? `끝내지 못한 작업입니다(${status}). 내용을 확인한 뒤 합치세요.` : undefined}
+      state={state}
+      merged={task.merged}
+      onCompare={() => compare(squadId, task.id)}
+      onMerge={(view) => merge(squadId, task.id, view)}
+      onClose={onClose}
+    />
+  );
+}
+
+/** 비서가 worktree에서 돌려 끝난 목표의 변경. 분업과 같은 창이다. */
+export function ChiefCompareDialog({ goalId, target, status, merged, onClose }: { goalId: string; target: string; status: GoalStatus; merged?: Merged; onClose(): void }) {
+  const state = useStore((s) => s.chiefCompare[goalId]);
+  const compare = useStore((s) => s.compareChiefGoal);
+  const merge = useStore((s) => s.mergeChiefGoal);
+  useEffect(() => compare(goalId), [goalId, compare]);
+  const ended = status === "failed" ? "실패" : "중단";
+  return (
+    <CompareDialog
+      title={`${target} 비교`}
+      warning={status !== "done" ? `끝내지 못한 목표입니다(${ended}). 내용을 확인한 뒤 합치세요.` : undefined}
+      state={state}
+      merged={merged}
+      onCompare={() => compare(goalId)}
+      onMerge={(view) => merge(goalId, view)}
+      onClose={onClose}
+    />
+  );
+}
+
+function CompareDialog({ title, warning, state, merged: before, onCompare, onMerge, onClose }: { title: string; warning?: string; state?: CompareState; merged?: Merged; onCompare(): void; onMerge(view: SquadCompare): void; onClose(): void }) {
   const view = state?.view;
-  const merged = !!view && task.merged?.tree === view.tree;
+  const merged = !!view && before?.tree === view.tree;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent aria-describedby={undefined} className="squad-compare sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>{task.name} 비교 · {status}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        {task.status !== "done" && <p className="text-sm squad-compare-warn">끝내지 못한 작업입니다({status}). 내용을 확인한 뒤 합치세요.</p>}
+        {warning && <p className="text-sm squad-compare-warn">{warning}</p>}
         {state?.notice && <p role="status" className="text-sm">{state.notice}</p>}
         {state?.error && <p role="alert" className="squad-compare-error">{state.error}</p>}
         {!view && state?.busy && <p className="text-sm text-muted-foreground">비교하는 중…</p>}
@@ -30,7 +64,7 @@ export function SquadCompareDialog({ squadId, task, status, onClose }: { squadId
             <p className="squad-compare-into">
               <code>{view.branch}</code> → <code>{view.into || "(분리된 HEAD)"}</code> <span>{view.head.slice(0, 10)}</span>
             </p>
-            {merged && <p className="text-sm">{task.merged!.into}에 합친 내용입니다.</p>}
+            {merged && <p className="text-sm">{before!.into}에 합친 내용입니다.</p>}
             {view.conflicts.length > 0 && <p role="alert" className="squad-compare-error">합치면 충돌합니다: {view.conflicts.join(", ")}</p>}
             {view.files.length === 0 ? (
               <p className="text-sm text-muted-foreground">합칠 변경이 없습니다.</p>
@@ -59,9 +93,9 @@ export function SquadCompareDialog({ squadId, task, status, onClose }: { squadId
         )}
         <DialogFooter>
           <Button variant="ghost" size="sm" onClick={onClose}>닫기</Button>
-          <Button variant="ghost" size="sm" disabled={state?.busy} onClick={() => compare(squadId, task.id)}>다시 비교</Button>
+          <Button variant="ghost" size="sm" disabled={state?.busy} onClick={onCompare}>다시 비교</Button>
           {view && (
-            <Button size="sm" disabled={state?.busy || merged || !view.into || view.files.length === 0 || view.conflicts.length > 0} onClick={() => merge(squadId, task.id, view)}>
+            <Button size="sm" disabled={state?.busy || merged || !view.into || view.files.length === 0 || view.conflicts.length > 0} onClick={() => onMerge(view)}>
               {view.into || "현재 가지"}에 합치기
             </Button>
           )}

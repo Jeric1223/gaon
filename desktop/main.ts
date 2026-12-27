@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, session, shell, webContents, nativeImage } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, session, shell, Tray, webContents, nativeImage } from "electron";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import { installErrorLog } from "../server/log";
 import { registerOpenLogs } from "./logs";
+import { createActivity } from "./activity";
 import { closeHandler, closeWarning, quitAfter, type Unfinished } from "./closeGuard";
 import { menuTemplate } from "./menu";
 import { registerInspect } from "./inspect";
@@ -13,6 +14,8 @@ import { LOCAL_PARTITION } from "./navigation";
 import { appWebPreferences, guardWebviews } from "./webviewGuard";
 import { createKeychainSecretStore } from "./secrets";
 import { startEmbeddedServer } from "./serverProcess";
+import { parseTrayItems, trayMenu, trayTitle, trayTooltip } from "./tray";
+import { showWindow } from "./window";
 
 // 이 파일은 dist/main/main.js 로 번들된다. 웹은 dist/web, 팩은 개발 중 ./packs, 패키징 후 resources/packs.
 const root = path.resolve(import.meta.dirname, "../..");
@@ -29,20 +32,13 @@ ipcMain.handle("gaon:pickFolder", async (event) => {
   return r.canceled ? null : (r.filePaths[0] ?? null);
 });
 
-// 렌더러가 알려 주는 채팅 상태: 독 배지는 기다리는 채팅 수, 응답 중이거나 목표가 도는 동안은 시스템 잠자기를 막는다(화면은 꺼질 수 있다).
-let blocker: number | null = null;
-let status = { drafts: 0, responding: 0, goals: 0 };
+// 응답 중이거나 목표가 도는 동안은 시스템 잠자기를 막는다(화면은 꺼질 수 있다). 독 배지는 창이 센 것을 보인다.
+const activity = createActivity({ start: () => powerSaveBlocker.start("prevent-app-suspension"), stop: (id) => powerSaveBlocker.stop(id) });
 let quitting = false;
 app.on("before-quit", () => (quitting = true));
-ipcMain.on("gaon:status", (_e, s: { badge: number; responding: number; goals: number; drafts: number }) => {
+ipcMain.on("gaon:status", (_e, s: { badge: number; responding: number; drafts: number }) => {
   app.setBadgeCount(Number(s?.badge) || 0);
-  status = { drafts: Number(s?.drafts) || 0, responding: Number(s?.responding) || 0, goals: Number(s?.goals) || 0 };
-  const awake = status.responding > 0 || status.goals > 0;
-  if (awake && blocker === null) blocker = powerSaveBlocker.start("prevent-app-suspension");
-  else if (!awake && blocker !== null) {
-    powerSaveBlocker.stop(blocker);
-    blocker = null;
-  }
+  activity.fromWindow(s);
 });
 
 async function createWindow() {
@@ -51,6 +47,7 @@ async function createWindow() {
   const server = await startEmbeddedServer({
     packsDirs: [packsDir],
     userPacksDir: path.join(userData, "user-packs"),
+    onGoals: activity.fromServer,
     secrets: createKeychainSecretStore({
       encrypt: (s) => safeStorage.encryptString(s),
       decrypt: (b) => safeStorage.decryptString(b),
@@ -67,7 +64,7 @@ async function createWindow() {
     title: BRAND.name,
     webPreferences: appWebPreferences(path.join(import.meta.dirname, "preload.cjs")),
   });
-  const unfinished = (): Unfinished => ({ ...status, terminals: server.busyTerminals() });
+  const unfinished = (): Unfinished => ({ ...activity.state(), terminals: server.busyTerminals() });
   const ask = async (o: Electron.MessageBoxOptions) => (await dialog.showMessageBox(win, o)).response === 1;
   const reload = async () => {
     if (await ask(closeWarning("reload", unfinished())!)) win.webContents.reload();
@@ -77,6 +74,34 @@ async function createWindow() {
   // 그 밖에 창 닫기·종료로 잃는 것이 있으면 먼저 묻는다.
   win.on("close", closeHandler(win, { state: unfinished, quitting: () => quitting, cancelQuit: () => void (quitting = false), quit: () => app.quit(), ask }));
   app.on("activate", () => win.show());
+  // 알림을 누르면 숨기거나 최소화한 창을 다시 띄운다.
+  ipcMain.on("gaon:show", (e) => {
+    if (e.sender === win.webContents) showWindow(win);
+  });
+  // 메뉴 막대: 창을 숨겨도 도는 것·기다리는 것을 보여 준다. 고르면 그 채팅을 열기만 하고, 종료는 창 닫기와 같은 확인을 거친다.
+  const tray = new Tray(path.join(import.meta.dirname, "trayTemplate.png"));
+  const drawTray = (raw: unknown) => {
+    const items = parseTrayItems(raw);
+    if (!items) return;
+    tray.setTitle(trayTitle(items));
+    tray.setToolTip(trayTooltip(items));
+    tray.setContextMenu(
+      Menu.buildFromTemplate(
+        trayMenu(items, {
+          open: () => showWindow(win),
+          quit: () => app.quit(),
+          reveal: ({ workspaceId, chatId }) => {
+            showWindow(win);
+            win.webContents.send("gaon:reveal", { workspaceId, chatId });
+          },
+        }),
+      ),
+    );
+  };
+  drawTray([]);
+  ipcMain.on("gaon:tray", (e, raw: unknown) => {
+    if (e.sender === win.webContents) drawTray(raw);
+  });
   guardWebviews({ app, win, session, openExternal: (url) => shell.openExternal(url) });
   // 브라우저 칸의 "요소 고르기". 이 창의 브라우저 칸 webview만 읽는다.
   registerInspect(ipcMain, { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id), fit: fitPng(nativeImage), files: createPickFiles(path.join(app.getPath("home"), BRAND.settingsDir, "tmp", "inspect")) });

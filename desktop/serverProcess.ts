@@ -30,7 +30,7 @@ import { ProjectStore } from "../server/chief/projects";
 import { SetupStore } from "../server/worktreeSetup";
 
 /** 서버를 Electron 메인 프로세스 안에서 띄운다. 127.0.0.1의 임의 포트 + 매 실행마다 새 난수 토큰. */
-export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacksDir: string; secrets: SecretStore }) {
+export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacksDir: string; secrets: SecretStore; onGoals: (moving: number) => void }) {
   applyLoginPath();
   const packs = await listPacks([...opts.packsDirs, opts.userPacksDir]);
   const token = randomBytes(32).toString("hex");
@@ -40,6 +40,8 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   const trust = new TrustStore(path.join(settingsDir, "trusted-packs.json"));
   const setups = new SetupStore(path.join(settingsDir, "worktree-setup.json"));
   const goals = new GoalStore(path.join(settingsDir, "goals.json"));
+  // 창이 열지 않은 프로젝트의 목표도 있으므로 창이 아니라 저장소에서 센다.
+  goals.watchMoving(opts.onGoals);
   const squads = new SquadStore(path.join(settingsDir, "squads.json"));
   const accounts = new AccountStore(settingsDir);
   const limits = new GoalLimits(path.join(settingsDir, "chief"));
@@ -83,7 +85,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   // 호스트는 hub에 올리지 않는다(폰·봇의 대상이 아니다). 분업도 돌리지 않는다.
   const host = new ChiefHost((send) => new Connection(send, { ...shared, hub: undefined, planner: undefined, headless: true }), path.join(settingsDir, "chief", "hosted.json"));
   const chief = new ChiefService({
-    dir: path.join(settingsDir, "chief"), open: openSession, projects, goals, limits, hasSession: claudeHistory.has,
+    dir: path.join(settingsDir, "chief"), worktreeRoot: path.join(settingsDir, "worktrees"), open: openSession, projects, goals, limits, hasSession: claudeHistory.has,
     hub: { snapshot: () => [...hub.snapshot(), { workspaces: host.snapshot() }] },
     start: (dir, content) => host.start(dir, content),
     reply: (goalId, text) => host.reply(goalId, text),

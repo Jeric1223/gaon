@@ -1,7 +1,9 @@
 // 비서가 시작한 목표의 채팅은 창이 아니라 여기(서버에 하나)가 갖는다. 창을 닫아도 돌고, 창은 그 채팅에 붙어서 보고 답한다.
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import type { ClientMsg, Goal, GoalDraftContent, ServerMsg } from "../../shared/protocol";
 import type { Connection } from "../connection";
+import { isWorktreeName } from "../git/worktree";
 import { readJson, serial, writeJson } from "./jsonFile";
 
 /** 창 하나. 호스트는 실제 경로를 쓰고, 창은 링크를 거친 경로로 열었을 수 있어 서로 바꿔 준다. */
@@ -30,8 +32,10 @@ interface Kept {
   workspaceId: string;
   chatId: string;
   sessionId?: string;
+  /** 이 채팅이 도는 가온 worktree의 이름. 없으면 프로젝트 폴더. */
+  worktree?: string;
 }
-type Hosted = Kept & { options?: ServerMsg; awake?: boolean; waking?: Promise<void> };
+type Hosted = Kept & { options?: ServerMsg; at?: { cwd: string; branch: string }; awake?: boolean; waking?: Promise<void> };
 
 export class ChiefHost {
   private chats = new Map<string, Hosted>();
@@ -53,9 +57,11 @@ export class ChiefHost {
     if (!this.file) return;
     try {
       const saved = ((await readJson(this.file)) ?? []) as Kept[];
-      for (const { workspaceId, chatId, sessionId } of saved) {
+      for (const { workspaceId, chatId, sessionId, worktree } of saved) {
+        // 이름이 깨진 것을 프로젝트 폴더의 채팅으로 열지 않는다.
+        if (worktree !== undefined && !(typeof worktree === "string" && isWorktreeName(worktree))) continue;
         if (typeof workspaceId !== "string" || typeof chatId !== "string" || !chatId.startsWith("chief-")) continue;
-        this.chats.set(key(workspaceId, chatId), { workspaceId, chatId, ...(typeof sessionId === "string" ? { sessionId } : {}) });
+        this.chats.set(key(workspaceId, chatId), { workspaceId, chatId, ...(typeof sessionId === "string" ? { sessionId } : {}), ...(worktree ? { worktree } : {}) });
       }
     } catch (e) {
       console.error("비서가 돌린 채팅 목록을 읽지 못했습니다:", e);
@@ -65,7 +71,7 @@ export class ChiefHost {
   private save(): Promise<void> {
     const file = this.file;
     if (!file) return Promise.resolve();
-    return this.writing(() => writeJson(file, [...this.chats.values()].map(({ workspaceId, chatId, sessionId }) => ({ workspaceId, chatId, sessionId })))).catch((e) =>
+    return this.writing(() => writeJson(file, [...this.chats.values()].map(({ workspaceId, chatId, sessionId, worktree }) => ({ workspaceId, chatId, sessionId, worktree })))).catch((e) =>
       console.error("비서가 돌린 채팅 목록을 저장하지 못했습니다:", e),
     );
   }
@@ -74,7 +80,7 @@ export class ChiefHost {
   private wake(chat: Hosted): Promise<void> {
     if (chat.awake) return Promise.resolve();
     return (chat.waking ??= this.conn
-      .hostOpen(chat.workspaceId, chat.chatId, chat.sessionId)
+      .hostOpen(chat.workspaceId, chat.chatId, chat.sessionId, chat.worktree)
       .then(() => {
         chat.awake = true;
         this.show(chat.workspaceId);
@@ -122,6 +128,11 @@ export class ChiefHost {
       if (this.owns(m.goal.workspaceId, m.goal.chatId)) this.toScreens(m, m.goal.workspaceId);
       return;
     }
+    if (m.type === "chat.ready") {
+      const opened = this.chats.get(key(m.workspaceId, m.chatId));
+      if (opened && m.worktree) opened.at = { cwd: m.worktree.cwd, branch: m.worktree.branch };
+      return;
+    }
     if (!SHOWN.has(m.type)) return;
     const { workspaceId, chatId } = m as Extract<ServerMsg, { type: "chat.event" }>;
     const chat = this.chats.get(key(workspaceId, chatId));
@@ -138,13 +149,14 @@ export class ChiefHost {
 
   async start(dir: string, content: GoalDraftContent): Promise<Goal> {
     const chatId = `chief-${randomUUID().slice(0, 8)}`;
-    const { projectId: _, ...goal } = content;
+    const { projectId: _, worktree, ...goal } = content;
     await this.ready;
     // 시작하면서 나오는 소식부터 전할 수 있게 먼저 적는다.
-    const chat: Hosted = { workspaceId: dir, chatId };
+    // worktree 이름은 채팅 id와 같다: 채팅마다 새것이고, 어느 채팅의 것인지 이름으로 안다.
+    const chat: Hosted = { workspaceId: dir, chatId, ...(worktree ? { worktree: chatId } : {}) };
     this.chats.set(key(dir, chatId), chat);
     try {
-      const started = await this.conn.hostStart(dir, chatId, goal);
+      const started = await this.conn.hostStart(dir, chatId, goal, chat.worktree);
       chat.awake = true;
       await this.save();
       this.show(dir);
@@ -153,6 +165,11 @@ export class ChiefHost {
       this.chats.delete(key(dir, chatId));
       throw e;
     }
+  }
+
+  /** 열려 있는 호스트 채팅이 이 폴더(또는 그 아래)에서 돈다. */
+  usesDir(dir: string): boolean {
+    return [...this.chats.values()].some((c) => c.awake && c.at && (c.at.cwd === dir || c.at.cwd.startsWith(dir + path.sep)));
   }
 
   attach(screen: Screen): () => void {
@@ -165,18 +182,18 @@ export class ChiefHost {
     const workspaceId = only ? only.dirOf(dir) : dir;
     for (const c of this.chats.values()) {
       if (c.workspaceId !== workspaceId) continue;
-      for (const m of this.replay(c.workspaceId, c.chatId, c.options)) {
+      for (const m of this.replay(c)) {
         if (only) deliver(only, m, workspaceId);
         else this.toScreens(m, workspaceId);
       }
     }
   }
 
-  private replay(workspaceId: string, chatId: string, options?: ServerMsg): ServerMsg[] {
+  private replay({ workspaceId, chatId, options, at }: Hosted): ServerMsg[] {
     const state = this.conn.hostChat(workspaceId, chatId);
     if (!state) return [];
     return [
-      { type: "chat.ready", workspaceId, chatId, hosted: true, ...(state.busy ? { busy: true as const } : {}) },
+      { type: "chat.ready", workspaceId, chatId, hosted: true, ...(at ? { worktree: at } : {}), ...(state.busy ? { busy: true as const } : {}) },
       { type: "chat.transcript", workspaceId, chatId, items: state.items },
       ...(options ? [options] : []),
       ...state.pending.map((p) => ({ type: "permission.request" as const, workspaceId, chatId, ...p })),
@@ -198,7 +215,7 @@ export class ChiefHost {
         if (!chat) return false;
         // 재워 둔 것은 깨우면서 그 폴더를 연 창 모두에 보인다.
         if (!chat.awake) await this.wake(chat);
-        else for (const m of this.replay(chat.workspaceId, chat.chatId, chat.options)) deliver(screen, m, chat.workspaceId);
+        else for (const m of this.replay(chat)) deliver(screen, m, chat.workspaceId);
         return true;
       }
       case "chat.send": {

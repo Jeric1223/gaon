@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { USER_PAUSE } from "../../shared/goalNotice";
 import type { Goal, GoalStart } from "../../shared/protocol";
 import type { PermissionReply } from "../harness/manager";
 import { LimitError, type GoalLimits } from "../chief/limits";
+import { oneLine } from "../chief/projects";
 import { data, fitsJudge, type Judge } from "./judge";
 import { needsHuman } from "./risk";
 import type { GoalStore } from "./store";
@@ -43,6 +46,12 @@ interface Run {
   timer?: ReturnType<typeof setTimeout>;
 }
 
+/** 비서가 돌리는 채팅의 목표. 채팅 id는 호스트가 정한다(chief/host.ts). */
+export const byChief = (g: Pick<Goal, "chatId">) => g.chatId.startsWith("chief-");
+
+/** 같은 폴더에서 도는 목표가 있어 시작·재개하지 못했다. */
+export class FolderBusyError extends LimitError {}
+
 /** 실패한 판단이 이미 쓴 비용. */
 const costOf = (e: unknown) => (e as { costUsd?: number } | null)?.costUsd ?? 0;
 const unknownOf = (e: unknown) => (e as { costUnknown?: boolean } | null)?.costUnknown === true;
@@ -59,13 +68,39 @@ export class GoalRunner {
   constructor(private store: GoalStore, private judge: Judge, private host: GoalHost, private now: () => number = Date.now, private limits?: GoalLimits) {}
 
   /** 상한을 확인하고 save한다. 확인과 저장 사이에 다른 시작이 끼지 않는다. 막히면 이유를 돌려주고 저장하지 않는다. */
-  private async admit(goal: Goal, save: () => Promise<void>): Promise<string | undefined> {
+  private async admit(goal: Goal, save: () => Promise<void>): Promise<LimitError | undefined> {
     if (!this.limits) return void (await save());
     return this.limits.lock(async () => {
-      const refused = await this.limits!.refusal(await this.store.all(), goal);
+      const goals = await this.store.all();
+      const over = await this.limits!.refusal(goals, goal);
+      const refused = over ? new LimitError(over) : await this.folderBusy(goals, goal);
       if (!refused) await save();
       return refused;
     });
+  }
+
+  /**
+   * 같은 폴더에서 도는 다른 목표가 있으면 그 이유. 비서의 목표가 끼어 있을 때만 본다: 비서가 시작한 것은 사용자가
+   * 그 폴더를 보고 있지 않을 수 있다. 사용자가 여러 채팅에 직접 건 목표끼리는 전처럼 막지 않는다.
+   */
+  private async folderBusy(goals: Goal[], next: Goal): Promise<FolderBusyError | undefined> {
+    // 창은 링크를 거친 경로로 열었을 수 있다.
+    const real = (dir: string) => realpath(dir).catch(() => dir);
+    const cwd = await real(next.cwd);
+    for (const g of goals) {
+      // 일시정지해도 시킨 턴은 끝까지 가며 파일을 고친다.
+      if (g.id === next.id || !(MOVING.has(g.status) || this.inTurn(g.id))) continue;
+      if ((!byChief(next) && !byChief(g)) || (await real(g.cwd)) !== cwd) continue;
+      return new FolderBusyError(`이 폴더에서 이미 도는 목표가 있어 시작하지 않았습니다: '${oneLine(g.text, 80)}'. 같은 파일을 함께 고치지 않게, 그 목표가 끝난 뒤에 하거나 worktree에서 해 주세요`);
+    }
+    return undefined;
+  }
+
+  /** 지금 시작하면 상한에 막히는지 미리 본다. 막히면 던진다. 시작할 때 다시 확인한다. */
+  async precheck(a: GoalStart): Promise<void> {
+    const next = { id: "", costUsd: 0, ...(a.maxUsd && a.maxUsd > 0 ? { maxUsd: a.maxUsd } : {}) } as Goal;
+    const refused = await this.limits?.refusal(await this.store.all(), next);
+    if (refused) throw new LimitError(refused);
   }
 
   /** 비용은 들어오는 즉시 목표와 하루 장부에 더한다. */
@@ -161,7 +196,7 @@ export class GoalRunner {
     const refused = delay > 0 ? void (await save()) : await this.admit(goal, save);
     if (refused) {
       this.runs.delete(goal.id);
-      throw new LimitError(refused);
+      throw refused;
     }
     if (delay > 0) this.arm(goal, delay);
     else void this.drive(goal, run.gen);
@@ -184,7 +219,7 @@ export class GoalRunner {
       goal.status = "deciding";
       await this.save(goal);
     });
-    if (refused) return this.pause(goal.id, refused);
+    if (refused) return this.pause(goal.id, refused.message);
     await this.drive(goal, gen);
   }
 
@@ -264,9 +299,9 @@ export class GoalRunner {
     });
     if (refused) {
       goal.status = "paused";
-      goal.pauseReason = refused;
+      goal.pauseReason = refused.message;
       await this.save(goal);
-      throw new LimitError(refused);
+      throw refused;
     }
     void this.drive(goal, ++run.gen);
   }
@@ -287,7 +322,7 @@ export class GoalRunner {
     if (!goal) return;
     this.run(goal.id).userNotes.push(text);
     // 예약은 사용자가 그 전에 채팅을 써도 남긴다.
-    if (goal.status !== "paused" && goal.status !== "scheduled") await this.pause(goal.id, "사용자 개입");
+    if (goal.status !== "paused" && goal.status !== "scheduled") await this.pause(goal.id, USER_PAUSE.intervene);
   }
 
   /** 사용자가 직접 돌린 턴의 답도 다음 판단에 보이게 한다. */
@@ -409,7 +444,7 @@ export class GoalRunner {
         if (turn.costUnknown) await this.spendUnknown(goal);
         if (run.gen !== gen) return await this.save(goal);
         run.lastReply = turn.reply;
-        if (turn.interrupted) return await this.pause(goal.id, "사용자 중단");
+        if (turn.interrupted) return await this.pause(goal.id, USER_PAUSE.interrupt);
         if (turn.error && turn.error !== "failed") return await this.pause(goal.id, turn.error === "limit" ? "사용량 한도" : turn.error === "needs-login" ? "로그인 필요" : "작업 채팅 실행 거부");
         run.errors = turn.error ? run.errors + 1 : 0;
         if (run.errors >= 3) {

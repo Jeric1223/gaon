@@ -12,6 +12,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { pickLayout, saveLayout } from "./layoutSave";
 import { desktopStatus } from "./notify";
 import { startTheme } from "./theme";
+import { trayItems } from "./tray";
 import { Onboarding } from "./screens/Onboarding";
 import { Start } from "./screens/Start";
 import { PackStart } from "./screens/PackStart";
@@ -63,6 +64,8 @@ function App() {
     }
   }, [justCreated, packs]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 알림에서 화면을 열면 설정 화면이 가리지 않게 닫는다.
+  useEffect(() => setSettingsOpen(false), [s.revealed]);
   // ⌘, 로 설정을 열고 닫는다(macOS 앱 관례).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -88,11 +91,18 @@ function App() {
   useEffect(() => {
     if (ready && !needsSecrets && !requested) s.openChat();
   }, [ready, needsSecrets, requested, s.activeWorkspace]);
-  // 데스크톱 앱이면 독 배지(기다리는 채팅 수), 잠자기 방지(응답 중·목표 진행 중), 창 닫기 동작(숨기기·확인 창)을 맞춘다.
+  // 데스크톱 앱이면 독 배지(기다리는 채팅과 안 읽은 비서 소식 수), 잠자기 방지(응답 중. 목표는 서버가 센다), 창 닫기 동작(숨기기·확인 창)을 맞춘다.
   const { badge, responding, goals, drafts } = desktopStatus(s);
   useEffect(() => {
     window.gaon?.setStatus({ badge, responding, goals, drafts });
   }, [badge, responding, goals, drafts]);
+
+  // 메뉴 막대. 답 조각마다 다시 그리지 않게 내용이 바뀔 때만 보낸다.
+  const tray = window.gaon?.setTray ? JSON.stringify(trayItems(s)) : "";
+  useEffect(() => {
+    if (tray) window.gaon?.setTray?.(JSON.parse(tray));
+  }, [tray]);
+  useEffect(() => window.gaon?.onReveal?.((to) => useStore.getState().revealChat(to.workspaceId, to.chatId)), []);
 
   const onSkill = () => setWizard({ kind: "skill", draft: s.suggestion?.skill });
   const onPack = () => setWizard({ kind: "pack", draft: s.suggestion!.pack! });

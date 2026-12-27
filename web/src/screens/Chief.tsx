@@ -1,9 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Briefcase } from "lucide-react";
 import { CHIEF_TEXT_MAX, type ChiefControl } from "../../../shared/protocol";
 import { Button } from "@/components/ui/button";
-import { ChiefDraftCard } from "../components/ChiefDraftCard";
+import { ChiefDraftCard, CompareButton } from "../components/ChiefDraftCard";
+import { ChiefCompareDialog } from "../components/SquadCompareDialog";
 import { ChatMarkdown } from "../components/ChatMarkdown";
+import { windowFocused } from "../notify";
 import { useStore } from "../store";
 
 const ACTION = { pause: "일시정지", resume: "재개", stop: "중단" } as const;
@@ -27,12 +29,15 @@ function ControlCard({ card, disabled, onSend }: { card: ChiefControl; disabled:
 
 /** 총괄 비서와의 대화. 어느 프로젝트를 보고 있든 같은 대화다. */
 export function Chief() {
-  const { chief, chiefDraft, connected, sendChief, stopChief, setChiefDraft, sendReply, sendControl, openGoalChat } = useStore();
+  const { chief, chiefDraft, connected, sendChief, stopChief, setChiefDraft, sendReply, sendControl, openGoalChat, chiefShow, readChief } = useStore();
   // 이 화면을 연 뒤에 온 오류만 보인다.
   const notice = useStore((s) => s.notice);
   const before = useRef(notice);
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  /** 비교 창을 연 목표. */
+  const [comparing, setComparing] = useState<string>();
+  const compared = comparing ? chief?.compares?.[comparing] : undefined;
   const items = chief?.items ?? [];
   const busy = !!chief?.busy;
   const canSend = connected && !!chief && !busy && !!chiefDraft.trim();
@@ -44,6 +49,25 @@ export function Chief() {
   useEffect(() => {
     input.current?.focus();
   }, []);
+
+  useEffect(() => {
+    chiefShow(true);
+    return () => chiefShow(false);
+  }, []);
+  // 창을 떠나 있는 동안 온 소식은 돌아왔을 때 읽은 것으로 친다.
+  const unread = chief?.unread ?? 0;
+  useEffect(() => {
+    const read = () => {
+      if (windowFocused()) readChief();
+    };
+    read();
+    window.addEventListener("focus", read);
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      window.removeEventListener("focus", read);
+      document.removeEventListener("visibilitychange", read);
+    };
+  }, [unread, connected]);
 
   const send = () => {
     if (canSend) sendChief(chiefDraft);
@@ -60,7 +84,7 @@ export function Chief() {
         {items.length === 0 && !busy && <p className="chief-empty">“지금 뭐 돌고 있어?”처럼 물어보세요.</p>}
         {items.map((item, i) =>
           item.type === "draft" ? (
-            chief?.drafts[item.draftId ?? ""] && <ChiefDraftCard key={item.draftId} draft={chief.drafts[item.draftId!]!} projects={chief.projects} />
+            chief?.drafts[item.draftId ?? ""] && <ChiefDraftCard key={item.draftId} draft={chief.drafts[item.draftId!]!} projects={chief.projects} compare={chief.compares?.[chief.drafts[item.draftId!]!.goalId ?? ""]} onCompare={setComparing} />
           ) : item.type === "report" ? (
             <div key={i} className="chief-report">
               <p>{item.text}</p>
@@ -70,6 +94,7 @@ export function Chief() {
                   {chief.reports[item.report!]!.open && (
                     <Button size="sm" variant="outline" onClick={() => (setChiefDraft(`#${item.report} `), input.current?.focus())}>답하기</Button>
                   )}
+                  <CompareButton compare={chief.compares?.[chief.reports[item.report!]!.goalId]} disabled={!connected} onClick={() => setComparing(chief.reports[item.report!]!.goalId)} />
                 </div>
               )}
             </div>
@@ -98,6 +123,7 @@ export function Chief() {
         {busy && <p className="chief-tool">답하는 중…</p>}
         <div ref={end} />
       </div>
+      {comparing && compared && <ChiefCompareDialog key={comparing} goalId={comparing} {...compared} onClose={() => setComparing(undefined)} />}
       {notice && notice !== before.current && <p className="attach-error" role="alert">{notice.message}</p>}
       <div className="chief-input">
         <textarea

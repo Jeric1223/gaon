@@ -1,4 +1,4 @@
-// 분업 하위 작업의 변경을 비교하고, 사용자가 누른 하나를 현재 가지에 합친다.
+// 분업 하위 작업(또는 비서의 worktree 목표)의 변경을 비교하고, 사용자가 누른 하나를 현재 가지에 합친다.
 // 누른 쓰기라 commit.ts처럼 filter·훅을 막지 않는다(--no-verify를 쓰지 않는다). reset --hard·clean도 쓰지 않는다.
 import { execFile } from "node:child_process";
 import { copyFile, lstat, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -42,7 +42,10 @@ export interface Target {
   branch: string;
   /** 그 worktree. 지웠으면 없고 가지만 본다. */
   worktree?: string;
+  /** 무엇의 worktree인가. 글(커밋 제목·오류)만 달라진다. 없으면 분업. */
+  kind?: "분업" | "비서";
 }
+const words = (t: Target) => (t.kind === "비서" ? { kind: "비서", changed: "목표의 worktree가", folder: "목표의 worktree", branch: "목표의 가지" } : { kind: "분업", changed: "하위 작업이", folder: "하위 작업 폴더", branch: "하위 가지" });
 
 /** 진행 중인 merge·rebase 등. 있으면 시작하지 않고, 건드리지도 않는다. */
 async function inProgress(cwd: string): Promise<string | undefined> {
@@ -51,7 +54,7 @@ async function inProgress(cwd: string): Promise<string | undefined> {
 }
 
 /** worktree의 지금 내용(커밋 안 한 것·새 파일 포함, 무시 파일 제외)을 임시 index로 떠서 트리로 만든다. 실제 index와 파일은 그대로다. */
-async function snapshot(wt: string): Promise<string> {
+async function snapshot(wt: string, folder: string): Promise<string> {
   const tmp = await mkdtemp(path.join(tmpdir(), "gaon-index-"));
   try {
     const index = path.join(tmp, "index");
@@ -62,7 +65,7 @@ async function snapshot(wt: string): Promise<string> {
     await utimes(index, at.atime, at.mtime);
     const env = { GIT_INDEX_FILE: index };
     const read = await git(wt, [...QUIET, "read-tree", "-m", "HEAD"], env);
-    if (read.code !== 0) throw new Error("하위 작업 폴더에 해결하지 않은 충돌이 있어 비교할 수 없습니다");
+    if (read.code !== 0) throw new Error(`${folder}에 해결하지 않은 충돌이 있어 비교할 수 없습니다`);
     await ok(wt, [...QUIET, "add", "-A"], env);
     return (await ok(wt, [...QUIET, "write-tree"], env)).trim();
   } finally {
@@ -86,15 +89,15 @@ async function state(t: Target): Promise<State> {
   if (!tip) throw new Error(`가지 ${t.branch}가 없습니다`);
   if (t.worktree) {
     const on = (await git(t.worktree, ["symbolic-ref", "-q", "--short", "HEAD"])).out.trim();
-    if (on !== t.branch) throw new Error(`하위 작업 폴더가 다른 가지(${on || "분리된 HEAD"})에 있어 비교할 수 없습니다`);
+    if (on !== t.branch) throw new Error(`${words(t).folder}가 다른 가지(${on || "분리된 HEAD"})에 있어 비교할 수 없습니다`);
     const busy = await inProgress(t.worktree);
-    if (busy) throw new Error(`하위 작업 폴더에 진행 중인 ${busy}가 있습니다. 끝낸 뒤에 다시 해 주세요`);
+    if (busy) throw new Error(`${words(t).folder}에 진행 중인 ${busy}가 있습니다. 끝낸 뒤에 다시 해 주세요`);
   }
   const into = (await git(top, ["symbolic-ref", "-q", "--short", "HEAD"])).out.trim();
   const head = await one(top, ["rev-parse", "HEAD"]);
   // 비교 기준은 현재 가지와의 merge-base: 합치면 실제로 들어올 것만 보인다.
   const base = await one(top, ["merge-base", head, tip]);
-  const tree = t.worktree ? await snapshot(t.worktree) : await one(top, ["rev-parse", `${tip}^{tree}`]);
+  const tree = t.worktree ? await snapshot(t.worktree, words(t).folder) : await one(top, ["rev-parse", `${tip}^{tree}`]);
   return { top, into, head, tip, tree, base };
 }
 
@@ -177,7 +180,7 @@ async function collisions(top: string, head: string, merged: string): Promise<st
 }
 
 /** 하위 worktree의 커밋 안 한 변경(무시 파일 제외)을 보여 준 그대로 그 가지에 커밋한다. 훅이 막으면 index를 되돌린다. */
-async function commitTask(wt: string, tree: string, message: string): Promise<string> {
+async function commitTask(wt: string, tree: string, message: string, w: ReturnType<typeof words>): Promise<string> {
   const index = await gitPath(wt, "index");
   const before = await readFile(index);
   const restore = () => writeFile(index, before);
@@ -185,14 +188,14 @@ async function commitTask(wt: string, tree: string, message: string): Promise<st
     // HEAD에서 다시 올린다. 전에 `add -f`로 올려 둔 무시 파일(.env 등)은 빠진다.
     await ok(wt, ["reset", "-q"]);
     await ok(wt, ["add", "-A"]);
-    if ((await one(wt, ["write-tree"])) !== tree) throw new Error("확인한 뒤 하위 작업 폴더가 바뀌었습니다. 다시 비교해 주세요");
+    if ((await one(wt, ["write-tree"])) !== tree) throw new Error(`확인한 뒤 ${w.folder}가 바뀌었습니다. 다시 비교해 주세요`);
     const r = await git(wt, ["commit", "-q", "-m", message]);
-    if (r.code !== 0) throw new Error(`하위 가지에 커밋하지 못해(훅 등) 합치지 않았습니다:\n${(r.err || r.out).trim().slice(0, 2000)}`);
+    if (r.code !== 0) throw new Error(`${w.branch}에 커밋하지 못해(훅 등) 합치지 않았습니다:\n${(r.err || r.out).trim().slice(0, 2000)}`);
   } catch (e) {
     await restore();
     throw e;
   }
-  if ((await one(wt, ["rev-parse", "HEAD^{tree}"])) !== tree) throw new Error("커밋 훅이 내용을 바꿔 합치지 않았습니다. 바뀐 커밋은 하위 가지에 남았습니다. 다시 비교해 확인해 주세요");
+  if ((await one(wt, ["rev-parse", "HEAD^{tree}"])) !== tree) throw new Error(`커밋 훅이 내용을 바꿔 합치지 않았습니다. 바뀐 커밋은 ${w.branch}에 남았습니다. 다시 비교해 확인해 주세요`);
   return one(wt, ["rev-parse", "HEAD"]);
 }
 
@@ -229,7 +232,7 @@ export async function mergeSquadTask(t: Target, name: string, seen: SquadSeen, c
   if (busy) throw new Error(`현재 폴더에 진행 중인 ${busy}가 있어 합치지 않았습니다. 끝낸 뒤에 다시 해 주세요`);
   const s = await state(t);
   if (!s.into) throw new Error("HEAD가 분리돼 있어 합치지 않았습니다. 가지를 고른 뒤 다시 해 주세요");
-  if (s.into !== seen.into || s.head !== seen.head || s.tip !== seen.tip || s.tree !== seen.tree) throw new Error("확인한 뒤 현재 가지나 하위 작업이 바뀌었습니다. 다시 확인해 주세요");
+  if (s.into !== seen.into || s.head !== seen.head || s.tip !== seen.tip || s.tree !== seen.tree) throw new Error(`확인한 뒤 현재 가지나 ${words(t).changed} 바뀌었습니다. 다시 확인해 주세요`);
   if (!(await changes(s.top, s.base, s.tree)).length) throw new Error("합칠 변경이 없습니다");
   if ((await ok(s.top, ["status", "--porcelain", "--untracked-files=no"])).trim()) throw new Error("현재 폴더에 커밋하지 않은 변경이 있어 합치지 않았습니다. 커밋하거나 치운 뒤 다시 해 주세요");
   const preview = await tryMerge(s);
@@ -240,13 +243,13 @@ export async function mergeSquadTask(t: Target, name: string, seen: SquadSeen, c
   let tip = s.tip;
   if (s.tree !== (await one(s.top, ["rev-parse", `${tip}^{tree}`]))) {
     // worktree를 지웠으면 tree가 tip과 같아 여기 오지 않는다.
-    tip = await commitTask(t.worktree!, s.tree, `분업: ${name}`);
+    tip = await commitTask(t.worktree!, s.tree, `${words(t).kind}: ${name}`, words(t));
     committed();
   }
 
   const before = { into: s.into, head: s.head, status: await status(s.top) };
   // --no-ff: 늘 합치기 커밋을 만들어 훅이 돌고 무엇을 합쳤는지 남는다. 가지 이름이 아니라 본 커밋을 합친다.
-  const r = await git(s.top, ["merge", "--no-ff", "--no-squash", "--no-autostash", "--commit", "--no-edit", "-m", `분업 합치기: ${name} (${t.branch})`, tip]);
+  const r = await git(s.top, ["merge", "--no-ff", "--no-squash", "--no-autostash", "--commit", "--no-edit", "-m", `${words(t).kind} 합치기: ${name} (${t.branch})`, tip]);
   const parents = (await one(s.top, ["rev-list", "--parents", "-n", "1", "HEAD"])).split(" ");
   const done = parents[1] === s.head && parents[2] === tip;
   if (!done) {

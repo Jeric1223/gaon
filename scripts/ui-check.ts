@@ -1,10 +1,11 @@
-// `bun run check:ui [pane outside scroll logs render rewind ship setup squad inspect split guard webpane chief phone]`: 화면 동작을 실제 Chrome에서 확인한다(Chrome 필요, inspect·guard는 숨긴 Electron 창. 모델은 부르지 않는다).
+// `bun run check:ui [pane outside scroll logs render rewind ship setup squad inspect split guard webpane chief notice phone]`: 화면 동작을 실제 Chrome에서 확인한다(Chrome 필요, inspect·guard는 숨긴 Electron 창. 모델은 부르지 않는다).
 import { withRun } from "./smoke/run";
 import { outsideCheck, paneCheck } from "./ui/boundary";
 import { chiefCheck } from "./ui/chief";
 import { guardCheck } from "./ui/guard";
 import { inspectCheck } from "./ui/inspect";
 import { logsCheck } from "./ui/logs";
+import { noticeCheck } from "./ui/notice";
 import { phoneCheck } from "./ui/phone";
 import { renderCheck } from "./ui/render";
 import { rewindCheck } from "./ui/rewind";
@@ -15,7 +16,7 @@ import { shipCheck } from "./ui/ship";
 import { splitCheck } from "./ui/split";
 import { webpaneCheck } from "./ui/webpane";
 
-const CHECKS = { pane: paneCheck, outside: outsideCheck, scroll: scrollCheck, logs: logsCheck, render: renderCheck, rewind: rewindCheck, ship: shipCheck, setup: setupCheck, squad: squadCheck, inspect: inspectCheck, split: splitCheck, guard: guardCheck, webpane: webpaneCheck, chief: chiefCheck, phone: phoneCheck };
+const CHECKS = { pane: paneCheck, outside: outsideCheck, scroll: scrollCheck, logs: logsCheck, render: renderCheck, rewind: rewindCheck, ship: shipCheck, setup: setupCheck, squad: squadCheck, inspect: inspectCheck, split: splitCheck, guard: guardCheck, webpane: webpaneCheck, chief: chiefCheck, notice: noticeCheck, phone: phoneCheck };
 const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(CHECKS);
 let failed = 0;
 for (const name of names) {

@@ -1,0 +1,67 @@
+# 개발 안내
+
+가온을 직접 빌드하거나 고칠 때 보는 문서다. 쓰는 법은 [README](../README.md)에 있다.
+
+## 구조
+
+- `shared/` — 서버·웹 공용 타입(`brand.ts`, `protocol.ts`, `pack.ts`)
+- `server/` — 127.0.0.1 HTTP+WS 서버, 게이트웨이 MCP, 승인 큐
+- `web/` — React 창
+- `packs/` — 팩(금융 등)
+- `desktop/` — Electron 메인(서버 임베드, Keychain `safeStorage`로 비밀값 암호화 저장)
+- `scripts/` — 메인 번들 스크립트(`build-main.ts`)
+
+## 개발·패키징
+
+```
+bun install
+bun run dev         # 서버 7777 + UI 5173. 서버가 출력하는 `웹 접속:` URL(토큰 포함)로 접속
+bun run desktop     # 웹·메인 빌드 후 Electron 창 실행
+bun run build:app   # dist/*.dmg 생성(임시 서명, 공증 안 함)
+bun run typecheck
+bun test
+bun run test:fast   # 같은 테스트를 4묶음으로 나눠 동시에
+bun run smoke       # 임시 HOME·가짜 하네스로 앱을 띄워 점검(Chrome 필요)
+bun run check:ui    # 오류 화면·스크롤 동작 점검(Chrome 필요, inspect는 숨긴 Electron 창)
+bun run check:tray  # 임시 HOME의 Electron에서 메뉴 막대·창 닫기·종료 점검(창이 잠깐 뜬다)
+bun run perf        # 긴 채팅의 입력·스트리밍 시간 측정(Chrome 필요)
+```
+
+- **앱 설치·업데이트**: `bun run build:app` 뒤 실행 중인 가온을 끄고 `dist/Gaon-<버전>-arm64.dmg`를 열어 Applications로 끌어 넣는다(또는 `dist/mac-arm64/Gaon.app`을 `/Applications`에 덮어쓴다). 내려받은 앱이 처음에 막히면 README의 [설치](../README.md#설치)를 따른다. SDK에 딸려 오는 Claude Code 실행 파일은 앱에 넣지 않는다(사용자가 설치한 `claude`를 쓴다, `electron-builder.yml`).
+- **node-pty**: `bun install` 뒤 `postinstall`이 prebuild의 `spawn-helper`에 실행 권한을 붙인다(1.1.0 prebuild에 빠져 있어 `posix_spawnp failed`가 난다). bun에서는 node-pty가 동작하지 않으므로 서버는 node(tsx)·Electron에서만 돌리고, `bun test`의 터미널 테스트는 파이프로 도는 `server/terminal/pipePty.ts`를 쓴다.
+- **아이콘**: `build/icon.png`(1024px 원본)와 `build/icon.icns`. 시안은 Claude Design 캔버스에서 골랐다(A안 · ㄱㅇ 모노그램).
+
+Electron 바이너리 설치가 막혀 있으면 `node node_modules/electron/install.js`를 한 번 실행한다(`package.json`의 `trustedDependencies`에 electron이 있어 새 `bun install`은 자동으로 받는다).
+
+## 사용한 패키지
+
+| 패키지 | 버전 | 용도 |
+|---|---|---|
+| @justin06lee/yagami | 0.17.0 | Claude Code / Codex / Gemini CLI 구동 라이브러리 |
+| @modelcontextprotocol/sdk | ^1.32.2 | 게이트웨이 MCP 서버·클라이언트 |
+| react / react-dom | ^19.3.1 | UI |
+| zustand | ^5.1.0 | 웹 상태 관리 |
+| zod | ^4.6.7 | 팩 스키마 검증 |
+| ws | ^8.23.0 | WebSocket 서버 |
+| vite / @vitejs/plugin-react | ^8.3.8 / ^6.3.0 | 웹 번들 |
+| electron | ^45.5.0 | 데스크톱 셸 |
+| electron-builder | ^26.18.0 | .dmg 패키징 |
+| @xterm/xterm (+ addon-fit·search·web-links·webgl) | 5.5.0 (addon-webgl 0.18.0) | 터미널 화면, WebGL 렌더링 |
+| SwiftTerm(iOS 앱) | 1.99.6 | 폰의 터미널 화면. vim·top·claude처럼 커서를 옮겨 그리는 프로그램을 보이려면 VT 해석기 전체가 필요해 직접 만들지 않았다. 웹뷰에 xterm.js를 올리는 것보다 한글 입력·선택·VoiceOver가 iOS 방식으로 된다. MIT. 1.18 이하는 Xcode의 Metal 도구를 따로 받아야 빌드되고, 그 뒤 판은 빌드 플러그인을 사람이 신뢰해 줘야 해서 `xcodebuild`가 막힌다. 그래서 소스를 고치지 않고 `ios/Vendor/SwiftTerm`에 두고 플러그인만 뺐다(플러그인이 만들던 두 파일은 `Generated/`에 있다) |
+| uqr | 0.1.3 | 폰 연결 QR 만들기(의존성 없음. 링크에 일회용 비밀이 있어 외부 서비스를 쓰지 않는다) |
+| node-pty | 1.1.0 | 터미널 pty(네이티브 모듈, darwin prebuild 사용) |
+| typescript / tsx / concurrently | ^7.0.2 / ^4.23.15 / ^10.0.7 | 개발 도구 |
+| bun (런타임, `bun test`, `Bun.build`) | — | 테스트 러너, Electron 메인 번들 |
+
+## 팩 만들기
+
+팩은 `pack.json`(zod 스키마 `server/packs/schema.ts`로 검증)과 `templates/`(새 워크스페이스에 복사되는 시작 파일·스킬)로 이루어진 폴더다.
+
+- 위젯: markdown, table, metric, chart, approvals, files, chat, custom
+- MCP 도구는 등급(read / prepare / commit)을 선언해야 하고, 등급이 없는 도구는 에이전트에게 노출되지 않는다.
+- 앱 안에서 에이전트와 대화하며 스킬·팩 초안을 만들 수 있다. 저장할 때 commit 도구와 실행 명령 목록을 사용자가 직접 확인해야 하며, 결과는 `user-packs/`(개발) 또는 앱 데이터 폴더(패키징)에 저장된다.
+- 예시: `packs/finance/`
+
+## 이름
+
+플랫폼 이름은 가온(Gaon)이다. 앱 이름은 `shared/brand.ts` 한 곳에서 바꾼다(패키징 이름 `electron-builder.yml`의 `productName`은 따로 맞춰야 한다).

@@ -10,7 +10,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
 packages:
-  # 터미널 화면. 고른 이유는 README의 의존성 표에 있다.
+  # 터미널 화면. 고른 이유는 docs/development.md의 의존성 표에 있다.
   SwiftTerm:
     path: Vendor/SwiftTerm
 targets:

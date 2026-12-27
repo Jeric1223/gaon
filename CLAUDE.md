@@ -1,6 +1,6 @@
 # 가온(Gaon) 작업 안내
 
-Claude Code 위에서 도는 macOS 에이전트 작업 환경. 기능·안전 모델은 `README.md`에 있다.
+Claude Code 위에서 도는 macOS 에이전트 작업 환경. 쓰는 법·안전 모델은 `README.md`, 기능 상세는 `docs/features.md`, 빌드·패키지는 `docs/development.md`에 있다.
 
 ## 구조
 

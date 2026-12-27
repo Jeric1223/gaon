@@ -56,6 +56,9 @@ final class GaonModel {
     /// 바뀐 파일(changesKey별)과, 열어 본 파일의 diff(diffKey별).
     private(set) var changes: [String: ChangeList] = [:]
     private(set) var diffs: [String: DiffAnswer] = [:]
+    /// 다시 붙었지만 맥 창이 채팅을 여는 중일 때 받은 스냅샷과, 그만 기다릴 때를 재는 것.
+    private var held: WireServerMsg?
+    private var holdTimer: Task<Void, Never>?
     /// 지금 보고 있는 터미널 화면(termId → 화면).
     private var terminals: [String: TerminalController] = [:]
     /// 맥이 돌려준 명령 오류 가운데 보여 줄 화면이 따로 없는 것. 띠로 알리고 누르면 지운다.
@@ -210,6 +213,7 @@ final class GaonModel {
 
     /// 연결이 끊겨 답을 받을 수 없게 된 것을 정리한다. 보이던 내용은 그대로 둔다.
     private func lost() {
+        dropHeld()
         synced = false
         outbox.lost()
         usageAsked = false
@@ -255,13 +259,10 @@ final class GaonModel {
                       let m = try? JSONDecoder().decode(WireServerMsg.self, from: Data(text.utf8)) else { continue }
                 if !reached {
                     reached = true
-                    link = .online
                     revoked = false
-                    sendPushToken()
                     beat = Task.detached { await Self.watch(task) }
                 }
-                heardAt = .now
-                handle(m)
+                receive(m)
             }
             task.cancel(with: .goingAway, reason: nil)
             if reached { return true }
@@ -279,6 +280,44 @@ final class GaonModel {
     }
 
     // MARK: 서버 → 폰
+
+    /// 맥 창이 지난 채팅을 다시 여는 동안에는 붙은 것으로 치지 않고 마지막 내용을 남긴다.
+    private func receive(_ m: WireServerMsg) {
+        if link != .online {
+            if m.type == "phone.snapshot", windowComing(workspaces, m.conns ?? []) {
+                held = m
+                if holdTimer == nil {
+                    holdTimer = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(10))
+                        guard !Task.isCancelled, let self, let last = self.held else { return }
+                        self.online(last) // 더 기다려도 열리지 않는다. 있는 그대로 보인다.
+                    }
+                }
+                return
+            }
+            if held != nil, m.type != "phone.snapshot" {
+                if let t = m.msg?.type, ["workspace.ready", "chat.ready", "chat.transcript"].contains(t) { sync() }
+                return
+            }
+        }
+        online(m)
+    }
+
+    private func online(_ m: WireServerMsg) {
+        dropHeld()
+        if link != .online {
+            link = .online
+            sendPushToken()
+        }
+        heardAt = .now
+        handle(m)
+    }
+
+    private func dropHeld() {
+        held = nil
+        holdTimer?.cancel()
+        holdTimer = nil
+    }
 
     func handle(_ m: WireServerMsg) {
         switch m.type {
@@ -376,7 +415,7 @@ final class GaonModel {
             toolDetails[Self.toolKey(ChatState.key(connId, w, c), id)] = ToolDetail(
                 input: msg.input?.value.flatMap { describeInput($0, limit: 20_000) }, output: msg.output, hidden: msg.hidden ?? false, missing: msg.name == nil)
         case "usage":
-            usage = msg.claude
+            usage = msg.claude.flatMap { $0.isEmpty ? nil : $0 }
             usageAt = .now
             usageAsked = false
         case "term.data":
@@ -576,13 +615,16 @@ final class GaonModel {
     func showTerminal(in ws: WorkspaceState, _ controller: TerminalController) {
         let id = Self.termId(ws)
         terminals[id] = controller
-        controller.output = { [weak self] in self?.command(connId: ws.connId, ["type": "term.input", "termId": id, "data": $0]) }
-        controller.act = { [weak self] action in
+        // 맥을 다시 켜면 연결 id가 바뀐다. 보낼 때마다 지금 것을 찾는다.
+        let send = { [weak self] (msg: [String: Any]) in
+            guard let self, let now = self.workspaceState(ws.id) else { return }
+            self.command(connId: now.connId, msg)
+        }
+        controller.output = { send(["type": "term.input", "termId": id, "data": $0]) }
+        controller.act = { action in
             switch action {
-            case .open(let size):
-                self?.command(connId: ws.connId, ["type": "term.open", "termId": id, "workspaceId": ws.workspaceId, "cols": size.cols, "rows": size.rows])
-            case .resize(let size):
-                self?.command(connId: ws.connId, ["type": "term.resize", "termId": id, "cols": size.cols, "rows": size.rows])
+            case .open(let size): send(["type": "term.open", "termId": id, "workspaceId": ws.workspaceId, "cols": size.cols, "rows": size.rows])
+            case .resize(let size): send(["type": "term.resize", "termId": id, "cols": size.cols, "rows": size.rows])
             }
         }
     }

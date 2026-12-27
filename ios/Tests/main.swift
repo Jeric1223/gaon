@@ -154,17 +154,19 @@ expect(q.list("k2") == ["c"], "다른 채팅은 그대로")
 typealias TSize = TerminalLink.Size
 var tl = TerminalLink()
 expect(tl.sized(cols: 50, rows: 30) == nil, "붙기 전에는 열지 않는다")
-expect(tl.connected(true) == .open(TSize(cols: 50, rows: 30)), "붙으면 아는 크기로 연다")
-expect(tl.connected(true) == nil && tl.sized(cols: 50, rows: 30) == nil, "같은 상태는 다시 보내지 않는다")
+expect(tl.connected("c1") == .open(TSize(cols: 50, rows: 30)), "붙으면 아는 크기로 연다")
+expect(tl.connected("c1") == nil && tl.sized(cols: 50, rows: 30) == nil, "같은 상태는 다시 보내지 않는다")
 expect(tl.sized(cols: 50, rows: 14) == .resize(TSize(cols: 50, rows: 14)), "키보드로 줄면 resize")
 expect(tl.sized(cols: 0, rows: 14) == nil && tl.sized(cols: 50, rows: 1001) == nil && tl.size == TSize(cols: 50, rows: 14), "말이 안 되는 크기는 버린다")
-expect(tl.connected(false) == nil && tl.sized(cols: 50, rows: 30) == nil, "끊긴 동안에는 보내지 않는다")
-expect(tl.connected(true) == .open(TSize(cols: 50, rows: 30)), "다시 붙으면 마지막 크기로 다시 연다")
+expect(tl.connected(nil) == nil && tl.sized(cols: 50, rows: 30) == nil, "끊긴 동안에는 보내지 않는다")
+expect(tl.connected("c1") == .open(TSize(cols: 50, rows: 30)), "다시 붙으면 마지막 크기로 다시 연다")
 tl.exit()
-expect(tl.exited && tl.sized(cols: 50, rows: 20) == nil && tl.connected(false) == nil && tl.connected(true) == nil, "셸이 끝나면 저절로 다시 열지 않는다")
+expect(tl.exited && tl.sized(cols: 50, rows: 20) == nil && tl.connected(nil) == nil && tl.connected("c1") == nil, "셸이 끝나면 저절로 다시 열지 않는다")
 expect(tl.restart() == .open(TSize(cols: 50, rows: 20)) && !tl.exited, "사용자가 누르면 새로 연다")
 var early = TerminalLink()
-expect(early.connected(true) == nil && early.sized(cols: 40, rows: 20) == .open(TSize(cols: 40, rows: 20)), "크기를 나중에 알아도 연다")
+expect(early.connected("c1") == nil && early.sized(cols: 40, rows: 20) == .open(TSize(cols: 40, rows: 20)), "크기를 나중에 알아도 연다")
+expect(early.connected("c2") == .open(TSize(cols: 40, rows: 20)) && early.connected("c2") == nil, "맥 창이 바뀌면 끊긴 적이 없어도 새 창에 다시 연다")
+early.exit(); expect(early.connected("c3") == nil && early.restart() == .open(TSize(cols: 40, rows: 20)), "끝난 셸은 창이 바뀌어도 눌러야 연다")
 expect(TerminalPalette.light.ansi.count == 16 && TerminalPalette.dark.ansi.count == 16, "ANSI 16색")
 expect(webLink("https://a.b/c")?.host() == "a.b", "웹 주소")
 for bad in ["file:///etc/passwd", "tel:119", "gaon://pair?x", "javascript:1", "https://", "a.b", ""] { expect(webLink(bad) == nil, "열지 않는 주소: \(bad)") }
@@ -361,6 +363,25 @@ let pe = try? JSONDecoder().decode(WireServerMsg.self, from: Data(#"{"type":"pho
 expect(pe?.cmd == "chat.send" && pe?.sendId == "A", "phone.error의 명령과 번호")
 expect(findKeyed([oc2], oc.id)?.connId == "c2" && findKeyed([oc, oc2], oc2.id)?.connId == "c2", "연결 id만 바뀐 채팅을 찾고, 똑같은 것이 있으면 그것을")
 expect(findKeyed([oc], "c9|/w|other") == nil && findKeyed([oc], "main") == nil, "다른 채팅은 찾지 않음")
+
+// 맥을 다시 켠 직후: 창이 지난 채팅을 다 열 때까지 마지막 내용을 남긴다
+func conns(_ json: String) -> [WireConn] { try! JSONDecoder().decode([WireConn].self, from: Data(json.utf8)) }
+func conn(_ id: String, _ chats: String) -> String { #"{"connId":"\#(id)","workspaces":[{"workspaceId":"/w","name":"w","chats":[\#(chats)]}]}"# }
+func wchat(_ id: String, _ items: String = "") -> String { #"{"chatId":"\#(id)","busy":false,"pending":[],"items":[\#(items)]}"# }
+let said = #"{"type":"user","text":"안녕"}"#
+var seen = ChatState(connId: "c1", workspaceId: "/w", chatId: "main"); seen.apply(item(said))
+let was = [WorkspaceState(connId: "c1", workspaceId: "/w", name: "w", chats: [seen, ChatState(connId: "c1", workspaceId: "/w", chatId: "빈")])]
+expect(windowComing(was, []) && windowComing(was, conns(#"[{"connId":"c2","workspaces":[]}]"#)), "창이 없거나 폴더를 아직 안 열었으면 기다림")
+expect(windowComing(was, conns("[" + conn("c2", wchat("main", said)) + "]")), "채팅이 덜 열렸으면 기다림")
+expect(windowComing(was, conns("[" + conn("c2", wchat("main") + "," + wchat("빈")) + "]")), "지난 대화를 아직 안 읽었으면 기다림")
+expect(!windowComing(was, conns("[" + conn("c2", wchat("main", said) + "," + wchat("빈")) + "]")), "다 열렸으면 붙음(원래 빈 채팅은 비어 있어도 됨)")
+expect(!windowComing(was, conns("[" + conn("c1", "") + "]")), "같은 창이면 없어진 채팅은 정말 닫은 것")
+expect(!windowComing([], []), "처음 붙을 때는 기다리지 않음")
+
+// 사용량: 빈 답은 값이 없는 것이고, 0%는 아는 값이다
+func usage(_ json: String) -> UsageLimits { try! JSONDecoder().decode(UsageLimits.self, from: Data(json.utf8)) }
+expect(usage("{}").isEmpty && usage(#"{"resets":{"weekly":9}}"#).isEmpty, "아는 값이 없으면 빈 것")
+expect(!usage(#"{"fiveHour":0}"#).isEmpty && !usage(#"{"scoped":{"label":"Opus","percent":3}}"#).isEmpty, "하나라도 알면 보임")
 
 // 긴 대화: 끝의 20~39줄은 늘 그리고 나머지만 보일 때 그린다
 expect([0, 19, 39, 40, 59, 60, 2000].map(lazySplit) == [0, 0, 0, 20, 20, 40, 1980], "보일 때만 그릴 줄 수")

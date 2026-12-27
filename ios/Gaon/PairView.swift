@@ -50,17 +50,21 @@ struct PasteLinkView: View {
     @Environment(GaonModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    @FocusState private var typing: Bool
     @State private var busy = false
     @State private var error: String?
 
     var body: some View {
         NavigationStack {
             Form {
+                // 큰 글자에서도 바로 보이게 맨 위에 둔다.
+                if let error { Section { Text(error).foregroundStyle(Tone.danger) } }
                 Section {
                     TextField("gaon://pair?…", text: $text, axis: .vertical)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .lineLimit(1...4)
+                        .focused($typing)
                         .disabled(busy)
                     PasteButton(payloadType: String.self) { got in
                         Task { @MainActor in text = got.first ?? "" }
@@ -69,7 +73,6 @@ struct PasteLinkView: View {
                 } footer: {
                     Text("맥의 가온 설정 → 폰에서 '링크 복사'를 누른 뒤 붙여 넣으세요.")
                 }
-                if let error { Section { Text(error).foregroundStyle(Tone.danger) } }
             }
             .navigationTitle("링크 붙여넣기")
             .navigationBarTitleDisplayMode(.inline)
@@ -88,6 +91,7 @@ struct PasteLinkView: View {
 
     /// 성공하면 앱이 홈으로 바뀌며 이 화면도 닫힌다.
     private func pair() async {
+        typing = false // 결과를 키보드가 가리지 않게
         busy = true
         error = nil
         defer { busy = false }

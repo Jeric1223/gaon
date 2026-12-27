@@ -13,6 +13,7 @@ final class TerminalController {
     /// 셸의 출력을 한 번이라도 받았다.
     private(set) var started = false
 
+    @ObservationIgnored private var last: String?
     @ObservationIgnored var feed: ((_ text: String, _ replay: Bool) -> Void)?
     @ObservationIgnored var press: ((TerminalKey) -> Void)?
     @ObservationIgnored var setControl: ((Bool) -> Void)?
@@ -21,7 +22,14 @@ final class TerminalController {
     @ObservationIgnored var output: ((String) -> Void)?
 
     func sized(_ cols: Int, _ rows: Int) { state.sized(cols: cols, rows: rows).map { act?($0) } }
-    func connected(_ on: Bool) { state.connected(on).map { act?($0) } }
+    /// 다른 맥 창에 붙으면 셸도 새것이라 옛 화면을 지우고 연다.
+    func connected(_ conn: String?) {
+        if let conn {
+            if let last, last != conn, !state.exited { started = false; feed?("", true) }
+            last = conn
+        }
+        state.connected(conn).map { act?($0) }
+    }
     func input(_ data: String) { if !state.exited { output?(data) } }
     func received(_ text: String, replay: Bool) {
         started = true
@@ -55,6 +63,7 @@ struct TerminalView: View {
 
     var body: some View {
         if let ws = model.workspaceState(workspaceKey), model.terminalAllowed {
+            let conn = model.link == .online ? ws.connId : nil
             let palette = scheme == .dark ? TerminalPalette.dark : .light
             TerminalSurface(controller: controller, fontSize: fontSize, palette: palette)
                 .padding(.horizontal, Space.xs)
@@ -87,11 +96,13 @@ struct TerminalView: View {
                         }
                     }
                 }
-                .confirmationDialog("맥에서 도는 이 셸을 끝낼까요?", isPresented: $closing, titleVisibility: .visible) {
+                // 큰 글자에서도 물음과 취소가 다 보이게 가운데 창으로 묻는다.
+                .alert("맥에서 도는 이 셸을 끝낼까요?", isPresented: $closing) {
                     Button("셸 끝내기", role: .destructive) {
                         model.closeTerminal(in: ws)
                         dismiss()
                     }
+                    Button("취소", role: .cancel) {}
                 } message: { Text("셸에서 돌던 명령도 함께 끝납니다. 그냥 뒤로 가면 셸은 그대로 남습니다.") }
                 .alert("이 주소를 열까요?", isPresented: Binding(get: { controller.link != nil }, set: { if !$0 { controller.link = nil } }), presenting: controller.link) { url in
                     Button("열기") { openURL(url) }
@@ -99,11 +110,16 @@ struct TerminalView: View {
                 } message: { Text($0.absoluteString) }
                 .onAppear {
                     model.showTerminal(in: ws, controller)
-                    controller.connected(model.link == .online)
+                    controller.connected(conn)
                     controller.focus?()
                 }
-                .onDisappear { model.hideTerminal(in: ws, controller) }
-                .onChange(of: model.link) { controller.connected(model.link == .online) }
+                .onDisappear {
+                    controller.connected(nil)
+                    model.hideTerminal(in: ws, controller)
+                }
+                .onChange(of: conn) { controller.connected(conn) }
+        } else if model.terminalAllowed {
+            EmptyState(title: "워크스페이스가 닫혔습니다", icon: "folder", text: "맥의 가온에서 이 워크스페이스를 다시 열면 이어서 쓸 수 있습니다.")
         } else {
             ContentUnavailableView("터미널을 쓸 수 없습니다", systemImage: "terminal",
                                    description: Text("맥의 가온 설정 → 폰에서 \"터미널 허용\"을 켜고 QR을 새로 만들어 다시 연결하세요."))
@@ -111,9 +127,8 @@ struct TerminalView: View {
     }
 
     private var ended: some View {
-        HStack {
-            Text("셸이 끝났습니다").font(.subheadline)
-            Spacer()
+        AdaptiveStack {
+            Text("셸이 끝났습니다").font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
             Button("다시 열기") { controller.restart() }.buttonStyle(.borderedProminent).controlSize(.small)
         }
         .padding(.horizontal, Space.l).padding(.vertical, Space.m)

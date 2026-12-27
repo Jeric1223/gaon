@@ -328,6 +328,8 @@ struct UsageLimits: Decodable, Equatable {
     var weekly: Double?
     var scoped: Scoped?
     var resets: Resets?
+    /// 맥이 답했지만 아는 값이 하나도 없다. 초기화 시각만으로는 보일 것이 없다.
+    var isEmpty: Bool { fiveHour == nil && weekly == nil && scoped == nil }
 }
 
 /// 모양을 모르는 JSON.
@@ -375,4 +377,18 @@ func findKeyed<T: Identifiable>(_ list: [T], _ key: String) -> T? where T.ID == 
     guard let bar = key.firstIndex(of: "|") else { return nil }
     let rest = key[bar...]
     return list.first { item in item.id.firstIndex(of: "|").map { item.id[$0...] == rest } ?? false }
+}
+
+/// 맥이 다시 켜졌지만 가온 창이 아직 지난 채팅을 다 열지 않았다. 서버가 창보다 먼저 뜨므로 그 사이의 스냅샷은 비어 있거나 덜 차 있다.
+/// 전에 보던 창이 그대로 있으면 없어진 채팅은 맥에서 정말 닫은 것이다.
+func windowComing(_ old: [WorkspaceState], _ conns: [WireConn]) -> Bool {
+    guard !conns.contains(where: { c in old.contains { $0.connId == c.connId } }) else { return false }
+    let now = Dictionary(conns.flatMap(\.workspaces).map { ($0.workspaceId, $0.chats) }, uniquingKeysWith: +)
+    return old.contains { w in
+        guard let chats = now[w.workspaceId] else { return true }
+        return w.chats.contains { was in
+            guard let chat = chats.first(where: { $0.chatId == was.chatId }) else { return true }
+            return chat.items.isEmpty && !was.items.isEmpty
+        }
+    }
 }

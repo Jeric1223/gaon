@@ -12,7 +12,7 @@ struct ChatView: View {
             VStack(spacing: 0) {
                 if let goal = model.goals.of(chat) { GoalBar(goal: goal).id(goal.id) }
                 conversation(chat)
-                Composer(chat: chat) { tail.jump() }.id(chat.id)
+                Composer(chat: chat) { tail.jump() }.id(chat.stableKey) // 맥을 다시 켜 연결 id만 바뀌면 키보드를 내리지 않는다.
             }
             .statusBanner()
             .navigationTitle(chat.name)

@@ -30,6 +30,8 @@ struct PairConfirmView: View {
                             Text("맥 주소").font(.footnote).foregroundStyle(.secondary)
                             ForEach(link.hosts, id: \.self) { Text(verbatim: "\($0):\(link.port)").font(Face.address) }
                         }
+                        // 큰 글자에서 주소가 두 줄이 돼도 왼쪽에 맞춘다.
+                        .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(Space.xl)
                         .background(Tone.faint, in: RoundedRectangle(cornerRadius: Radius.m))

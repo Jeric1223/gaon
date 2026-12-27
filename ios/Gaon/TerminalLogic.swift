@@ -8,7 +8,8 @@ struct TerminalLink: Equatable {
 
     private(set) var size: Size?
     private(set) var exited = false
-    private var online = false
+    /// 셸을 맡은 맥 창의 연결 id. 끊겼으면 nil.
+    private var conn: String?
     private var opened = false
 
     /// 서버가 받는 범위(1~1000)를 벗어난 크기는 화면이 접히는 중에 잠깐 나오는 값이라 보내지 않는다.
@@ -17,13 +18,14 @@ struct TerminalLink: Equatable {
         guard (2...1000).contains(cols), (2...1000).contains(rows), next != size else { return nil }
         size = next
         guard opened else { return open() }
-        return online ? .resize(next) : nil
+        return conn != nil ? .resize(next) : nil
     }
 
-    mutating func connected(_ on: Bool) -> Action? {
-        guard on != online else { return nil }
-        online = on
-        if !on { opened = false }
+    /// 창이 바뀌면(맥을 다시 켰을 때) 옛 창의 셸은 없으므로 새 창에 다시 연다.
+    mutating func connected(_ to: String?) -> Action? {
+        guard to != conn else { return nil }
+        conn = to
+        opened = false
         return open()
     }
 
@@ -39,7 +41,7 @@ struct TerminalLink: Equatable {
     }
 
     private mutating func open() -> Action? {
-        guard online, !opened, !exited, let size else { return nil }
+        guard conn != nil, !opened, !exited, let size else { return nil }
         opened = true
         return .open(size)
     }

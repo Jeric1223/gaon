@@ -2,70 +2,172 @@ import SwiftUI
 
 struct TerminalRoute: Hashable { let workspaceKey: String }
 
-/// 맥의 워크스페이스 폴더에서 셸을 쓴다. 글자만 그리는 간이 화면이라 vim·top 같은 전체 화면 프로그램은 깨진다.
+/// 터미널 화면(SwiftTerm)과 앱 상태를 잇는다. 화면 쪽 동작은 TerminalSurface가 채운다.
+@MainActor @Observable
+final class TerminalController {
+    /// Ctrl을 눌러 두었다. 다음 한 글자에 먹고 풀린다.
+    var control = false
+    /// 누른 주소. 확인을 받고 연다.
+    var link: URL?
+    private(set) var state = TerminalLink()
+
+    @ObservationIgnored var feed: ((_ text: String, _ replay: Bool) -> Void)?
+    @ObservationIgnored var press: ((TerminalKey) -> Void)?
+    @ObservationIgnored var setControl: ((Bool) -> Void)?
+    @ObservationIgnored var focus: (() -> Void)?
+    @ObservationIgnored var act: ((TerminalLink.Action) -> Void)?
+    @ObservationIgnored var output: ((String) -> Void)?
+
+    func sized(_ cols: Int, _ rows: Int) { state.sized(cols: cols, rows: rows).map { act?($0) } }
+    func connected(_ on: Bool) { state.connected(on).map { act?($0) } }
+    func input(_ data: String) { if !state.exited { output?(data) } }
+    func exited() { state.exit() }
+
+    func restart() {
+        feed?("", true)
+        state.restart().map { act?($0) }
+        focus?()
+    }
+
+    func toggleControl() {
+        control.toggle()
+        setControl?(control)
+    }
+}
+
+/// 맥의 워크스페이스 폴더에서 도는 셸. 화면을 떠나도 셸은 맥에 남고, 다시 열면 지난 출력을 이어 보인다.
 struct TerminalView: View {
     let workspaceKey: String
     @Environment(GaonModel.self) private var model
-    @State private var line = ""
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("gaon.terminal.font") private var fontSize = 12.0
+    @State private var controller = TerminalController()
+    @State private var closing = false
 
     var body: some View {
         if let ws = model.workspaceState(workspaceKey), model.terminalAllowed {
-            VStack(spacing: 0) {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        Text(model.terminals[GaonModel.termId(ws)]?.text ?? "")
-                            .font(.system(.footnote, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                        Color.clear.frame(height: 1).id("end")
+            let palette = scheme == .dark ? TerminalPalette.dark : .light
+            TerminalSurface(controller: controller, fontSize: fontSize, palette: palette)
+                .padding(.horizontal, 4)
+                .background(Color(hex: palette.background))
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    VStack(spacing: 0) {
+                        if controller.state.exited { ended }
+                        TerminalKeys(controller: controller)
                     }
-                    .background(Color.black.opacity(0.9))
-                    .foregroundStyle(.green)
-                    .onChange(of: model.terminals[GaonModel.termId(ws)]?.text) { proxy.scrollTo("end") }
                 }
-                keys(ws)
-                HStack(spacing: 8) {
-                    TextField("명령", text: $line)
-                        .font(.system(.body, design: .monospaced))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .onSubmit { submit(ws) }
-                        .padding(10)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-                    Button { submit(ws) } label: { Image(systemName: "return").font(.system(size: 22)) }
-                        .accessibilityLabel("실행")
+                .navigationTitle(ws.name)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.hidden, for: .tabBar) // 한 줄이라도 더 보이게 한다.
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu("터미널 메뉴", systemImage: "ellipsis.circle") {
+                            ControlGroup {
+                                Button("글자 작게", systemImage: "textformat.size.smaller") { fontSize = max(8, fontSize - 1) }.disabled(fontSize <= 8)
+                                Button("글자 크게", systemImage: "textformat.size.larger") { fontSize = min(24, fontSize + 1) }.disabled(fontSize >= 24)
+                            }
+                            Button("셸 끝내기", systemImage: "xmark.circle", role: .destructive) { closing = true }
+                        }
+                    }
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-            }
-            .navigationTitle("터미널")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("종료", role: .destructive) { model.closeTerminal(in: ws) }
+                .confirmationDialog("맥에서 도는 이 셸을 끝낼까요?", isPresented: $closing, titleVisibility: .visible) {
+                    Button("셸 끝내기", role: .destructive) {
+                        model.closeTerminal(in: ws)
+                        dismiss()
+                    }
+                } message: { Text("셸에서 돌던 명령도 함께 끝납니다. 그냥 뒤로 가면 셸은 그대로 남습니다.") }
+                .alert("이 주소를 열까요?", isPresented: Binding(get: { controller.link != nil }, set: { if !$0 { controller.link = nil } }), presenting: controller.link) { url in
+                    Button("열기") { openURL(url) }
+                    Button("취소", role: .cancel) {}
+                } message: { Text($0.absoluteString) }
+                .onAppear {
+                    model.showTerminal(in: ws, controller)
+                    controller.connected(model.link == .online)
+                    controller.focus?()
                 }
-            }
-            .onAppear { model.openTerminal(in: ws) }
+                .onDisappear { model.hideTerminal(in: ws, controller) }
+                .onChange(of: model.link) { controller.connected(model.link == .online) }
         } else {
             ContentUnavailableView("터미널을 쓸 수 없습니다", systemImage: "terminal",
-                                   description: Text("맥에서 \"터미널 허용\"을 켜고 새 링크로 다시 연결하세요."))
+                                   description: Text("맥의 가온 설정 → 폰에서 \"터미널 허용\"을 켜고 QR을 새로 만들어 다시 연결하세요."))
         }
     }
 
-    private func submit(_ ws: WorkspaceState) {
-        model.terminalInput(line + "\r", in: ws)
-        line = ""
+    private var ended: some View {
+        HStack {
+            Text("셸이 끝났습니다").font(.subheadline)
+            Spacer()
+            Button("다시 열기") { controller.restart() }.buttonStyle(.borderedProminent).controlSize(.small)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.bar)
+    }
+}
+
+/// 폰 키보드에 없는 키 줄. 방향키는 누르고 있으면 되풀이한다.
+private struct TerminalKeys: View {
+    @Bindable var controller: TerminalController
+
+    private struct Key: Identifiable {
+        let label: String
+        var icon: String?
+        let key: TerminalKey
+        var name: String?
+        var id: TerminalKey { key }
     }
 
-    private func keys(_ ws: WorkspaceState) -> some View {
-        let all: [(String, String)] = [("Ctrl-C", "\u{3}"), ("Tab", "\t"), ("Esc", "\u{1b}"), ("↑", "\u{1b}[A"), ("↓", "\u{1b}[B"), ("←", "\u{1b}[D"), ("→", "\u{1b}[C")]
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(all, id: \.0) { k in
-                    Button(k.0) { model.terminalInput(k.1, in: ws) }.buttonStyle(.bordered).font(.footnote)
+    private static let before = [Key(label: "esc", key: .escape, name: "Escape"), Key(label: "tab", key: .tab, name: "Tab")]
+    private static let arrows = [
+        Key(label: "왼쪽", icon: "arrow.left", key: .left), Key(label: "아래", icon: "arrow.down", key: .down),
+        Key(label: "위", icon: "arrow.up", key: .up), Key(label: "오른쪽", icon: "arrow.right", key: .right),
+    ]
+    private static let after = [
+        Key(label: "^C", key: .interrupt, name: "Control C, 멈추기"), Key(label: "/", key: .text("/"), name: "빗금"), Key(label: "|", key: .text("|"), name: "파이프"),
+        Key(label: "~", key: .text("~"), name: "물결"), Key(label: "-", key: .text("-"), name: "빼기"), Key(label: "붙여넣기", icon: "doc.on.clipboard", key: .paste),
+    ]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Self.before) { button($0) }
+                    Button { controller.toggleControl() } label: { cap("ctrl", nil, on: controller.control) }
+                        .accessibilityLabel("Control")
+                        .accessibilityValue(controller.control ? "켜짐, 다음 글자에 적용" : "꺼짐")
+                    ForEach(Self.arrows) { button($0).buttonRepeatBehavior(.enabled) }
+                    ForEach(Self.after) { button($0) }
                 }
+                .padding(.horizontal, 8)
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            Button { controller.press?(.hideKeyboard) } label: { cap("키보드", "keyboard", on: false) }
+                .accessibilityLabel("키보드 보이기 또는 숨기기")
+                .padding(.horizontal, 8)
         }
+        .buttonStyle(.plain)
+        .padding(.vertical, 6)
+        .background(.bar)
+        .sensoryFeedback(.selection, trigger: controller.control)
     }
+
+    private func button(_ k: Key) -> some View {
+        Button { controller.press?(k.key) } label: { cap(k.label, k.icon, on: false) }.accessibilityLabel(k.name ?? k.label)
+    }
+
+    private func cap(_ label: String, _ icon: String?, on: Bool) -> some View {
+        Group {
+            if let icon { Image(systemName: icon) } else { Text(label) }
+        }
+        .font(.callout.monospaced())
+        .frame(minWidth: 40, minHeight: 40)
+        .padding(.horizontal, 2)
+        .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+        .background(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 8))
+        .contentShape(.rect)
+    }
+}
+
+extension Color {
+    init(hex: UInt32) { self.init(red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255) }
 }

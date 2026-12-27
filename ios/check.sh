@@ -6,17 +6,18 @@ cd "$(dirname "$0")"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 SUPPORT="$SDK/System/iOSSupport"
 [ -d "$SUPPORT/System/Library/Frameworks/UIKit.framework" ] || { echo "Mac Catalyst SDK 없음: $SDK" >&2; exit 1; }
-SOURCES=$(find Gaon -name '*.swift' | sort)
-echo "타입체크 $(echo "$SOURCES" | wc -l | tr -d ' ')개 파일…"
+# SwiftTerm(SPM)은 받지 않으므로 그것을 쓰는 한 파일은 겉모양만 같은 것으로 바꿔 본다. 진짜는 xcodebuild가 확인한다.
+SOURCES="$(find Gaon -name '*.swift' ! -name TerminalSurface.swift | sort) Tests/TerminalSurfaceStub.swift"
+echo "타입체크 $(echo "$SOURCES" | wc -w | tr -d ' ')개 파일…"
 # shellcheck disable=SC2086
 xcrun swiftc -typecheck $SOURCES \
   -target arm64-apple-ios17.0-macabi -sdk "$SDK" \
   -Fsystem "$SUPPORT/System/Library/Frameworks" -I "$SUPPORT/usr/lib/swift" -L "$SUPPORT/usr/lib/swift" \
   -swift-version 6 -parse-as-library -module-name Gaon
 
-echo "로직 검사(Models, Feed, ChatLogic, Markdown, PairLink, TerminalScreen)…"
+echo "로직 검사(Models, Feed, ChatLogic, Markdown, PairLink, TerminalLogic, Changes)…"
 OUT=$(mktemp -d)
-xcrun swiftc Gaon/Models.swift Gaon/Feed.swift Gaon/ChatLogic.swift Gaon/Markdown.swift Gaon/PairLink.swift Gaon/TerminalScreen.swift Tests/main.swift -o "$OUT/logic" -swift-version 6 -module-name Logic
+xcrun swiftc Gaon/Models.swift Gaon/Feed.swift Gaon/ChatLogic.swift Gaon/Markdown.swift Gaon/PairLink.swift Gaon/TerminalLogic.swift Gaon/Changes.swift Tests/main.swift -o "$OUT/logic" -swift-version 6 -module-name Logic
 "$OUT/logic"
 rm -rf "$OUT"
 echo "OK"

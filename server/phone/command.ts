@@ -115,11 +115,24 @@ const TERMINAL: Partial<Record<ClientMsg["type"], (m: Raw) => ClientMsg>> = {
   "term.close": (m) => ({ type: "term.close", termId: termId(m) }),
 };
 
+/** 변경 보기를 허용한 폰만 보내는 명령. 읽기만 하며, 어떤 파일을 읽을 수 있는지는 Connection이 git 상태로 다시 확인한다. */
+const CHANGES: Partial<Record<ClientMsg["type"], (m: Raw) => ClientMsg>> = {
+  "changes.list": (m) => ({ type: "changes.list", workspaceId: str(m.workspaceId, MAX_PATH, "워크스페이스가") }),
+  "changes.diff": (m) => ({ type: "changes.diff", workspaceId: str(m.workspaceId, MAX_PATH, "워크스페이스가"), path: str(m.path, MAX_PATH, "파일이") }),
+};
+
+/** 이 폰에 따로 허용한 것. 둘 다 기본은 꺼짐. */
+export interface PhoneAllow {
+  terminal?: boolean;
+  changes?: boolean;
+}
+
 /** 폰에서 온 명령을 확인한다. 허용하지 않은 명령이거나 모양이 틀리면 throw. */
-export function phoneCommand(msg: unknown, opts: { terminal?: boolean } = {}): ClientMsg {
+export function phoneCommand(msg: unknown, opts: PhoneAllow = {}): ClientMsg {
   const m = (typeof msg === "object" && msg !== null ? msg : {}) as Raw;
   const type = String(m.type) as ClientMsg["type"];
-  const parse = Object.hasOwn(COMMANDS, type) ? COMMANDS[type] : opts.terminal && Object.hasOwn(TERMINAL, type) ? TERMINAL[type] : undefined;
+  const table = [COMMANDS, opts.terminal ? TERMINAL : {}, opts.changes ? CHANGES : {}].find((t) => Object.hasOwn(t, type));
+  const parse = table?.[type];
   if (!parse) throw new Error(`폰에서 쓸 수 없는 명령: ${type.slice(0, 50)}`);
   return parse(m);
 }

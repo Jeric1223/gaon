@@ -70,6 +70,27 @@ export async function phoneCheck(run: Run): Promise<void> {
   run.defer(() => phone.terminate());
   await new Promise((r, j) => (phone.once("open", r), phone.once("error", j)));
   await page.waitFor(text("접속 중 · 터미널 허용"), "접속 상태");
+
+  // 변경 보기는 따로 켠다. 켜고 끈 것이 이미 접속한 폰에 바로 간다.
+  const snaps: { changes?: boolean }[] = [];
+  phone.on("message", (d) => {
+    const m = JSON.parse(String(d)) as { type: string; changes?: boolean };
+    if (m.type === "phone.snapshot") snaps.push(m);
+  });
+  const arrived = async (n: number) => {
+    for (const end = Date.now() + 3000; snaps.length < n && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+    return snaps.length === n ? snaps[n - 1] : undefined;
+  };
+  const changes = `document.querySelector('[aria-label="점검용 아이폰 변경 보기 허용"]')`;
+  expect(await page.eval<boolean>(`${changes}.checked === false`), "변경 보기는 처음에 꺼져 있음");
+  await page.click(changes, "변경 보기 허용");
+  await page.waitFor(`${changes}.checked && ${text("변경 보기 허용")} && ${text("터미널 허용 · 변경 보기 허용")}`, "변경 보기 켜짐");
+  expect((await arrived(1))?.changes === true, "켜면 접속한 폰에 바로 알림");
+  await page.click(changes, "변경 보기 끄기");
+  await page.waitFor(`!${changes}.checked`, "변경 보기 꺼짐");
+  const last = await arrived(2);
+  expect(!!last && !last.changes, "끄면 접속한 폰에 바로 알림");
+
   const closed = new Promise<number>((r) => phone.once("close", () => r(Date.now())));
   await page.click(`document.querySelector('[aria-label="점검용 아이폰 연결 해제"]')`, "연결 해제");
   expect(phone.readyState === WebSocket.OPEN, "확인하기 전에는 끊지 않음");

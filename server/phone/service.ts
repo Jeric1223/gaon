@@ -14,6 +14,8 @@ export interface PhoneService {
   devices(): PhoneDevice[];
   /** 폰 연결을 해제한다: 키를 지우고, 열린 소켓을 끊고, 알림 토큰을 지운다. 폰이 아닌 기기 id면 throw. */
   revoke(id: string): Promise<void>;
+  /** 그 폰이 바뀐 파일과 diff를 볼 수 있는지 바꾼다. 열린 접속에도 바로 먹는다. 폰이 아닌 기기 id면 throw. */
+  allowChanges(id: string, allow: boolean): Promise<void>;
   /** 목록이나 접속 상태가 바뀔 때마다 부른다. paired는 방금 링크를 쓴 폰. */
   subscribe(fn: (paired?: PhonePaired) => void): () => void;
   /** 이미 페어링된 폰이 있으면 리스너를 연다(재시작 후에도 붙을 수 있게). */
@@ -77,7 +79,7 @@ export function createPhoneService(opts: {
       opts.devices
         .list()
         .filter((d) => isPhone(d.scope))
-        .map((d) => ({ id: d.id, name: d.name, terminal: d.scope === "phone-term", online: running?.online(d.id) ?? false })),
+        .map((d) => ({ id: d.id, name: d.name, terminal: d.scope === "phone-term", ...(d.changes && { changes: true as const }), online: running?.online(d.id) ?? false })),
     async revoke(id) {
       if (!opts.devices.list().some((d) => d.id === id && isPhone(d.scope))) throw new Error("연결된 폰을 찾을 수 없습니다");
       opts.devices.revoke(id);
@@ -86,6 +88,15 @@ export function createPhoneService(opts: {
       // 파일에 못 남기면 앱을 다시 켤 때 되살아나므로 실패를 알린다.
       const [saved] = await Promise.allSettled([opts.devices.flush(), opts.push?.forget(id)]);
       if (saved.status === "rejected") throw new Error("연결은 끊었지만 저장하지 못했습니다. 앱을 다시 켜면 되살아날 수 있습니다");
+    },
+    async allowChanges(id, allow) {
+      if (!opts.devices.list().some((d) => d.id === id && isPhone(d.scope))) throw new Error("연결된 폰을 찾을 수 없습니다");
+      opts.devices.setChanges(id, allow);
+      running?.allowChanges(id, allow);
+      changed();
+      await opts.devices.flush().catch(() => {
+        throw new Error("변경 보기 설정을 저장하지 못했습니다. 앱을 다시 켜면 되돌아갈 수 있습니다");
+      });
     },
     subscribe(fn) {
       listeners.add(fn);

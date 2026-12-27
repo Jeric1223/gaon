@@ -1080,6 +1080,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "chat.title":
     case "chat.tool":
     case "chat.closed":
+    case "changes":
+    case "changes.diff":
       return s;
     case "phone.pair":
       return { ...s, phonePair: { link: m.link, expiresAt: m.expiresAt, ...(m.pairId ? { pairId: m.pairId } : {}) } };
@@ -1300,6 +1302,8 @@ interface Actions {
   /** 연결된 폰 목록을 요청하고 이후의 변화를 받는다. */
   loadPhones(): void;
   revokePhone(id: string): void;
+  /** 그 폰의 변경 보기를 켜거나 끈다. 결과는 새 목록으로 온다. */
+  allowPhoneChanges(id: string, allow: boolean): void;
 }
 
 let socket: { send(m: ClientMsg): void } | undefined;
@@ -1920,6 +1924,7 @@ export const useStore = create<State & Actions>((set, get) => {
     clearPhonePair: () => dispatch({ type: "local.phonePair.clear" }),
     loadPhones: () => socket?.send({ type: "phone.list" }),
     revokePhone: (id) => socket?.send({ type: "phone.revoke", id }),
+    allowPhoneChanges: (id, allow) => socket?.send({ type: "phone.changes", id, allow }),
     answerPermission(id, allow, answers) {
       socket?.send({ type: "permission.answer", id, allow, ...(answers ? { answers } : {}) });
       dispatch({ type: "local.permission.answered", id });

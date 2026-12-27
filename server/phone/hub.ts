@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ClientMsg, Goal, PhoneAgent, PhoneWorkspace, ServerMsg } from "../../shared/protocol";
-import { phoneCommand } from "./command";
+import { phoneCommand, type PhoneAllow } from "./command";
 import { forPhone, phoneGoal, snapshotForPhone } from "./view";
 
 /** 폰에 알리는 서버 메시지. 맥 화면이 연 파일과 팩 데이터는 폰으로 보내지 않는다(터미널 출력은 허용한 기기에만). */
@@ -24,6 +24,7 @@ const PHONE_EVENTS = new Set<ServerMsg["type"]>([
   "commands",
 ]);
 const TERMINAL_EVENTS = new Set<ServerMsg["type"]>(["term.data", "term.exit"]);
+const CHANGES_EVENTS = new Set<ServerMsg["type"]>(["changes", "changes.diff"]);
 
 export interface HubMember {
   snapshot(): PhoneWorkspace[];
@@ -42,7 +43,7 @@ export interface HubEvent {
  */
 export class Hub {
   private members = new Map<string, HubMember>();
-  private listeners = new Map<(e: HubEvent) => void, { terminal: boolean }>();
+  private listeners = new Map<(e: HubEvent) => void, PhoneAllow>();
 
   register(member: HubMember): { id: string; unregister(): void } {
     const id = randomUUID();
@@ -50,16 +51,18 @@ export class Hub {
     return { id, unregister: () => void this.members.delete(id) };
   }
 
-  subscribe(fn: (e: HubEvent) => void, opts: { terminal?: boolean } = {}): () => void {
-    this.listeners.set(fn, { terminal: !!opts.terminal });
+  /** allow는 보낼 때마다 다시 본다. 맥에서 허용을 끄면 열려 있는 소켓에도 바로 먹는다. */
+  subscribe(fn: (e: HubEvent) => void, allow: PhoneAllow = {}): () => void {
+    this.listeners.set(fn, allow);
     return () => void this.listeners.delete(fn);
   }
 
   emit(connId: string, msg: ServerMsg): void {
     const term = TERMINAL_EVENTS.has(msg.type);
-    if (!term && !PHONE_EVENTS.has(msg.type)) return;
+    const changes = CHANGES_EVENTS.has(msg.type);
+    if (!term && !changes && !PHONE_EVENTS.has(msg.type)) return;
     const out = forPhone(msg);
-    for (const [fn, o] of this.listeners) if (!term || o.terminal) fn({ connId, msg: out });
+    for (const [fn, o] of this.listeners) if ((!term || o.terminal) && (!changes || o.changes)) fn({ connId, msg: out });
   }
 
   snapshot(): { connId: string; workspaces: PhoneWorkspace[]; agents?: PhoneAgent[]; goals?: Goal[] }[] {
@@ -70,7 +73,7 @@ export class Hub {
   }
 
   /** 폰의 명령을 확인한 뒤(command.ts) 그 연결로 보낸다. */
-  async route(connId: string, msg: ClientMsg, opts: { terminal?: boolean } = {}): Promise<void> {
+  async route(connId: string, msg: ClientMsg, opts: PhoneAllow = {}): Promise<void> {
     const checked = phoneCommand(msg, opts);
     const m = this.members.get(connId);
     if (!m) throw new Error("연결을 찾을 수 없습니다");

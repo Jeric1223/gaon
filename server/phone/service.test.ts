@@ -202,3 +202,73 @@ test("이 기능 전에 저장된 devices.json의 폰이 그대로 붙고, 목�
   expect(ws.readyState).toBe(WebSocket.OPEN);
   ws.close();
 });
+
+test("변경 보기는 기본이 꺼짐이고, 켜고 끄면 열린 소켓에 바로 먹고 파일에 남는다", async () => {
+  const hub = new Hub();
+  const handled: string[] = [];
+  const reg = hub.register({ snapshot: () => [], handle: async (m) => void handled.push(m.type) });
+  const s = (svc = createPhoneService({ hub, devices: new DeviceStore(tmp), port: 0, host: "127.0.0.1", addresses: () => ["127.0.0.1"] }));
+  const open = async (key: string) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${s.port()}/phone`, { headers: { authorization: `Bearer ${key}` } });
+    const got: any[] = [];
+    ws.on("message", (d) => got.push(JSON.parse(String(d))));
+    await new Promise((r, j) => (ws.once("open", r), ws.once("error", j)));
+    return { ws, got };
+  };
+  // 터미널을 허용한 폰이라도 변경 보기는 따로다.
+  const a = await open(await redeem((await s.pair({ terminal: true })).link, "가"));
+  const b = await open(await redeem((await s.pair()).link, "나"));
+  const id = s.devices().find((d) => d.name === "가")!.id;
+  const ask = (ws: WebSocket) => ws.send(JSON.stringify({ type: "phone.cmd", connId: reg.id, msg: { type: "changes.list", workspaceId: "/w" } }));
+  const tell = () => hub.emit(reg.id, { type: "changes", workspaceId: "/w", repo: true, branch: "main", files: [{ path: "비밀.txt", xy: " M" }] });
+  const seen = (x: { got: any[] }) => x.got.filter((m) => m.type === "phone.event").length;
+
+  ask(a.ws);
+  tell();
+  await Bun.sleep(50);
+  expect(handled).toEqual([]);
+  expect(a.got.find((m) => m.type === "phone.error")?.message).toContain("폰에서 쓸 수 없는 명령");
+  expect(a.got.find((m) => m.type === "phone.snapshot")).toMatchObject({ terminal: true });
+  expect(a.got.some((m) => m.changes)).toBe(false);
+  expect([seen(a), seen(b)]).toEqual([0, 0]);
+
+  let told = 0;
+  s.subscribe(() => told++);
+  await s.allowChanges(id, true);
+  expect(told).toBe(1);
+  ask(a.ws);
+  tell();
+  await Bun.sleep(50);
+  expect(handled).toEqual(["changes.list"]);
+  expect(a.got.filter((m) => m.type === "phone.snapshot").at(-1)).toMatchObject({ terminal: true, changes: true });
+  expect([seen(a), seen(b)]).toEqual([1, 0]);
+  expect(s.devices().map((d) => [d.name, d.changes])).toEqual([["가", true], ["나", undefined]]);
+  expect(new DeviceStore(tmp).list().find((d) => d.id === id)?.changes).toBe(true);
+
+  await s.allowChanges(id, false);
+  ask(a.ws);
+  tell();
+  await Bun.sleep(50);
+  expect(handled).toEqual(["changes.list"]);
+  expect(a.got.filter((m) => m.type === "phone.snapshot").at(-1).changes).toBeUndefined();
+  expect([seen(a), seen(b)]).toEqual([1, 0]);
+  expect(await readFile(path.join(tmp, "devices.json"), "utf8")).not.toContain("changes");
+  a.ws.close();
+  b.ws.close();
+});
+
+test("변경 보기는 폰이 아닌 기기와 없는 id에는 켤 수 없고, 다른 기록을 바꾸지 않는다", async () => {
+  const devices = new DeviceStore(tmp);
+  const { id } = await devices.create("상태 막대", "status");
+  const s = make(devices);
+  await expect(s.allowChanges(id, true)).rejects.toThrow("연결된 폰을 찾을 수 없습니다");
+  await expect(s.allowChanges("nope", true)).rejects.toThrow("연결된 폰을 찾을 수 없습니다");
+  expect(await readFile(path.join(tmp, "devices.json"), "utf8")).not.toContain("changes");
+});
+
+test("devices.json의 changes가 true가 아닌 값이면 꺼진 것으로 읽는다", async () => {
+  await writeFile(path.join(tmp, "devices.json"), JSON.stringify([1, "true", {}].map((changes, i) => ({ id: `${i}`, name: "폰", scope: "phone", hash: createHash("sha256").update(`k${i}`).digest("hex"), changes }))));
+  const s = make();
+  expect(s.devices().some((d) => d.changes)).toBe(false);
+  expect(new DeviceStore(tmp).verify("k0")).toEqual({ id: "0", scope: "phone" });
+});

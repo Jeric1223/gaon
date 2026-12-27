@@ -53,6 +53,7 @@ import type { startGateway } from "./gateway/gateway";
 import { getGuard, type CommitRequest, type Read } from "./guards";
 import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
+import { phoneChanges, phoneDiff } from "./phone/changes";
 import { forMac, toolDetail } from "./phone/view";
 import type { Hub } from "./phone/hub";
 import type { PhoneService } from "./phone/service";
@@ -113,7 +114,7 @@ export interface ConnectionDeps {
   /** 폰 미러링용 등록부. 있으면 이 연결의 채팅 이벤트를 폰에도 알리고, 폰의 채팅 명령을 받는다. */
   hub?: Hub;
   /** 폰 연결(페어링 링크 발급, 연결된 폰 목록·해제). 없으면 phone.*을 거부한다. */
-  phone?: { pair(opts?: { terminal?: boolean }): Promise<{ link: string; expiresAt: number; pairId?: string }> } & Partial<Pick<PhoneService, "devices" | "revoke" | "subscribe">>;
+  phone?: { pair(opts?: { terminal?: boolean }): Promise<{ link: string; expiresAt: number; pairId?: string }> } & Partial<Pick<PhoneService, "devices" | "revoke" | "subscribe" | "allowChanges">>;
   /** 봇(Slack·Discord·Telegram) 연결. 없으면 bot.*을 거부한다. */
   bots?: BotService;
   /** 폴더별 worktree 준비 설정. 없으면 메모리에만 둔다. */
@@ -224,7 +225,7 @@ type SetupAnswer = { id: string; allow: boolean };
 /** 폰에게 이유를 돌려줘야 하는 거절. 다른 오류와 달리 hub까지 던져 폰에 phone.error로 보낸다. */
 class PhoneRefusal extends Error {}
 /** 실패를 보낸 폰에 알리는 명령. 맥 화면에서 한 일이 아니므로 맥에는 띄우지 않는다. */
-const TELL_PHONE = new Set<ClientMsg["type"]>(["chat.send", "chat.open", "chat.configure", "chat.tool", "commands.list", "goal.pause", "goal.resume", "goal.stop", "goal.reply"]);
+const TELL_PHONE = new Set<ClientMsg["type"]>(["chat.send", "chat.open", "chat.configure", "chat.tool", "commands.list", "goal.pause", "goal.resume", "goal.stop", "goal.reply", "term.open", "changes.list", "changes.diff"]);
 /** 폰이 새 채팅에서 고를 에이전트(openSession이 여는 것). */
 const PHONE_AGENTS = ["claude", "codex"];
 
@@ -686,6 +687,25 @@ export class Connection {
         const { devices } = phone;
         this.unphone ??= phone.subscribe((paired) => this.send({ type: "phone.devices", list: devices(), ...(paired ? { paired } : {}) }));
         this.send({ type: "phone.devices", list: devices() });
+        return;
+      }
+      case "phone.changes": {
+        // 폰이 스스로 허용을 켜지 못한다.
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        if (typeof msg.id !== "string" || !msg.id || typeof msg.allow !== "boolean") throw new Error("변경 보기 설정이 올바르지 않습니다");
+        if (!this.deps.phone?.allowChanges) throw new Error("폰 연결을 쓸 수 없습니다");
+        await this.deps.phone.allowChanges(msg.id, msg.allow);
+        return;
+      }
+      case "changes.list": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        // 답은 hub로만 간다. 허용한 폰만 받고, 맥 화면에는 보내지 않는다.
+        this.observe({ type: "changes", workspaceId: w.id, ...(await phoneChanges(w.ws.dir)) });
+        return;
+      }
+      case "changes.diff": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        this.observe({ type: "changes.diff", workspaceId: w.id, path: msg.path, ...(await phoneDiff(w.ws.dir, msg.path)) });
         return;
       }
       case "phone.pair": {

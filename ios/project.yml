@@ -7,11 +7,18 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+packages:
+  # 터미널 화면. 고른 이유는 README의 의존성 표에 있다.
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.99.6
 targets:
   Gaon:
     type: application
     platform: iOS
     sources: [Gaon]
+    dependencies:
+      - package: SwiftTerm
     info:
       path: Gaon/Info.plist
       properties:

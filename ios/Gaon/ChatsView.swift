@@ -26,6 +26,9 @@ struct ChatsView: View {
                             if model.terminalAllowed {
                                 NavigationLink(value: TerminalRoute(workspaceKey: ws.id)) { Label("터미널", systemImage: "terminal") }
                             }
+                            if model.changesAllowed, !ws.plain {
+                                NavigationLink(value: ChangesRoute(workspaceKey: ws.id)) { Label("변경 보기", systemImage: "plus.forwardslash.minus") }
+                            }
                         }
                     }
                 }
@@ -38,6 +41,8 @@ struct ChatsView: View {
             .searchable(text: $query, prompt: "이름이나 내용 찾기")
             .navigationDestination(for: String.self) { ChatView(key: $0) }
             .navigationDestination(for: TerminalRoute.self) { TerminalView(workspaceKey: $0.workspaceKey) }
+            .navigationDestination(for: ChangesRoute.self) { ChangesView(workspaceKey: $0.workspaceKey) }
+            .navigationDestination(for: DiffRoute.self) { DiffView(route: $0) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { LinkDot(link: model.link) }
                 ToolbarItem(placement: .topBarTrailing) {

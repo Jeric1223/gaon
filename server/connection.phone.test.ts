@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ChatEvent, ServerMsg } from "../shared/protocol";
@@ -341,4 +342,43 @@ test("폰이 물은 사용량은 서버가 아는 값만 폰에 오고, 모르�
   deps.usage = async () => ({ fiveHour: 12, resets: { fiveHour: 5 } });
   await hub.route(connId, { type: "usage.get" });
   expect(events.map((e) => e.msg)).toEqual([{ type: "usage", claude: { fiveHour: 12, resets: { fiveHour: 5 } } }]);
+});
+
+test("변경 보기 허용은 맥에서만 바꾸고, 모양이 틀리면 거부한다", async () => {
+  const { c, sent, hub } = setup();
+  const got: unknown[] = [];
+  (c as unknown as { deps: ConnectionDeps }).deps.phone = { ...phoneStub().phone, allowChanges: async (id, allow) => void got.push([id, allow]) };
+  await c.handle({ type: "phone.changes", id: "d1", allow: true });
+  await c.handle({ type: "phone.changes", id: "d1", allow: false });
+  expect(got).toEqual([["d1", true], ["d1", false]]);
+  for (const m of [{ id: "d1" }, { id: "d1", allow: "true" }, { id: "", allow: true }, { id: 3, allow: true }]) await c.handle({ type: "phone.changes", ...m } as never);
+  expect(sent.filter((m) => m.type === "error")).toHaveLength(4);
+  const msg = { type: "phone.changes", id: "d1", allow: true } as const;
+  await expect(hub.route(hub.snapshot()[0]!.connId, msg, { changes: true, terminal: true })).rejects.toThrow("폰에서 쓸 수 없는 명령");
+  await c.handle(msg, "phone");
+  expect(got).toHaveLength(2);
+});
+
+test("바뀐 파일과 diff는 허용한 폰에만 가고 맥 화면에는 가지 않는다. 목록에 없는 파일은 그 폰에 이유를 알린다", async () => {
+  const { c, sent, hub } = setup();
+  const dir = await open(c);
+  execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
+  await writeFile(path.join(dir, "a.txt"), "안녕\n");
+  await writeFile(path.join(dir, ".gitignore"), ".env\n");
+  await writeFile(path.join(dir, ".env"), "비밀");
+  const on: ServerMsg[] = [];
+  const off: ServerMsg[] = [];
+  hub.subscribe((e) => on.push(e.msg), { changes: true });
+  hub.subscribe((e) => off.push(e.msg), { terminal: true });
+  const connId = hub.snapshot()[0]!.connId;
+  const ask = (m: Record<string, unknown>, allow = { changes: true }) => hub.route(connId, { workspaceId: dir, ...m } as never, allow);
+  await ask({ type: "changes.list" });
+  expect(on.at(-1)).toMatchObject({ type: "changes", workspaceId: dir, repo: true, files: [{ path: ".gitignore", xy: "??" }, { path: "a.txt", xy: "??" }] });
+  await ask({ type: "changes.diff", path: "a.txt" });
+  expect(on.at(-1)).toMatchObject({ type: "changes.diff", path: "a.txt", diff: { added: 1 } });
+  const n = sent.length;
+  for (const p of [".env", "../x", path.join(dir, "a.txt")]) await expect(ask({ type: "changes.diff", path: p })).rejects.toThrow("바뀐 파일 목록에 없는 파일입니다");
+  await expect(ask({ type: "changes.list", workspaceId: "/etc" })).rejects.toThrow();
+  expect(sent.length).toBe(n);
+  expect([...off, ...sent].some((m) => m.type === "changes" || m.type === "changes.diff")).toBe(false);
 });

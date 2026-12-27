@@ -278,6 +278,14 @@ struct WireEventMsg: Decodable {
     var goals: [WireGoal]?
     // chat.title
     var title: String?
+    // changes / changes.diff
+    var repo: Bool?
+    var branch: String?
+    var files: [ChangedFile]?
+    var truncated: Bool?
+    var path: String?
+    var diff: FileDiff?
+    var error: String?
     // usage
     var claude: UsageLimits?
 }
@@ -293,6 +301,8 @@ struct WireServerMsg: Decodable {
     var at: Double?
     /// phone.snapshot: 이 기기가 터미널을 쓸 수 있는지.
     var terminal: Bool?
+    /// phone.snapshot: 이 기기가 바뀐 파일을 볼 수 있는지.
+    var changes: Bool?
 }
 
 /// 요금제 사용량(%). 맥이 모르는 창은 비어 있다. shared/protocol.ts의 UsageLimits와 같은 모양.

@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { ClientMsg } from "../../shared/protocol";
 import type { DeviceStore } from "../devices/store";
-import { MAX_PHONE_MESSAGE } from "./command";
+import { MAX_PHONE_MESSAGE, type PhoneAllow } from "./command";
 import type { Hub } from "./hub";
 import type { Pairing } from "./pairing";
 import type { Push } from "./push";
@@ -32,11 +32,11 @@ function readJson(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-/** 폰 기기 키면 기기 id와 터미널 허용 여부를, 아니면 null. */
-const phoneAuth = (req: IncomingMessage, devices: DeviceStore): { id: string; terminal: boolean } | null => {
+/** 폰 기기 키면 기기 id와 허용한 것을, 아니면 null. */
+const phoneAuth = (req: IncomingMessage, devices: DeviceStore): { id: string; allow: Required<PhoneAllow> } | null => {
   const key = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
   const d = key ? devices.verify(key) : null;
-  return d && (d.scope === "phone" || d.scope === "phone-term") ? { id: d.id, terminal: d.scope === "phone-term" } : null;
+  return d && (d.scope === "phone" || d.scope === "phone-term") ? { id: d.id, allow: { terminal: d.scope === "phone-term", changes: d.changes === true } } : null;
 };
 
 export interface PhoneServer {
@@ -44,6 +44,8 @@ export interface PhoneServer {
   online(deviceId: string): boolean;
   /** 그 기기의 열린 소켓을 바로 끊는다. */
   disconnect(deviceId: string): void;
+  /** 그 기기의 열린 소켓에 변경 보기 허용을 바로 반영하고 새 스냅샷을 보낸다. */
+  allowChanges(deviceId: string, allow: boolean): void;
   close(): Promise<void>;
 }
 
@@ -64,8 +66,8 @@ export async function startPhoneServer(opts: {
   onPresence?: () => void;
 }): Promise<PhoneServer> {
   const { hub, devices, pairing, push } = opts;
-  /** 기기 id → 열린 소켓의 뒷정리. 여기서 빠진 소켓이 보낸 글은 처리하지 않는다. */
-  const live = new Map<string, Map<WebSocket, () => void>>();
+  /** 기기 id → 열린 소켓과 그 뒷정리. 여기서 빠진 소켓이 보낸 글은 처리하지 않는다. */
+  const live = new Map<string, Map<WebSocket, { drop(): void; allowChanges(on: boolean): void }>>();
 
   const http = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
@@ -97,10 +99,10 @@ export async function startPhoneServer(opts: {
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       const send = (m: unknown) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m));
-      const snapshot = () => send({ type: "phone.snapshot", conns: hub.snapshot(), terminal: auth.terminal });
-      const off = hub.subscribe(({ connId, msg }) => send({ type: "phone.event", connId, msg, at: Date.now() }), { terminal: auth.terminal });
+      const snapshot = () => send({ type: "phone.snapshot", conns: hub.snapshot(), terminal: auth.allow.terminal, ...(auth.allow.changes && { changes: true }) });
+      const off = hub.subscribe(({ connId, msg }) => send({ type: "phone.event", connId, msg, at: Date.now() }), auth.allow);
       const closed = push?.opened();
-      const mine = live.get(auth.id) ?? new Map<WebSocket, () => void>();
+      const mine = live.get(auth.id) ?? new Map<WebSocket, { drop(): void; allowChanges(on: boolean): void }>();
       live.set(auth.id, mine);
       const drop = () => {
         if (!mine.delete(ws)) return;
@@ -109,7 +111,13 @@ export async function startPhoneServer(opts: {
         closed?.();
         opts.onPresence?.();
       };
-      mine.set(ws, drop);
+      mine.set(ws, {
+        drop,
+        allowChanges(on) {
+          auth.allow.changes = on;
+          snapshot();
+        },
+      });
       opts.onPresence?.();
       ws.on("close", drop);
       // 너무 큰 글을 보낸 소켓은 ws가 닫는다. 듣지 않으면 앱 전체의 uncaught 예외가 된다.
@@ -131,7 +139,7 @@ export async function startPhoneServer(opts: {
           return;
         }
         if (m.type === "phone.cmd" && typeof m.connId === "string" && m.msg && typeof (m.msg as { type?: unknown }).type === "string") {
-          hub.route(m.connId, m.msg as ClientMsg, { terminal: auth.terminal }).catch((e) => send({ type: "phone.error", message: e instanceof Error ? e.message : String(e) }));
+          hub.route(m.connId, m.msg as ClientMsg, auth.allow).catch((e) => send({ type: "phone.error", message: e instanceof Error ? e.message : String(e) }));
         }
       });
       snapshot();
@@ -150,10 +158,13 @@ export async function startPhoneServer(opts: {
     port: (http.address() as AddressInfo).port,
     online: (id) => live.has(id),
     disconnect(id) {
-      for (const [ws, drop] of [...(live.get(id) ?? [])]) {
+      for (const [ws, { drop }] of [...(live.get(id) ?? [])]) {
         drop();
         ws.terminate();
       }
+    },
+    allowChanges(id, on) {
+      for (const s of live.get(id)?.values() ?? []) s.allowChanges(on);
     },
     close: () =>
       new Promise<void>((resolve) => {

@@ -231,6 +231,8 @@ export interface PhoneDevice {
   id: string;
   name: string;
   terminal: boolean;
+  /** 바뀐 파일과 diff를 볼 수 있는지. 없으면 꺼짐. */
+  changes?: true;
   /** 지금 소켓이 열려 있는지. */
   online: boolean;
 }
@@ -355,6 +357,12 @@ export type ClientMsg =
   | { type: "phone.list" }
   /** 폰 연결을 해제한다. 기기 키를 지우고 열려 있는 소켓도 바로 끊는다. */
   | { type: "phone.revoke"; id: string }
+  /** 연결된 폰의 "변경 보기 허용"을 켜거나 끈다(맥에서만). 응답은 phone.devices. */
+  | { type: "phone.changes"; id: string; allow: boolean }
+  /** 폰의 변경 보기(읽기 전용). 허용한 폰만 보낼 수 있다. 응답은 changes. */
+  | { type: "changes.list"; workspaceId: string }
+  /** path는 방금 받은 목록에 있는 것만. 응답은 changes.diff. */
+  | { type: "changes.diff"; workspaceId: string; path: string }
   | { type: "data.get"; source: string; workspaceId?: string }
   | { type: "files.list"; dir: string; workspaceId?: string }
   /** 폴더 선택창용. path 생략 = 홈. 워크스페이스와 무관한 절대 경로를 탐색한다. */
@@ -533,6 +541,10 @@ export type ServerMsg =
   | { type: "phone.pair"; link: string; expiresAt: number; pairId?: string }
   /** 연결된 폰 목록. paired는 방금 링크를 쓴 폰이 있을 때만(어느 링크인지는 pairId). */
   | { type: "phone.devices"; list: PhoneDevice[]; paired?: PhonePaired }
+  /** 폰의 changes.list 응답(허용한 폰에만). 워크스페이스 폴더 안에서 바뀐 파일만 담는다. repo가 false면 git 저장소가 아니다. */
+  | { type: "changes"; workspaceId: string; repo: boolean; branch: string; files: GitStatus["files"]; truncated?: true }
+  /** 폰의 changes.diff 응답(허용한 폰에만). diff가 null이면 글로 보여 줄 변경이 없다(바이너리 등). */
+  | { type: "changes.diff"; workspaceId: string; path: string; diff: FileDiff | null; error?: string }
   /** 채팅에 사용자 글이 들어왔다. from = "phone"이면 폰에서 보낸 것(이 화면은 모르는 글). */
   | { type: "chat.user"; workspaceId: string; chatId: string; text: string; from?: "phone"; /** 폰에서 보낸 사진(맥 화면에만). 폰에는 장수만 간다. */ images?: ChatImage[]; imageCount?: number }
   /** 폰에만. 도구 하나의 입력과 결과. hidden이면 팩 데이터라 맥에서만 본다. name이 없으면 기록에 없는 도구. */

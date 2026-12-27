@@ -522,7 +522,7 @@ function PhoneSection() {
     requestPhonePair(allow);
   };
   return (
-    <Section title="폰" description="가온 iOS 앱에서 이 컴퓨터의 채팅을 보고 메시지를 보냅니다. 같은 Wi-Fi 또는 Tailscale로 연결됩니다. 파일·승인은 폰에서 열 수 없고, 터미널은 아래에서 허용한 기기만 쓸 수 있습니다.">
+    <Section title="폰" description="가온 iOS 앱에서 이 컴퓨터의 채팅을 보고 메시지를 보냅니다. 같은 Wi-Fi 또는 Tailscale로 연결됩니다. 맥에서만 하는 승인은 폰에서 할 수 없고, 터미널과 변경 보기는 아래에서 허용한 기기만 쓸 수 있습니다.">
       {notice && notice !== before && <p role="alert" className="px-1 text-sm text-destructive">{notice.message}</p>}
       <Group title="폰 연결">
         <Row
@@ -616,21 +616,37 @@ function PhonePairing({ pair, onRenew }: { pair: { link: string; expiresAt: numb
 
 function PhoneRow({ phone }: { phone: PhoneDevice }) {
   const revokePhone = useStore((s) => s.revokePhone);
+  const allowPhoneChanges = useStore((s) => s.allowPhoneChanges);
   const [asking, setAsking] = useState(false);
   return (
-    <Row
-      label={phone.name}
-      description={asking ? "이 폰의 연결을 끊습니다. 다시 쓰려면 QR을 새로 찍어야 합니다." : [phone.online ? "접속 중" : "접속 안 함", ...(phone.terminal ? ["터미널 허용"] : [])].join(" · ")}
-      control={
-        asking ? (
-          <div className="flex gap-2">
-            <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>취소</Button>
-            <Button size="sm" variant="destructive" onClick={() => revokePhone(phone.id)}>해제</Button>
-          </div>
-        ) : (
-          <Button size="sm" variant="outline" aria-label={`${phone.name} 연결 해제`} onClick={() => setAsking(true)}>연결 해제</Button>
-        )
-      }
-    />
+    <>
+      <Row
+        label={phone.name}
+        description={asking ? "이 폰의 연결을 끊습니다. 다시 쓰려면 QR을 새로 찍어야 합니다." : [phone.online ? "접속 중" : "접속 안 함", ...(phone.terminal ? ["터미널 허용"] : []), ...(phone.changes ? ["변경 보기 허용"] : [])].join(" · ")}
+        control={
+          asking ? (
+            <div className="flex gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>취소</Button>
+              <Button size="sm" variant="destructive" onClick={() => revokePhone(phone.id)}>해제</Button>
+            </div>
+          ) : (
+            <Button size="sm" variant="outline" aria-label={`${phone.name} 연결 해제`} onClick={() => setAsking(true)}>연결 해제</Button>
+          )
+        }
+      />
+      <Row
+        label={<span className="pl-4 font-normal">변경 보기 허용</span>}
+        description={<span className="block pl-4">켜면 이 폰에서 열린 워크스페이스의 바뀐 파일과 그 내용을 읽을 수 있습니다. 고치거나 되돌릴 수는 없습니다.</span>}
+        control={
+          <input
+            type="checkbox"
+            className="size-4"
+            checked={!!phone.changes}
+            onChange={(e) => allowPhoneChanges(phone.id, e.target.checked)}
+            aria-label={`${phone.name} 변경 보기 허용`}
+          />
+        }
+      />
+    </>
   );
 }

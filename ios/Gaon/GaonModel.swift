@@ -43,8 +43,13 @@ final class GaonModel {
     private(set) var toolDetails: [String: ToolDetail] = [:]
     /// 폰에서 열어 달라고 했고 아직 목록에 없는 채팅.
     private(set) var opening: Set<String> = []
-    /// 폰에서 연 터미널 화면(termId → 화면).
-    private(set) var terminals: [String: TerminalScreen] = [:]
+    /// 이 기기가 바뀐 파일을 볼 수 있는지. 맥에서 언제든 켜고 끈다.
+    private(set) var changesAllowed = false
+    /// 워크스페이스 키별 바뀐 파일과, 열어 본 파일의 diff(diffKey → 답).
+    private(set) var changes: [String: ChangeList] = [:]
+    private(set) var diffs: [String: DiffAnswer] = [:]
+    /// 지금 보고 있는 터미널 화면(termId → 화면).
+    private var terminals: [String: TerminalController] = [:]
     /// 서버가 돌려준 명령 오류(phone.error). 화면이 읽고 지운다.
     var notice: String?
 
@@ -94,6 +99,7 @@ final class GaonModel {
         revoked = false
         workspaces = []
         terminalAllowed = false
+        dropChanges()
         queue.clear()
         terminals = [:]
         usage = nil
@@ -190,6 +196,7 @@ final class GaonModel {
         case "phone.snapshot":
             workspaces = (m.conns ?? []).flatMap { c in c.workspaces.map { Self.workspace(connId: c.connId, $0) } }
             terminalAllowed = m.terminal ?? false
+            if m.changes == true { changesAllowed = true } else { dropChanges() }
             goals = (m.conns ?? []).flatMap { c in (c.goals ?? []).map { GoalState(connId: c.connId, goal: $0) } }
             agents = Dictionary((m.conns ?? []).map { ($0.connId, $0.agents ?? []) }, uniquingKeysWith: { $1 })
             unknown.subtract(workspaces.flatMap(\.chats).map(\.id))
@@ -272,13 +279,17 @@ final class GaonModel {
             usageAt = .now
             usageAsked = false
         case "term.data":
-            guard let id = msg.termId, var screen = terminals[id] else { return } // 폰이 연 터미널만 그린다
-            if msg.replay == true { screen.reset() }
-            screen.append(msg.data ?? "")
-            terminals[id] = screen
+            guard let id = msg.termId else { return }
+            terminals[id]?.feed?(msg.data ?? "", msg.replay == true) // 보고 있는 터미널만 그린다. 다시 열면 맥이 지난 출력을 준다.
         case "term.exit":
             guard let id = msg.termId else { return }
-            terminals[id]?.exited = true
+            terminals[id]?.exited()
+        case "changes":
+            guard let w = msg.workspaceId else { return }
+            changes["\(connId)|\(w)"] = ChangeList(repo: msg.repo ?? false, branch: msg.branch ?? "", files: msg.files ?? [], truncated: msg.truncated ?? false)
+        case "changes.diff":
+            guard let w = msg.workspaceId, let path = msg.path else { return }
+            diffs["\(connId)|\(w)|\(path)"] = DiffAnswer(diff: msg.diff, error: msg.error)
         default:
             break
         }
@@ -432,20 +443,48 @@ final class GaonModel {
 
     static func termId(_ ws: WorkspaceState) -> String { "phone:\(ws.workspaceId)" }
 
-    /// 워크스페이스 폴더에서 셸을 연다. 이미 떠 있으면 서버가 지난 출력을 다시 보내 준다.
-    func openTerminal(in ws: WorkspaceState) {
+    /// 터미널 화면이 나타났다. 크기를 알게 되면 셸을 열고, 이미 떠 있으면 맥이 지난 출력을 다시 보내 준다.
+    func showTerminal(in ws: WorkspaceState, _ controller: TerminalController) {
         let id = Self.termId(ws)
-        if terminals[id] == nil || terminals[id]?.exited == true { terminals[id] = TerminalScreen() }
-        command(connId: ws.connId, ["type": "term.open", "termId": id, "workspaceId": ws.workspaceId, "cols": 60, "rows": 30])
+        terminals[id] = controller
+        controller.output = { [weak self] in self?.command(connId: ws.connId, ["type": "term.input", "termId": id, "data": $0]) }
+        controller.act = { [weak self] action in
+            switch action {
+            case .open(let size):
+                self?.command(connId: ws.connId, ["type": "term.open", "termId": id, "workspaceId": ws.workspaceId, "cols": size.cols, "rows": size.rows])
+            case .resize(let size):
+                self?.command(connId: ws.connId, ["type": "term.resize", "termId": id, "cols": size.cols, "rows": size.rows])
+            }
+        }
     }
 
-    func terminalInput(_ data: String, in ws: WorkspaceState) {
-        command(connId: ws.connId, ["type": "term.input", "termId": Self.termId(ws), "data": data])
+    func hideTerminal(in ws: WorkspaceState, _ controller: TerminalController) {
+        if terminals[Self.termId(ws)] === controller { terminals[Self.termId(ws)] = nil }
     }
 
     func closeTerminal(in ws: WorkspaceState) {
         command(connId: ws.connId, ["type": "term.close", "termId": Self.termId(ws)])
-        terminals[Self.termId(ws)] = nil
+    }
+
+    // MARK: 변경 보기
+
+    static func diffKey(_ ws: WorkspaceState, _ path: String) -> String { "\(ws.id)|\(path)" }
+
+    func askChanges(_ ws: WorkspaceState) {
+        guard changesAllowed else { return }
+        command(connId: ws.connId, ["type": "changes.list", "workspaceId": ws.workspaceId])
+    }
+
+    func askDiff(_ ws: WorkspaceState, _ path: String) {
+        guard changesAllowed else { return }
+        command(connId: ws.connId, ["type": "changes.diff", "workspaceId": ws.workspaceId, "path": path])
+    }
+
+    /// 맥에서 끄면 받아 둔 내용도 지운다.
+    private func dropChanges() {
+        changesAllowed = false
+        changes = [:]
+        diffs = [:]
     }
 
     func interrupt(_ chat: ChatState) {

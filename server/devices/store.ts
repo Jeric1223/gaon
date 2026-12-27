@@ -9,6 +9,8 @@ interface Record_ {
   name: string;
   scope: DeviceScope;
   hash: string;
+  /** 맥에서 "변경 보기 허용"을 켠 폰. 없으면 꺼짐(이 칸이 생기기 전의 파일도 그대로 읽는다). */
+  changes?: boolean;
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -37,10 +39,20 @@ export class DeviceStore {
     return { id, key };
   }
 
-  verify(key: string): { id: string; scope: string } | null {
+  verify(key: string): { id: string; scope: string; changes?: true } | null {
     const hash = sha256(key);
     const r = this.records.find((x) => x.hash === hash);
-    return r ? { id: r.id, scope: r.scope } : null;
+    return r ? { id: r.id, scope: r.scope, ...(r.changes === true && { changes: true as const }) } : null;
+  }
+
+  /** 변경 보기를 켜거나 끈다. 파일에 쓰는 것은 뒤따르며, 끝났는지는 flush로 본다. */
+  setChanges(id: string, allow: boolean): void {
+    this.records = this.records.map((r) => {
+      if (r.id !== id) return r;
+      const { changes: _, ...rest } = r;
+      return allow ? { ...rest, changes: true } : rest;
+    });
+    this.save().catch((e) => console.error("기기 설정을 파일에 저장하지 못했습니다:", e));
   }
 
   revoke(id: string): void {
@@ -48,8 +60,8 @@ export class DeviceStore {
     this.save().catch((e) => console.error("기기 폐기를 파일에 저장하지 못했습니다:", e));
   }
 
-  list(): { id: string; name: string; scope: string }[] {
-    return this.records.map(({ id, name, scope }) => ({ id, name, scope }));
+  list(): { id: string; name: string; scope: string; changes?: true }[] {
+    return this.records.map(({ id, name, scope, changes }) => ({ id, name, scope, ...(changes === true && { changes: true as const }) }));
   }
 
   /** 진행 중인 저장이 끝날 때까지 기다린다. */

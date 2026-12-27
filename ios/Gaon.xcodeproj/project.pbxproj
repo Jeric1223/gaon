@@ -7,11 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		0945A25B643553436C2D113C /* TerminalScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C5AE9142019A02D9EB644A9 /* TerminalScreen.swift */; };
 		26B06AE5BBCA0644236CA372 /* PairView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B96BC6D04103AD34C579EB3D /* PairView.swift */; };
 		26BC1185A56E7F6F57F7D4FC /* GaonModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0DB1DB497F14E2BF009567 /* GaonModel.swift */; };
 		4CF41462E67A337C3275D7EF /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9581B16ED419A52CF635A3F0 /* Keychain.swift */; };
 		53D1A0593478088571F6AD36 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDC8514D297D5ABBCAD12CF4 /* ChatView.swift */; };
+		A10000000000000000000038 /* ChangesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000037 /* ChangesView.swift */; };
+		A10000000000000000000036 /* Changes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000035 /* Changes.swift */; };
+		A10000000000000000000034 /* TerminalSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000033 /* TerminalSurface.swift */; };
+		A10000000000000000000032 /* TerminalLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000031 /* TerminalLogic.swift */; };
 		A10000000000000000000030 /* NewChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000029 /* NewChatView.swift */; };
 		A10000000000000000000028 /* GoalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027 /* GoalViews.swift */; };
 		A10000000000000000000026 /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000025 /* Composer.swift */; };
@@ -33,10 +36,10 @@
 		A10000000000000000000009 /* ChatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010 /* ChatsView.swift */; };
 		A10000000000000000000011 /* UsageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* UsageView.swift */; };
 		A10000000000000000000013 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* SettingsView.swift */; };
+		A20000000000000000000001 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000002 /* SwiftTerm */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		0C5AE9142019A02D9EB644A9 /* TerminalScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalScreen.swift; sourceTree = "<group>"; };
 		4A44E464CF957E33C2D9434E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		4EB8B962E861B123433B4864 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		52C43FD54163BA02DC735B10 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
@@ -47,6 +50,10 @@
 		A84B114D9D8F8FF8388285E3 /* PushDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushDelegate.swift; sourceTree = "<group>"; };
 		B96BC6D04103AD34C579EB3D /* PairView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairView.swift; sourceTree = "<group>"; };
 		CDC8514D297D5ABBCAD12CF4 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
+		A10000000000000000000037 /* ChangesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangesView.swift; sourceTree = "<group>"; };
+		A10000000000000000000035 /* Changes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Changes.swift; sourceTree = "<group>"; };
+		A10000000000000000000033 /* TerminalSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSurface.swift; sourceTree = "<group>"; };
+		A10000000000000000000031 /* TerminalLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalLogic.swift; sourceTree = "<group>"; };
 		A10000000000000000000029 /* NewChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewChatView.swift; sourceTree = "<group>"; };
 		A10000000000000000000027 /* GoalViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoalViews.swift; sourceTree = "<group>"; };
 		A10000000000000000000025 /* Composer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Composer.swift; sourceTree = "<group>"; };
@@ -66,11 +73,26 @@
 		A10000000000000000000014 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFrameworksBuildPhase section */
+		A20000000000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A20000000000000000000001 /* SwiftTerm in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXGroup section */
 		11D3C05A3D09CE5212D1F2EB /* Gaon */ = {
 			isa = PBXGroup;
 			children = (
 				CDC8514D297D5ABBCAD12CF4 /* ChatView.swift */,
+				A10000000000000000000037 /* ChangesView.swift */,
+				A10000000000000000000035 /* Changes.swift */,
+				A10000000000000000000033 /* TerminalSurface.swift */,
+				A10000000000000000000031 /* TerminalLogic.swift */,
 				A10000000000000000000029 /* NewChatView.swift */,
 				A10000000000000000000027 /* GoalViews.swift */,
 				A10000000000000000000025 /* Composer.swift */,
@@ -94,7 +116,6 @@
 				A84B114D9D8F8FF8388285E3 /* PushDelegate.swift */,
 				A10000000000000000000004 /* ScanView.swift */,
 				A10000000000000000000014 /* SettingsView.swift */,
-				0C5AE9142019A02D9EB644A9 /* TerminalScreen.swift */,
 				F34359337661EBD6DAF2448E /* TerminalView.swift */,
 				A10000000000000000000012 /* UsageView.swift */,
 			);
@@ -125,6 +146,7 @@
 			buildConfigurationList = C64DAF412DD86637548B2A10 /* Build configuration list for PBXNativeTarget "Gaon" */;
 			buildPhases = (
 				CD210373B6D233936C68F546 /* Sources */,
+				A20000000000000000000004 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -132,6 +154,7 @@
 			);
 			name = Gaon;
 			packageProductDependencies = (
+				A20000000000000000000002 /* SwiftTerm */,
 			);
 			productName = Gaon;
 			productReference = 58D272BB1D9BAD8E491089A7 /* Gaon.app */;
@@ -155,6 +178,9 @@
 			);
 			mainGroup = 688E58B393465F94F122B054;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				A20000000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B55E5BBFAF536C417B0DF0D2 /* Products */;
 			projectDirPath = "";
@@ -171,6 +197,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				53D1A0593478088571F6AD36 /* ChatView.swift in Sources */,
+				A10000000000000000000038 /* ChangesView.swift in Sources */,
+				A10000000000000000000036 /* Changes.swift in Sources */,
+				A10000000000000000000034 /* TerminalSurface.swift in Sources */,
+				A10000000000000000000032 /* TerminalLogic.swift in Sources */,
 				A10000000000000000000030 /* NewChatView.swift in Sources */,
 				A10000000000000000000028 /* GoalViews.swift in Sources */,
 				A10000000000000000000026 /* Composer.swift in Sources */,
@@ -193,7 +223,6 @@
 				93576A375DE9F165F2103C48 /* PushDelegate.swift in Sources */,
 				A10000000000000000000003 /* ScanView.swift in Sources */,
 				A10000000000000000000013 /* SettingsView.swift in Sources */,
-				0945A25B643553436C2D113C /* TerminalScreen.swift in Sources */,
 				C703AB6A336AA7D6FE896089 /* TerminalView.swift in Sources */,
 				A10000000000000000000011 /* UsageView.swift in Sources */,
 			);
@@ -377,6 +406,25 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		A20000000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
+			requirement = {
+				kind = exactVersion;
+				version = 1.99.6;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A20000000000000000000002 /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A20000000000000000000003 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
+			productName = SwiftTerm;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 730DA4FFA40ECD3439F51DA3 /* Project object */;
 }

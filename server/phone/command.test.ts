@@ -75,6 +75,23 @@ test("폰에서 막는 명령은 터미널을 허용해도 그대로 막는다",
   for (const m of [null, 3, "x"]) no(m, "폰에서 쓸 수 없는 명령");
 });
 
+test("변경 보기 명령은 허용한 기기만, 워크스페이스와 경로의 모양을 확인한다", () => {
+  const list = { type: "changes.list", workspaceId: "/w" };
+  const diff = { type: "changes.diff", workspaceId: "/w", path: "a.txt" };
+  // 기본은 꺼짐. 터미널 허용은 변경 보기를 켜지 않고, 그 반대도 같다.
+  for (const m of [list, diff]) for (const allow of [undefined, {}, { terminal: true }, { changes: false }]) expect(() => phoneCommand(m, allow)).toThrow("폰에서 쓸 수 없는 명령");
+  expect(() => phoneCommand({ type: "term.input", termId: "t", data: "x" }, { changes: true })).toThrow("폰에서 쓸 수 없는 명령");
+  const on = (m: unknown) => phoneCommand(m, { changes: true }) as unknown;
+  expect(on({ ...list, dir: "/etc" })).toEqual(list);
+  expect(on({ ...diff, dir: "/etc", ref: "HEAD~1" })).toEqual(diff);
+  for (const path of [undefined, "", 3, ["a"], "x".repeat(4097)]) expect(() => on({ ...diff, path })).toThrow("올바르지 않습니다");
+  for (const type of ["changes.list", "changes.diff"]) expect(() => on({ type, path: "a" })).toThrow("올바르지 않습니다");
+  // 고치는 명령과 맥 화면용 명령은 변경 보기를 켜도 막는다.
+  for (const type of ["git.status", "git.diff", "git.diffAll", "git.stage", "git.commit", "git.push", "git.pr", "git.discard", "file.view", "file.save", "phone.changes"]) {
+    expect(() => phoneCommand({ ...diff, type }, { changes: true, terminal: true })).toThrow("폰에서 쓸 수 없는 명령");
+  }
+});
+
 test("터미널 명령은 허용한 기기만, 크기와 입력을 확인한다", () => {
   const open = { type: "term.open", termId: "t", workspaceId: "/w", cols: 80, rows: 24 };
   no(open, "폰에서 쓸 수 없는 명령");

@@ -1,6 +1,6 @@
 import Foundation
 
-// Models.swift, Feed.swift, ChatLogic.swift, Markdown.swift, PairLink.swift, TerminalScreen.swift(Foundation만 씀)를 UI 없이 맥 네이티브로 컴파일해 돌리는 로직 검사. check.sh가 실행한다.
+// Models.swift, Feed.swift, ChatLogic.swift, Markdown.swift, PairLink.swift, TerminalLogic.swift, Changes.swift(Foundation만 씀)를 UI 없이 맥 네이티브로 컴파일해 돌리는 로직 검사. check.sh가 실행한다.
 var failed = 0
 @MainActor func expect(_ ok: Bool, _ what: String, line: Int = #line) {
     if !ok { failed += 1; print("FAIL(\(line)): \(what)") }
@@ -150,26 +150,40 @@ expect(q.list("k1") == ["b"], "범위 밖 제거는 무시")
 expect(q.next("k1") == "b" && q.next("k1") == nil, "next는 앞에서부터 꺼내고 비면 nil")
 expect(q.list("k2") == ["c"], "다른 채팅은 그대로")
 
-// 터미널 화면: 줄바꿈·\r 덮어쓰기·백스페이스·이스케이프 시퀀스 제거
-var t = TerminalScreen()
-t.append("hello\r\nworld")
-expect(t.text == "hello\nworld", "\r\n은 줄바꿈 하나")
-t.append("\r진행 1/3")
-t.append("\r진행 2/3")
-expect(t.text == "hello\n진행 2/3", "\r만 오면 현재 줄을 덮어쓴다")
-t.append("\u{8}\u{8}XY")
-expect(t.text == "hello\n진행 2XY", "백스페이스는 한 글자 지움")
-var e = TerminalScreen()
-e.append("\u{1b}[1;32mgreen\u{1b}[0m \u{1b}]0;title\u{7}ok\u{1b}]0;t2\u{1b}\\!\u{1b}(B")
-expect(e.text == "green ok!", "색·OSC·문자셋 시퀀스 제거: \(e.text)")
-var split = TerminalScreen()
-split.append("a\u{1b}["); split.append("31mb")
-expect(split.text == "ab", "시퀀스가 조각으로 나뉘어 와도 처리")
-var capped = TerminalScreen(cap: 10)
-capped.append(String(repeating: "x", count: 25))
-expect(capped.text.count == 10, "상한을 넘으면 앞을 버린다")
-capped.reset()
-expect(capped.text.isEmpty && !capped.exited, "reset")
+// 터미널 연결: 크기를 알고 붙은 뒤에만 열고, 크기가 바뀌면 알리고, 끊겼다 붙으면 다시 연다
+typealias TSize = TerminalLink.Size
+var tl = TerminalLink()
+expect(tl.sized(cols: 50, rows: 30) == nil, "붙기 전에는 열지 않는다")
+expect(tl.connected(true) == .open(TSize(cols: 50, rows: 30)), "붙으면 아는 크기로 연다")
+expect(tl.connected(true) == nil && tl.sized(cols: 50, rows: 30) == nil, "같은 상태는 다시 보내지 않는다")
+expect(tl.sized(cols: 50, rows: 14) == .resize(TSize(cols: 50, rows: 14)), "키보드로 줄면 resize")
+expect(tl.sized(cols: 0, rows: 14) == nil && tl.sized(cols: 50, rows: 1001) == nil && tl.size == TSize(cols: 50, rows: 14), "말이 안 되는 크기는 버린다")
+expect(tl.connected(false) == nil && tl.sized(cols: 50, rows: 30) == nil, "끊긴 동안에는 보내지 않는다")
+expect(tl.connected(true) == .open(TSize(cols: 50, rows: 30)), "다시 붙으면 마지막 크기로 다시 연다")
+tl.exit()
+expect(tl.exited && tl.sized(cols: 50, rows: 20) == nil && tl.connected(false) == nil && tl.connected(true) == nil, "셸이 끝나면 저절로 다시 열지 않는다")
+expect(tl.restart() == .open(TSize(cols: 50, rows: 20)) && !tl.exited, "사용자가 누르면 새로 연다")
+var early = TerminalLink()
+expect(early.connected(true) == nil && early.sized(cols: 40, rows: 20) == .open(TSize(cols: 40, rows: 20)), "크기를 나중에 알아도 연다")
+expect(TerminalPalette.light.ansi.count == 16 && TerminalPalette.dark.ansi.count == 16, "ANSI 16색")
+expect(webLink("https://a.b/c")?.host() == "a.b", "웹 주소")
+for bad in ["file:///etc/passwd", "tel:119", "gaon://pair?x", "javascript:1", "https://", "a.b", ""] { expect(webLink(bad) == nil, "열지 않는 주소: \(bad)") }
+
+// 변경 보기: 상태 글자, 줄 번호, 디코딩
+func kind(_ xy: String) -> ChangedFile.Kind { ChangedFile(path: "a", xy: xy).kind }
+expect(kind("??") == .added && kind("A ") == .added && kind("AM") == .added && kind(" M") == .modified && kind("MM") == .modified, "새 파일·고침")
+expect(kind(" D") == .deleted && kind("R ") == .renamed && kind("UU") == .conflict && kind("AA") == .conflict && kind("DD") == .conflict, "지움·이름 바꿈·충돌")
+let cf = ChangedFile(path: "src/app/로그인 화면.ts", xy: " M")
+expect(cf.name == "로그인 화면.ts" && cf.folder == "src/app" && ChangedFile(path: "a", xy: "").folder == "", "파일 이름과 폴더")
+let dj = #"{"type":"phone.event","connId":"a","at":1,"msg":{"type":"changes.diff","workspaceId":"/w","path":"a.ts","diff":{"path":"a.ts","added":2,"removed":1,"hunks":[{"oldStart":3,"newStart":3,"lines":[{"kind":"ctx","text":"x"},{"kind":"del","text":"y"},{"kind":"add","text":"z"},{"kind":"add","text":"w"},{"kind":"ctx","text":"v"}]},{"oldStart":20,"newStart":21,"lines":[{"kind":"add","text":"q"}]}]}}}"#
+let dd = try? JSONDecoder().decode(WireServerMsg.self, from: Data(dj.utf8))
+let rows = diffRows(dd!.msg!.diff!)
+expect(rows.map(\.number) == [3, 4, 4, 5, 6, nil, 21], "줄 번호: \(rows.map(\.number))")
+expect(rows[5].gap && rows.filter(\.gap).count == 1 && rows.map(\.id) == Array(0..<7), "덩어리 사이만 띄운다")
+let cj = #"{"type":"phone.event","connId":"a","msg":{"type":"changes","workspaceId":"/w","repo":true,"branch":"main","files":[{"path":"a","xy":"??"}],"truncated":true}}"#
+let cl = (try? JSONDecoder().decode(WireServerMsg.self, from: Data(cj.utf8)))?.msg
+expect(cl?.files == [ChangedFile(path: "a", xy: "??")] && cl?.truncated == true && cl?.repo == true, "변경 목록 디코딩")
+expect((try? JSONDecoder().decode(WireServerMsg.self, from: Data(#"{"type":"phone.snapshot","conns":[],"terminal":true}"#.utf8)))?.changes == nil, "예전 맥의 스냅샷")
 
 // 마크다운: 제목·글·목록·할 일·코드·인용·표·가로줄
 let md = parseMarkdown("""

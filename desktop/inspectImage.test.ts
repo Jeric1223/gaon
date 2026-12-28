@@ -73,7 +73,8 @@ test("채팅에는 이미지만, 터미널에는 파일 경로도 준다. 화면
   expect(await s.pick({ file: false })).toMatchObject({ ok: true, image: Buffer.from("png").toString("base64") });
   expect(await s.left()).toEqual(clean);
   const reply = await s.pick({ file: true, path: "/tmp/evil.png" });
-  expect(reply).toMatchObject({ ok: true, file: expect.stringMatching(new RegExp(`^${dir}/pick-[0-9a-f]{32}\\.png$`)) });
+  // bun의 toMatchObject는 비대칭 matcher를 받은 객체에 덮어쓴다. 아래에서 파일 이름을 다시 쓰므로 복사본을 넘긴다.
+  expect({ ...(reply as object) }).toMatchObject({ ok: true, file: expect.stringMatching(new RegExp(`^${dir}/pick-[0-9a-f]{32}\\.png$`)) });
   expect(await s.left()).toEqual({ ...clean, files: [path.basename((reply as { file: string }).file)] });
 });
 

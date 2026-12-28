@@ -6,6 +6,8 @@ import { ZoomFlash } from "../components/ZoomFlash";
 import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MessageList } from "../components/MessageList";
+import { ChatFind } from "../components/ChatFind";
+import { isFindKey } from "../panes/findShortcut";
 import { RewindContext } from "../components/Rewind";
 import { rewindBlock } from "../rewind";
 import { PermissionCard } from "../components/PermissionCard";
@@ -61,6 +63,18 @@ function Activity({ label }: { label: string | null }) {
 
 const RESUME: CommandInfo = { name: "resume", kind: "gaon", description: "지난 세션 이어하기" };
 const GOAL: CommandInfo = { name: "goal", kind: "gaon", description: "목표를 주면 끝날 때까지 지시" };
+
+/**
+ * ⌘F가 이 채팅의 것인지. 칸이 나뉘어 있으면 누른 곳이 있는 칸, 칸 밖(사이드바 등)이면 고른 칸의 채팅이다.
+ * 하단 터미널과 오른쪽 패널(파일 편집기)의 ⌘F는 그쪽 몫이다.
+ */
+function findTarget(chat: HTMLElement, target: Element): boolean {
+  if (chat.contains(target)) return true;
+  const leaf = chat.closest(".pane-leaf");
+  if (!leaf) return false;
+  const from = target.closest(".pane-leaf");
+  return from ? from === leaf : !target.closest(".term-panel, .git-panel") && leaf.classList.contains("on");
+}
 
 /** chatId를 주면 그 채팅을, 안 주면 활성 채팅을 그린다(패널마다 다른 채팅을 띄우기 위함). */
 export function Chat({ chatId }: { chatId?: string } = {}) {
@@ -202,6 +216,24 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     lastTop.current = el.scrollTop;
     setAway(!pinned.current);
   };
+  // ⌘F: 이 채팅에서 찾기. 0이면 닫힘, 다시 누를 때마다 커져 입력칸에 초점을 준다.
+  const [find, setFind] = useState(0);
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => setFind(0), [draftKey]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isFindKey(e) || useStore.getState().chiefOpen || document.querySelector('[role="dialog"]')) return;
+      if (!section.current || !findTarget(section.current, e.target as Element)) return;
+      e.preventDefault();
+      setFind((n) => n + 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const closeFind = () => {
+    setFind(0);
+    textarea.current?.focus();
+  };
   // 터미널처럼 대화에서 끌어서(두 번·세 번 눌러서) 선택하면 바로 복사한다. 누르는 것(버튼·링크·답 입력칸)에서 시작한 것은 뺀다.
   const [copied, setCopied] = useState(false);
   const copySelection = (e: React.MouseEvent) => {
@@ -277,6 +309,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   };
   return (
     <section
+      ref={section}
       className={dragging ? "chat dragging" : "chat"}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
@@ -295,6 +328,20 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     >
       {squad && <SquadBar key={`${squad.id}-${squad.status === "awaiting-approval"}`} squad={squad} goals={s.goalHistory[squad.workspaceId] ?? []} onApprove={s.approveSquad} onAction={s.squadAction} />}
       {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} onAdd={s.addToGoal} history={s.goalHistory[goal.workspaceId]} squad={squadOfGoal(s.squads[goal.workspaceId], goal.id)} />}
+      {find > 0 && (
+        <div className="relative z-20 h-0">
+          <ChatFind
+            list={list}
+            messages={messages}
+            focusKey={find}
+            onMove={() => {
+              pinned.current = false;
+              setAway(true);
+            }}
+            onClose={closeFind}
+          />
+        </div>
+      )}
       {/* 대화를 눌러도 초점이 여기 머물러야 ⌘+가 이 채팅에 간다. */}
       <div className="messages outline-none" ref={list} onScroll={onScroll} onMouseDown={copySelection} tabIndex={-1} data-zoom-chat={draftKey} style={scale}>
         {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}

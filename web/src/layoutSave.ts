@@ -34,13 +34,16 @@ export interface SavedLayout {
 
 const KEY = "gaon.layout";
 
+/** 채팅 하나를 다시 열 때 필요한 것. */
+export function savedChat(s: Pick<State, "chats">, workspaceId: string, id: string): SavedChat {
+  const c = s.chats[chatKey(workspaceId, id)];
+  return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}), ...(c && (c.chosen || Object.values(c.settings).some(Boolean)) ? { settings: c.settings } : {}), ...(c && !c.sessionId && (c.talked || c.messages?.length) ? { talked: true as const } : {}), ...(c?.withheld ? { withheld: true as const } : {}), ...(c?.title ? { title: c.title } : {}), ...(c?.harness ? { harness: c.harness } : {}), ...(c?.term ? { term: c.term.id } : {}) };
+}
+
 export function pickLayout(s: Pick<State, "workspaces" | "activeWorkspace" | "chats">): SavedLayout {
   const chats = Object.fromEntries(
     s.workspaces.map((w) => {
-      const list = w.chats.map((id): SavedChat => {
-        const c = s.chats[chatKey(w.id, id)];
-        return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}), ...(c && (c.chosen || Object.values(c.settings).some(Boolean)) ? { settings: c.settings } : {}), ...(c && !c.sessionId && (c.talked || c.messages?.length) ? { talked: true as const } : {}), ...(c?.withheld ? { withheld: true as const } : {}), ...(c?.title ? { title: c.title } : {}), ...(c?.harness ? { harness: c.harness } : {}), ...(c?.term ? { term: c.term.id } : {}) };
-      });
+      const list = w.chats.map((id) => savedChat(s, w.id, id));
       return [w.dir, { list, active: w.activeChat }];
     }),
   );

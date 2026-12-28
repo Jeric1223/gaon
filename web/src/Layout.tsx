@@ -7,6 +7,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { CommandPalette } from "./components/CommandPalette";
 import { FilePanel } from "./components/FilePanel";
 import { FolderPicker } from "./components/FolderPicker";
+import { Mascot } from "./components/Mascot";
 import { PackMenu } from "./components/PackMenu";
 import { GitPanel } from "./components/GitPanel";
 import { QuickOpen } from "./components/QuickOpen";
@@ -112,7 +113,9 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   return (
     <div className={cn("shell", (showGit || showFiles) && "with-side", sidebarHidden && "no-side")} style={{ "--side-w": `${sidebarWidth}px` } as CSSProperties}>
       <nav className="rail" aria-label={BRAND.name}>
-        <div className="mark">{BRAND.name.slice(0, 1)}</div>
+        <div className="mark" role="img" aria-label={BRAND.name}>
+          <Mascot size={32} />
+        </div>
         <span className={connected ? "dot on" : "dot"} title={connected ? "연결됨" : "서버에 연결 중…"} />
         {folder && (
           <Button variant="muted-field-icon" size="icon-sm" className={RAIL_PRESSED} tooltip="터미널 (⌃`)" aria-label="터미널" aria-pressed={terminalOpen} onClick={() => toggleTerminal(folder)}>

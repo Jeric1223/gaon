@@ -101,7 +101,7 @@ export function PaneArea(actions: Actions) {
     return () => window.removeEventListener("keydown", onKey);
   }, [w?.id]);
 
-  // ⌘T 새 채팅, ⌘D·⇧⌘D 칸 나누기, ⌘1~9 워크스페이스.
+  // ⌘T 새 채팅, ⇧⌘T 닫은 채팅 다시 열기, ⌘D·⇧⌘D 칸 나누기, ⌘1~9 워크스페이스.
   useEffect(() => {
     if (!w) return;
     const onKey = (e: KeyboardEvent) => {
@@ -113,6 +113,8 @@ export function PaneArea(actions: Actions) {
       e.preventDefault();
       const s = useStore.getState();
       if (hit.type === "new-chat") return s.newChat();
+      // 비서 화면 뒤에서는 되살리지 않는다.
+      if (hit.type === "reopen-chat") return s.chiefOpen ? undefined : s.reopenChat();
       if (hit.type === "next-attention") return void jumpToAttention();
       if (hit.type === "workspace") {
         const target = s.workspaces.filter((x) => !x.chat)[hit.index];

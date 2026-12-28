@@ -2,7 +2,7 @@ import { useZoom, zoomKey } from "./zoom";
 import { composeCiFix, composeReviewComments } from "./untrusted";
 import { create } from "zustand";
 import { localUrl, ownPorts } from "./localUrl";
-import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
+import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs, savedChat } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import type { ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView } from "../../shared/protocol";
@@ -1330,6 +1330,8 @@ interface Actions {
   revealChat(workspaceId: string, chatId: string): void;
   renameChat(chatId: string, title: string): void;
   closeChat(chatId: string): void;
+  /** 지금 워크스페이스에서 방금 닫은 채팅 탭을 되살린다(⇧⌘T). */
+  reopenChat(): void;
   /** 보고 있는 채팅의 설정을 바꾼다. 다음 턴부터 적용된다. */
   configureChat(settings: ChatSettings, chatId?: string): void;
   setSecret(name: string, value: string, packId: string): void;
@@ -1421,6 +1423,9 @@ let socket: { send(m: ClientMsg): void } | undefined;
 let chatSeq = 0;
 /** 앱을 켤 때 읽은 폴더별 채팅 탭. 그 폴더의 workspace.ready를 받으면 한 번 되살리고 지운다. */
 const savedChats = new Map<string, SavedChats>();
+/** 직접 닫은 채팅 탭(워크스페이스별, 최근 것이 뒤). 앱을 끄면 잊는다. */
+const closedChats = new Map<string, SavedChat[]>();
+const CLOSED_KEPT = 20;
 let commentSeq = 0;
 let toolSeq = 0;
 const toolWaits = new Map<string, { resolve(v: unknown): void; reject(e: Error): void }>();
@@ -1433,6 +1438,12 @@ export const useStore = create<State & Actions>((set, get) => {
       const w = toolWaits.get(m.requestId);
       toolWaits.delete(m.requestId);
       return m.error === undefined ? w?.resolve(m.result) : w?.reject(new Error(m.error));
+    }
+    // 지워진 worktree의 채팅은 되살리지 않는다(같은 이름의 worktree가 새로 생긴다).
+    if (m.type === "worktrees" && !m.error) {
+      const names = new Set(m.list.map((x) => x.name));
+      const kept = closedChats.get(m.workspaceId)?.filter((c) => !c.worktree || names.has(c.worktree));
+      if (kept) closedChats.set(m.workspaceId, kept);
     }
     if (m.type === "workspace.closed") useTerminals.getState().forgetWorkspace(m.workspaceId);
     const before = get().chats;
@@ -1907,8 +1918,23 @@ export const useStore = create<State & Actions>((set, get) => {
     closeChat(chatId) {
       const w = activeWorkspaceView(get());
       if (!w) return;
+      closedChats.set(w.id, [...(closedChats.get(w.id) ?? []), savedChat(get(), w.id, chatId)].slice(-CLOSED_KEPT));
       socket?.send({ type: "chat.close", workspaceId: w.id, chatId });
       dispatch({ type: "local.chat.closed", workspaceId: w.id, chatId });
+    },
+    reopenChat() {
+      const w = activeWorkspaceView(get());
+      const stack = w && closedChats.get(w.id);
+      const saved = stack?.at(-1);
+      const harness = saved?.harness ?? get().harness;
+      if (!w || !stack || !saved || !harness) return;
+      stack.pop();
+      // 마지막 탭을 닫으면 기본 채팅이 그 자리를 채운다. 같은 id가 이미 열려 있으면 새 id로 연다.
+      let id = saved.id;
+      while (w.chats.includes(id)) id = `c${++chatSeq}`;
+      dispatch({ type: "local.chats.restore", workspaceId: w.id, list: [{ ...saved, id }], active: id });
+      reopenChats(get(), w.id, harness).filter((o) => o.chatId === id).forEach((o) => socket?.send(o));
+      dispatch({ type: "local.revealed" });
     },
     configureChat(settings, chatId) {
       const w = activeWorkspaceView(get());

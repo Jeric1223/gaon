@@ -105,6 +105,13 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
             if (text.includes("[[ship]]")) fakeRepo(o.cwd);
             items.push({ type: "user", text, ...(uuid ? { uuid } : {}) });
             if (uuid) yield { type: "checkpoint", uuid };
+            // 접힌 도구 줄: 펼쳐야 보이는 입력(description)을 남긴다.
+            if (text.includes("[[tool]]")) {
+              const input = { command: "ls", description: "숨은낱말" };
+              items.push({ type: "tool", name: "Bash", status: "completed", input });
+              yield { type: "tool", id: "t1", name: "Bash", status: "started", input };
+              yield { type: "tool", id: "t1", name: "Bash", status: "completed" };
+            }
             for await (const chunk of answer(text, reply)) {
               items.push({ type: "text", text: chunk });
               yield { type: "text", text: chunk };

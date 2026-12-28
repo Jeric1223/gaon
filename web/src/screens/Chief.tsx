@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Briefcase } from "lucide-react";
 import { CHIEF_TEXT_MAX, type ChiefControl } from "../../../shared/protocol";
 import { Button } from "@/components/ui/button";
 import { ChiefDraftCard, CompareButton } from "../components/ChiefDraftCard";
 import { ChiefCompareDialog } from "../components/SquadCompareDialog";
 import { ChatMarkdown } from "../components/ChatMarkdown";
+import { Mascot } from "../components/Mascot";
 import { windowFocused } from "../notify";
 import { useStore } from "../store";
 
 const ACTION = { pause: "일시정지", resume: "재개", stop: "중단" } as const;
+/** 빈 대화에서 누르면 입력창에 채운다(바로 보내지는 않는다). */
+const SUGGESTIONS = ["지금 뭐 돌고 있어?", "멈춘 목표 있어?", "오늘 끝난 일 알려 줘"];
 
 /** 비서가 고른 일시정지·재개·중단. 눌러야 실행된다. */
 function ControlCard({ card, disabled, onSend }: { card: ChiefControl; disabled: boolean; onSend(id: string): void }) {
@@ -76,12 +78,25 @@ export function Chief() {
   return (
     <section className="chief" aria-label="비서">
       <header className="chief-head">
-        <Briefcase size={14} aria-hidden />
-        <b>비서</b>
-        <small>모든 프로젝트를 읽어서 답합니다. 파일을 고치지 않고, 목표는 카드의 "시작"을 눌러야 돕니다.</small>
+        <Mascot size={36} />
+        <div>
+          <b>비서</b>
+          <small>모든 프로젝트를 읽어서 답합니다. 파일을 고치지 않고, 목표는 카드의 "시작"을 눌러야 돕니다.</small>
+        </div>
       </header>
       <div className="chief-log" aria-live="polite">
-        {items.length === 0 && !busy && <p className="chief-empty">“지금 뭐 돌고 있어?”처럼 물어보세요.</p>}
+        {items.length === 0 && !busy && (
+          <div className="chief-empty">
+            <Mascot size={72} />
+            <p className="title">무엇을 도와드릴까요?</p>
+            <p>여러 프로젝트의 상태를 묻거나, 목표를 맡겨 보세요.</p>
+            <div className="chief-suggest">
+              {SUGGESTIONS.map((text) => (
+                <button key={text} type="button" onClick={() => (setChiefDraft(text), input.current?.focus())}>{text}</button>
+              ))}
+            </div>
+          </div>
+        )}
         {items.map((item, i) =>
           item.type === "draft" ? (
             chief?.drafts[item.draftId ?? ""] && <ChiefDraftCard key={item.draftId} draft={chief.drafts[item.draftId!]!} projects={chief.projects} compare={chief.compares?.[chief.drafts[item.draftId!]!.goalId ?? ""]} onCompare={setComparing} />
@@ -115,12 +130,15 @@ export function Chief() {
           ) : item.type === "control" ? (
             chief?.controls[item.controlId!] && <ControlCard key={item.controlId} card={chief.controls[item.controlId!]!} disabled={!connected} onSend={sendControl} />
           ) : item.type === "assistant" ? (
-            <div key={i} className="chief-answer"><ChatMarkdown text={item.text} /></div>
+            <div key={i} className="chief-answer">
+              <Mascot size={32} />
+              <div className="chief-bubble"><ChatMarkdown text={item.text} /></div>
+            </div>
           ) : (
             <p key={i} className={`chief-${item.type}`}>{item.text}</p>
           ),
         )}
-        {busy && <p className="chief-tool">답하는 중…</p>}
+        {busy && <p className="chief-tool chief-typing">답하는 중…</p>}
         <div ref={end} />
       </div>
       {comparing && compared && <ChiefCompareDialog key={comparing} goalId={comparing} {...compared} onClose={() => setComparing(undefined)} />}

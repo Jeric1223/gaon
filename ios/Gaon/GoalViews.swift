@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// 채팅 위의 목표 카드: 상태·목표·지금 하는 일, 펼치면 목표 전문과 진행 타임라인·지난 목표. 덧붙이기는 맥에서만 한다.
+/// 채팅 위의 목표 카드: 상태·목표·지금 하는 일, 펼치면 목표 전문과 진행 타임라인·지난 목표. 원격 제어를 허용한 폰은 할 일을 덧붙인다.
 struct GoalBar: View {
     let goal: GoalState
     @Environment(GaonModel.self) private var model
     @State private var open = false
     @State private var stopping = false
     @State private var closed = false
+    @State private var adding = false
+    @State private var extra = ""
 
     var body: some View { if !(closed && goal.finished) { card } }
 
@@ -16,6 +18,7 @@ struct GoalBar: View {
             if let now = goal.nowLine { Text(now).font(.footnote).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading) }
             meta
             if goal.question != nil { GoalAnswer(goal: goal) }
+            if adding, canAdd { addBox }
             if open { detail }
         }
         .padding(Space.l)
@@ -53,6 +56,7 @@ struct GoalBar: View {
             }
             .buttonStyle(.plain)
             HStack(spacing: 0) {
+                if canAdd { action("할 일 추가", "plus") { adding.toggle() } }
                 if goal.goal.status == "paused" { action("재개", "play.fill") { model.control(goal, "resume") } }
                 else if !goal.finished { action("일시정지", "pause.fill") { model.control(goal, "pause") } }
                 if goal.finished { Button { closed = true } label: { Image(systemName: "xmark").font(.footnote).iconTap() }.buttonStyle(.borderless).accessibilityLabel("목표 닫기") }
@@ -61,6 +65,19 @@ struct GoalBar: View {
                     .buttonStyle(.borderless)
                     .accessibilityLabel(open ? "진행 상황 접기" : "진행 상황 보기")
             }
+        }
+    }
+
+    private var canAdd: Bool { model.controlAllowed && !goal.finished }
+
+    private var addBox: some View {
+        let text = extra.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: Space.m) {
+            TextField("추가할 일", text: $extra, axis: .vertical).lineLimit(1...5).textFieldStyle(.roundedBorder)
+                .accessibilityLabel("목표에 추가할 일")
+            Button("추가") { model.addToGoal(goal, text); extra = ""; adding = false }
+                .buttonStyle(.borderedProminent)
+                .disabled(text.isEmpty || text.utf16.count > 2000 || model.link != .online)
         }
     }
 

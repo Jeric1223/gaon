@@ -166,11 +166,19 @@ function goalRefine(m: Raw): ClientMsg {
   return { type: "goal.refine", workspaceId: str(m.workspaceId, MAX_PATH, "워크스페이스가"), id: str(m.id, MAX_ID, "요청이"), text };
 }
 
+/** 도는 목표에 일 덧붙이기. 비서가 그대로 지시로 삼으므로 목표 시작과 같은 허용을 본다. */
+function goalAdd(m: Raw): ClientMsg {
+  const text = str(m.text, 2_000, "추가할 일이");
+  if (!text.trim()) return bad("추가할 일이");
+  return { type: "goal.add", goalId: goalId(m), text };
+}
+
 /** 원격 제어를 허용한 폰만 보내는 것. 같은 이름의 COMMANDS보다 먼저 본다. */
 const CONTROL: Partial<Record<ClientMsg["type"], (m: Raw) => ClientMsg>> = {
   "chat.configure": configure,
   "goal.start": goalStart,
   "goal.refine": goalRefine,
+  "goal.add": goalAdd,
 };
 
 /** 이 폰에 따로 허용한 것. 모두 기본은 꺼짐. */

@@ -64,6 +64,11 @@ test("도구 상세·명령 목록·권한 답·목표의 모양을 확인한다
     expect(ok({ type, goalId: "g", force: true }) as unknown).toEqual({ type, goalId: "g" });
     no({ type });
   }
+  // 덧붙이기는 원격 제어를 허용한 폰만 한다.
+  const add = { type: "goal.add", goalId: "g", text: "환불도" };
+  expect(() => phoneCommand(add)).toThrow("폰에서 쓸 수 없는 명령");
+  expect(phoneCommand(add, { control: true }) as unknown).toEqual(add);
+  for (const text of [undefined, "", "  ", "x".repeat(2_001)]) expect(() => phoneCommand({ ...add, text }, { control: true })).toThrow();
   expect(ok({ type: "goal.reply", goalId: "g", text: " 네 " }) as unknown).toEqual({ type: "goal.reply", goalId: "g", text: "네" });
   for (const text of [undefined, "", "  ", 3, "x".repeat(10_001)]) no({ type: "goal.reply", goalId: "g", text });
 });

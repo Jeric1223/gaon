@@ -623,6 +623,11 @@ final class GaonModel {
         command(chat, ["type": "goal.refine", "workspaceId": chat.workspaceId, "id": id, "text": text])
     }
 
+    /// 끝나지 않은 목표에 일을 덧붙인다. 붙은 것은 goal.update로 온다.
+    func addToGoal(_ goal: GoalState, _ text: String) {
+        command(connId: goal.connId, ["type": "goal.add", "goalId": goal.id, "text": text])
+    }
+
     /// action: pause, resume, stop.
     func control(_ goal: GoalState, _ action: String) {
         command(connId: goal.connId, ["type": "goal.\(action)", "goalId": goal.id])

@@ -20,7 +20,7 @@ bun run desktop     # 웹·메인 빌드 후 Electron 창 실행
 bun run build:app   # dist/*.dmg 생성(임시 서명, 공증 안 함)
 bun run typecheck
 bun test
-bun run test:fast   # 같은 테스트를 4묶음으로 나눠 동시에
+bun run test:fast   # 같은 테스트를 6개씩 동시에
 bun run smoke       # 임시 HOME·가짜 하네스로 앱을 띄워 점검(Chrome 필요)
 bun run check:ui    # 오류 화면·스크롤 동작 점검(Chrome 필요, inspect는 숨긴 Electron 창)
 bun run check:tray  # 임시 HOME의 Electron에서 메뉴 막대·창 닫기·종료 점검(창이 잠깐 뜬다)

@@ -15,6 +15,7 @@ import { usePanes } from "./panes/store";
 import { worktreeTabs } from "./worktreeRemove";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { bypassByDefault, defaultSettings } from "./chatDefaults";
+import { useDismissed } from "./dismissed";
 import { connectSocket } from "./ws";
 import type { Attachment } from "./attach";
 
@@ -1436,6 +1437,7 @@ export const useStore = create<State & Actions>((set, get) => {
     const before = get().chats;
     const reports = m.type === "chief.state" ? newReports(get().chief, m) : [];
     const goals = m.type === "goal.update" || m.type === "goal.list" ? goalChanges(get(), m) : [];
+    if (m.type === "goal.update" || m.type === "goal.list" || m.type === "squad.update" || m.type === "squad.list") useDismissed.getState().sync(m);
     // 서버가 worktree를 지웠다. 그 폴더를 보던 탭을 닫는다(채팅 탭은 서버가 이미 닫았다).
     if (m.type === "worktrees" && m.removed) {
       const { workspaceId, removed } = m;

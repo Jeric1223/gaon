@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { GoalHistory } from "./GoalHistory";
 import type { Goal, Squad } from "../../../shared/protocol";
 import { squadCosts } from "../squad";
+import { goalFinished, useDismissed } from "../dismissed";
 
 const STATUS: Record<Goal["status"], string> = {
   scheduled: "예약됨",
@@ -28,9 +29,9 @@ interface Props {
 /** 채팅 위의 목표 띠: 한 줄 요약, 펼치면 비서의 판단 일지. */
 export function GoalBar({ goal, history = [], onAction, onReply, squad }: Props) {
   const [open, setOpen] = useState(false);
-  const [closed, setClosed] = useState(false);
+  const closed = useDismissed((s) => goal.id in s.goals);
   const [answer, setAnswer] = useState("");
-  const finished = goal.status === "done" || goal.status === "stopped" || goal.status === "failed";
+  const finished = goalFinished(goal);
   if (closed && finished) return null;
   return (
     <div className="goal-bar" aria-label="목표">
@@ -50,7 +51,7 @@ export function GoalBar({ goal, history = [], onAction, onReply, squad }: Props)
           <Button variant="ghost" size="icon-xs" aria-label="일시정지" tooltip="일시정지(지금 턴은 마저 끝냅니다)" onClick={() => onAction(goal.id, "pause")}><Pause /></Button>
         ) : null}
         {finished ? (
-          <Button variant="ghost" size="icon-xs" aria-label="닫기" onClick={() => setClosed(true)}><X /></Button>
+          <Button variant="ghost" size="icon-xs" aria-label="닫기" onClick={() => useDismissed.getState().closeGoal(goal)}><X /></Button>
         ) : (
           <Button variant="ghost" size="icon-xs" aria-label="중단" tooltip="중단(지금 턴도 멈춥니다)" onClick={() => onAction(goal.id, "stop")}><Square /></Button>
         )}
@@ -88,7 +89,7 @@ export function GoalBar({ goal, history = [], onAction, onReply, squad }: Props)
           ))}
         </ol>
       )}
-      {open && <GoalHistory goals={history} />}
+      {open && <GoalHistory workspaceId={goal.workspaceId} goals={history} />}
     </div>
   );
 }

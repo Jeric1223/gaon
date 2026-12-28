@@ -3,6 +3,7 @@ import { Pause, Play, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Goal, Squad, SquadOptions, SquadTask } from "../../../shared/protocol";
 import { squadCosts } from "../squad";
+import { squadFinished, useDismissed } from "../dismissed";
 import { budgetBlock } from "../budget";
 import { forget, keep, peek } from "../kept";
 import { BudgetNote, useLeftUsd } from "./BudgetNote";
@@ -45,17 +46,15 @@ function Budget({ cap, used, onLower, onLeave, children }: { cap: number | undef
 
 /** 분업 띠: 하위 작업 목록 승인, 진행 상황, 하위 작업별 비용과 합계, 종합 판단. */
 export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
-  const [closed, setClosed] = useState(false);
   const [was] = useState(() => peek<{ draft: { name: string; text: string }[]; autonomy: Goal["autonomy"]; verify: string; maxUsd: string }>(`squad:${squad.id}`));
   useEffect(() => forget(`squad:${squad.id}`), [squad.id]);
   const [draft, setDraft] = useState(() => was?.draft ?? squad.tasks.map(({ name, text }) => ({ name, text })));
   const [maxUsd, setMaxUsd] = useState(was?.maxUsd ?? (squad.maxUsd === undefined ? "" : String(squad.maxUsd)));
-  const finished = squad.status === "done" || squad.status === "partial" || squad.status === "stopped" || squad.status === "failed";
+  const finished = squadFinished(squad);
   const [autonomy, setAutonomy] = useState<Goal["autonomy"]>(was?.autonomy ?? "ask-user");
   const [verify, setVerify] = useState(was?.verify ?? "");
   const [comparing, setComparing] = useState<string | null>(null);
   const task = squad.tasks.find((t) => t.id === comparing);
-  if (closed && finished) return null;
   const costs = squadCosts(squad, goals);
   const approving = squad.status === "awaiting-approval";
   return (
@@ -70,7 +69,7 @@ export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
           <Button variant="ghost" size="icon-xs" aria-label="분업 일시정지" tooltip="일시정지(도는 턴은 마저 끝냅니다)" onClick={() => onAction(squad.id, "pause")}><Pause /></Button>
         ) : null}
         {finished ? (
-          <Button variant="ghost" size="icon-xs" aria-label="분업 닫기" onClick={() => setClosed(true)}><X /></Button>
+          <Button variant="ghost" size="icon-xs" aria-label="분업 닫기" onClick={() => useDismissed.getState().closeSquad(squad)}><X /></Button>
         ) : (
           <Button variant="ghost" size="icon-xs" aria-label="분업 중단" tooltip="중단(도는 하위 작업도 멈춥니다)" onClick={() => onAction(squad.id, "stop")}><Square /></Button>
         )}

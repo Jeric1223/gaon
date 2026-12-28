@@ -15,7 +15,8 @@ import { GoalBar } from "../components/GoalBar";
 import { GoalStartBox } from "../components/GoalStartBox";
 import { forget, peek } from "../kept";
 import { SquadBar } from "../components/SquadBar";
-import { latestSquad, squadOfGoal } from "../squad";
+import { squadOfGoal } from "../squad";
+import { shownSquad, useDismissed } from "../dismissed";
 import { GoalHistory } from "../components/GoalHistory";
 import { FileMenu, SessionMenu, SlashMenu } from "../components/SlashMenu";
 import { latestTodos, parseQuestions } from "../tools";
@@ -251,7 +252,9 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   }, [draftKey]);
   const goal = s.goals[draftKey];
   // 분업은 워크스페이스 단위라 그 워크스페이스의 어느 채팅에서도 보인다.
-  const squad = latestSquad(s.squads[w?.id ?? ""]);
+  const openedSquad = useDismissed((d) => d.opened[w?.id ?? ""]);
+  const closedSquads = useDismissed((d) => d.squads);
+  const squad = shownSquad(s.squads[w?.id ?? ""], openedSquad, closedSquads);
   const submit = () => {
     const g = harness === "claude" ? goalQuery(text.trim()) : null;
     if (g !== null) {
@@ -381,7 +384,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             ))}
           </ul>
         )}
-        {goalDraft !== null && <GoalHistory goals={s.goalHistory[activeWorkspaceView(s)?.id ?? ""] ?? []} />}
+        {goalDraft !== null && w && <GoalHistory workspaceId={w.id} goals={s.goalHistory[w.id] ?? []} />}
         {goalDraft !== null && (
           <GoalStartBox
             text={goalDraft}

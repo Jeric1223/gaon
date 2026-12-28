@@ -1,4 +1,5 @@
 import { Check } from "lucide-react";
+import { Mascot } from "../components/Mascot";
 import { BRAND } from "../../../shared/brand";
 import { cn } from "@/lib/class-names";
 import { useStore } from "../store";
@@ -16,7 +17,7 @@ export function Start() {
   return (
     <div className="start">
       <div className="start-head">
-        <div className="start-mark" aria-hidden>{BRAND.name.slice(0, 1)}</div>
+        <Mascot size={48} className="start-mark" />
         <div>
           <h2>{BRAND.name}</h2>
           <p>Claude Code 위에서 채팅·터미널·Git을 한 화면에 둡니다. 두 단계면 시작합니다.</p>

@@ -117,7 +117,7 @@ input:where(:not([data-slot])), textarea:where(:not([data-slot])) { font: inheri
 input:where(:not([data-slot])):focus-visible, textarea:where(:not([data-slot])):focus-visible, button:where(:not([data-slot])):focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 /* 앱 틀: 레일·사이드바는 물든 바깥 틀(--frame) 위에 테두리 없이 놓이고, 작업 영역(main)과 오른쪽 패널은 둥근 패널로 뜬다. */
-.shell { display: grid; grid-template-columns: 48px 232px 1fr; grid-template-rows: minmax(0, 1fr) 24px; height: 100vh; background: var(--frame); }
+.shell { display: grid; grid-template-columns: 48px var(--side-w, 232px) 1fr; grid-template-rows: minmax(0, 1fr) 24px; height: 100vh; background: var(--frame); }
 /* 상태 표시줄: 틀 위에 얹는 한 줄. 모든 열을 가로지른다. */
 .status-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 2px; padding: 0 8px; font-size: var(--text-caption); color: var(--muted-foreground); font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; white-space: nowrap; }
 .status-item { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border-radius: var(--r-xs); background: none; color: inherit; font: inherit; border: 0; text-decoration: none; }
@@ -135,7 +135,10 @@ button.status-item:focus-visible, a.status-item:focus-visible { outline: 2px sol
 .rail { display: flex; flex-direction: column; align-items: center; padding-top: 10px; gap: 8px; }
 .rail .mark { width: 28px; height: 28px; border-radius: var(--r-md); display: grid; place-items: center; font-weight: 600; background: var(--gaon); color: var(--gaon-foreground); box-shadow: 0 1px 2px rgb(20 28 60 / .2); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); } .dot.on { background: var(--ok); }
-aside.side { padding: 12px 8px 8px 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+aside.side { padding: 12px 8px 8px 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; position: relative; }
+.side-resize { position: absolute; top: 0; bottom: 0; right: 0; width: 6px; cursor: col-resize; touch-action: none; border-radius: var(--r-xs); }
+.side-resize:hover, .side-resize:active { background: var(--border); }
+.side-resize:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 aside.side h1 { font-size: var(--text-title); font-weight: 600; margin: 0; padding: 0 8px; letter-spacing: -0.01em; }
 .ok { color: var(--ok); } .bad { color: var(--bad); } .ws { word-break: break-all; }
 /* 셸이 끝난 터미널 칸: 아래쪽에 띠로 알리고 다시 시작·닫기. 지난 출력은 그대로 보인다. */
@@ -472,13 +475,13 @@ aside.side form.new-pack input { flex: 1; min-width: 0; }
 .chat.dragging .composer { outline: 2px dashed var(--ring); outline-offset: 2px; }
 
 /* Git 패널(오른쪽). diff 줄 구조·색은 ruri(MIT) styles.css의 .diff-* 를 참고. */
-.shell.with-side { grid-template-columns: 48px 232px 1fr 340px; }
+.shell.with-side { grid-template-columns: 48px var(--side-w, 232px) 1fr 340px; }
 .shell.no-side { grid-template-columns: 48px 1fr; }
 .shell.no-side.with-side { grid-template-columns: 48px 1fr 340px; }
 aside.side[hidden] { display: none; }
 /* 좁은 창(작업 칸이 640px 아래로 줄어드는 폭): 오른쪽 패널은 작업 칸 위에 띄워 채팅 폭을 지킨다. */
 @media (max-width: 1280px) {
-  .shell.with-side { grid-template-columns: 48px 232px 1fr; }
+  .shell.with-side { grid-template-columns: 48px var(--side-w, 232px) 1fr; }
   .shell.no-side.with-side { grid-template-columns: 48px 1fr; }
   .shell.with-side > .git-panel { position: fixed; top: 0; right: 0; bottom: 24px; width: min(340px, 90vw); z-index: 5; box-shadow: var(--shadow-dialog); }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { Briefcase, FolderTree, GitBranch, PanelLeft, Settings as SettingsIcon, SquareTerminal } from "lucide-react";
 import { BRAND } from "../../shared/brand";
 import { Button } from "@/components/ui/button";
@@ -24,7 +24,7 @@ import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
 import { fileRootOf, useStore } from "./store";
 import { Tip } from "./components/Tip";
 import { useTerminals } from "./terminal/store";
-import { useShellUi } from "./shellUi";
+import { SIDEBAR_WIDTH, useShellUi } from "./shellUi";
 
 // 레일은 물든 틀 위라 accent 덧칠이 거의 안 보인다. 켜진 버튼은 패널과 같은 바탕으로 띄운다.
 const RAIL_PRESSED = "aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs";
@@ -34,7 +34,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   const [pickerOpen, setPickerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
-  const { panel, setPanel, sidebarHidden, toggleSidebar } = useShellUi();
+  const { panel, setPanel, sidebarHidden, toggleSidebar, sidebarWidth, setSidebarWidth } = useShellUi();
   // 일반 채팅에는 폴더 도구(터미널·팩·Git·파일)를 보이지 않는다.
   const folder = activeWorkspace && !workspaces.find((w) => w.id === activeWorkspace)?.chat ? activeWorkspace : null;
   const showGit = panel === "git" && !!folder;
@@ -88,6 +88,17 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
     return () => window.removeEventListener("keydown", onKey);
   }, [jumpOpen]);
 
+  const onResizeSidebar = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    const left = handle.parentElement!.getBoundingClientRect().left;
+    const move = (ev: globalThis.PointerEvent) => setSidebarWidth(ev.clientX - left);
+    handle.setPointerCapture(e.pointerId);
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("lostpointercapture", () => handle.removeEventListener("pointermove", move), { once: true });
+  };
+
   const onAdd = async () => {
     if (hasNativeFolderPicker()) {
       const dir = await pickFolderNative();
@@ -98,7 +109,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   };
 
   return (
-    <div className={cn("shell", (showGit || showFiles) && "with-side", sidebarHidden && "no-side")}>
+    <div className={cn("shell", (showGit || showFiles) && "with-side", sidebarHidden && "no-side")} style={{ "--side-w": `${sidebarWidth}px` } as CSSProperties}>
       <nav className="rail" aria-label={BRAND.name}>
         <div className="mark">{BRAND.name.slice(0, 1)}</div>
         <span className={connected ? "dot on" : "dot"} title={connected ? "연결됨" : "서버에 연결 중…"} />
@@ -143,6 +154,25 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
             </button>
           </Tip>
         </div>
+        <div
+          className="side-resize"
+          role="separator"
+          aria-label="사이드바 폭"
+          aria-orientation="vertical"
+          aria-valuenow={sidebarWidth}
+          aria-valuemin={SIDEBAR_WIDTH.min}
+          aria-valuemax={SIDEBAR_WIDTH.max}
+          tabIndex={0}
+          title="끌어서 폭 조절 · 두 번 눌러 기본 폭"
+          onPointerDown={onResizeSidebar}
+          onDoubleClick={() => setSidebarWidth(SIDEBAR_WIDTH.default)}
+          onKeyDown={(e) => {
+            const step = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0;
+            if (!step) return;
+            e.preventDefault();
+            setSidebarWidth(sidebarWidth + step);
+          }}
+        />
       </aside>
       <main>
         {/* 비서를 보는 동안에도 아래 화면은 그대로 두되, 키보드가 닿지 않게 한다. */}

@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { USER_PAUSE } from "../../shared/goalNotice";
-import type { Goal, GoalStart } from "../../shared/protocol";
+import type { Goal, GoalStart, UsageLimits } from "../../shared/protocol";
 import type { PermissionReply } from "../harness/manager";
 import { LimitError, type GoalLimits } from "../chief/limits";
 import { oneLine } from "../chief/projects";
 import { data, fitsJudge, type Judge } from "./judge";
+import { LIMIT_REASON, realClock, waitForReset, type Clock } from "./limitResume";
 import { needsHuman } from "./risk";
 import type { GoalStore } from "./store";
 import type { CheckResult } from "./verify";
@@ -25,7 +26,13 @@ export interface GoalHost {
   diffStat(cwd: string): Promise<string>;
   changed(goal: Goal): void;
   verify(cwd: string, command: string, signal: AbortSignal): Promise<CheckResult>;
+  /** 한도를 낸 쪽(작업 턴·비서 판단)의 사용량. 알 수 없으면 null. 없으면 자동으로 재개하지 않는다. */
+  usage?(goal: Goal, from: LimitFrom): Promise<UsageLimits | null>;
+  /** 한도가 풀려 재개한다. 채팅 확인처럼 수동 재개의 검사를 거친다. 없으면 resume. */
+  resume?(goalId: string): Promise<void>;
 }
+
+export type LimitFrom = "turn" | "judge";
 
 /** 목표 하나의 실행 상태(저장하지 않는다). */
 interface Run {
@@ -44,6 +51,8 @@ interface Run {
   turn?: boolean;
   /** 예약 시작 타이머. */
   timer?: ReturnType<typeof setTimeout>;
+  /** 한도가 풀리기를 기다리는 중이면 그 취소. */
+  limit?: () => void;
 }
 
 /** 비서가 돌리는 채팅의 목표. 채팅 id는 호스트가 정한다(chief/host.ts). */
@@ -67,7 +76,7 @@ export class GoalRunner {
   private runs = new Map<string, Run>();
   /** 재개하는 중인 목표. 두 창에서 동시에 눌러도 한 번만 돌린다. */
   private resuming = new Set<string>();
-  constructor(private store: GoalStore, private judge: Judge, private host: GoalHost, private now: () => number = Date.now, private limits?: GoalLimits) {}
+  constructor(private store: GoalStore, private judge: Judge, private host: GoalHost, private now: () => number = Date.now, private limits?: GoalLimits, private clock: Clock = realClock) {}
 
   /** 상한을 확인하고 save한다. 확인과 저장 사이에 다른 시작이 끼지 않는다. 막히면 이유를 돌려주고 저장하지 않는다. */
   private async admit(goal: Goal, save: () => Promise<void>): Promise<LimitError | undefined> {
@@ -252,15 +261,60 @@ export class GoalRunner {
     const run = this.run(id);
     run.gen++;
     clearTimeout(run.timer);
+    run.limit?.();
+    run.limit = undefined;
     run.check?.abort();
   }
 
-  async pause(id: string, reason: string): Promise<void> {
+  /** 한도가 풀리면 재개하려고 기다리는 중(시각을 알아내는 중 포함). */
+  private awaitingReset(goal: Goal): boolean {
+    return goal.resumeAt !== undefined || !!this.runs.get(goal.id)?.limit;
+  }
+
+  private waitReset(id: string, from: LimitFrom): void {
+    const usage = this.host.usage?.bind(this.host);
+    if (!usage) return;
+    const run = this.run(id);
+    const { gen } = run;
+    run.limit = waitForReset({
+      clock: this.clock,
+      lookup: async () => usage(await this.get(id), from),
+      scheduled: async (at) => {
+        const goal = await this.get(id);
+        if (run.gen !== gen || goal.status !== "paused") return;
+        goal.resumeAt = at;
+        await this.save(goal);
+      },
+      fire: () => this.resumeAfterReset(id, gen),
+    });
+  }
+
+  private async resumeAfterReset(id: string, gen: number): Promise<void> {
+    const goal = await this.get(id);
+    // 다른 창에서 일시정지·중단했으면 gen은 그대로여도 예정 시각이 지워져 있다.
+    if (this.run(id).gen !== gen || goal.status !== "paused" || goal.resumeAt === undefined) return;
+    this.run(id).limit = undefined;
+    try {
+      await (this.host.resume ? this.host.resume(id) : this.resume(id));
+    } catch (e) {
+      const now = await this.get(id);
+      if (now.status !== "paused") return;
+      delete now.resumeAt;
+      now.pauseReason = `자동 재개하지 못했습니다: ${e instanceof Error ? e.message : String(e)}`;
+      await this.save(now);
+    }
+  }
+
+  /** limit을 주면 한도가 풀릴 때 자동으로 재개한다. */
+  async pause(id: string, reason: string, limit?: LimitFrom): Promise<void> {
     const goal = await this.get(id);
     if (FINISHED.has(goal.status)) return;
     this.cancel(id);
     goal.status = "paused";
     goal.pauseReason = reason;
+    delete goal.resumeAt;
+    // 저장을 기다리는 사이의 개입도 취소할 수 있게 먼저 건다.
+    if (limit) this.waitReset(id, limit);
     await this.save(goal);
   }
 
@@ -271,6 +325,7 @@ export class GoalRunner {
     for (const c of this.run(id).judging) c.abort();
     goal.status = "stopped";
     goal.question = undefined;
+    delete goal.resumeAt;
     await this.save(goal);
   }
 
@@ -288,6 +343,8 @@ export class GoalRunner {
   private async restart(id: string, lastReply?: string): Promise<void> {
     const goal = await this.get(id);
     if (goal.status !== "paused") return;
+    this.cancel(id);
+    delete goal.resumeAt;
     const run = this.run(id);
     run.errors = 0;
     if (!run.lastReply && lastReply) run.lastReply = lastReply;
@@ -295,7 +352,6 @@ export class GoalRunner {
     goal.question = undefined;
     // 아직 시작하지 않은 반복 목표는 바로 돌리지 않고 다음 시각에 다시 건다.
     if (goal.repeat && goal.startAt !== undefined && goal.waiting) {
-      this.cancel(id);
       goal.startAt = this.nextAt(goal.startAt);
       goal.status = "scheduled";
       await this.save(goal);
@@ -343,7 +399,7 @@ export class GoalRunner {
     if (!goal) return;
     this.run(goal.id).userNotes.push(text);
     // 예약은 사용자가 그 전에 채팅을 써도 남긴다.
-    if (goal.status !== "paused" && goal.status !== "scheduled") await this.pause(goal.id, USER_PAUSE.intervene);
+    if ((goal.status !== "paused" && goal.status !== "scheduled") || this.awaitingReset(goal)) await this.pause(goal.id, USER_PAUSE.intervene);
   }
 
   /** 사용자가 직접 돌린 턴의 답도 다음 판단에 보이게 한다. */
@@ -355,7 +411,7 @@ export class GoalRunner {
   /** 그 채팅의 목표가 돌고 있으면 일시정지한다. */
   async halt(workspaceId: string, chatId: string, reason: string): Promise<void> {
     const goal = await this.active(workspaceId, chatId);
-    if (goal && MOVING.has(goal.status)) await this.pause(goal.id, reason);
+    if (goal && (MOVING.has(goal.status) || this.awaitingReset(goal))) await this.pause(goal.id, reason);
   }
 
   /** 목표를 찾는다. 없으면 throw. */
@@ -370,7 +426,16 @@ export class GoalRunner {
 
   /** 이 실행기가 돌리던 목표를 모두 멈춘다. */
   async closeAll(reason: string): Promise<void> {
-    for (const goal of await this.store.all()) if (this.runs.has(goal.id) && (MOVING.has(goal.status) || goal.status === "scheduled")) await this.pause(goal.id, reason);
+    for (const goal of await this.store.all()) {
+      if (!this.runs.has(goal.id)) continue;
+      if (MOVING.has(goal.status) || goal.status === "scheduled") await this.pause(goal.id, reason);
+      else if (goal.status === "paused" && this.awaitingReset(goal)) {
+        // 멈춘 이유는 두고 예약만 지운다.
+        this.cancel(goal.id);
+        delete goal.resumeAt;
+        await this.save(goal);
+      }
+    }
   }
 
   /** 작업 채팅의 권한·질문 요청. null이면 사람에게 묻는다. */
@@ -470,7 +535,8 @@ export class GoalRunner {
         if (run.gen !== gen) return await this.save(goal);
         run.lastReply = turn.reply;
         if (turn.interrupted) return await this.pause(goal.id, USER_PAUSE.interrupt);
-        if (turn.error && turn.error !== "failed") return await this.pause(goal.id, turn.error === "limit" ? "사용량 한도" : turn.error === "needs-login" ? "로그인 필요" : "작업 채팅 실행 거부");
+        if (turn.error === "limit") return await this.pause(goal.id, LIMIT_REASON, "turn");
+        if (turn.error && turn.error !== "failed") return await this.pause(goal.id, turn.error === "needs-login" ? "로그인 필요" : "작업 채팅 실행 거부");
         run.errors = turn.error ? run.errors + 1 : 0;
         if (run.errors >= 3) {
           goal.status = "failed";
@@ -481,7 +547,8 @@ export class GoalRunner {
     } catch (e) {
       await this.spend(goal, costOf(e));
       if (unknownOf(e)) await this.spendUnknown(goal);
-      if (run.gen === gen) await this.pause(goal.id, e instanceof Error ? e.message : String(e));
+      const reason = e instanceof Error ? e.message : String(e);
+      if (run.gen === gen) await this.pause(goal.id, reason, reason === LIMIT_REASON ? "judge" : undefined);
     }
   }
 }

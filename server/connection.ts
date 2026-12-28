@@ -24,6 +24,7 @@ import { gitDiff, gitDiffAll, gitImageDiff, gitStatus, root as gitRoot } from ".
 import { changeSummary } from "./goal/changes";
 import type { Judge } from "./goal/judge";
 import { byChief, GoalRunner, type TurnResult } from "./goal/runner";
+import type { Clock } from "./goal/limitResume";
 import { type Planner, SetupFailed, SquadRunner, type Synth } from "./goal/squad";
 import { GoalStore, SquadStore } from "./goal/store";
 import { APP_PAUSE, USER_PAUSE } from "../shared/goalNotice";
@@ -88,6 +89,8 @@ export interface ConnectionDeps {
   spawnPty?: SpawnPty;
   /** Claude 요금제 사용량 조회. 없으면 usage.get을 무시한다. */
   usage?: () => Promise<UsageLimits | null>;
+  /** 한도 자동 재개가 보는 시계. 테스트가 바꾼다. */
+  clock?: Clock;
   /** 터미널 모양(iTerm 프로필). 없으면 term.profile.get에 null을 보낸다. */
   termProfile?: () => Promise<TermProfile | null>;
   /** ~/.ssh/config 내용(원격 터미널 Host 목록). 없으면 집 폴더의 파일을 읽는다. */
@@ -151,7 +154,7 @@ export interface ConnectionDeps {
  * 앱(데스크톱·개발 서버)이 반드시 넘겨야 하는 의존성. 빠지면 typecheck가 실패한다 — 선택 항목이라 조용히 꺼지는 일이 없게.
  * 여기서 빼는 것은 Connection의 기본값을 그대로 쓰거나 테스트만 바꿔 끼우는 것뿐이다. ConnectionDeps에 새로 더한 것은 저절로 필수가 된다.
  */
-export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "recordClock" | "setupTimeoutMs" | "headless">>;
+export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "recordClock" | "clock" | "setupTimeoutMs" | "headless">>;
 
 /** 폰이 붙을 때 보내는 지난 대화의 채팅당 상한(오래된 것부터 버린다). */
 const MAX_TRANSCRIPT_ITEMS = 500;
@@ -301,12 +304,18 @@ export class Connection {
         },
         diffStat: changeSummary,
         verify: (cwd, command, signal) => runCheck(cwd, command, undefined, undefined, signal),
+        // 리셋 시각은 Claude만 안다. 비서 판단은 늘 Claude지만 작업 턴은 채팅의 에이전트를 본다.
+        usage: async (goal, from) => {
+          if (from === "turn" && this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId)?.harness !== "claude") return null;
+          return (await this.deps.usage?.()) ?? null;
+        },
+        resume: (goalId) => this.resumeAfterLimit(goalId),
         changed: (goal) => {
           this.send({ type: "goal.update", goal });
           void this.squads?.goalChanged(goal).catch((e) => console.error("분업 갱신 실패:", e));
         },
-      }, undefined, deps.limits);
-      if (deps.planner && deps.synth) this.squads = new SquadRunner(deps.squads ?? new SquadStore(), deps.planner, deps.synth, this.squadHost());
+      }, deps.clock?.now, deps.limits, deps.clock);
+      if (deps.planner && deps.synth) this.squads = new SquadRunner(deps.squads ?? new SquadStore(), deps.planner, deps.synth, this.squadHost(), deps.clock?.now, deps.clock);
     }
     // 30초마다 보고 분 단위로 중복을 거른다(타이머가 밀려도 분을 건너뛰지 않게).
     this.scheduleTimer = setInterval(() => void this.scheduleTick(new Date()), 30_000);
@@ -1933,6 +1942,7 @@ export class Connection {
       },
       diffStat: changeSummary,
       changed: (squad) => this.send({ type: "squad.update", squad }),
+      usage: async () => (await this.deps.usage?.()) ?? null,
       spent: (usd) => void this.deps.limits?.spend(usd),
       spentUnknown: (id, maxUsd) => void this.deps.limits?.unknown(id, maxUsd),
     };
@@ -1948,6 +1958,15 @@ export class Connection {
     else host.show(dir, this.screen);
     const workspaceId = this.screen.idFor(dir);
     if (workspaceId !== undefined) this.send({ type: "chief.chat", workspaceId, chatId });
+  }
+
+  /** 한도가 풀려 저절로 재개한다. 분업의 하위 작업은 분업 재개와 같은 길(닫힌 채팅 다시 열기)을 쓴다. */
+  private async resumeAfterLimit(goalId: string): Promise<void> {
+    const goal = await this.goals!.find(goalId);
+    const squad = (await this.squads?.list(goal.workspaceId))?.find((s) => s.tasks.some((t) => t.goalId === goalId));
+    if (!squad) return this.controlGoal(goalId, "resume");
+    if (squad.status !== "running") throw new Error("분업이 멈춰 있습니다");
+    await this.squadHost().resumeGoal(goal, squad.tasks.find((t) => t.goalId === goalId)!);
   }
 
   /** 목표의 일시정지·재개·중단. 화면의 단추와 비서의 명령이 같은 길을 쓴다. 못 하면 던진다. */
@@ -2201,6 +2220,7 @@ export class Connection {
     this.detach?.();
     this.cancelOpening("");
     const terminals = this.terminals.closeAll();
+    await this.squads?.closeAll();
     await this.goals?.closeAll(APP_PAUSE.disconnect);
     for (const w of this.workspaces.values()) await this.closePacks(w);
     await this.closeAllChats();

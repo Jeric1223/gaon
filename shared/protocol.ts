@@ -754,6 +754,8 @@ export interface Goal {
   /** 예약 시각이 아직 오지 않아 한 번도 돌지 않았다. */
   waiting?: boolean;
   status: GoalStatus;
+  /** 사용량 한도로 멈춘 목표를 자동으로 재개하는 시각(epoch ms). */
+  resumeAt?: number;
   pauseReason?: string;
   /** 비서가 ask_user로 물은 질문. */
   question?: string;
@@ -819,6 +821,8 @@ export interface SquadOptions {
   verify?: string;
 }
 export interface Squad extends SquadOptions {
+  /** 사용량 한도가 풀려 종합 판단을 자동으로 다시 하는 시각(epoch ms). */
+  resumeAt?: number;
   id: string;
   workspaceId: string;
   text: string;

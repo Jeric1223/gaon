@@ -11,6 +11,7 @@ import { ContextRing, SessionControls } from "../components/SessionControls";
 import { QuestionCard } from "../components/QuestionCard";
 import { GoalBar } from "../components/GoalBar";
 import { GoalStartBox } from "../components/GoalStartBox";
+import { forget, peek } from "../kept";
 import { SquadBar } from "../components/SquadBar";
 import { latestSquad, squadOfGoal } from "../squad";
 import { GoalHistory } from "../components/GoalHistory";
@@ -234,7 +235,11 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const todos = latestTodos(messages);
   // /goal 뒤에 뜨는 설정 상자에 담아 둔 목표. 채팅을 옮기면 버린다.
   const [goalDraft, setGoalDraft] = useState<string | null>(null);
-  useEffect(() => setGoalDraft(null), [draftKey]);
+  // 상한 설정을 열러 갔다 돌아온 것이면 상자를 다시 연다.
+  useEffect(() => {
+    setGoalDraft(peek<string>(`goal:${draftKey}`) ?? null);
+    forget(`goal:${draftKey}`);
+  }, [draftKey]);
   const goal = s.goals[draftKey];
   // 분업은 워크스페이스 단위라 그 워크스페이스의 어느 채팅에서도 보인다.
   const squad = latestSquad(s.squads[w?.id ?? ""]);
@@ -368,6 +373,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
           <GoalStartBox
             text={goalDraft}
             busy={streaming}
+            keepKey={draftKey}
             onCancel={() => setGoalDraft(null)}
             onStart={(start) => {
               s.startGoal(start, chatId);

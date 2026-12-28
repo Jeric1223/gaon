@@ -247,6 +247,8 @@ export interface State {
   /** 마지막으로 받은 Claude 요금제 사용량과 받은 시각(ms). 조회할 수 없으면 null. */
   usage: { claude: UsageLimits; at: number } | null;
   limits: Extract<ServerMsg, { type: "limits" }> | null;
+  /** 앱 안에서 연 설정 화면의 자리. main.tsx가 받아 열고 비운다. */
+  settingsRequest: "chief" | null;
   /** 총괄 비서 대화(서버가 주인)와 그 화면을 보고 있는지, 쓰던 글. */
   chief: ChiefState | null;
   chiefOpen: boolean;
@@ -451,6 +453,7 @@ export const initialState = (): State => ({
   notice: null,
   usage: null,
   limits: null,
+  settingsRequest: null,
   projects: null,
   stats: null,
   history: {},
@@ -1270,7 +1273,7 @@ interface Actions {
   replyGoal(goalId: string, text: string): void;
   /** 활성 워크스페이스의 목표를 하위 작업으로 나눈다(플래너 모델 1회). */
   planSquad(text: string, maxUsd?: number): void;
-  approveSquad(squadId: string, tasks: { name: string; text: string }[], options?: SquadOptions): void;
+  approveSquad(squadId: string, tasks: { name: string; text: string }[], options?: SquadOptions & { maxUsd?: number | null }): void;
   squadAction(squadId: string, action: "pause" | "resume" | "stop"): void;
   compareSquadTask(squadId: string, taskId: string): void;
   /** 비교에서 본 내용 그대로일 때만 현재 가지에 합친다. */
@@ -1351,6 +1354,9 @@ interface Actions {
   sendControl(controlId: string): void;
   openGoalChat(goalId: string): void;
   setLimits(limits: GoalLimitSettings): void;
+  /** 상한과 오늘 남은 금액을 다시 묻는다. */
+  loadLimits(): void;
+  openSettings(section: "chief" | null): void;
   describeProject(id: string, description: string): void;
   removeProject(id: string): void;
   loadStats(): void;
@@ -2007,6 +2013,8 @@ export const useStore = create<State & Actions>((set, get) => {
       socket?.send({ type: "project.list" });
     },
     setLimits: ({ maxConcurrent, dailyUsd }) => socket?.send({ type: "limits.set", maxConcurrent, dailyUsd }),
+    loadLimits: () => socket?.send({ type: "limits.get" }),
+    openSettings: (settingsRequest) => set({ settingsRequest }),
     describeProject: (id, description) => socket?.send({ type: "project.describe", id, description }),
     removeProject: (id) => socket?.send({ type: "project.remove", id }),
     loadStats: () => socket?.send({ type: "stats.get" }),

@@ -69,7 +69,7 @@ function setup(over: Partial<ConnectionDeps> = {}) {
 test("상한을 읽고 바꾼다. 잘못된 값은 거부하고 그대로 둔다", async () => {
   const t = setup();
   await t.c.handle({ type: "limits.get" });
-  expect(t.last("limits")).toEqual({ type: "limits", maxConcurrent: 3, dailyUsd: 20, spentUsd: 0 });
+  expect(t.last("limits")).toEqual({ type: "limits", maxConcurrent: 3, dailyUsd: 20, spentUsd: 0, leftUsd: 20 });
   await t.c.handle({ type: "limits.set", maxConcurrent: 1, dailyUsd: 5 });
   expect(t.last("limits")).toMatchObject({ maxConcurrent: 1, dailyUsd: 5 });
   await t.c.handle({ type: "limits.set", maxConcurrent: -1, dailyUsd: "많이" } as unknown as ClientMsg);

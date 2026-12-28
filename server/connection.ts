@@ -63,7 +63,7 @@ import { agentCommand, type Command, type SpawnPty, Terminals } from "./terminal
 import { attachPack, createBlankPack, createWorkspace, exportPack, listPackIds, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
 
 import type { AccountStore } from "./accounts";
-import type { GoalLimits } from "./chief/limits";
+import { LimitError, type GoalLimits } from "./chief/limits";
 import type { ProjectStore } from "./chief/projects";
 
 export interface ConnectionDeps {
@@ -229,6 +229,9 @@ class PhoneRefusal extends Error {}
 const TELL_PHONE = new Set<ClientMsg["type"]>(["chat.send", "chat.open", "chat.configure", "chat.tool", "commands.list", "goal.start", "goal.pause", "goal.resume", "goal.stop", "goal.reply", "term.open", "changes.list", "changes.diff"]);
 /** 폰이 새 채팅에서 고를 에이전트(openSession이 여는 것). */
 const PHONE_AGENTS = ["claude", "codex"];
+
+/** 분업 하위 작업의 채팅 id. */
+const squadChat = (squad: { id: string }, task: { name: string }) => `sq-${squad.id.slice(0, 6)}-${task.name}`;
 
 /** WebSocket 한 연결의 상태와 메시지 처리. 전송 수단은 send 콜백으로 주입한다. */
 export class Connection {
@@ -1015,7 +1018,7 @@ export class Connection {
         return;
       }
       case "squad.approve":
-        await this.squads?.approve(msg.squadId, msg.tasks, { autonomy: msg.autonomy, verify: msg.verify });
+        await this.squads?.approve(msg.squadId, msg.tasks, { autonomy: msg.autonomy, verify: msg.verify, maxUsd: msg.maxUsd });
         return;
       case "squad.compare":
       case "squad.merge": {
@@ -1834,8 +1837,14 @@ export class Connection {
       return this.goals;
     };
     return {
+      checkBudget: async (amount) => {
+        const refused = await this.deps.limits?.budgetRefusal((await this.deps.goals?.all()) ?? [], amount);
+        if (refused) throw new LimitError(refused);
+      },
+      checkStart: (squad, maxUsd, ahead) =>
+        goals().precheck({ text: squad.text, maxUsd }, ahead.map((t) => ({ workspaceId: squad.workspaceId, chatId: squadChat(squad, t), maxUsd }))),
       openTask: async (squad, task) => {
-        const chatId = `sq-${squad.id.slice(0, 6)}-${task.name}`;
+        const chatId = squadChat(squad, task);
         // 준비를 물은 채팅은 답한 뒤에 열려 있다. 다시 열면 또 묻게 되므로 그대로 쓴다.
         const ready = this.workspaces.get(squad.workspaceId)?.chats.get(chatId);
         if (ready) return { chatId, cwd: ready.cwd };
@@ -1870,7 +1879,7 @@ export class Connection {
         const w = this.requireWorkspace(workspaceId);
         return this.deps.worktreeRoot ? (await listWorktrees(w.ws.dir, this.deps.worktreeRoot)).map((x) => x.name) : [];
       },
-      cancelOpen: (squad, task) => this.opening.get(this.tkey(squad.workspaceId, `sq-${squad.id.slice(0, 6)}-${task.name}`))?.abort(),
+      cancelOpen: (squad, task) => this.opening.get(this.tkey(squad.workspaceId, squadChat(squad, task)))?.abort(),
       takenBranches: async (workspaceId) => {
         const w = this.requireWorkspace(workspaceId);
         return (await exec(w.ws.dir, ["for-each-ref", "--format=%(refname)", "refs/heads/gaon/"])).split("\n").flatMap((ref) => (ref ? [ref.slice("refs/heads/gaon/".length)] : []));
@@ -1999,7 +2008,11 @@ export class Connection {
       (spentUsd) => ({ spentUsd }),
       (e: Error) => ({ error: e.message }),
     );
-    this.send({ type: "limits", ...settings, ...spent });
+    const left = await limits.leftToday((await this.deps.goals?.all()) ?? []).then(
+      (leftUsd) => ({ leftUsd }),
+      () => ({}), // 장부를 못 읽으면 spent 쪽의 error가 알린다.
+    );
+    this.send({ type: "limits", ...settings, ...spent, ...left });
   }
 
   private lastReply(workspaceId: string, chatId: string): string {

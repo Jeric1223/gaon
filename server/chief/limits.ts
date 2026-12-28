@@ -5,6 +5,9 @@ import { readJson, serial, writeJson } from "./jsonFile";
 
 export const DEFAULT_LIMITS: GoalLimitSettings = { maxConcurrent: 3, dailyUsd: 20 };
 const WHERE = "설정 → 비서에서 바꿀 수 있습니다";
+const RAISE = "설정 → 비서에서 하루 상한을 올린 뒤 재개를 누르세요";
+/** 나눈 몫을 다시 더할 때 생기는 소수 오차. */
+const EPS = 1e-9;
 const ACTIVE = new Set<Goal["status"]>(["running", "deciding", "waiting-user"]);
 const usd = (n: number) => `$${Math.round(n * 100) / 100}`;
 
@@ -142,6 +145,16 @@ export class GoalLimits {
     const { maxConcurrent, dailyUsd } = await this.settings();
     const active = goals.filter((g) => g.id !== next.id && ACTIVE.has(g.status));
     if (active.length >= maxConcurrent) return `동시에 도는 목표가 상한(${maxConcurrent}개)에 닿았습니다. ${WHERE}`;
+    const money = await this.money(active);
+    if (typeof money === "string") return money;
+    const { left, reserved } = money;
+    if (next.maxUsd !== undefined && reserved(next) > left + EPS) return `하루 상한에서 남은 금액(${usd(left)})보다 이 목표의 비용 상한(${usd(reserved(next))})이 큽니다. 비용 상한을 낮추거나 ${WHERE}`;
+    return undefined;
+  }
+
+  /** 도는 목표들이 잡아 둔 금액을 뺀 오늘의 남은 금액. 더 시작할 수 없으면 이유. */
+  private async money(active: Goal[]): Promise<string | { left: number; reserved: (g: Goal) => number }> {
+    const { maxConcurrent, dailyUsd } = await this.settings();
     let spent: number;
     try {
       spent = await this.spentToday();
@@ -155,7 +168,22 @@ export class GoalLimits {
     const reserved = (g: Goal) => (charged[g.id] !== undefined ? 0 : g.maxUsd === undefined ? dailyUsd / maxConcurrent : Math.max(0, g.maxUsd - g.costUsd));
     const left = dailyUsd - spent - active.reduce((n, g) => n + reserved(g), 0);
     if (left <= 0) return `도는 목표들이 하루 상한(${usd(dailyUsd)})의 남은 금액을 모두 잡고 있습니다. ${WHERE}`;
-    if (next.maxUsd !== undefined && reserved(next) > left) return `하루 상한에서 남은 금액(${usd(left)})보다 이 목표의 비용 상한(${usd(reserved(next))})이 큽니다. 비용 상한을 낮추거나 ${WHERE}`;
+    return { left, reserved };
+  }
+
+  /** 화면에 보일 오늘 남은 금액. 시작을 막는 판단과 같은 값이다. */
+  async leftToday(goals: Goal[]): Promise<number> {
+    const money = await this.money(goals.filter((g) => ACTIVE.has(g.status)));
+    if (typeof money !== "string") return money.left;
+    await this.spentToday(); // 장부를 못 읽는 것은 0원이 아니다.
+    return 0;
+  }
+
+  /** 목표를 만들기 전(분업 나누기·승인)에 금액만 본다. amount는 쓰겠다고 하는 비용 상한. */
+  async budgetRefusal(goals: Goal[], amount?: number): Promise<string | undefined> {
+    const money = await this.money(goals.filter((g) => ACTIVE.has(g.status)));
+    if (typeof money === "string") return money;
+    if (amount !== undefined && amount > money.left + EPS) return `하루 상한에서 남은 금액(${usd(money.left)})보다 비용 상한(${usd(amount)})이 큽니다. 비용 상한을 낮추거나 ${WHERE}`;
     return undefined;
   }
 
@@ -165,13 +193,13 @@ export class GoalLimits {
     try {
       // 왜 벌써 닿았는지 알 수 있게, 금액을 몰라 통째로 친 목표에는 그 규칙을 함께 적는다.
       const why = goal.costUnknown ? " 금액을 알 수 없는 실행은 이 목표의 비용 상한(없으면 하루 상한 ÷ 동시 목표 수)만큼 칩니다." : "";
-      if ((await this.spentToday()) >= dailyUsd) return `하루 비용 상한(${usd(dailyUsd)})에 닿았습니다.${why} ${WHERE}`;
+      if ((await this.spentToday()) >= dailyUsd) return `하루 비용 상한(${usd(dailyUsd)})에 닿았습니다.${why} ${RAISE}`;
     } catch (e) {
       if (e instanceof LimitError) return e.message;
       throw e;
     }
     // 상한을 낮췄으면 늦게 만든 것부터 넘친 만큼 멈춘다.
     const active = goals.filter((g) => ACTIVE.has(g.status)).sort((a, b) => a.createdAt - b.createdAt);
-    return active.findIndex((g) => g.id === goal.id) >= maxConcurrent ? `동시에 도는 목표 상한(${maxConcurrent}개)을 넘었습니다. ${WHERE}` : undefined;
+    return active.findIndex((g) => g.id === goal.id) >= maxConcurrent ? `동시에 도는 목표 상한(${maxConcurrent}개)을 넘었습니다. 다른 목표가 끝난 뒤 재개를 누르세요. 상한은 ${WHERE}` : undefined;
   }
 }

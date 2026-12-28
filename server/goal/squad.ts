@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { LimitError } from "../chief/limits";
+import { serial } from "../chief/jsonFile";
 import type { Goal, Squad, SquadOptions, SquadTask } from "../../shared/protocol";
 import { isWorktreeName } from "../git/worktree";
 import type { SquadStore } from "./store";
@@ -39,6 +40,10 @@ export interface SquadHost {
   cancelOpen?(squad: Squad, task: SquadTask): void;
   diffStat(cwd: string): Promise<string>;
   changed(squad: Squad): void;
+  /** 하루 상한의 남은 금액으로 amount(비용 상한)를 쓸 수 있는지. 못 쓰면 던진다. */
+  checkBudget?(amount?: number): Promise<void>;
+  /** 지금 하위 작업의 목표를 시작할 수 있는지. 못 하면 던진다. ahead는 먼저 채팅을 여는 중인 작업. */
+  checkStart?(squad: Squad, maxUsd: number | undefined, ahead: SquadTask[]): Promise<void>;
   /** 플래너·종합 판단이 쓴 비용. 하루 장부에 더한다. */
   spent?(usd: number): void;
   /** 플래너·종합 판단의 금액을 모를 때. */
@@ -70,7 +75,13 @@ function slugs(names: string[]): string[] {
 
 const status = (g: Goal["status"]): SquadTask["status"] => (g === "done" || g === "failed" || g === "stopped" ? g : g === "paused" ? "paused" : "running");
 
+/** 하위 작업 하나의 비용 상한: 전체에서 나누는 데 쓴 비용을 뺀 뒤 나눈다. */
+const share = (s: Squad) => (s.maxUsd ? Math.floor(((s.maxUsd - s.costUsd) / s.tasks.length) * 10_000) / 10_000 : undefined);
+
 export class SquadRunner {
+  /** 채팅을 여는 중인 작업. 아직 목표가 없어도 상한에서 자리를 차지한다. */
+  private opening = new Set<SquadTask>();
+  private admitting = serial();
   constructor(
     private store: SquadStore,
     private planner: Planner,
@@ -99,6 +110,8 @@ export class SquadRunner {
   async plan(a: { workspaceId: string; cwd: string; text: string; maxUsd?: number }): Promise<Squad> {
     const text = a.text.trim();
     if (!text) throw new Error("목표를 적어 주세요");
+    // 나누는 것도 비용이 든다. 시작할 수 없는 상한이면 나누기 전에 알린다.
+    await this.host.checkBudget?.(a.maxUsd && a.maxUsd > 0 ? a.maxUsd : undefined);
     const at = this.now();
     const s: Squad = { id: randomUUID(), workspaceId: a.workspaceId, text, tasks: [], maxParallel: MAX_PARALLEL, ...(a.maxUsd && a.maxUsd > 0 ? { maxUsd: a.maxUsd } : {}), costUsd: 0, status: "planning", createdAt: at, updatedAt: at };
     await this.save(s);
@@ -128,7 +141,7 @@ export class SquadRunner {
   }
 
   /** 사용자가 고친 목록으로 시작한다. */
-  async approve(id: string, tasks: { name: string; text: string }[], options: SquadOptions = {}): Promise<void> {
+  async approve(id: string, tasks: { name: string; text: string }[], options: SquadOptions & { maxUsd?: number | null } = {}): Promise<void> {
     const s = await this.get(id);
     if (s.status !== "awaiting-approval") throw new Error("승인할 수 있는 상태가 아닙니다");
     if (!tasks.length || tasks.length > MAX_TASKS) throw new Error(`하위 작업은 1~${MAX_TASKS}개여야 합니다`);
@@ -148,9 +161,20 @@ export class SquadRunner {
     const { autonomy = "ask-user", verify = "" } = options;
     if (autonomy !== "ask-user" && autonomy !== "auto") throw new Error("권한 방식이 올바르지 않습니다");
     if (typeof verify !== "string" || verify.length > MAX_VERIFY || verify.includes("\0")) throw new Error(`완료 검사 명령은 ${MAX_VERIFY}자까지의 글이어야 합니다`);
+    // 승인 화면에서 고친 상한. 안 보내면 그대로, null이면 상한 없음.
+    const { maxUsd = s.maxUsd } = options;
+    if (maxUsd !== undefined && maxUsd !== null && !(typeof maxUsd === "number" && maxUsd > 0 && maxUsd <= 10_000)) throw new Error("비용 상한은 0보다 크고 $10000 이하여야 합니다");
+    const next: Squad = { ...s, maxUsd: maxUsd ?? undefined, tasks: tasks.map((t) => ({ id: randomUUID(), name: t.name, text: t.text.trim(), status: "queued" })) };
+    const per = share(next);
+    // 0 이하의 몫은 상한 없는 목표가 된다.
+    if (per !== undefined && per <= 0) throw new LimitError(`나누는 데 $${next.costUsd.toFixed(2)}를 써서 비용 상한이 남지 않았습니다. 비용 상한을 올려 주세요`);
+    // 막히면 아무것도 바꾸지 않는다: worktree와 채팅을 만들지 않고 승인 대기로 남는다.
+    await this.host.checkBudget?.(next.maxUsd === undefined ? undefined : next.maxUsd - next.costUsd);
+    await this.host.checkStart?.(next, per, []);
+    s.maxUsd = next.maxUsd;
     s.autonomy = autonomy;
     s.verify = verify.trim() || undefined;
-    s.tasks = tasks.map((t) => ({ id: randomUUID(), name: t.name, text: t.text.trim(), status: "queued" }));
+    s.tasks = next.tasks;
     s.status = "running";
     await this.save(s);
     await this.pump(s);
@@ -260,12 +284,18 @@ export class SquadRunner {
 
   private async launch(s: Squad, t: SquadTask): Promise<void> {
     try {
+      const maxUsd = share(s);
+      // worktree를 만들기 전에 본다. 시작할 때 GoalRunner가 다시 확인한다.
+      await this.admitting(async () => {
+        if (maxUsd !== undefined && maxUsd <= 0) throw new LimitError("비용 상한이 남지 않았습니다");
+        await this.host.checkStart?.(s, maxUsd, [...this.opening].filter((x) => x !== t));
+        this.opening.add(t);
+      });
       const at = await this.host.openTask(s, t);
       t.chatId = at.chatId;
       // 채팅을 여는 사이 중단·일시정지됐으면 시작하지 않는다. 목표 없이 일시정지된 작업은 재개 때 처음부터 시작한다.
       if (s.status === "paused" && t.status === "running") t.status = "paused";
       if (t.status === "running") {
-        const maxUsd = s.maxUsd ? s.maxUsd / s.tasks.length : undefined;
         const goal = await this.host.startGoal(s, { ...t, text: `${t.text}\n\n(전체 목표: ${s.text}\n이 작업은 그 일부이고, 다른 작업은 다른 worktree에서 동시에 진행됩니다. 이 작업 범위만 하세요.)` }, at, maxUsd);
         t.goalId = goal.id;
         // 시작하는 사이 중단·일시정지됐으면 막 시작한 목표도 멈춘다. pause·stop은 goalId가 없던 이 작업을 건너뛰었다.
@@ -284,8 +314,10 @@ export class SquadRunner {
       if (!finished(t)) {
         // 상한에 막힌 작업은 나중에 재개할 수 있게 둔다.
         t.status = e instanceof SetupFailed || e instanceof LimitError ? "paused" : "failed";
-        t.error = message(e);
+        t.error = e instanceof LimitError ? `${message(e)}. 해결한 뒤 재개를 누르세요` : message(e);
       }
+    } finally {
+      this.opening.delete(t);
     }
     await this.save(s);
     if (finished(t)) await this.pump(s);

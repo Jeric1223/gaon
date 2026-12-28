@@ -375,8 +375,8 @@ export async function chiefCheck(run: Run): Promise<void> {
   const start = `document.querySelector('.goal-start')`;
   await page.waitFor(start, "목표 시작 상자");
   await fill(page, `[...${start}.querySelectorAll('label')].find((l) => l.textContent.startsWith('비용 상한')).querySelector('input')`, "5");
-  await page.click(`[...${start}.querySelectorAll('button')].find((b) => b.textContent === '시작')`, "시작");
-  await page.waitFor(`[...document.querySelectorAll('.notice')].some((n) => n.textContent.includes('남은 금액($1)') && n.textContent.includes('설정 → 비서') && n.checkVisibility())`, "거부 이유");
+  const startButton = `[...${start}.querySelectorAll('button')].find((b) => b.textContent === '시작')`;
+  await page.waitFor(`${start}.textContent.includes('남은 금액($1.00)') && ${startButton}.disabled && ${start}.textContent.includes('하루 상한 설정 열기')`, "거부 이유");
   expect(!(await page.eval<boolean>(`!!document.querySelector('.goal-bar')`)), "상한에 막히면 목표를 만들지 않고 이유와 바꾸는 곳을 보여 줌");
 
   await openSettings(page);

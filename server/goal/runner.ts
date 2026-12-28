@@ -97,9 +97,13 @@ export class GoalRunner {
   }
 
   /** 지금 시작하면 상한에 막히는지 미리 본다. 막히면 던진다. 시작할 때 다시 확인한다. */
-  async precheck(a: GoalStart): Promise<void> {
+  async precheck(a: GoalStart, ahead: { workspaceId: string; chatId: string; maxUsd?: number }[] = []): Promise<void> {
     const next = { id: "", costUsd: 0, ...(a.maxUsd && a.maxUsd > 0 ? { maxUsd: a.maxUsd } : {}) } as Goal;
-    const refused = await this.limits?.refusal(await this.store.all(), next);
+    const goals = await this.store.all();
+    // ahead: 곧 시작하려고 채팅을 여는 중인 것. 이미 목표가 저장됐으면 두 번 세지 않는다.
+    const coming = ahead.filter((x) => !goals.some((g) => g.workspaceId === x.workspaceId && g.chatId === x.chatId && MOVING.has(g.status)));
+    const fake = coming.map((x, i) => ({ id: `ahead-${i}`, costUsd: 0, createdAt: this.now(), status: "deciding", ...(x.maxUsd ? { maxUsd: x.maxUsd } : {}) }) as Goal);
+    const refused = await this.limits?.refusal([...goals, ...fake], next);
     if (refused) throw new LimitError(refused);
   }
 

@@ -80,7 +80,8 @@ test("나누기 → 승인 → 하위 작업마다 worktree 채팅에서 목표�
   expect(ready.map((m) => m.worktree?.branch).sort()).toEqual(["gaon/one", "gaon/two"]);
   // 하위 목표에는 비용 상한이 나뉘어 들어갔다.
   const goals = t.sent.flatMap((m) => (m.type === "goal.update" ? [m.goal] : []));
-  expect(new Set(goals.map((g) => g.maxUsd))).toEqual(new Set([1]));
+  // 전체 $2에서 나누는 데 쓴 $0.2를 뺀 뒤 둘로 나눈다.
+  expect(new Set(goals.map((g) => g.maxUsd))).toEqual(new Set([0.9]));
   await t.c.handle({ type: "squad.list", workspaceId: repo });
   expect(t.sent.at(-1)).toMatchObject({ type: "squad.list", squads: [{ id, status: "done" }] });
 });

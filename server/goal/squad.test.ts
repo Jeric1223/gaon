@@ -159,7 +159,8 @@ test("비용 상한은 하위 작업 수로 나눠 각 목표에 넣고, 하위 
   const id = await t.plan("큰 목표", 4);
   await t.runner.approve(id, five.slice(0, 2));
   await until(() => t.started.length === 2);
-  expect(t.started.map((x) => x.maxUsd)).toEqual([2, 2]);
+  // 전체 $4에서 나누는 데 쓴 $0.2를 뺀 뒤 둘로 나눈다.
+  expect(t.started.map((x) => x.maxUsd)).toEqual([1.9, 1.9]);
   expect(t.started[0]!.text).toContain("A");
   expect(t.started[0]!.text).toContain("큰 목표");
 });

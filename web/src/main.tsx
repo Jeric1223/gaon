@@ -64,6 +64,17 @@ function App() {
     }
   }, [justCreated, packs]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 앱 안의 단추가 설정의 한 자리를 열어 달라고 했다.
+  const [section, setSection] = useState<"chief">();
+  useEffect(() => {
+    if (!s.settingsRequest) return;
+    setSection(s.settingsRequest);
+    setSettingsOpen(true);
+    s.openSettings(null);
+  }, [s.settingsRequest]);
+  useEffect(() => {
+    if (!settingsOpen) setSection(undefined);
+  }, [settingsOpen]);
   // 알림에서 화면을 열면 설정 화면이 가리지 않게 닫는다.
   useEffect(() => setSettingsOpen(false), [s.revealed]);
   // ⌘, 로 설정을 열고 닫는다(macOS 앱 관례).
@@ -111,7 +122,7 @@ function App() {
     return (
       <div className="h-screen">
         <ErrorBoundary name="설정" className="h-full" onClose={() => setSettingsOpen(false)}>
-          <Settings onClose={() => setSettingsOpen(false)} />
+          <Settings initial={section} onClose={() => setSettingsOpen(false)} />
         </ErrorBoundary>
         <ApprovalDialog />
       </div>

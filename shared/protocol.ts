@@ -492,7 +492,8 @@ export type ClientMsg =
   /** 목표를 하위 작업으로 나눈다(플래너 모델 1회). 승인 전에는 아무것도 실행하지 않는다. */
   | { type: "squad.plan"; workspaceId: string; text: string; maxUsd?: number }
   /** 사용자가 고친 하위 작업 목록으로 실행을 시작한다. */
-  | ({ type: "squad.approve"; squadId: string; tasks: { name: string; text: string }[] } & SquadOptions)
+  /** maxUsd: 승인 화면에서 고친 전체 비용 상한. 안 보내면 그대로, null이면 상한 없음. */
+  | ({ type: "squad.approve"; squadId: string; tasks: { name: string; text: string }[]; maxUsd?: number | null } & SquadOptions)
   /** 끝난 분업의 하위 작업 변경을 본다. 아무것도 바꾸지 않는다. */
   | { type: "squad.compare"; squadId: string; taskId: string }
   /** 본 것(seen)과 지금이 같을 때만 현재 가지에 합친다. */
@@ -622,7 +623,7 @@ export type ServerMsg =
   /** chat.ready 뒤에 보낸다. permissionModes가 비면 권한 모드를 고를 수 없는 하네스. */
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "goal.update"; goal: Goal }
-  | ({ type: "limits"; spentUsd?: number; error?: string } & GoalLimitSettings)
+  | ({ type: "limits"; spentUsd?: number; /** 도는 목표가 잡아 둔 금액을 뺀 오늘의 남은 금액. */ leftUsd?: number; error?: string } & GoalLimitSettings)
   | ({ type: "chief.state" } & ChiefState)
   | { type: "chief.compare"; goalId: string; view?: SquadCompare; error?: string; notice?: string }
   | { type: "chief.chat"; workspaceId: string; chatId: string }

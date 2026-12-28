@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Goal } from "../../shared/protocol";
 import type { ChatSession, OpenSessionOptions } from "../harness/manager";
 import { ranWithoutCost } from "./cost";
+import { LIMIT_REASON } from "./limitResume";
 
 export type Decision = { note: string } & (
   | { action: "instruct"; text: string }
@@ -109,7 +110,7 @@ export function createJudge(open: (o: OpenSessionOptions) => ChatSession): Judge
             costUsd += e.costUsd ?? 0;
             costUnknown ||= ranWithoutCost(e.costUsd, e.type === "error" ? e.kind : undefined);
           }
-          if (e.type === "error") throw Object.assign(new Error(e.kind === "needs-login" ? "로그인 필요" : e.kind === "limit" ? "사용량 한도" : e.message.includes("maximum number of turns") ? "비서가 턴 상한 안에 판단을 끝내지 못했습니다" : e.message), { costUsd, costUnknown });
+          if (e.type === "error") throw Object.assign(new Error(e.kind === "needs-login" ? "로그인 필요" : e.kind === "limit" ? LIMIT_REASON : e.message.includes("maximum number of turns") ? "비서가 턴 상한 안에 판단을 끝내지 못했습니다" : e.message), { costUsd, costUnknown });
         }
       } finally {
         signal?.removeEventListener("abort", stop);

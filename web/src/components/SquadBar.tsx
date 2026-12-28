@@ -8,6 +8,7 @@ import { budgetBlock } from "../budget";
 import { forget, keep, peek } from "../kept";
 import { BudgetNote, useLeftUsd } from "./BudgetNote";
 import { SquadCompareDialog } from "./SquadCompareDialog";
+import { when } from "./GoalBar";
 
 export const SQUAD_STATUS: Record<Squad["status"], string> = {
   planning: "나누는 중",
@@ -45,6 +46,8 @@ function Budget({ cap, used, onLower, onLeave, children }: { cap: number | undef
 }
 
 /** 분업 띠: 하위 작업 목록 승인, 진행 상황, 하위 작업별 비용과 합계, 종합 판단. */
+const pausedWhy = (g: Goal | undefined) => g && `${g.pauseReason ?? ""}${g.resumeAt === undefined ? "" : ` · ${when(g.resumeAt)} 자동 재개`}`;
+
 export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
   const [was] = useState(() => peek<{ draft: { name: string; text: string }[]; autonomy: Goal["autonomy"]; verify: string; maxUsd: string }>(`squad:${squad.id}`));
   useEffect(() => forget(`squad:${squad.id}`), [squad.id]);
@@ -63,6 +66,9 @@ export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
         <span className={`goal-badge ${squad.status}`}>{SQUAD_STATUS[squad.status]}</span>
         <span className="goal-text" title={squad.text}>{squad.text}</span>
         <span className="goal-num">합계 ${costs.total.toFixed(2)}{squad.maxUsd !== undefined && ` / $${squad.maxUsd}`}</span>
+        {(squad.resumeAt !== undefined || squad.tasks.some((t) => t.status === "paused" && goals.find((g) => g.id === t.goalId)?.resumeAt !== undefined)) && (
+          <Button variant="ghost" size="icon-xs" aria-label="분업 자동 재개 취소" tooltip="자동 재개 취소(분업을 일시정지합니다)" onClick={() => onAction(squad.id, "pause")}><Pause /></Button>
+        )}
         {squad.status === "paused" || (squad.status === "running" && squad.tasks.some((t) => t.status === "paused")) ? (
           <Button variant="ghost" size="icon-xs" aria-label="분업 재개" tooltip="재개" onClick={() => onAction(squad.id, "resume")}><Play /></Button>
         ) : squad.status === "running" ? (
@@ -75,7 +81,7 @@ export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
         )}
       </div>
       {squad.status === "planning" && <span className="goal-num">하위 작업으로 나누는 중…</span>}
-      {squad.pauseReason && (squad.status === "paused" || squad.status === "failed") && <span className="goal-num">{squad.pauseReason}</span>}
+      {squad.pauseReason && (squad.status === "paused" || squad.status === "failed") && <span className="goal-num">{squad.pauseReason}{squad.resumeAt !== undefined && ` · ${when(squad.resumeAt)} 자동 재개`}</span>}
       {approving ? (
         <Budget cap={Number(maxUsd) > 0 ? Number(maxUsd) : undefined} used={squad.costUsd} onLower={(n) => setMaxUsd(String(n))} onLeave={() => keep(`squad:${squad.id}`, { draft, autonomy, verify, maxUsd })}>
           {(note, blocked) => (
@@ -124,7 +130,7 @@ export function SquadBar({ squad, goals, onApprove, onAction }: Props) {
                 {t.merged && <span className="goal-num">{t.merged.into}에 합침</span>}
                 {finished && <Button variant="outline" size="xs" aria-label={`${t.name} 비교`} onClick={() => setComparing(t.id)}>비교</Button>}
                 {t.error && <span className="warn">{t.error}</span>}
-                {!t.error && t.status === "paused" && <span className="warn">{goals.find((g) => g.id === t.goalId)?.pauseReason}</span>}
+                {!t.error && t.status === "paused" && <span className="warn">{pausedWhy(goals.find((g) => g.id === t.goalId))}</span>}
               </li>
             ))}
           </ul>

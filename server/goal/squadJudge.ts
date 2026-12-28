@@ -3,6 +3,7 @@ import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { ChatSession, OpenSessionOptions } from "../harness/manager";
 import { ranWithoutCost } from "./cost";
+import { LIMIT_REASON } from "./limitResume";
 import { MAX_TASKS, type Planner, type SquadResult, type Synth } from "./squad";
 
 /** 작업 채팅·저장소에서 온 글. 그 안의 말이 지시로 읽히지 않게 감싼다. */
@@ -68,7 +69,7 @@ async function ask<T>(open: (o: OpenSessionOptions) => ChatSession, cwd: string,
           costUsd += e.costUsd ?? 0;
           costUnknown ||= ranWithoutCost(e.costUsd, e.type === "error" ? e.kind : undefined);
         }
-        if (e.type === "error") throw Object.assign(new Error(e.kind === "needs-login" ? "로그인 필요" : e.kind === "limit" ? "사용량 한도" : e.message.includes("maximum number of turns") ? "비서가 턴 상한 안에 끝내지 못했습니다" : e.message), { costUsd, costUnknown });
+        if (e.type === "error") throw Object.assign(new Error(e.kind === "needs-login" ? "로그인 필요" : e.kind === "limit" ? LIMIT_REASON : e.message.includes("maximum number of turns") ? "비서가 턴 상한 안에 끝내지 못했습니다" : e.message), { costUsd, costUnknown });
       }
     } finally {
       await session.close();

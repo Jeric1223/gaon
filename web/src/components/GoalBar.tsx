@@ -18,6 +18,8 @@ const ACTIONS: Record<string, { label: string; icon: typeof Send }> = {
   add: { label: "목표 추가", icon: Plus },
 };
 
+export const when = (at: number) => new Date(at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
 /** 접어 둔 상태에서도 보이는 "지금 무슨 일인지" 한 줄. */
 function nowLine(goal: Goal): string | undefined {
   const last = (action: string) => [...goal.log].reverse().find((l) => l.action === action)?.note;
@@ -59,6 +61,9 @@ export function GoalBar({ goal, history = [], onAction, onReply, onAdd, squad }:
         {!finished && (
           <Button variant="ghost" size="icon-xs" aria-label="목표에 추가" aria-expanded={adding} tooltip="목표에 추가(멈추지 않고 다음 판단부터 반영합니다)" onClick={() => setAdding(!adding)}><Plus /></Button>
         )}
+        {goal.status === "paused" && goal.resumeAt !== undefined && (
+          <Button variant="ghost" size="icon-xs" aria-label="자동 재개 취소" tooltip="자동 재개 취소(멈춘 채 둡니다)" onClick={() => onAction(goal.id, "pause")}><Pause /></Button>
+        )}
         {goal.status === "paused" ? (
           <Button variant="ghost" size="icon-xs" aria-label="재개" tooltip="재개" onClick={() => onAction(goal.id, "resume")}><Play /></Button>
         ) : !finished ? (
@@ -77,8 +82,9 @@ export function GoalBar({ goal, history = [], onAction, onReply, onAdd, squad }:
         <span>${goal.costUsd.toFixed(2)}{goal.maxUsd !== undefined && ` / $${goal.maxUsd}`}{goal.costUnknown && " + 비용을 알 수 없음"}</span>
         {added.length > 0 && <span>추가 {added.length}건</span>}
         {goal.status === "scheduled" && goal.startAt !== undefined && (
-          <span>{new Date(goal.startAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} 시작{goal.repeat && " · 매일"}</span>
+          <span>{when(goal.startAt)} 시작{goal.repeat && " · 매일"}</span>
         )}
+        {goal.status === "paused" && goal.resumeAt !== undefined && <span>{when(goal.resumeAt)} 자동 재개</span>}
       </div>
       {squad && <SquadCost squad={squad} goals={history} />}
       {adding && !finished && (

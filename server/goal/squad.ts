@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { LimitError } from "../chief/limits";
 import { serial } from "../chief/jsonFile";
-import type { Goal, Squad, SquadOptions, SquadTask } from "../../shared/protocol";
+import type { Goal, Squad, SquadOptions, SquadTask, UsageLimits } from "../../shared/protocol";
 import { isWorktreeName } from "../git/worktree";
+import { LIMIT_REASON, realClock, waitForReset, type Clock } from "./limitResume";
 import type { SquadStore } from "./store";
 
 /** 동시에 도는 하위 작업 상한. 저장된 값이나 요청이 더 커도 이 값으로 자른다. */
@@ -48,6 +49,8 @@ export interface SquadHost {
   spent?(usd: number): void;
   /** 플래너·종합 판단의 금액을 모를 때. */
   spentUnknown?(squadId: string, maxUsd?: number): void;
+  /** 종합 판단이 한도에 걸렸을 때 볼 Claude 사용량. 없으면 자동으로 재개하지 않는다. */
+  usage?(): Promise<UsageLimits | null>;
 }
 
 const FINISHED = new Set<SquadTask["status"]>(["done", "failed", "stopped"]);
@@ -82,13 +85,52 @@ export class SquadRunner {
   /** 채팅을 여는 중인 작업. 아직 목표가 없어도 상한에서 자리를 차지한다. */
   private opening = new Set<SquadTask>();
   private admitting = serial();
+  /** 한도가 풀리기를 기다리는 분업의 취소. */
+  private waiting = new Map<string, () => void>();
   constructor(
     private store: SquadStore,
     private planner: Planner,
     private synth: Synth,
     private host: SquadHost,
     private now: () => number = Date.now,
+    private clock: Clock = realClock,
   ) {}
+
+  private unwait(s: Squad): void {
+    this.waiting.get(s.id)?.();
+    this.waiting.delete(s.id);
+    delete s.resumeAt;
+  }
+
+  /** 종합 판단이 한도에 걸렸다. 풀리면 다시 판단한다. */
+  private waitReset(s: Squad): void {
+    const usage = this.host.usage?.bind(this.host);
+    if (!usage) return;
+    const cancel: () => void = waitForReset({
+      clock: this.clock,
+      lookup: usage,
+      scheduled: async (at) => {
+        if (this.waiting.get(s.id) !== cancel || s.status !== "paused") return;
+        s.resumeAt = at;
+        await this.save(s);
+      },
+      fire: async () => {
+        const now = await this.get(s.id);
+        if (this.waiting.get(s.id) === cancel && now.status === "paused" && now.resumeAt !== undefined) await this.resume(s.id);
+      },
+    });
+    this.waiting.set(s.id, cancel);
+  }
+
+  /** 앱이 끊기면 자동 재개 예약을 지운다. */
+  async closeAll(): Promise<void> {
+    const ids = [...this.waiting.keys()];
+    for (const s of await this.store.all()) {
+      if (!ids.includes(s.id)) continue;
+      this.unwait(s);
+      await this.save(s);
+    }
+  }
 
   private async save(s: Squad): Promise<void> {
     s.updatedAt = this.now();
@@ -197,17 +239,28 @@ export class SquadRunner {
 
   async pause(id: string): Promise<void> {
     const s = await this.get(id);
-    if (s.status !== "running") return;
+    const waiting = s.status === "paused" && (s.resumeAt !== undefined || this.waiting.has(s.id));
+    if (s.status !== "running" && !waiting) return;
+    this.unwait(s);
     s.status = "paused";
     s.pauseReason = "일시정지";
     await this.save(s);
-    for (const t of s.tasks) if (t.status === "running" && t.goalId) await this.host.pauseGoal(t.goalId);
+    for (const t of s.tasks) {
+      if (!t.goalId) continue;
+      if (t.status === "running") await this.host.pauseGoal(t.goalId);
+      else if (t.status === "paused") {
+        // 한도로 멈춘 작업은 다시 멈춰 자동 재개를 끈다.
+        const goal = await this.host.goal(t.goalId);
+        if (goal?.status === "paused" && (goal.pauseReason === LIMIT_REASON || goal.resumeAt !== undefined)) await this.host.pauseGoal(t.goalId);
+      }
+    }
   }
 
   async resume(id: string): Promise<void> {
     const s = await this.get(id);
     const stuck = s.status === "running" && s.tasks.some((t) => t.status === "paused");
     if (s.status !== "paused" && !stuck) return;
+    this.unwait(s);
     s.status = "running";
     s.pauseReason = undefined;
     await this.save(s);
@@ -237,6 +290,7 @@ export class SquadRunner {
   async stop(id: string): Promise<void> {
     const s = await this.get(id);
     if (s.status === "done" || s.status === "partial" || s.status === "stopped" || s.status === "failed") return;
+    this.unwait(s);
     s.status = "stopped";
     for (const t of s.tasks) {
       if (finished(t)) continue;
@@ -348,6 +402,7 @@ export class SquadRunner {
       this.spentOnError(s, e);
       s.status = "paused";
       s.pauseReason = message(e);
+      if (s.pauseReason === LIMIT_REASON) this.waitReset(s);
     }
     await this.save(s);
   }

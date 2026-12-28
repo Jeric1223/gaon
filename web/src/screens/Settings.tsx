@@ -10,11 +10,12 @@ import type { BotPlatform, BotStatus, PermissionMode, PhoneDevice } from "../../
 import { safeHttpsUrl } from "../safeUrl";
 import { type ThemePref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
-import { type ChatIcon, type ChatIconSize, useShellUi } from "../shellUi";
+import { CHAT_ICON_SIZE, type ChatIcon, useShellUi } from "../shellUi";
 import { useChatDefaults } from "../chatDefaults";
 import { chatHarnesses } from "../harness";
 import { PERMISSION_LABEL, SessionControls } from "../components/SessionControls";
 import { QrCode } from "../components/QrCode";
+import { AppIcon } from "../components/AppIcon";
 import { MyThemeSettings } from "../components/MyThemeSettings";
 import { Switch } from "@/components/ui/switch";
 
@@ -183,31 +184,21 @@ const CHAT_ICON_PLACES: { id: ChatIcon; label: string }[] = [
   { id: "bottom-right", label: "오른쪽 아래" },
 ];
 
-const CHAT_ICON_SIZES: { id: ChatIconSize; label: string }[] = [
-  { id: "normal", label: "보통" },
-  { id: "large", label: "크게" },
-  { id: "huge", label: "아주 크게" },
-];
+/** 미리보기는 1000px 너비 채팅을 이 비율로 줄여 그린다. */
+const PREVIEW_SCALE = 0.4;
 
-/** 채팅 배경 설정의 하나만 고르는 칸. */
-function Segmented<T extends string>({ label, slot, options, value, onChange }: { label: string; slot: string; options: { id: T; label: string }[]; value: string; onChange: (id: T) => void }) {
+function ChatIconPreview({ place, size }: { place: ChatIcon; size: number }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-lg bg-muted p-0.5">
-      {options.map((o) => (
-        <button
-          key={o.id}
-          data-slot={slot}
-          role="radio"
-          aria-checked={value === o.id}
-          onClick={() => onChange(o.id)}
-          className={cn(
-            "h-7 rounded-md px-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-            value === o.id ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
+    <div data-slot="chat-icon-preview" aria-hidden className="relative mx-auto my-3 h-64 w-full max-w-[400px] overflow-hidden rounded-lg border border-border bg-background">
+      <div className={cn("absolute opacity-10", place === "top-left" ? "top-2 left-2" : "right-2 bottom-16")}>
+        <AppIcon size={size * PREVIEW_SCALE} />
+      </div>
+      <div className="relative space-y-2 p-3">
+        <div className="ml-auto h-6 w-2/5 rounded-lg bg-muted" />
+        <div className="h-2 w-4/5 rounded-full bg-muted" />
+        <div className="h-2 w-3/5 rounded-full bg-muted" />
+      </div>
+      <div className="absolute inset-x-8 bottom-2 h-12 rounded-lg border border-border bg-card" />
     </div>
   );
 }
@@ -254,8 +245,48 @@ function AppearanceSection() {
         />
         {chatIcon !== "off" && (
           <>
-            <Row label="아이콘 위치" control={<Segmented label="아이콘 위치" slot="chat-icon-place" options={CHAT_ICON_PLACES} value={chatIcon} onChange={setChatIcon} />} />
-            <Row label="아이콘 크기" control={<Segmented label="아이콘 크기" slot="chat-icon-size" options={CHAT_ICON_SIZES} value={chatIconSize} onChange={setChatIconSize} />} />
+            <Row
+              label="아이콘 위치"
+              control={
+                <div role="radiogroup" aria-label="아이콘 위치" className="inline-flex rounded-lg bg-muted p-0.5">
+                  {CHAT_ICON_PLACES.map(({ id, label }) => (
+                    <button
+                      key={id}
+                      data-slot="chat-icon-place"
+                      role="radio"
+                      aria-checked={chatIcon === id}
+                      onClick={() => setChatIcon(id)}
+                      className={cn(
+                        "h-7 rounded-md px-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                        chatIcon === id ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              }
+            />
+            <Row
+              label="아이콘 크기"
+              control={
+                <span className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    data-slot="chat-icon-size"
+                    aria-label="아이콘 크기"
+                    className="w-48 accent-(--gaon)"
+                    min={CHAT_ICON_SIZE.min}
+                    max={CHAT_ICON_SIZE.max}
+                    step={CHAT_ICON_SIZE.step}
+                    value={chatIconSize}
+                    onChange={(e) => setChatIconSize(Number(e.target.value))}
+                  />
+                  <span className="w-12 text-right text-xs tabular-nums text-muted-foreground">{chatIconSize}px</span>
+                </span>
+              }
+            />
+            <ChatIconPreview place={chatIcon} size={chatIconSize} />
           </>
         )}
       </Group>

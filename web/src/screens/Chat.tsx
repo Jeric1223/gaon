@@ -3,7 +3,7 @@ import { SetupCard } from "../components/SetupCard";
 import { nextPinned } from "../stickToBottom";
 import { useZoom, zoomKey } from "../zoom";
 import { AppIcon } from "../components/AppIcon";
-import { CHAT_ICON_SIZE, useShellUi } from "../shellUi";
+import { useShellUi } from "../shellUi";
 import { ZoomFlash } from "../components/ZoomFlash";
 import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -276,7 +276,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     return () => window.removeEventListener("focus", onFocus);
   }, [connected, refreshUsage]);
   const chatIcon = useShellUi((st) => st.chatIcon);
-  const chatIconSize = CHAT_ICON_SIZE[useShellUi((st) => st.chatIconSize)];
+  const chatIconSize = useShellUi((st) => st.chatIconSize);
   const usage = s.usage && usageView(s.usage.claude);
   const todos = latestTodos(messages);
   // /goal 뒤에 뜨는 설정 상자에 담아 둔 목표. 채팅을 옮기면 버린다.

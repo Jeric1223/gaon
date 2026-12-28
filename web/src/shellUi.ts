@@ -6,8 +6,7 @@ export const SIDEBAR_WIDTH = { min: 180, default: 232, max: 420 };
 /** 채팅 배경에 앱 아이콘을 옅게 까는 자리. */
 export type ChatIcon = "off" | "top-left" | "bottom-right";
 /** 배경 아이콘의 한 변(px). */
-export const CHAT_ICON_SIZE = { normal: 160, large: 280, huge: 420 } as const;
-export type ChatIconSize = keyof typeof CHAT_ICON_SIZE;
+export const CHAT_ICON_SIZE = { min: 120, default: 160, max: 480, step: 20 } as const;
 
 type ShellUi = {
   /** 오른쪽 패널은 하나만 연다. 설정에 다녀와도(Layout이 다시 그려져도) 그대로 둔다. */
@@ -20,7 +19,7 @@ type ShellUi = {
   vimMode: boolean;
   /** 채팅 배경의 아이콘. 설정 > 화면에서 켠다. 다음 실행에도 유지한다. */
   chatIcon: ChatIcon;
-  chatIconSize: ChatIconSize;
+  chatIconSize: number;
   /** "가지 골라 새 채팅" 창. 저장하지 않는다. */
   branchPicker: boolean;
   /** "새 worktree" 창. 저장하지 않는다. */
@@ -37,7 +36,7 @@ type ShellUi = {
   setSidebarWidth(width: number): void;
   setVimMode(on: boolean): void;
   setChatIcon(place: ChatIcon): void;
-  setChatIconSize(size: ChatIconSize): void;
+  setChatIconSize(size: number): void;
   setBranchPicker(open: boolean): void;
   setQuickAdd(open: boolean): void;
   setNewWorktree(open: boolean): void;
@@ -55,7 +54,7 @@ export const useShellUi = create<ShellUi>()(
       sidebarWidth: SIDEBAR_WIDTH.default,
       vimMode: false,
       chatIcon: "off",
-      chatIconSize: "normal",
+      chatIconSize: CHAT_ICON_SIZE.default,
       branchPicker: false,
       quickAdd: false,
       newWorktree: false,
@@ -67,7 +66,7 @@ export const useShellUi = create<ShellUi>()(
       setSidebarWidth: (width) => set({ sidebarWidth: Math.round(Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, width))) }),
       setVimMode: (vimMode) => set({ vimMode }),
       setChatIcon: (chatIcon) => set({ chatIcon }),
-      setChatIconSize: (chatIconSize) => set({ chatIconSize }),
+      setChatIconSize: (size) => set({ chatIconSize: Math.round(Math.min(CHAT_ICON_SIZE.max, Math.max(CHAT_ICON_SIZE.min, size))) }),
       setBranchPicker: (branchPicker) => set({ branchPicker }),
       setQuickAdd: (quickAdd) => set({ quickAdd }),
       setNewWorktree: (newWorktree) => set({ newWorktree }),

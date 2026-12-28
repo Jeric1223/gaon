@@ -21,6 +21,9 @@ if grep -nE '\b(Color)?\.(red|green|blue|orange|yellow|purple|pink|gray|white|bl
   exit 1
 fi
 
+echo "Tailscale 주소로 페어링할 수 있는지(ATS 예외)…"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :NSAppTransportSecurity:NSExceptionDomains:100.64.0.0/10:NSExceptionAllowsInsecureHTTPLoads' Gaon/Info.plist)" = true ] || { echo "Info.plist에 100.64.0.0/10 예외가 없습니다" >&2; exit 1; }
+
 echo "로직 검사(Models, Feed, ChatLogic, Outbox, Markdown, PairLink, TerminalLogic, Changes, Theme)…"
 OUT=$(mktemp -d)
 xcrun swiftc Gaon/Models.swift Gaon/Feed.swift Gaon/ChatLogic.swift Gaon/Outbox.swift Gaon/Markdown.swift Gaon/PairLink.swift Gaon/TerminalLogic.swift Gaon/Changes.swift Gaon/Theme.swift Tests/main.swift -o "$OUT/logic" -swift-version 6 -module-name Logic

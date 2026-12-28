@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ChiefDraftCard, CompareButton } from "../components/ChiefDraftCard";
 import { ChiefCompareDialog } from "../components/SquadCompareDialog";
 import { ChatMarkdown } from "../components/ChatMarkdown";
-import { Mascot } from "../components/Mascot";
+import { AppIcon } from "../components/AppIcon";
 import { windowFocused } from "../notify";
 import { useStore } from "../store";
 
@@ -78,7 +78,7 @@ export function Chief() {
   return (
     <section className="chief" aria-label="비서">
       <header className="chief-head">
-        <Mascot size={36} />
+        <AppIcon size={36} />
         <div>
           <b>비서</b>
           <small>모든 프로젝트를 읽어서 답합니다. 파일을 고치지 않고, 목표는 카드의 "시작"을 눌러야 돕니다.</small>
@@ -87,7 +87,7 @@ export function Chief() {
       <div className="chief-log" aria-live="polite">
         {items.length === 0 && !busy && (
           <div className="chief-empty">
-            <Mascot size={72} />
+            <AppIcon size={72} />
             <p className="title">무엇을 도와드릴까요?</p>
             <p>여러 프로젝트의 상태를 묻거나, 목표를 맡겨 보세요.</p>
             <div className="chief-suggest">
@@ -131,7 +131,7 @@ export function Chief() {
             chief?.controls[item.controlId!] && <ControlCard key={item.controlId} card={chief.controls[item.controlId!]!} disabled={!connected} onSend={sendControl} />
           ) : item.type === "assistant" ? (
             <div key={i} className="chief-answer">
-              <Mascot size={32} />
+              <AppIcon size={32} />
               <div className="chief-bubble"><ChatMarkdown text={item.text} /></div>
             </div>
           ) : (

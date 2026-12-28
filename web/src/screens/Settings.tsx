@@ -10,7 +10,7 @@ import type { BotPlatform, BotStatus, PermissionMode, PhoneDevice } from "../../
 import { safeHttpsUrl } from "../safeUrl";
 import { type ThemePref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
-import { type ChatIcon, useShellUi } from "../shellUi";
+import { type ChatIcon, type ChatIconSize, useShellUi } from "../shellUi";
 import { useChatDefaults } from "../chatDefaults";
 import { chatHarnesses } from "../harness";
 import { PERMISSION_LABEL, SessionControls } from "../components/SessionControls";
@@ -183,9 +183,38 @@ const CHAT_ICON_PLACES: { id: ChatIcon; label: string }[] = [
   { id: "bottom-right", label: "오른쪽 아래" },
 ];
 
+const CHAT_ICON_SIZES: { id: ChatIconSize; label: string }[] = [
+  { id: "normal", label: "보통" },
+  { id: "large", label: "크게" },
+  { id: "huge", label: "아주 크게" },
+];
+
+/** 채팅 배경 설정의 하나만 고르는 칸. */
+function Segmented<T extends string>({ label, slot, options, value, onChange }: { label: string; slot: string; options: { id: T; label: string }[]; value: string; onChange: (id: T) => void }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-lg bg-muted p-0.5">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          data-slot={slot}
+          role="radio"
+          aria-checked={value === o.id}
+          onClick={() => onChange(o.id)}
+          className={cn(
+            "h-7 rounded-md px-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+            value === o.id ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function AppearanceSection() {
   const [pref, setPref] = useThemePref();
-  const { vimMode, setVimMode, chatIcon, setChatIcon } = useShellUi();
+  const { vimMode, setVimMode, chatIcon, setChatIcon, chatIconSize, setChatIconSize } = useShellUi();
   return (
     <Section title="화면" description="앱의 밝기를 고릅니다. 시스템을 고르면 macOS 설정을 따라 바뀝니다.">
       <Group title="테마">
@@ -224,28 +253,10 @@ function AppearanceSection() {
           control={<Switch checked={chatIcon !== "off"} onCheckedChange={(on) => setChatIcon(on ? "bottom-right" : "off")} aria-label="배경에 아이콘 보이기" />}
         />
         {chatIcon !== "off" && (
-          <Row
-            label="아이콘 위치"
-            control={
-              <div role="radiogroup" aria-label="아이콘 위치" className="inline-flex rounded-lg bg-muted p-0.5">
-                {CHAT_ICON_PLACES.map(({ id, label }) => (
-                  <button
-                    key={id}
-                    data-slot="chat-icon-place"
-                    role="radio"
-                    aria-checked={chatIcon === id}
-                    onClick={() => setChatIcon(id)}
-                    className={cn(
-                      "h-7 rounded-md px-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                      chatIcon === id ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            }
-          />
+          <>
+            <Row label="아이콘 위치" control={<Segmented label="아이콘 위치" slot="chat-icon-place" options={CHAT_ICON_PLACES} value={chatIcon} onChange={setChatIcon} />} />
+            <Row label="아이콘 크기" control={<Segmented label="아이콘 크기" slot="chat-icon-size" options={CHAT_ICON_SIZES} value={chatIconSize} onChange={setChatIconSize} />} />
+          </>
         )}
       </Group>
       <Group title="편집기">

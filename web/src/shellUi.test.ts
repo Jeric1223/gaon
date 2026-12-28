@@ -16,6 +16,13 @@ test("채팅 배경 아이콘은 꺼진 채 시작하고 고른 자리를 저장
   useShellUi.getState().setChatIcon("off");
 });
 
+test("배경 아이콘 크기는 보통으로 시작하고 고른 값을 저장한다", () => {
+  expect(useShellUi.getState().chatIconSize).toBe("normal");
+  useShellUi.getState().setChatIconSize("huge");
+  expect(useShellUi.persist.getOptions().partialize!(useShellUi.getState())).toMatchObject({ chatIconSize: "huge" });
+  useShellUi.getState().setChatIconSize("normal");
+});
+
 test("사이드바 폭은 범위를 벗어나지 않는다", () => {
   const { setSidebarWidth } = useShellUi.getState();
   expect(useShellUi.getState().sidebarWidth).toBe(232);

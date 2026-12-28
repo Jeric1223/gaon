@@ -131,6 +131,12 @@ async function chatIconCheck(page: Page, shot: (name: string) => Promise<void> =
   expect(icon.left >= chat.left && icon.right < (chat.left + chat.right) / 2 && icon.top >= chat.top && icon.bottom < (chat.top + chat.bottom) / 2, "새로고침 뒤에도 왼쪽 위");
   await shot("chat-icon-top-left");
   await openAppearance(page);
+  await page.click(`[...document.querySelectorAll('[data-slot="chat-icon-size"]')].find((b) => b.textContent === '아주 크게')`, "아주 크게");
+  await closeSettings(page);
+  await page.waitFor(`document.querySelector('.chat-icon img')?.getBoundingClientRect().width === 420`, "아주 크게 420px");
+  await shot("chat-icon-huge");
+  expect(true, "크기를 고르면 아이콘이 커짐");
+  await openAppearance(page);
   await page.click(toggle, "배경 아이콘 끄기");
   await closeSettings(page);
   await page.waitFor(`document.querySelector('.chat') && !document.querySelector('.chat-icon')`, "끄면 사라짐");

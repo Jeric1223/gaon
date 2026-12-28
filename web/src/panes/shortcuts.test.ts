@@ -17,7 +17,7 @@ test("⌘J는 다음으로 볼 채팅(승인 대기·안 읽은 완료)으로 �
 });
 
 test("다른 조합·누르고 있기·이미 처리된 키는 지나친다", () => {
-  for (const e of [key("KeyT", { metaKey: false }), key("KeyT", { shiftKey: true }), key("KeyD", { altKey: true }), key("Digit1", { ctrlKey: true }), key("KeyT", { repeat: true }), key("KeyD", { defaultPrevented: true }), key("Digit0"), key("KeyK")]) {
+  for (const e of [key("KeyT", { metaKey: false }), key("KeyD", { altKey: true }), key("Digit1", { ctrlKey: true }), key("KeyT", { repeat: true }), key("KeyD", { defaultPrevented: true }), key("Digit0"), key("KeyK")]) {
     expect(shortcutFor(e)).toBeNull();
   }
 });
@@ -29,4 +29,9 @@ test("⌥⌘T 터미널, ⇧⌘B 브라우저, ⌥⌘N Markdown. 편집기의 �
   expect(shortcutFor(key("KeyM", { shiftKey: true }))).toBeNull();
   expect(shortcutFor(key("KeyB"))).toBeNull();
   expect(shortcutFor(key("KeyM"))).toBeNull();
+});
+
+test("⇧⌘T는 방금 닫은 채팅 다시 열기다", () => {
+  expect(shortcutFor(key("KeyT", { shiftKey: true }))).toEqual({ type: "reopen-chat" });
+  expect(shortcutFor(key("KeyT", { shiftKey: true, altKey: true }))).toBeNull();
 });

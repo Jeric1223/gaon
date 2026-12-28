@@ -20,6 +20,7 @@
 		A10000000000000000000032 /* TerminalLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000031 /* TerminalLogic.swift */; };
 		A10000000000000000000030 /* NewChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000029 /* NewChatView.swift */; };
 		A10000000000000000000028 /* GoalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027 /* GoalViews.swift */; };
+		A1000000000000000000F0A0 /* GoalStartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F0A1 /* GoalStartView.swift */; };
 		A10000000000000000000026 /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000025 /* Composer.swift */; };
 		A10000000000000000000024 /* Dictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000023 /* Dictation.swift */; };
 		A10000000000000000000022 /* ToolViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000021 /* ToolViews.swift */; };
@@ -63,6 +64,7 @@
 		A10000000000000000000031 /* TerminalLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalLogic.swift; sourceTree = "<group>"; };
 		A10000000000000000000029 /* NewChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewChatView.swift; sourceTree = "<group>"; };
 		A10000000000000000000027 /* GoalViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoalViews.swift; sourceTree = "<group>"; };
+		A1000000000000000000F0A1 /* GoalStartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoalStartView.swift; sourceTree = "<group>"; };
 		A10000000000000000000025 /* Composer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Composer.swift; sourceTree = "<group>"; };
 		A10000000000000000000023 /* Dictation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Dictation.swift; sourceTree = "<group>"; };
 		A10000000000000000000021 /* ToolViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolViews.swift; sourceTree = "<group>"; };
@@ -106,6 +108,7 @@
 				A10000000000000000000031 /* TerminalLogic.swift */,
 				A10000000000000000000029 /* NewChatView.swift */,
 				A10000000000000000000027 /* GoalViews.swift */,
+				A1000000000000000000F0A1 /* GoalStartView.swift */,
 				A10000000000000000000025 /* Composer.swift */,
 				A10000000000000000000023 /* Dictation.swift */,
 				A10000000000000000000021 /* ToolViews.swift */,
@@ -230,6 +233,7 @@
 				A10000000000000000000032 /* TerminalLogic.swift in Sources */,
 				A10000000000000000000030 /* NewChatView.swift in Sources */,
 				A10000000000000000000028 /* GoalViews.swift in Sources */,
+				A1000000000000000000F0A0 /* GoalStartView.swift in Sources */,
 				A10000000000000000000026 /* Composer.swift in Sources */,
 				A10000000000000000000024 /* Dictation.swift in Sources */,
 				A10000000000000000000022 /* ToolViews.swift in Sources */,

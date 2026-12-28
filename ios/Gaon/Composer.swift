@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 /// 입력창: 여러 줄, 사진, 음성, 슬래시 명령, 대기열, 중단. 쓰다 만 글은 채팅마다 남는다.
 struct Composer: View {
     let chat: ChatState
+    /// "/goal 할 일"을 보냈다. 채팅에 넣지 않고 목표 시작 화면을 연다.
+    let startGoal: (String) -> Void
     /// 보내기를 눌렀다. 화면이 맨 아래로 내려간다.
     let sent: () -> Void
     @Environment(GaonModel.self) private var model
@@ -108,6 +110,11 @@ struct Composer: View {
 
     private func send() {
         dictation.stop()
+        if (chat.harness ?? "claude") == "claude", let goal = goalQuery(model.draft(chat)) {
+            guard model.controlAllowed else { problem = "폰에서 목표를 시작하려면 맥의 가온 설정 → 폰에서 '원격 제어 허용'을 켜세요."; return }
+            model.setDraft("", in: chat)
+            return startGoal(goal)
+        }
         model.sendDraft(in: chat)
         sends += 1
         sent()

@@ -6,13 +6,17 @@ struct ChatView: View {
     @Environment(GaonModel.self) private var model
     @State private var tail = TailFollow()
     @State private var touch = ScrollTouch()
+    /// 열려 있는 목표 시작 화면의 처음 글.
+    @State private var goalText: GoalText?
+    /// "전체 허용"은 한 번 더 묻고 바꾼다.
+    @State private var askingBypass = false
 
     var body: some View {
         if let chat = model.chat(key) {
             VStack(spacing: 0) {
                 if let goal = model.goals.of(chat) { GoalBar(goal: goal).id(goal.id) }
                 conversation(chat)
-                Composer(chat: chat) { tail.jump() }.id(chat.stableKey) // 맥을 다시 켜 연결 id만 바뀌면 키보드를 내리지 않는다.
+                Composer(chat: chat, startGoal: { goalText = GoalText(text: $0) }) { tail.jump() }.id(chat.stableKey) // 맥을 다시 켜 연결 id만 바뀌면 키보드를 내리지 않는다.
             }
             .statusBanner()
             .navigationTitle(chat.name)
@@ -23,9 +27,17 @@ struct ChatView: View {
                     if model.changesAllowed, let ws = model.workspaces.first(where: { $0.connId == chat.connId && $0.workspaceId == chat.workspaceId }), !ws.plain {
                         NavigationLink(value: ChangesRoute(workspaceKey: ws.id, chatId: chat.worktree ? chat.chatId : nil)) { Label("변경 보기", systemImage: "plus.forwardslash.minus") }
                     }
-                    ModelMenu(chat: chat)
+                    if canStartGoal(chat) {
+                        Button { goalText = GoalText(text: "") } label: { Label("목표 시작", systemImage: "target") }
+                            .disabled(model.link != .online)
+                    }
+                    ModelMenu(chat: chat, askingBypass: $askingBypass)
                 }
             }
+            .sheet(item: $goalText) { GoalStartView(chatKey: key, text: $0.text) }
+            .confirmationDialog("권한을 전체 허용할까요?", isPresented: $askingBypass, titleVisibility: .visible) {
+                Button("전체 허용", role: .destructive) { model.setPermission("bypassPermissions", in: chat) }
+            } message: { Text("이 채팅의 명령 실행과 파일 수정이 확인 없이 맥에서 진행됩니다.") }
             .onAppear { model.markRead(chat) }
             .onChange(of: chat.updatedAt) { model.markRead(chat) }
             .onChange(of: chat.busy) { model.markRead(chat) }
@@ -38,6 +50,12 @@ struct ChatView: View {
         } else {
             ContentUnavailableView("채팅이 닫혔습니다", systemImage: "bubble.left", description: Text("맥에서 닫았거나 더는 열려 있지 않습니다."))
         }
+    }
+
+    /// 원격 제어를 허용한 폰의 Claude 채팅. 일반 채팅과 이미 목표가 있는 채팅에는 없다.
+    private func canStartGoal(_ chat: ChatState) -> Bool {
+        let plain = model.workspaces.first { $0.connId == chat.connId && $0.workspaceId == chat.workspaceId }?.plain ?? false
+        return model.controlAllowed && (chat.harness ?? "claude") == "claude" && !plain && (model.goals.of(chat)?.finished ?? true)
     }
 
     @ViewBuilder private func row(_ line: ChatLine, _ chat: ChatState) -> some View {
@@ -138,19 +156,37 @@ private struct ScrollTouchProbe: UIViewRepresentable {
     func updateUIView(_ p: Probe, context: Context) {}
 }
 
-/// 이 채팅의 에이전트와 모델. 바꾸면 다음 말부터 쓴다.
+private struct GoalText: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
+/// 이 채팅의 모델과 권한 모드. 바꾸면 다음 말부터 쓴다.
 private struct ModelMenu: View {
     let chat: ChatState
+    @Binding var askingBypass: Bool
     @Environment(GaonModel.self) private var model
 
     var body: some View {
         let models = model.models(for: chat)
-        if !models.isEmpty {
+        let modes = model.controlAllowed ? model.permissionModes(for: chat) : []
+        let bypass = chat.permissionMode == "bypassPermissions"
+        if !models.isEmpty || !modes.isEmpty {
             let current = models.first { $0.id == chat.model }
             Menu {
-                Picker("모델", selection: Binding(get: { chat.model }, set: { model.configure(chat, model: $0, effort: chat.effort) })) {
-                    Text("기본 모델").tag(String?.none)
-                    ForEach(models) { Text($0.label).tag(Optional($0.id)) }
+                if !models.isEmpty {
+                    Picker("모델", selection: Binding(get: { chat.model }, set: { model.configure(chat, model: $0, effort: chat.effort) })) {
+                        Text("기본 모델").tag(String?.none)
+                        ForEach(models) { Text($0.label).tag(Optional($0.id)) }
+                    }
+                }
+                if !modes.isEmpty {
+                    Picker("권한 모드", selection: Binding(get: { chat.permissionMode ?? "default" }, set: {
+                        if $0 == "bypassPermissions" { askingBypass = true } else { model.setPermission($0, in: chat) }
+                    })) {
+                        ForEach(modes, id: \.self) { Text(permissionLabel($0)).tag($0) }
+                    }
+                    .pickerStyle(.menu)
                 }
                 if let current, !current.efforts.isEmpty {
                     Picker("추론 강도", selection: Binding(get: { chat.effort }, set: { model.configure(chat, model: current.id, effort: $0) })) {
@@ -160,10 +196,11 @@ private struct ModelMenu: View {
                     .pickerStyle(.menu)
                 }
             } label: {
-                Label(current?.label ?? "모델", systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
+                Label(current?.label ?? "모델", systemImage: bypass ? "exclamationmark.shield.fill" : "slider.horizontal.3").labelStyle(.iconOnly)
+                    .foregroundStyle(bypass ? Tone.danger : Tone.accent)
             }
             .disabled(model.link != .online)
-            .accessibilityLabel("모델: \(current?.label ?? "기본값")")
+            .accessibilityLabel("모델: \(current?.label ?? "기본값")\(bypass ? ", 권한 전체 허용" : "")")
         }
     }
 }

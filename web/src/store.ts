@@ -1360,6 +1360,7 @@ interface Actions {
   revokePhone(id: string): void;
   /** 그 폰의 변경 보기를 켜거나 끈다. 결과는 새 목록으로 온다. */
   allowPhoneChanges(id: string, allow: boolean): void;
+  allowPhoneControl(id: string, allow: boolean): void;
 }
 
 let socket: { send(m: ClientMsg): void } | undefined;
@@ -2008,6 +2009,7 @@ export const useStore = create<State & Actions>((set, get) => {
     loadPhones: () => socket?.send({ type: "phone.list" }),
     revokePhone: (id) => socket?.send({ type: "phone.revoke", id }),
     allowPhoneChanges: (id, allow) => socket?.send({ type: "phone.changes", id, allow }),
+    allowPhoneControl: (id, allow) => socket?.send({ type: "phone.control", id, allow }),
     answerPermission(id, allow, answers) {
       socket?.send({ type: "permission.answer", id, allow, ...(answers ? { answers } : {}) });
       dispatch({ type: "local.permission.answered", id });

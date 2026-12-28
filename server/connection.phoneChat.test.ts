@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ChatEvent, ChatImage, ChatSettings, ClientMsg, Goal, ServerMsg } from "../shared/protocol";
 import { Connection, type ConnectionDeps } from "./connection";
+import { GoalStore } from "./goal/store";
 import { Hub } from "./phone/hub";
 
 let tmp: string;
@@ -14,7 +15,7 @@ afterEach(() => rm(tmp, { recursive: true, force: true }));
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)]).toString("base64");
 
-async function setup() {
+async function setup(over: Partial<ConnectionDeps> = {}) {
   const mac: ServerMsg[] = [];
   const phone: ServerMsg[] = [];
   const configured: ChatSettings[] = [];
@@ -49,6 +50,7 @@ async function setup() {
       throw new Error("미사용");
     },
     hub,
+    ...over,
   };
   const c = new Connection((m) => mac.push(m), deps);
   const dir = path.join(tmp, "proj");
@@ -101,7 +103,7 @@ test("폰의 보내기가 실패하면 맥이 아니라 그 폰에 알린다", a
 test("새 채팅에서 고른 에이전트와 모델로 열고, 맥 화면에도 알린다", async () => {
   const t = await setup();
   expect(t.hub.snapshot()[0]!.agents).toEqual([
-    { id: "claude", label: "CLAUDE", installed: true, models: [{ id: "opus", label: "Opus", efforts: ["low", "high"] }, { id: "haiku", label: "Haiku", efforts: [] }] },
+    { id: "claude", label: "CLAUDE", installed: true, models: [{ id: "opus", label: "Opus", efforts: ["low", "high"] }, { id: "haiku", label: "Haiku", efforts: [] }], permissionModes: ["default", "bypassPermissions"] },
     { id: "codex", label: "CODEX", installed: false, models: [] },
   ]);
   await t.route({ type: "chat.open", harness: "claude", chatId: "n", settings: { model: "opus", effort: "high" } });
@@ -170,4 +172,30 @@ test("폰이 붙인 번호는 chat.user로 돌아오고, 응답 중이라 거절
   await t.route({ type: "chat.send", text: "둘째", sendId: b });
   expect(t.chat()!.items.flatMap((i) => (i.type === "user" ? [i.text] : []))).toEqual(["첫째", "둘째"]);
   expect(t.sentImages).toHaveLength(2);
+});
+
+test("원격 제어를 허용한 폰은 권한 모드를 바꾸고, 그 모드가 맥과 스냅샷에 보인다", async () => {
+  const t = await setup();
+  const connId = t.hub.snapshot()[0]!.connId;
+  const configure = (settings: ChatSettings) => t.hub.route(connId, { type: "chat.configure", workspaceId: t.dir, chatId: "main", settings }, { control: true });
+  await configure({ permissionMode: "bypassPermissions" });
+  expect(t.configured.at(-1)).toEqual({ permissionMode: "bypassPermissions" });
+  expect(t.chat()).toMatchObject({ permissionMode: "bypassPermissions" });
+  expect(t.mac.filter((m) => m.type === "chat.settings").at(-1)).toMatchObject({ settings: { permissionMode: "bypassPermissions" } });
+  // 모델만 바꾸면 권한 모드는 그대로다.
+  await t.route({ type: "chat.configure", settings: { model: "haiku" } });
+  expect(t.configured.at(-1)).toEqual({ model: "haiku", permissionMode: "bypassPermissions" });
+  expect(t.hub.snapshot()[0]!.agents!.find((a) => a.id === "claude")!.permissionModes).toEqual(["default", "bypassPermissions"]);
+});
+
+test("원격 제어를 허용한 폰은 목표를 시작하고, 실패는 그 폰에 알린다", async () => {
+  const goals = new GoalStore(path.join(tmp, "goals"));
+  const t = await setup({ goals, judge: () => new Promise<never>(() => {}) });
+  const connId = t.hub.snapshot()[0]!.connId;
+  const start = () => t.hub.route(connId, { type: "goal.start", workspaceId: t.dir, chatId: "main", text: "할 일", startAt: Date.now() + 3_600_000 }, { control: true });
+  await start();
+  expect(t.phone.filter((m) => m.type === "goal.update").at(-1)).toMatchObject({ goal: { text: "할 일", status: "scheduled" } });
+  await expect(start()).rejects.toThrow("이미 진행 중인 목표");
+  expect(t.mac.some((m) => m.type === "error")).toBe(false);
+  await t.c.close();
 });

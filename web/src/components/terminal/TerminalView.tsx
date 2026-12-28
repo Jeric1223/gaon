@@ -66,6 +66,8 @@ export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose
       lineHeight: 1.2,
       theme: theme(profile),
       scrollback: 5000,
+      // vim·tmux처럼 마우스를 받는 프로그램 안에서도 ⌥를 누르고 끌면 선택한다.
+      macOptionClickForcesSelection: true,
     });
     termRef.current = term;
     const fit = new FitAddon();
@@ -91,14 +93,26 @@ export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose
     } catch {
       // WebGL2가 없는 환경
     }
-    const onMenu = (e: MouseEvent) => {
-      e.preventDefault();
-      void navigator.clipboard.writeText(contextText(term)).then(() => {
+    const copy = (text: string) =>
+      void navigator.clipboard.writeText(text).then(() => {
         setCopied(true);
         setTimeout(() => setCopied(false), 1200);
       });
+    const onMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      copy(contextText(term));
     };
     host.addEventListener("contextmenu", onMenu);
+    // Orca처럼 끌어서(두 번·세 번 눌러서) 선택하면 바로 복사한다. 밖에서 손을 떼도 되게 window에서 받는다.
+    const onUp = () => {
+      const picked = term.getSelection();
+      if (picked) copy(picked);
+    };
+    const onDown = (e: MouseEvent) => {
+      // 스크롤바를 끄는 것은 선택이 아니다.
+      if (e.button === 0 && (e.target as Element).closest(".xterm-screen")) window.addEventListener("mouseup", onUp, { once: true });
+    };
+    host.addEventListener("mousedown", onDown, true);
 
     // 셸은 첫 fit 크기로 시작한다. 레이아웃 도중이라 실패하면 기본 크기로 연다.
     try {
@@ -140,6 +154,8 @@ export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose
     return () => {
       observer.disconnect();
       host.removeEventListener("contextmenu", onMenu);
+      host.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("mouseup", onUp);
       searchRef.current = null;
       themeWatch.disconnect();
       stopProfile();
@@ -185,7 +201,7 @@ export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose
 
   return (
     <div className="term-wrap">
-      <div ref={hostRef} className="term-view" title="우클릭: 선택(없으면 보이는 화면)을 복사" />
+      <div ref={hostRef} className="term-view" title="끌어서 선택하면 복사 · 우클릭: 선택(없으면 보이는 화면)을 복사" />
       {searching && (
         <input
           className="term-search"

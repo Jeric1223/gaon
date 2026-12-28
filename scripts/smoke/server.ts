@@ -27,10 +27,15 @@ import { createFake, REPLY } from "./fake";
 /** 점검에서는 진짜 claude나 셸을 띄우지 않는다. 한 줄을 찍고, 죽이면 끝난다. */
 const fakePty: SpawnPty = (file) => {
   let exit = (_e: { exitCode?: number }) => {};
+  let out = (_data: string) => {};
   return {
-    onData: (cb) => setTimeout(() => cb(`가짜 터미널: ${file}\r\n`), 50),
+    onData: (cb) => {
+      out = cb;
+      setTimeout(() => cb(`가짜 터미널: ${file}\r\n`), 50);
+    },
     onExit: (cb) => (exit = cb),
-    write: () => {},
+    // "mouse-on"이 들어오면 마우스를 받는 프로그램(vim·tmux)처럼 마우스 모드를 켠다.
+    write: (data) => void (data === "mouse-on" && out("\x1b[?1000h\x1b[?1002h")),
     resize: () => {},
     kill: () => void setTimeout(() => exit({ exitCode: 0 }), 10),
   };

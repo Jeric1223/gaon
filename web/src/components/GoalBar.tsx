@@ -1,49 +1,63 @@
 import { useState } from "react";
-import { Pause, Play, Square, X } from "lucide-react";
+import { ChevronDown, CircleCheck, CircleHelp, CircleX, MessageSquareReply, Pause, Play, Plus, Send, ShieldCheck, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GoalHistory } from "./GoalHistory";
+import { GOAL_STATUS } from "./goalStatus";
 import type { Goal, Squad } from "../../../shared/protocol";
 import { squadCosts } from "../squad";
 
-const STATUS: Record<Goal["status"], string> = {
-  scheduled: "예약됨",
-  running: "작업 중",
-  deciding: "판단 중",
-  "waiting-user": "답 대기",
-  paused: "일시정지",
-  done: "완료",
-  stopped: "중단됨",
-  failed: "실패",
+/** 판단 일지의 action(서버 runner.ts)을 화면의 말과 아이콘으로. */
+const ACTIONS: Record<string, { label: string; icon: typeof Send }> = {
+  instruct: { label: "지시", icon: Send },
+  done: { label: "완료 판단", icon: CircleCheck },
+  ask_user: { label: "질문", icon: CircleHelp },
+  answer: { label: "대신 답함", icon: MessageSquareReply },
+  permit: { label: "권한 판단", icon: ShieldCheck },
+  verify: { label: "완료 검사", icon: CircleCheck },
+  add: { label: "목표 추가", icon: Plus },
 };
+
+/** 접어 둔 상태에서도 보이는 "지금 무슨 일인지" 한 줄. */
+function nowLine(goal: Goal): string | undefined {
+  const last = (action: string) => [...goal.log].reverse().find((l) => l.action === action)?.note;
+  if (goal.status === "deciding") return "비서가 다음 할 일을 정하고 있습니다";
+  if (goal.status === "running") return last("instruct") ?? "작업 채팅이 일하고 있습니다";
+  if (goal.status === "paused" || goal.status === "failed") return goal.pauseReason;
+  if (goal.status === "done") return last("done");
+  return undefined;
+}
 
 interface Props {
   goal: Goal;
   history?: Goal[];
   onAction(goalId: string, action: "pause" | "resume" | "stop"): void;
   onReply(goalId: string, text: string): void;
+  onAdd(goalId: string, text: string): void;
   /** 이 목표가 하위 작업인 분업. 하위 작업별 비용과 합계를 보여 준다. */
   squad?: Squad;
 }
 
-/** 채팅 위의 목표 띠: 한 줄 요약, 펼치면 비서의 판단 일지. */
-export function GoalBar({ goal, history = [], onAction, onReply, squad }: Props) {
+/** 채팅 위의 목표 카드: 상태·목표·지금 하는 일, 펼치면 목표 전문과 진행 타임라인. */
+export function GoalBar({ goal, history = [], onAction, onReply, onAdd, squad }: Props) {
   const [open, setOpen] = useState(false);
   const [closed, setClosed] = useState(false);
   const [answer, setAnswer] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [more, setMore] = useState("");
   const finished = goal.status === "done" || goal.status === "stopped" || goal.status === "failed";
   if (closed && finished) return null;
+  const now = nowLine(goal);
+  const added = goal.added ?? [];
   return (
-    <div className="goal-bar" aria-label="목표">
+    <div className={`goal-bar goal-card ${goal.status}`} aria-label="목표">
       <div className="goal-head">
-        <span className={`goal-badge ${goal.status}`}>{STATUS[goal.status]}</span>
+        <span className={`goal-badge ${goal.status}`}>{GOAL_STATUS[goal.status]}</span>
         <button type="button" className="goal-text" aria-expanded={open} title={goal.text} onClick={() => setOpen(!open)}>
           {goal.text}
         </button>
-        {goal.status === "scheduled" && goal.startAt !== undefined && (
-          <span className="goal-num">{new Date(goal.startAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} 시작{goal.repeat && " · 매일"}</span>
+        {!finished && (
+          <Button variant="ghost" size="icon-xs" aria-label="목표에 추가" aria-expanded={adding} tooltip="목표에 추가(멈추지 않고 다음 판단부터 반영합니다)" onClick={() => setAdding(!adding)}><Plus /></Button>
         )}
-        <span className="goal-num">지시 {goal.step}/{goal.maxSteps}</span>
-        <span className="goal-num">${goal.costUsd.toFixed(2)}{goal.maxUsd !== undefined && ` / $${goal.maxUsd}`}{goal.costUnknown && " + 비용을 알 수 없음"}</span>
         {goal.status === "paused" ? (
           <Button variant="ghost" size="icon-xs" aria-label="재개" tooltip="재개" onClick={() => onAction(goal.id, "resume")}><Play /></Button>
         ) : !finished ? (
@@ -54,9 +68,39 @@ export function GoalBar({ goal, history = [], onAction, onReply, squad }: Props)
         ) : (
           <Button variant="ghost" size="icon-xs" aria-label="중단" tooltip="중단(지금 턴도 멈춥니다)" onClick={() => onAction(goal.id, "stop")}><Square /></Button>
         )}
+        <Button variant="ghost" size="icon-xs" className="goal-toggle" aria-label="진행 상황" aria-expanded={open} tooltip={open ? "접기" : "진행 상황 보기"} onClick={() => setOpen(!open)}><ChevronDown /></Button>
       </div>
-      {goal.pauseReason && (goal.status === "paused" || goal.status === "failed") && <span className="goal-num">{goal.pauseReason}</span>}
+      {now && <p className="goal-now" title={now}>{now}</p>}
+      <div className="goal-meta">
+        <span>지시 {goal.step}/{goal.maxSteps}</span>
+        <span>${goal.costUsd.toFixed(2)}{goal.maxUsd !== undefined && ` / $${goal.maxUsd}`}{goal.costUnknown && " + 비용을 알 수 없음"}</span>
+        {added.length > 0 && <span>추가 {added.length}건</span>}
+        {goal.status === "scheduled" && goal.startAt !== undefined && (
+          <span>{new Date(goal.startAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} 시작{goal.repeat && " · 매일"}</span>
+        )}
+      </div>
       {squad && <SquadCost squad={squad} goals={history} />}
+      {adding && !finished && (
+        <form
+          className="goal-add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!more.trim()) return;
+            onAdd(goal.id, more.trim());
+            setMore("");
+          }}
+        >
+          <input autoFocus aria-label="목표에 추가할 일" placeholder="이것도 해 주세요" maxLength={2000} value={more} onChange={(e) => setMore(e.target.value)} />
+          <Button type="submit" size="xs" disabled={!more.trim()}>추가</Button>
+        </form>
+      )}
+      {(open || adding) && added.length > 0 && (
+        <ul className="goal-added" aria-label="추가한 목표">
+          {added.map((a, i) => (
+            <li key={i}><Plus aria-hidden />{a}</li>
+          ))}
+        </ul>
+      )}
       {goal.status === "waiting-user" && (
         <div className="goal-ask">
           {goal.question ? (
@@ -79,16 +123,40 @@ export function GoalBar({ goal, history = [], onAction, onReply, squad }: Props)
           )}
         </div>
       )}
-      {open && goal.verify && <span className="goal-num">완료 검사: {goal.verify}</span>}
       {open && (
-        <ol className="goal-log">
-          {goal.log.length === 0 && <li>아직 판단 기록이 없습니다</li>}
-          {goal.log.map((l, i) => (
-            <li key={i}>{l.step} · {l.action} — {l.note}</li>
-          ))}
-        </ol>
+        <div className="goal-detail">
+          <section>
+            <h3>목표</h3>
+            <p>{goal.text}</p>
+            {goal.verify && <p className="goal-verify">완료 검사 <code>{goal.verify}</code></p>}
+          </section>
+          <section>
+            <h3>진행 <small>최근 것부터</small></h3>
+            {goal.log.length === 0 ? (
+              <p className="goal-empty">비서가 첫 판단을 내리면 여기에 쌓입니다</p>
+            ) : (
+              <ol className="goal-timeline">
+                {goal.log.map((l, i) => {
+                  const { label, icon } = ACTIONS[l.action] ?? { label: l.action, icon: Send };
+                  const failed = l.action === "verify" && l.note.endsWith(": 실패");
+                  const Icon = failed ? CircleX : icon;
+                  return (
+                    <li key={i} className={failed ? "failed" : l.action}>
+                      <Icon aria-hidden />
+                      <div>
+                        <span className="goal-step">{label}</span>
+                        <time>{new Date(l.at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}</time>
+                        <p>{l.note}</p>
+                      </div>
+                    </li>
+                  );
+                }).reverse()}
+              </ol>
+            )}
+          </section>
+          <GoalHistory goals={history} />
+        </div>
       )}
-      {open && <GoalHistory goals={history} />}
     </div>
   );
 }

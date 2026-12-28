@@ -260,3 +260,13 @@ test("앱을 껐다 켜도 같은 채팅을 다시 열면 목표가 그 채팅�
   // c1은 꺼진 앱이라 닫지 않는다(닫으면 같은 파일에 두 연결이 동시에 써서 서로의 임시 파일을 덮는다).
   await c2.close();
 });
+
+test("goal.add는 도는 목표를 멈추지 않고 추가분을 화면에 알린다", async () => {
+  const t = setup([]);
+  await t.open();
+  await t.start();
+  await t.c.handle({ type: "goal.add", goalId: t.goal()!.id, text: "문서도" });
+  expect(t.goal()).toMatchObject({ status: "deciding", added: ["문서도"] });
+  await t.c.handle({ type: "goal.add", goalId: t.goal()!.id, text: " " });
+  expect(t.sent.at(-1)).toMatchObject({ type: "error" });
+});

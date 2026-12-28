@@ -1268,6 +1268,7 @@ interface Actions {
   account(msg: Extract<ClientMsg, { type: `account.${string}` }>): void;
   goalAction(goalId: string, action: "pause" | "resume" | "stop"): void;
   replyGoal(goalId: string, text: string): void;
+  addToGoal(goalId: string, text: string): void;
   /** 활성 워크스페이스의 목표를 하위 작업으로 나눈다(플래너 모델 1회). */
   planSquad(text: string, maxUsd?: number): void;
   approveSquad(squadId: string, tasks: { name: string; text: string }[], options?: SquadOptions): void;
@@ -1882,6 +1883,7 @@ export const useStore = create<State & Actions>((set, get) => {
     },
     goalAction: (goalId, action) => socket?.send({ type: `goal.${action}`, goalId }),
     replyGoal: (goalId, text) => socket?.send({ type: "goal.reply", goalId, text }),
+    addToGoal: (goalId, text) => socket?.send({ type: "goal.add", goalId, text }),
     planSquad(text, maxUsd) {
       const w = activeWorkspaceView(get());
       if (!w) return;

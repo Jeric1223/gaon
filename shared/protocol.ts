@@ -488,6 +488,8 @@ export type ClientMsg =
   | { type: "goal.resume"; goalId: string }
   | { type: "goal.stop"; goalId: string }
   | { type: "goal.reply"; goalId: string; text: string }
+  /** 끝나지 않은 목표에 일을 덧붙인다. 멈추지 않는다. */
+  | { type: "goal.add"; goalId: string; text: string }
   | { type: "goal.list"; workspaceId: string }
   /** 목표를 하위 작업으로 나눈다(플래너 모델 1회). 승인 전에는 아무것도 실행하지 않는다. */
   | { type: "squad.plan"; workspaceId: string; text: string; maxUsd?: number }
@@ -721,6 +723,8 @@ export interface Goal {
   /** 작업 채팅이 도는 폴더(worktree면 그 경로). */
   cwd: string;
   text: string;
+  /** 도는 중에 사용자가 덧붙인 일. 원래 목표와 함께 모두 이뤄야 끝난다. */
+  added?: string[];
   /** ask-user(B): 권한은 사람에게. auto(A): 비서가 권한까지 답한다. */
   autonomy: "ask-user" | "auto";
   /** 비서 모델. */

@@ -998,6 +998,9 @@ export class Connection {
       case "goal.reply":
         await this.goals?.reply(msg.goalId, msg.text);
         return;
+      case "goal.add":
+        await this.goals?.add(msg.goalId, msg.text);
+        return;
       case "goal.list": {
         const w = this.requireWorkspace(msg.workspaceId);
         const real = this.realDirs.get(w.id) ?? w.id;

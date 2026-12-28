@@ -111,3 +111,15 @@ test("이미 답한 권한 요청에 다른 창이 다시 답해도 한 번만 �
   expect(a.answers).toEqual([false]);
   expect([...w1.all("error"), ...w2.all("error")]).toEqual([]);
 });
+
+test("창의 goal.add는 비서가 돌리는 목표를 실행하는 쪽에 전해, 그 폴더를 연 모든 창이 본다", async () => {
+  const a = app();
+  const t = await a.boot();
+  const id = await t.start("[[ask]] 결제 넣기");
+  await until(async () => (await t.goal(id)).status === "waiting-user");
+  const windows = [t.window(), t.window()];
+  for (const w of windows) await w.c.handle({ type: "workspace.open", dir: shop });
+  await windows[0]!.c.handle({ type: "goal.add", goalId: id, text: "환불도" });
+  expect((await t.goal(id)).added).toEqual(["환불도"]);
+  for (const w of windows) expect(w.all("goal.update").at(-1)?.goal).toMatchObject({ id, added: ["환불도"], status: "waiting-user" });
+});

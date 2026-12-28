@@ -650,7 +650,6 @@ aside.side[hidden] { display: none; }
 .goal-badge.waiting-user, .goal-badge.paused, .goal-badge.scheduled { background: var(--status-warning-background); color: var(--status-warning-text); }
 .goal-badge.done { color: var(--ok); }
 .goal-badge.failed { color: var(--bad); }
-.goal-log { margin: 0; padding: 0; list-style: none; max-height: 160px; overflow-y: auto; color: var(--muted-foreground); display: flex; flex-direction: column; gap: 2px; }
 .goal-ask { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-body); }
 .goal-badge.partial, .goal-badge.awaiting-approval { background: var(--status-warning-background); color: var(--status-warning-text); }
 .goal-badge.stopped, .goal-badge.queued { color: var(--muted-foreground); }
@@ -680,9 +679,52 @@ aside.side[hidden] { display: none; }
 .squad-approve textarea { resize: vertical; }
 .squad-approve .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .goal-ask p { margin: 0; white-space: pre-wrap; }
-.goal-ask form { display: flex; gap: 8px; }
-.goal-ask input, .goal-start input, .goal-start select, .goal-start textarea { border: 1px solid var(--input); border-radius: var(--r-sm); background: var(--card); color: inherit; padding: 4px 8px; font: inherit; }
-.goal-ask input { flex: 1; min-width: 0; }
+.goal-ask form, .goal-add { display: flex; gap: 8px; }
+/* 목표 카드(GoalBar). .goal-bar의 나머지 규칙은 분업 띠(SquadBar)와 함께 쓴다. */
+.goal-card { margin: 8px 16px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); gap: 6px; }
+.goal-card.running, .goal-card.deciding { border-color: color-mix(in oklab, var(--gaon) 45%, var(--border)); }
+.goal-card.waiting-user { border-color: var(--status-warning-border); }
+.goal-card .goal-head .goal-text { font-size: var(--text-body); font-weight: 600; }
+.goal-card .goal-badge { display: inline-flex; align-items: center; gap: 5px; border-radius: var(--r-full); padding: 1px 8px; }
+.goal-card .goal-badge.running, .goal-card .goal-badge.deciding { background: color-mix(in oklab, var(--gaon) 12%, transparent); color: var(--gaon); }
+.goal-card .goal-badge.running::before, .goal-card .goal-badge.deciding::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  .goal-card .goal-badge.running::before, .goal-card .goal-badge.deciding::before { animation: goal-pulse 1.4s ease-in-out infinite; }
+}
+@keyframes goal-pulse { 50% { opacity: .25; } }
+.goal-toggle svg { transition: transform var(--dur-fast) var(--ease-out); }
+.goal-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.goal-now { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-body); }
+.goal-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.goal-added { margin: 0; padding: 0; list-style: none; max-height: 96px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; font-size: var(--text-body); }
+.goal-added li { display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; }
+.goal-added svg { width: 12px; height: 12px; flex: none; align-self: center; color: var(--gaon); }
+.goal-detail { display: flex; flex-direction: column; gap: 12px; max-height: 40vh; overflow-y: auto; border-top: 1px solid var(--border); padding-top: 10px; }
+.goal-detail section { display: flex; flex-direction: column; gap: 4px; }
+.goal-detail h3 { margin: 0; font-size: var(--text-caption); font-weight: 600; color: var(--muted-foreground); }
+.goal-detail h3 small { font-weight: 400; margin-left: 6px; }
+.goal-detail p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-body); }
+.goal-detail .goal-verify, .goal-detail .goal-empty { color: var(--muted-foreground); font-size: var(--text-caption); }
+.goal-timeline { margin: 0; padding: 0; list-style: none; }
+.goal-timeline li { position: relative; display: flex; gap: 10px; padding-bottom: 10px; }
+.goal-timeline li:last-child { padding-bottom: 0; }
+/* 아이콘끼리 잇는 선 */
+.goal-timeline li:not(:last-child)::before { content: ""; position: absolute; left: 7px; top: 18px; bottom: 2px; width: 1px; background: var(--border); }
+.goal-timeline svg { width: 15px; height: 15px; flex: none; margin-top: 2px; color: var(--muted-foreground); }
+.goal-timeline li.done svg, .goal-timeline li.verify svg { color: var(--ok); }
+.goal-timeline li.failed svg { color: var(--bad); }
+.goal-timeline li.add svg, .goal-timeline li.instruct svg { color: var(--gaon); }
+.goal-timeline li.ask_user svg { color: var(--status-warning-text); }
+.goal-timeline li > div { min-width: 0; }
+.goal-step { font-weight: 600; }
+.goal-timeline time { margin-left: 8px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.goal-history summary { cursor: pointer; color: var(--muted-foreground); }
+.goal-history ol { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }
+.goal-history li { display: flex; align-items: center; gap: 8px; }
+.goal-history time, .goal-history-cost { color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.goal-history-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal-ask input, .goal-add input, .goal-start input, .goal-start select, .goal-start textarea { border: 1px solid var(--input); border-radius: var(--r-sm); background: var(--card); color: inherit; padding: 4px 8px; font: inherit; }
+.goal-ask input, .goal-add input { flex: 1; min-width: 0; }
 .goal-start { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 8px; font-size: var(--text-caption); }
 .goal-start p { margin: 0; white-space: pre-wrap; max-height: 80px; overflow-y: auto; }
 .goal-start fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

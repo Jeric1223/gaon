@@ -75,6 +75,8 @@ export async function themeCheck(run: Run): Promise<void> {
   await page.waitFor(draft, "올리기");
   expect((await page.eval<number>(`${draft}.querySelectorAll('[aria-label="대표색"] button').length`)) === 2, "대표색 후보 두 개");
   expect((await page.eval<number>(`${draft}.querySelectorAll('[data-slot="theme-preview"]').length`)) === 2, "라이트·다크 미리보기");
+  // 전역 button 스타일이 고르지 않은 칸까지 칠하면 글자가 안 보인다.
+  expect((await page.eval<string>(`getComputedStyle(${draft}.querySelector('[data-slot="theme-strength"][aria-checked="false"]')).backgroundColor`)) === "rgba(0, 0, 0, 0)", "고르지 않은 물드는 정도는 칠하지 않음");
   const preview = `${draft}.querySelector('[data-slot="theme-preview"]').style.background`;
   const first = await page.eval<string>(preview);
   await page.click(`${draft}.querySelectorAll('[aria-label="대표색"] button')[1]`, "둘째 후보");

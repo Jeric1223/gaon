@@ -18,6 +18,7 @@ function Strengths({ value, onChange, label }: { value: Strength; onChange: (v: 
       {STRENGTHS.map((s) => (
         <button
           key={s}
+          data-slot="theme-strength"
           role="radio"
           aria-checked={value === s}
           onClick={() => onChange(s)}
@@ -36,7 +37,7 @@ function Strengths({ value, onChange, label }: { value: Strength; onChange: (v: 
 function Preview({ draft, mode }: { draft: Draft; mode: Mode }) {
   const c = previewColors(draft.seeds[draft.pick]!, draft.strength, mode);
   return (
-    <div data-slot="theme-preview" data-mode={mode} className="min-w-0 flex-1 rounded-lg border p-2" style={{ background: c.frame, color: c.foreground }}>
+    <div data-slot="theme-preview" data-mode={mode} className="min-w-0 flex-1 rounded-lg border border-border p-2" style={{ background: c.frame, color: c.foreground }}>
       <div className="mb-2 flex items-center gap-2 text-xs font-medium">
         <img src={draft.image} alt="" className="size-5 rounded-[5px]" />
         {mode === "light" ? "라이트" : "다크"}
@@ -134,7 +135,7 @@ export function MyThemeSettings() {
           void open(e.dataTransfer.files[0]);
         }}
         className={cn(
-          "flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed p-4 text-center text-sm focus-within:ring-2 focus-within:ring-ring",
+          "flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed border-input p-4 text-center text-sm focus-within:ring-2 focus-within:ring-ring",
           over && "border-(--gaon) bg-accent",
         )}
       >
@@ -154,17 +155,18 @@ export function MyThemeSettings() {
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 
       {draft && (
-        <div data-slot="theme-draft" className="space-y-3 rounded-lg border p-3">
+        <div data-slot="theme-draft" className="space-y-3 rounded-lg border border-border p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div role="radiogroup" aria-label="대표색" className="flex gap-2">
               {draft.seeds.map((seed, i) => (
                 <button
                   key={i}
+                  data-slot="theme-swatch"
                   role="radio"
                   aria-checked={draft.pick === i}
                   aria-label={seed.c === 0 ? "무채색" : `대표색 ${i + 1}`}
                   onClick={() => setDraft({ ...draft, pick: i })}
-                  className={cn("size-7 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring", draft.pick === i && "ring-2 ring-foreground ring-offset-2 ring-offset-background")}
+                  className={cn("size-7 rounded-full border border-border outline-none focus-visible:ring-2 focus-visible:ring-ring", draft.pick === i && "ring-2 ring-foreground ring-offset-2 ring-offset-background")}
                   style={{ background: previewColors(seed, draft.strength, "light").gaon }}
                 />
               ))}
@@ -191,7 +193,7 @@ export function MyThemeSettings() {
         </div>
       )}
 
-      <ul className="divide-y">
+      <ul className="divide-y divide-border">
         <li data-slot="theme-default" className="flex items-center gap-2 py-2">
           <span className="min-w-0 grow text-sm font-medium">{BRAND.name} 기본</span>
           {active === null ? <Badge>사용 중</Badge> : <Button size="xs" variant="outline" onClick={() => setError(selectTheme(null))}>기본으로 되돌리기</Button>}

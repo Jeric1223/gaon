@@ -2083,25 +2083,33 @@ export class Connection {
     this.send({ type: "worktrees", workspaceId: w.id, list, ...(error ? { error } : {}), ...result });
   }
 
-  /** close를 주면 그 탭들을 뺀 나머지로 먼저 확인하고, 지울 수 있을 때만 닫는다. 닫은 뒤에는 전부 다시 확인한다. */
+  /** close의 탭은 git이 지운 뒤에 닫는다. 지우지 못하면 아무 탭도 닫지 않는다. */
   private async removeWorktreeIn(w: OpenWorkspace & { id: string }, name: string, close?: { chats: string[]; terms: string[] }): Promise<void> {
-    if (close) {
-      const chats = new Set(close.chats);
-      const terms = new Set(close.terms);
-      const wt = await this.removableWorktree(w, name, { chats, terms });
-      // 탭을 닫은 뒤에야 거절되면 탭만 사라진다. git이 거절할 변경도 먼저 본다.
-      if (wt.dirty) throw new Error(`커밋하지 않은 변경이 있어 지우지 않았습니다: ${wt.branch}`);
-      const inside = (dir: string) => dir === wt.path || dir.startsWith(wt.path + path.sep);
-      for (const chatId of chats) {
-        const chat = w.chats.get(chatId);
-        if (!chat || !inside(chat.cwd)) continue;
-        await this.goals?.chatClosed(w.id, chatId);
-        await this.closeChat(w.id, chatId);
-      }
-      for (const termId of terms) if (this.terminals.runsIn(termId, wt.path)) this.terminals.close(termId);
+    const closing = close && { chats: new Set(close.chats), terms: new Set(close.terms) };
+    const root = this.deps.worktreeRoot!;
+    const wt = await this.removableWorktree(w, name, closing);
+    const inside = (dir: string) => dir === wt.path || dir.startsWith(wt.path + path.sep);
+    const chats = [...(closing?.chats ?? [])].filter((id) => inside(w.chats.get(id)?.cwd ?? ""));
+    const terms = [...(closing?.terms ?? [])].filter((id) => this.terminals.runsIn(id, wt.path));
+    // 지우는 사이에 그 폴더에서 새 턴이 돌지 않게 막는다.
+    const lock = { cwd: wt.path };
+    activeRewinds.add(lock);
+    let leftover: Error | undefined;
+    try {
+      await removeWorktree(w.ws.dir, root, name);
+    } catch (e) {
+      // 폴더를 지우다 실패하면 git은 worktree 등록을 이미 없앤다. 그 탭은 더 쓸 수 없어 닫고 알린다.
+      if ((await listWorktrees(w.ws.dir, root)).some((x) => x.name === name)) throw e;
+      leftover = e as Error;
+    } finally {
+      activeRewinds.delete(lock);
     }
-    await this.removableWorktree(w, name);
-    await removeWorktree(w.ws.dir, this.deps.worktreeRoot!, name);
+    for (const chatId of chats) {
+      await this.goals?.chatClosed(w.id, chatId);
+      await this.closeChat(w.id, chatId);
+    }
+    for (const termId of terms) this.terminals.close(termId);
+    if (leftover) this.send({ type: "error", message: `worktree는 없앴지만 폴더에 파일이 남았습니다: ${wt.path} (${leftover.message})` });
   }
 
   /** 지금 지워도 되는 worktree. 안 되면 이유를 던진다. */
@@ -2113,6 +2121,7 @@ export class Connection {
     const chats = [...this.workspaces].flatMap(([workspaceId, o]) => [...o.chats].map(([chatId, chat]) => ({ chat, closing: workspaceId === w.id && !!closing?.chats.has(chatId) })));
     if (chats.some((x) => x.closing && x.chat.busy && inside(x.chat.cwd))) throw new Error(`응답 중이라 지우지 않았습니다: ${wt.branch}`);
     const inUse = chats.some((x) => !x.closing && inside(x.chat.cwd));
+    if (wt.locked) throw new Error(`잠겨 있어 지우지 않았습니다. git worktree unlock 뒤에 지워 주세요: ${wt.branch}`);
     if (overlaps(activeRewinds, wt.path)) throw new Error(`파일을 바꾸는 중이라 지우지 않았습니다: ${wt.branch}`);
     if (preparingIn(wt.path)) throw new Error(`준비 중이라 지우지 않았습니다: ${wt.branch}`);
     // 비서의 목표는 이 창이 아니라 호스트가 연다. 멈춰 있어도 이어서 할 곳이라 지우지 않는다.

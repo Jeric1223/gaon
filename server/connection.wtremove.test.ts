@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { access, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Goal, ServerMsg } from "../shared/protocol";
@@ -118,4 +118,44 @@ test("끝나지 않은 목표가 쓰는 worktree는 지우지 않고, 끝난 목
   expect(t.closed).toEqual([]);
   await t.goals.put({ ...goal, status: "done" });
   expect(await t.remove({ chats: ["c2"], terms: [] })).toMatchObject({ removed: "wt1" });
+});
+
+test("잠긴 worktree는 닫기 전에 거부해 채팅이 남는다", async () => {
+  const t = await setup();
+  git(t.dir, "worktree", "lock", t.wt);
+  const r = await t.remove({ chats: ["c2"], terms: [] });
+  expect(r).toMatchObject({ failed: "wt1", error: expect.stringContaining("잠겨") });
+  expect(t.closed).toEqual([]);
+  expect(await t.exists()).toBe(true);
+});
+
+test("git이 거부하면(하위 모듈) 아무 탭도 닫지 않는다", async () => {
+  const t = await setup();
+  const sub = await tmp("wtr-sub-");
+  git(sub, "init", "-q");
+  git(sub, "commit", "-qm", "s", "--allow-empty");
+  git(t.wt, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub");
+  git(t.wt, "commit", "-qm", "sub");
+  const r = await t.remove({ chats: ["c2"], terms: [] });
+  expect(r.failed).toBe("wt1");
+  expect(r.error).toContain("submodule");
+  expect(t.closed).toEqual([]);
+  expect(await t.exists()).toBe(true);
+});
+
+test("지우다 중간에 실패해 worktree가 아니게 되면 탭을 닫고 알린다", async () => {
+  const t = await setup();
+  await writeFile(path.join(t.dir, ".git", "info", "exclude"), "keep/\n");
+  await mkdir(path.join(t.wt, "keep"));
+  await writeFile(path.join(t.wt, "keep", "f"), "x");
+  await chmod(path.join(t.wt, "keep"), 0o500);
+  try {
+    const r = await t.remove({ chats: ["c2"], terms: [] });
+    expect(r.removed).toBe("wt1");
+    expect(r.failed).toBeUndefined();
+    expect(t.closed).toContain(t.wt);
+    expect(t.sent.filter((m) => m.type === "error").at(-1)).toMatchObject({ message: expect.stringContaining("남았") });
+  } finally {
+    await chmod(path.join(t.wt, "keep"), 0o700);
+  }
 });

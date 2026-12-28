@@ -187,6 +187,9 @@ let cl = (try? JSONDecoder().decode(WireServerMsg.self, from: Data(cj.utf8)))?.m
 expect(cl?.files == [ChangedFile(path: "a", xy: "??")] && cl?.truncated == true && cl?.repo == true, "변경 목록 디코딩")
 expect((try? JSONDecoder().decode(WireServerMsg.self, from: Data(#"{"type":"phone.snapshot","conns":[],"terminal":true}"#.utf8)))?.changes == nil, "예전 맥의 스냅샷")
 
+let rf = (try? JSONDecoder().decode(WireServerMsg.self, from: Data(#"{"type":"phone.event","connId":"a","msg":{"type":"goal.refine","workspaceId":"/w","id":"r1","text":"다듬음"}}"#.utf8)))?.msg
+expect(rf?.id == "r1" && rf?.text == "다듬음" && rf?.error == nil, "다듬기 답 디코딩")
+
 // 마크다운: 제목·글·목록·할 일·코드·인용·표·가로줄
 let md = parseMarkdown("""
 # 제목 #

@@ -8,6 +8,10 @@ struct GoalStartView: View {
     @State private var draft: GoalDraft
     @State private var scheduled = false
     @State private var time = Date.now
+    /// 답을 기다리는 다듬기 요청과 보낸 원문.
+    @State private var asked: (id: String, before: String)?
+    @State private var before: String?
+    @State private var failed: String?
 
     init(chatKey: String, text: String) {
         self.chatKey = chatKey
@@ -20,6 +24,22 @@ struct GoalStartView: View {
             Form {
                 Section {
                     TextField("할 일", text: $draft.text, axis: .vertical).lineLimit(3...8).accessibilityLabel("목표 내용")
+                        .disabled(asked != nil)
+                    if asked != nil {
+                        HStack {
+                            ProgressView()
+                            Text("Sonnet이 다듬는 중…")
+                            Spacer()
+                            Button("멈추기") { asked = nil }.buttonStyle(.borderless)
+                        }
+                    } else {
+                        Button { refine(chat) } label: { Label("AI로 다듬기", systemImage: "sparkles") }
+                            .disabled(!canRefine(chat))
+                        if let original = before {
+                            Button("원문으로 되돌리기") { draft.text = original; before = nil }
+                        }
+                    }
+                    if let failed { Label(failed, systemImage: "exclamationmark.circle").foregroundStyle(Tone.attention) }
                 } header: { Text("목표") }
                 Section {
                     TextField("예: bun test", text: $draft.verify)
@@ -50,6 +70,19 @@ struct GoalStartView: View {
                 }
                 if let why = blocked(chat) { Section { Label(why, systemImage: "exclamationmark.circle").foregroundStyle(Tone.attention) } }
             }
+            .onChange(of: model.refined) { _, answer in
+                guard let sent = asked, let answer, answer.id == sent.id else { return }
+                asked = nil
+                guard let text = answer.text else { failed = answer.error ?? "다듬지 못했습니다"; return }
+                before = sent.before
+                draft.text = text
+            }
+            // 맥이 요청을 거절했다(예전 맥, 원격 제어 꺼짐).
+            .onChange(of: model.errors["goal.refine"]) { _, why in
+                guard let why, asked != nil else { return }
+                asked = nil
+                failed = why
+            }
             .navigationTitle("목표 시작")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -62,10 +95,22 @@ struct GoalStartView: View {
                         model.startGoal(out, in: chat)
                         dismiss()
                     }
-                    .disabled(blocked(chat) != nil)
+                    .disabled(asked != nil || blocked(chat) != nil)
                 }
             }
         }
+    }
+
+    private func canRefine(_ chat: ChatState?) -> Bool {
+        chat != nil && model.link == .online && model.controlAllowed && !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func refine(_ chat: ChatState?) {
+        guard let chat else { return }
+        let id = UUID().uuidString
+        asked = (id, draft.text)
+        failed = nil
+        model.refineGoal(id: id, draft.text, in: chat)
     }
 
     private func blocked(_ chat: ChatState?) -> String? {

@@ -229,7 +229,7 @@ type SetupAnswer = { id: string; allow: boolean };
 /** 폰에게 이유를 돌려줘야 하는 거절. 다른 오류와 달리 hub까지 던져 폰에 phone.error로 보낸다. */
 class PhoneRefusal extends Error {}
 /** 실패를 보낸 폰에 알리는 명령. 맥 화면에서 한 일이 아니므로 맥에는 띄우지 않는다. */
-const TELL_PHONE = new Set<ClientMsg["type"]>(["chat.send", "chat.open", "chat.configure", "chat.tool", "commands.list", "goal.start", "goal.pause", "goal.resume", "goal.stop", "goal.reply", "term.open", "changes.list", "changes.diff"]);
+const TELL_PHONE = new Set<ClientMsg["type"]>(["chat.send", "chat.open", "chat.configure", "chat.tool", "commands.list", "goal.start", "goal.refine", "goal.pause", "goal.resume", "goal.stop", "goal.reply", "term.open", "changes.list", "changes.diff"]);
 /** 폰이 새 채팅에서 고를 에이전트(openSession이 여는 것). */
 const PHONE_AGENTS = ["claude", "codex"];
 
@@ -1014,9 +1014,13 @@ export class Connection {
         return;
       case "goal.refine": {
         const w = this.requireWorkspace(msg.workspaceId);
-        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
         if (typeof msg.id !== "string" || typeof msg.text !== "string" || !msg.text.trim()) throw new Error("다듬을 목표가 올바르지 않습니다");
-        const answer = (reply: { text: string } | { error: string }) => this.send({ type: "goal.refine", workspaceId: w.id, id: msg.id, ...reply });
+        // 폰이 부탁한 답은 hub로만 간다. 맥 화면의 결과를 덮지 않는다.
+        const answer = (reply: { text: string } | { error: string }) => {
+          const m: ServerMsg = { type: "goal.refine", workspaceId: w.id, id: msg.id, ...reply };
+          if (origin === "phone") this.observe(m);
+          else this.send(m);
+        };
         const refine = this.deps.goalRefiner;
         if (!refine) return answer({ error: "AI 다듬기를 쓸 수 없습니다" });
         if (msg.text.length > MAX_REFINE_CHARS) return answer({ error: `${MAX_REFINE_CHARS}자까지 다듬을 수 있습니다` });

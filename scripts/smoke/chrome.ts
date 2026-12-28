@@ -22,6 +22,8 @@ export interface Page {
   wheel(element: string, deltaY: number): Promise<void>;
   /** DevTools 프로토콜을 직접 부른다(측정용). */
   send<T = any>(method: string, params?: object): Promise<T>;
+  /** 다음에 오는 DevTools 이벤트의 값(끌기 가로채기처럼 보내기 전에 부른다). */
+  next<T = any>(method: string): Promise<T>;
   /** 페이지에서 잡히지 않은 예외. */
   errors: string[];
 }
@@ -58,8 +60,11 @@ export async function openChrome(run: Run): Promise<Page> {
   let seq = 0;
   const waiting = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   const errors: string[] = [];
+  const events = new Map<string, (params: any) => void>();
   socket.onmessage = (e) => {
     const m = JSON.parse(String(e.data));
+    events.get(m.method)?.(m.params);
+    events.delete(m.method);
     if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
     const w = waiting.get(m.id);
     if (!w) return;
@@ -99,6 +104,7 @@ export async function openChrome(run: Run): Promise<Page> {
   return {
     errors,
     send,
+    next: (method) => new Promise((resolve) => events.set(method, resolve)),
     eval: evaluate,
     waitFor,
     goto: async (url) => void (await send("Page.navigate", { url })),

@@ -11,7 +11,8 @@ import { StatusDot } from "./StatusDot";
 import { WorktreeDialog } from "./WorktreeDialog";
 import { WorktreeSetupDialog } from "./WorktreeSetupDialog";
 import { Tip } from "./Tip";
-import { GroupMenu, GroupSection } from "./WorkspaceGroups";
+import { GroupMenu, GroupSection, NameDialog } from "./WorkspaceGroups";
+import { DropArea, dragSource, useWsDrag } from "./WorkspaceDrag";
 import { RemoveWorktreeDialog } from "./RemoveWorktreeDialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { groupedWorkspaces, useGroups } from "../groups";
@@ -21,7 +22,10 @@ export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
   const { workspaces: all, activeWorkspace } = useStore();
   const workspaces = all.filter((w) => !w.chat);
   const [folded, setFolded] = useState(false);
-  const { groups, rest } = groupedWorkspaces(workspaces, useGroups((s) => s.groupOf));
+  const groupOf = useGroups((s) => s.groupOf);
+  const { groups, rest } = groupedWorkspaces(workspaces, groupOf);
+  const dragging = useWsDrag((s) => s.dir);
+  const naming = useWsDrag((s) => s.naming);
   const item = (w: WorkspaceView) => (w.id === activeWorkspace ? <ActiveCard key={w.id} w={w} /> : <Row key={w.id} w={w} />);
   return (
     <div className="flex min-h-0 flex-col overflow-y-auto">
@@ -64,8 +68,28 @@ export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
               {g.items.map(item)}
             </GroupSection>
           ))}
-          {rest.map(item)}
+          {/* 그룹 밖 영역: 그룹에 있던 것을 놓으면 빠진다. 그룹에 없는 것 위에 놓으면 둘을 새 그룹으로 묶는다. */}
+          <DropArea target={{ kind: "out" }} slot="ws-ungrouped" className="flex flex-col gap-0.5">
+            {rest.map((w) => (
+              <DropArea key={w.id} target={{ kind: "folder", dir: w.dir }} slot="ws-drop-folder">
+                {item(w)}
+              </DropArea>
+            ))}
+            {dragging && groupOf[dragging] && (
+              <div data-slot="ws-ungroup" className="rounded-lg border border-dashed border-foreground/25 px-3 py-2 text-center text-xs text-muted-foreground">
+                그룹에서 빼기
+              </div>
+            )}
+          </DropArea>
         </div>
+      )}
+      {naming && (
+        <NameDialog
+          title="새 그룹"
+          initial=""
+          onSubmit={(name) => naming.forEach((dir) => useGroups.getState().assign(dir, name))}
+          onClose={() => useWsDrag.setState({ naming: null })}
+        />
       )}
     </div>
   );
@@ -136,7 +160,7 @@ function Row({ w }: { w: WorkspaceView }) {
   const goal = useStore((s) => chatGroups(s, w).flatMap((g) => g.chats).find((c) => c.goal)?.goal);
   return (
     <div className="group/row relative flex h-8 items-center rounded-lg hover:bg-foreground/6">
-      <button data-slot="ws-row" className="flex min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm font-semibold" title={w.dir} onClick={() => selectWorkspace(w.id)}>
+      <button data-slot="ws-row" {...dragSource(w.dir)} className="flex min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm font-semibold" title={w.dir} onClick={() => selectWorkspace(w.id)}>
         <Folder className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{nameOf(w.dir)}</span>
         {/* 접힌 행에서도 급한 것을 글자로 보여 준다(색 점만으로는 흘끗 볼 때 놓친다). */}
@@ -172,7 +196,7 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
   return (
     // 활성 카드는 물든 틀 위에 작업 패널과 같은 바탕으로 떠 있고, 폴더 아이콘만 가온 색을 쓴다.
     <div className="group/row relative rounded-lg bg-background px-2 py-2 shadow-panel">
-      <div className="flex items-center gap-2">
+      <div data-slot="ws-card-head" className="flex items-center gap-2" {...dragSource(w.dir)}>
         <Folder className="size-4 shrink-0 text-gaon" />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold">{nameOf(w.dir)}</span>
         <GroupMenu dir={w.dir} />

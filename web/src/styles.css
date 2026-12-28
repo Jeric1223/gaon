@@ -677,6 +677,7 @@ aside.side[hidden] { display: none; }
 .squad-approve li { display: grid; grid-template-columns: 140px 1fr auto; gap: 6px; align-items: start; }
 .squad-approve input, .squad-approve textarea { border: 1px solid var(--input); border-radius: var(--r-sm); background: var(--card); color: inherit; padding: 4px 8px; font: inherit; }
 .squad-approve textarea { resize: vertical; }
+.squad-approve input[type="number"] { width: 96px; }
 .squad-approve .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .goal-ask p { margin: 0; white-space: pre-wrap; }
 .goal-ask form, .goal-add { display: flex; gap: 8px; }
@@ -733,6 +734,8 @@ aside.side[hidden] { display: none; }
 .goal-start .row input[type="number"] { width: 64px; }
 .goal-start .row input[type="text"] { width: 260px; }
 .goal-start .warn { color: var(--status-warning-text); }
+.budget { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.budget .goal-num { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 
 /* 칸의 탭 줄: 넘쳐도 가로 스크롤바를 그리지 않는다(세로 휠로 넘긴다 — PaneArea). 가려진 탭이 있는 쪽 끝은 흐리게 지워 더 있다는 걸 알린다. */
 .tab-strip { scrollbar-width: none; } .tab-strip::-webkit-scrollbar { display: none; }

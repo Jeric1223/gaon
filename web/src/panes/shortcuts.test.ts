@@ -21,3 +21,12 @@ test("다른 조합·누르고 있기·이미 처리된 키는 지나친다", ()
     expect(shortcutFor(e)).toBeNull();
   }
 });
+
+test("⌥⌘T 터미널, ⇧⌘B 브라우저, ⌥⌘N Markdown. 편집기의 ⇧⌘M은 잡지 않는다", () => {
+  expect(shortcutFor(key("KeyT", { altKey: true }))).toEqual({ type: "new-shell" });
+  expect(shortcutFor(key("KeyB", { shiftKey: true }))).toEqual({ type: "new-browser" });
+  expect(shortcutFor(key("KeyN", { altKey: true }))).toEqual({ type: "new-markdown" });
+  expect(shortcutFor(key("KeyM", { shiftKey: true }))).toBeNull();
+  expect(shortcutFor(key("KeyB"))).toBeNull();
+  expect(shortcutFor(key("KeyM"))).toBeNull();
+});

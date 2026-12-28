@@ -1,7 +1,8 @@
+import { useZoom, zoomKey } from "./zoom";
 import { composeCiFix, composeReviewComments } from "./untrusted";
 import { create } from "zustand";
 import { localUrl, ownPorts } from "./localUrl";
-import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
+import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import type { ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView } from "../../shared/protocol";
@@ -11,8 +12,10 @@ import { goalAlert, goalMoving } from "../../shared/goalNotice";
 import { askNotificationPermission, goalNotificationFor, notificationFor, showNotification, windowFocused } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
 import { usePanes } from "./panes/store";
+import { worktreeTabs } from "./worktreeRemove";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
-import { defaultSettings } from "./chatDefaults";
+import { bypassByDefault, defaultSettings } from "./chatDefaults";
+import { useDismissed } from "./dismissed";
 import { connectSocket } from "./ws";
 import type { Attachment } from "./attach";
 
@@ -88,6 +91,16 @@ export interface ChatState {
   hosted?: true;
   /** 이 채팅의 세션을 채팅 대신 Claude 터미널로 보고 있다. id는 서버 터미널 id, 세션은 sessionId. 그동안 서버에는 채팅이 없다. */
   term?: { id: string };
+  /** 설정을 직접 골랐거나 저장돼 있었다. 빈 설정이어도 저장해 다시 켤 때 기본값을 덮어 넣지 않는다. */
+  chosen?: true;
+  /** 설정이 기본값에서 왔다. 믿지 않는 worktree로 열리면 전체 허용을 거둔다. */
+  defaulted?: true;
+  /** 설정도 대화도 없이 되살린 채팅. 서버가 열면 지금의 기본값을 넣는다. */
+  blank?: true;
+  /** 세션 id를 받기 전에 끊긴 대화가 있었다. 빈 채팅으로 치지 않는다. */
+  talked?: true;
+  /** 직접 고른 가지라 전체 허용 기본값을 넣지 않았다. */
+  withheld?: true;
   /** git worktree에서 도는 채팅. name은 재연결 때 같은 worktree로 다시 열려고 기억하고, branch는 chat.ready가 알려 준다. */
   worktree?: { name: string; branch?: string; cwd?: string };
 }
@@ -170,7 +183,7 @@ export interface State {
   /** 워크스페이스별 worktree 준비 설정(worktree.setup 응답). */
   worktreeSetup: Record<string, Omit<Extract<ServerMsg, { type: "worktree.setup" }>, "type" | "workspaceId">>;
   /** 워크스페이스별 가온 worktree 목록(worktrees 응답). error는 마지막 삭제가 거부된 이유. */
-  worktrees: Record<string, { list: Extract<ServerMsg, { type: "worktrees" }>["list"]; error?: string }>;
+  worktrees: Record<string, { list: Extract<ServerMsg, { type: "worktrees" }>["list"]; error?: string; failed?: string }>;
   /** 워크스페이스별 지난 세션 내용 검색. hits가 없으면 찾는 중. */
   historySearch: Record<string, { query: string; hits?: SessionHit[] }>;
   /** 워크스페이스별 컴포저 / 메뉴 항목. */
@@ -247,6 +260,10 @@ export interface State {
   /** 마지막으로 받은 Claude 요금제 사용량과 받은 시각(ms). 조회할 수 없으면 null. */
   usage: { claude: UsageLimits; at: number } | null;
   limits: Extract<ServerMsg, { type: "limits" }> | null;
+  /** 마지막 file.create의 답. */
+  fileCreate: Extract<ServerMsg, { type: "file.create" }> | null;
+  /** 앱 안에서 연 설정 화면의 자리. main.tsx가 받아 열고 비운다. */
+  settingsRequest: "chief" | "agent" | null;
   /** 총괄 비서 대화(서버가 주인)와 그 화면을 보고 있는지, 쓰던 글. */
   chief: ChiefState | null;
   chiefOpen: boolean;
@@ -345,7 +362,7 @@ export type LocalMsg =
   | { type: "local.git.draft"; workspaceId: string; draft: string }
   | { type: "local.git.busy"; workspaceId: string; busy: "commit" | "suggest" }
   | { type: "local.workspace.select"; id: string }
-  | { type: "local.chat.new"; workspaceId: string; chatId: string; worktree?: string; sessionId?: string; harness?: string; settings?: ChatSettings }
+  | { type: "local.chat.new"; workspaceId: string; chatId: string; worktree?: string; sessionId?: string; harness?: string; settings?: ChatSettings; defaulted?: true; withheld?: true }
   /** 채팅을 터미널로 보거나(term) 채팅으로 되돌린다(null). 실제 전환은 term.open·chat.open이 한다. */
   | { type: "local.chat.term"; workspaceId: string; chatId: string; term: { id: string; session: string } | null }
   /** 지난 실행에서 열어 두었던 채팅 탭을 되살린다. */
@@ -451,6 +468,8 @@ export const initialState = (): State => ({
   notice: null,
   usage: null,
   limits: null,
+  settingsRequest: null,
+  fileCreate: null,
   projects: null,
   stats: null,
   history: {},
@@ -501,6 +520,28 @@ function withChat(s: State, workspaceId: string, chatId: string, f: (c: ChatStat
   const key = chatKey(workspaceId, chatId);
   const workspaces = s.workspaces.map((w) => (w.id === workspaceId && !w.chats.includes(chatId) ? { ...w, chats: [...w.chats, chatId] } : w));
   return { ...s, workspaces, chats: { ...s.chats, [key]: f(s.chats[key] ?? EMPTY_CHAT) } };
+}
+
+/** 화면이 만드는 채팅 id. 그 밖(폰·예약·비서·분업)이 연 채팅에는 전체 허용을 넣지 않는다. */
+const OWN_CHAT = /^(main|c\d+)$/;
+
+/** 대화도 저장한 설정도 없이 되살리는 내 채팅. */
+const blankChat = (c: SavedChat) => !c.settings && !c.sessionId && !c.talked && !c.term && OWN_CHAT.test(c.id);
+
+/**
+ * 서버가 연 채팅의 설정. 빈 채로 되살린 채팅에는 지금의 기본값을 넣는다.
+ * 직접 고른 가지의 worktree(서버가 알려 주거나, worktree인데 알 수 없는 경우)에는 기본값의 전체 허용을 켜지 않는다.
+ */
+function openedSettings(c: ChatState, m: Extract<ServerMsg, { type: "chat.ready" }>, harness: string | null): Partial<ChatState> {
+  const untrusted = !!m.untrusted || (!!c.worktree && !m.worktree);
+  if (c.blank) {
+    if (m.hosted || m.hasGoal || c.messages.length || !harness) return {};
+    const settings = defaultSettings(harness, { untrusted });
+    return { ...(settings ? { settings, defaulted: true } : {}), ...(untrusted && bypassByDefault(harness) ? { withheld: true } : {}) };
+  }
+  if (!untrusted || !c.defaulted || c.settings.permissionMode !== "bypassPermissions") return {};
+  const { permissionMode: _, ...settings } = c.settings;
+  return { settings, withheld: true };
 }
 
 /** 채팅을 갈라 새 탭으로 여는 메시지. 세션 id가 있는 Claude 채팅만(같은 worktree에서 연다). 못 가르면 null. */
@@ -726,7 +767,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, packConfirm: { ...s.packConfirm, [m.workspaceId]: { ...s.packConfirm[m.workspaceId], [m.packId ?? ""]: { fingerprint: m.fingerprint, diff: m.diff } } } };
     case "local.chatRequested": {
       const w = activeWorkspaceView(s);
-      return w ? withChat(s, w.id, w.activeChat, (c) => ({ ...c, requested: true, ...(m.settings && !Object.values(c.settings).some(Boolean) ? { settings: m.settings } : {}) })) : s;
+      return w ? withChat(s, w.id, w.activeChat, (c) => ({ ...c, requested: true, ...(m.settings && !Object.values(c.settings).some(Boolean) ? { settings: m.settings, defaulted: true as const } : {}) })) : s;
     }
     case "local.user": {
       const w = activeWorkspaceView(s);
@@ -748,13 +789,13 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.packTab":
       return { ...s, packTab: m.tab === null ? omit(s.packTab, m.workspaceId) : { ...s.packTab, [m.workspaceId]: m.tab } };
     case "local.chat.new": {
-      const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true, ...(m.worktree ? { worktree: { name: m.worktree } } : {}), ...(m.sessionId ? { sessionId: m.sessionId } : {}), ...(m.harness ? { harness: m.harness } : {}), ...(m.settings ? { settings: m.settings } : {}) }));
+      const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true, ...(m.worktree ? { worktree: { name: m.worktree } } : {}), ...(m.sessionId ? { sessionId: m.sessionId } : {}), ...(m.harness ? { harness: m.harness } : {}), ...(m.settings ? { settings: m.settings, ...(m.defaulted ? { defaulted: true as const } : {}) } : {}), ...(m.withheld ? { withheld: true as const } : {}) }));
       return { ...s2, fileRoot: omit(s.fileRoot, m.workspaceId), packTab: omit(s.packTab, m.workspaceId), workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId ? { ...w, activeChat: m.chatId } : w)) };
     }
     case "local.chats.restore": {
       // 끊겼다 붙은 채팅과 같은 모양(requested·stale)으로 두면 reopenChats가 sessionId로 이어 열고 서버가 지난 대화를 보낸다.
       const s2 = m.list.reduce(
-        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}), ...(c.settings ? { settings: c.settings } : {}), ...(c.title ? { title: c.title } : {}), ...(c.harness ? { harness: c.harness } : {}), ...(c.term && c.sessionId ? { term: { id: c.term } } : {}) })),
+        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}), ...(c.settings ? { settings: c.settings, chosen: true as const } : {}), ...(c.talked ? { talked: true as const } : {}), ...(c.withheld ? { withheld: true as const } : {}), ...(blankChat(c) ? { blank: true as const } : {}), ...(c.title ? { title: c.title } : {}), ...(c.harness ? { harness: c.harness } : {}), ...(c.term && c.sessionId ? { term: { id: c.term } } : {}) })),
         s,
       );
       return { ...s2, workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.active) ? { ...w, activeChat: m.active } : w)) };
@@ -772,7 +813,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.chat.rename":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, title: m.title.trim() || undefined }));
     case "local.chat.configure":
-      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, settings: m.settings }));
+      // 권한을 직접 고르면 안내를 걷는다.
+      return withChat(s, m.workspaceId, m.chatId, ({ blank: _, defaulted: _d, withheld, ...c }) => ({ ...c, settings: m.settings, chosen: true, ...(withheld && !m.settings.permissionMode ? { withheld } : {}) }));
     case "local.queue.add":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, queue: [...c.queue, { text: m.text, ...(m.images?.length ? { images: m.images } : {}) }] }));
     case "local.queue.remove":
@@ -900,10 +942,11 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       }));
     }
     case "chat.ready":
-      return withChat({ ...s, notice: null }, m.workspaceId, m.chatId, ({ stale: _stale, term: _term, sessionId, setup, ...c }) => ({
+      return withChat({ ...s, notice: null }, m.workspaceId, m.chatId, ({ stale: _stale, term: _term, sessionId, setup, blank, ...c }) => ({
         // 건너뛴 이유는 채팅이 열린 뒤에도 남긴다.
         ...(setup?.state === "skipped" ? { setup } : {}),
         ...c,
+        ...openedSettings({ ...c, blank }, m, c.harness ?? s.harness),
         ...(sessionId && !m.fresh ? { sessionId } : {}),
         // 비서가 돌리는 채팅에 붙었다: 늘 Claude이고, 응답 중일 수 있다.
         ...(m.hosted ? { hosted: true, harness: "claude", streaming: !!m.busy, pendingPermissions: [] } : {}),
@@ -920,6 +963,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, notice: { kind: "failed", message: m.message } };
     case "limits":
       return { ...s, limits: m };
+    case "file.create":
+      return { ...s, fileCreate: m };
     case "chief.state": {
       const { type: _, ...chief } = m;
       // 보낸 글이 대화에 실린 것을 확인한 뒤에 입력창을 비운다(거절되면 글이 남는다).
@@ -1098,7 +1143,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, worktreeSetup: { ...s.worktreeSetup, [workspaceId]: state } };
     }
     case "worktrees":
-      return { ...s, worktrees: { ...s.worktrees, [m.workspaceId]: { list: m.list, ...(m.error ? { error: m.error } : {}) } } };
+      return { ...s, worktrees: { ...s.worktrees, [m.workspaceId]: { list: m.list, ...(m.error ? { error: m.error } : {}), ...(m.failed ? { failed: m.failed } : {}) } } };
     case "history":
       return { ...s, history: { ...s.history, [m.workspaceId]: m.sessions } };
     case "local.history.search":
@@ -1201,9 +1246,10 @@ interface Actions {
   loadWorktrees(workspaceId?: string): void;
   loadBranches(): void;
   /** 활성 워크스페이스의 worktree 폴더를 지운다(가지는 남는다). */
-  removeWorktree(name: string): void;
+  /** workspaceId를 주면 그 워크스페이스의 열린 탭을 닫고 지운다(지울 수 없으면 아무것도 닫지 않는다). */
+  removeWorktree(name: string, workspaceId?: string): void;
   /** 활성 워크스페이스의 worktree 화면 이름을 바꾼다(가지는 그대로). */
-  renameWorktree(name: string, label: string): void;
+  renameWorktree(name: string, label: string, workspaceId?: string): void;
   /** 활성 워크스페이스의 지난 세션 내용을 찾는다. 빈 글이면 결과를 지운다. */
   searchHistory(query: string): void;
   /** 활성 워크스페이스의 / 메뉴 항목을 받는다. */
@@ -1271,7 +1317,7 @@ interface Actions {
   addToGoal(goalId: string, text: string): void;
   /** 활성 워크스페이스의 목표를 하위 작업으로 나눈다(플래너 모델 1회). */
   planSquad(text: string, maxUsd?: number): void;
-  approveSquad(squadId: string, tasks: { name: string; text: string }[], options?: SquadOptions): void;
+  approveSquad(squadId: string, tasks: { name: string; text: string }[], options?: SquadOptions & { maxUsd?: number | null }): void;
   squadAction(squadId: string, action: "pause" | "resume" | "stop"): void;
   compareSquadTask(squadId: string, taskId: string): void;
   /** 비교에서 본 내용 그대로일 때만 현재 가지에 합친다. */
@@ -1352,6 +1398,11 @@ interface Actions {
   sendControl(controlId: string): void;
   openGoalChat(goalId: string): void;
   setLimits(limits: GoalLimitSettings): void;
+  /** 상한과 오늘 남은 금액을 다시 묻는다. */
+  loadLimits(): void;
+  openSettings(section: "chief" | "agent" | null): void;
+  /** 활성 워크스페이스에 빈 .md를 만들고(있으면 그대로) 파일 탭으로 연다. 답은 fileCreate에 온다. */
+  createFile(path: string): void;
   describeProject(id: string, description: string): void;
   removeProject(id: string): void;
   loadStats(): void;
@@ -1387,7 +1438,21 @@ export const useStore = create<State & Actions>((set, get) => {
     const before = get().chats;
     const reports = m.type === "chief.state" ? newReports(get().chief, m) : [];
     const goals = m.type === "goal.update" || m.type === "goal.list" ? goalChanges(get(), m) : [];
+    if (m.type === "goal.update" || m.type === "goal.list" || m.type === "squad.update" || m.type === "squad.list") useDismissed.getState().sync(m);
+    // 서버가 worktree를 지웠다. 그 폴더를 보던 탭을 닫는다(채팅 탭은 서버가 이미 닫았다).
+    if (m.type === "worktrees" && m.removed) {
+      const { workspaceId, removed } = m;
+      const { chats, files } = worktreeTabs(get(), usePanes.getState().layouts[workspaceId], workspaceId, removed);
+      for (const chatId of chats) dispatch({ type: "local.chat.closed", workspaceId, chatId });
+      for (const { paneId, tab } of files) {
+        usePanes.getState().close(workspaceId, paneId, tab);
+        dispatch({ type: "local.file.close", workspaceId, path: tab.path, worktree: removed });
+      }
+      if (get().fileRoot[workspaceId] === removed) dispatch({ type: "local.fileRoot", workspaceId });
+    }
     set((s) => reduce(s, m));
+    // 만든(또는 이미 있던) 파일을 연다. 그 사이 다른 워크스페이스로 옮겼으면 열지 않는다.
+    if (m.type === "file.create" && !m.error && get().activeWorkspace === m.workspaceId) get().openFile(m.path);
     if (reports.length && !(get().chiefShown && windowFocused())) {
       for (const r of reports) showNotification(chiefNotification(r), () => {
         dispatch({ type: "local.revealed" });
@@ -1395,6 +1460,11 @@ export const useStore = create<State & Actions>((set, get) => {
       });
     }
     // 탭이 사라졌거나 서버가 채팅으로 다시 열었으면 그 채팅의 터미널도 끝낸다. 되돌리는 중(local.chat.term)이면 chat.open의 fromTerm이 끝낸다.
+    // 닫은 채팅의 확대 값은 지운다.
+    if (before !== get().chats) {
+      const gone = Object.keys(before).filter((k) => !get().chats[k]);
+      if (gone.length) useZoom.getState().drop(...gone.flatMap((k) => [zoomKey("chat", k), zoomKey("term", k)]));
+    }
     if (m.type !== "local.chat.term" && before !== get().chats) {
       for (const [k, c] of Object.entries(before)) if (c.term && get().chats[k]?.term?.id !== c.term.id) socket?.send({ type: "term.close", termId: c.term.id });
     }
@@ -1535,7 +1605,8 @@ export const useStore = create<State & Actions>((set, get) => {
       const chatId = `c${++chatSeq}`;
       // chatId는 실행마다 c1부터 다시 세므로, 지난 실행의 worktree를 엉뚱하게 이어 쓰지 않게 이름은 따로 무작위로 만든다.
       const worktree = typeof opts?.worktree === "string" ? opts.worktree : opts?.worktree ? crypto.randomUUID().slice(0, 8) : undefined;
-      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, harness, settings: defaultSettings(harness, { untrusted: !!(opts?.branch || opts?.base || opts?.untrusted) }), ...(worktree ? { worktree } : {}) });
+      const untrusted = !!(opts?.branch || opts?.base || opts?.untrusted);
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, harness, settings: defaultSettings(harness, { untrusted }), defaulted: true, ...(untrusted && bypassByDefault(harness) ? { withheld: true } : {}), ...(worktree ? { worktree } : {}) });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, ...(worktree ? { worktree, ...(opts?.branch ? { branch: opts.branch } : {}), ...(opts?.base ? { base: opts.base } : {}), ...(opts?.label ? { label: opts.label } : {}) } : {}) });
     },
     forkChat(chatId) {
@@ -1574,6 +1645,8 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, sessionId: tab.session, harness: "claude", ...(tab.settings ? { settings: tab.settings } : {}) });
       // 채팅 탭을 먼저 넣어야 탭이 하나뿐인 칸이 접히지 않는다.
       usePanes.getState().reveal(w.id, paneId, { kind: "chat", chatId });
+      // 터미널에서 바꾼 크기는 이 채팅을 터미널로 볼 때 그대로 쓴다.
+      useZoom.getState().move(zoomKey("term", tab.termId), zoomKey("term", chatKey(w.id, chatId)));
       usePanes.getState().close(w.id, paneId, tab);
       socket?.send({ type: "chat.open", harness: "claude", workspaceId: w.id, chatId, resume: tab.session, fromTerm: tab.termId });
     },
@@ -1787,13 +1860,18 @@ export const useStore = create<State & Actions>((set, get) => {
       const id = workspaceId ?? activeWorkspaceView(get())?.id;
       if (id) socket?.send({ type: "worktree.list", workspaceId: id });
     },
-    removeWorktree(name) {
-      const w = activeWorkspaceView(get());
-      if (w) socket?.send({ type: "worktree.remove", workspaceId: w.id, name });
+    removeWorktree(name, workspaceId) {
+      const id = workspaceId ?? activeWorkspaceView(get())?.id;
+      if (!id) return;
+      if (!workspaceId) return void socket?.send({ type: "worktree.remove", workspaceId: id, name });
+      const { chats, terms } = worktreeTabs(get(), undefined, id, name);
+      // 지난 답이 남아 있으면 새 답으로 착각한다.
+      set((s) => ({ worktrees: { ...s.worktrees, [id]: { list: s.worktrees[id]?.list ?? [] } } }));
+      socket?.send({ type: "worktree.remove", workspaceId: id, name, close: { chats, terms } });
     },
-    renameWorktree(name, label) {
-      const w = activeWorkspaceView(get());
-      if (w) socket?.send({ type: "worktree.rename", workspaceId: w.id, name, label });
+    renameWorktree(name, label, workspaceId) {
+      const id = workspaceId ?? activeWorkspaceView(get())?.id;
+      if (id) socket?.send({ type: "worktree.rename", workspaceId: id, name, label });
     },
     searchHistory(query) {
       const w = activeWorkspaceView(get());
@@ -1807,7 +1885,7 @@ export const useStore = create<State & Actions>((set, get) => {
       const w = activeWorkspaceView(get());
       if (!harness || !w) return;
       const chatId = `c${++chatSeq}`;
-      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, sessionId, harness, settings: defaultSettings(harness) });
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, sessionId, harness, settings: defaultSettings(harness), defaulted: true });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, resume: sessionId });
     },
     renameChat(chatId, title) {
@@ -2009,6 +2087,14 @@ export const useStore = create<State & Actions>((set, get) => {
       socket?.send({ type: "project.list" });
     },
     setLimits: ({ maxConcurrent, dailyUsd }) => socket?.send({ type: "limits.set", maxConcurrent, dailyUsd }),
+    createFile(path) {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      set({ fileCreate: null });
+      socket?.send({ type: "file.create", workspaceId: w.id, path });
+    },
+    loadLimits: () => socket?.send({ type: "limits.get" }),
+    openSettings: (settingsRequest) => set({ settingsRequest }),
     describeProject: (id, description) => socket?.send({ type: "project.describe", id, description }),
     removeProject: (id) => socket?.send({ type: "project.remove", id }),
     loadStats: () => socket?.send({ type: "stats.get" }),

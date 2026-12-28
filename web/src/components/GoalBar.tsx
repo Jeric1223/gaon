@@ -5,6 +5,7 @@ import { GoalHistory } from "./GoalHistory";
 import { GOAL_STATUS } from "./goalStatus";
 import type { Goal, Squad } from "../../../shared/protocol";
 import { squadCosts } from "../squad";
+import { goalFinished, useDismissed } from "../dismissed";
 
 /** 판단 일지의 action(서버 runner.ts)을 화면의 말과 아이콘으로. */
 const ACTIONS: Record<string, { label: string; icon: typeof Send }> = {
@@ -40,11 +41,11 @@ interface Props {
 /** 채팅 위의 목표 카드: 상태·목표·지금 하는 일, 펼치면 목표 전문과 진행 타임라인. */
 export function GoalBar({ goal, history = [], onAction, onReply, onAdd, squad }: Props) {
   const [open, setOpen] = useState(false);
-  const [closed, setClosed] = useState(false);
+  const closed = useDismissed((s) => goal.id in s.goals);
   const [answer, setAnswer] = useState("");
   const [adding, setAdding] = useState(false);
   const [more, setMore] = useState("");
-  const finished = goal.status === "done" || goal.status === "stopped" || goal.status === "failed";
+  const finished = goalFinished(goal);
   if (closed && finished) return null;
   const now = nowLine(goal);
   const added = goal.added ?? [];
@@ -64,7 +65,7 @@ export function GoalBar({ goal, history = [], onAction, onReply, onAdd, squad }:
           <Button variant="ghost" size="icon-xs" aria-label="일시정지" tooltip="일시정지(지금 턴은 마저 끝냅니다)" onClick={() => onAction(goal.id, "pause")}><Pause /></Button>
         ) : null}
         {finished ? (
-          <Button variant="ghost" size="icon-xs" aria-label="닫기" onClick={() => setClosed(true)}><X /></Button>
+          <Button variant="ghost" size="icon-xs" aria-label="닫기" onClick={() => useDismissed.getState().closeGoal(goal)}><X /></Button>
         ) : (
           <Button variant="ghost" size="icon-xs" aria-label="중단" tooltip="중단(지금 턴도 멈춥니다)" onClick={() => onAction(goal.id, "stop")}><Square /></Button>
         )}
@@ -154,7 +155,7 @@ export function GoalBar({ goal, history = [], onAction, onReply, onAdd, squad }:
               </ol>
             )}
           </section>
-          <GoalHistory goals={history} />
+          <GoalHistory workspaceId={goal.workspaceId} goals={history} />
         </div>
       )}
     </div>

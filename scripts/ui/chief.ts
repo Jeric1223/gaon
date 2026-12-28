@@ -28,15 +28,19 @@ const chiefLink = `document.querySelector('.chief-link')`;
 const chiefInput = `document.querySelector('[aria-label="비서에게 보낼 글"]')`;
 const lines = `[...document.querySelectorAll('.chief-log > p, .chief-log > .chief-answer')].map((e) => e.textContent).join(' | ')`;
 const answers = `document.querySelectorAll('.chief-answer').length`;
+/** 누를 수 있는 "보내기". 답하는 중에는 같은 자리에 켜진 "중단"이 있어 글로 가린다. */
+const enabledSend = `[...document.querySelectorAll('.chief-input button:not([disabled])')].find((b) => b.textContent === '보내기')`;
+/** "답하는 중…"이 있다. 답이 먼저 실리고 이 줄은 그 뒤에 사라진다. */
+const answering = `[...document.querySelectorAll('.chief-log > p')].some((p) => p.textContent === '답하는 중…')`;
 
 async function ask(page: Page, text: string): Promise<void> {
   const before = await page.eval<number>(answers);
   await page.click(chiefInput, "비서 입력창");
   await page.type(text);
   // 지난 대화를 받기 전에는 Enter가 아무것도 보내지 않는다.
-  await page.waitFor(`document.querySelector('.chief-input button:not([disabled])')`, "보낼 수 있음");
+  await page.waitFor(enabledSend, "보낼 수 있음");
   await page.enter();
-  await page.waitFor(`${answers} > ${before}`, "비서의 답").catch(async (e) => {
+  await page.waitFor(`${answers} > ${before} && !(${answering})`, "비서의 답").catch(async (e) => {
     console.log("화면:", await page.eval<string>(`document.querySelector('.chief')?.textContent`));
     throw e;
   });
@@ -158,7 +162,6 @@ const reports = `[...document.querySelectorAll('.chief-report')]`;
 const lastReport = `${reports}.at(-1)`;
 const reportButton = (label: string) => `[...${lastReport}.querySelectorAll('button')].find((b) => b.textContent === ${JSON.stringify(label)})`;
 const visibleBar = `[...document.querySelectorAll('.goal-bar')].find((b) => b.checkVisibility())`;
-const enabledSend = `document.querySelector('.chief-input button:not([disabled])')`;
 
 /** 소식 → 답하기 → 전달 → 끝남. "채팅 열기"는 열지 않은 폴더도 열어 그 채팅으로 간다. */
 async function followUp(run: Run, url: string, page: Page): Promise<void> {
@@ -375,8 +378,8 @@ export async function chiefCheck(run: Run): Promise<void> {
   const start = `document.querySelector('.goal-start')`;
   await page.waitFor(start, "목표 시작 상자");
   await fill(page, `[...${start}.querySelectorAll('label')].find((l) => l.textContent.startsWith('비용 상한')).querySelector('input')`, "5");
-  await page.click(`[...${start}.querySelectorAll('button')].find((b) => b.textContent === '시작')`, "시작");
-  await page.waitFor(`[...document.querySelectorAll('.notice')].some((n) => n.textContent.includes('남은 금액($1)') && n.textContent.includes('설정 → 비서') && n.checkVisibility())`, "거부 이유");
+  const startButton = `[...${start}.querySelectorAll('button')].find((b) => b.textContent === '시작')`;
+  await page.waitFor(`${start}.textContent.includes('남은 금액($1.00)') && ${startButton}.disabled && ${start}.textContent.includes('하루 상한 설정 열기')`, "거부 이유");
   expect(!(await page.eval<boolean>(`!!document.querySelector('.goal-bar')`)), "상한에 막히면 목표를 만들지 않고 이유와 바꾸는 곳을 보여 줌");
 
   await openSettings(page);

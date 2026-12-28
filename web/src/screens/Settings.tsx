@@ -31,8 +31,8 @@ const SECTIONS = [
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
 
-export function Settings({ onClose }: { onClose: () => void }) {
-  const [active, setActive] = useState<SectionId>("agent");
+export function Settings({ onClose, initial = "agent" }: { onClose: () => void; initial?: SectionId }) {
+  const [active, setActive] = useState<SectionId>(initial);
   // 앱 화면과 같은 짜임: 물든 틀 위에 탐색, 내용은 떠 있는 패널.
   return (
     <div className="flex h-full w-full bg-(--frame) text-foreground">

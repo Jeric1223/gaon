@@ -5,6 +5,7 @@ import { cn } from "@/lib/class-names";
 import { workspaceAttention } from "../attention";
 import { groupNames, useGroups } from "../groups";
 import { useStore, type WorkspaceView } from "../store";
+import { DropArea } from "./WorkspaceDrag";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
@@ -56,7 +57,7 @@ export function GroupSection({ name, items, children }: { name: string; items: W
     }),
   );
   return (
-    <div data-slot="ws-group-section" className="flex flex-col gap-0.5">
+    <DropArea target={{ kind: "group", name }} slot="ws-group-section" className="flex flex-col gap-0.5">
       <div className="group/head flex h-7 items-center gap-1 pr-1">
         <button
           data-slot="group-fold"
@@ -84,11 +85,11 @@ export function GroupSection({ name, items, children }: { name: string; items: W
       </div>
       {!closed && <div className="ml-1.5 flex flex-col gap-0.5 border-l border-foreground/10 pl-1.5">{children}</div>}
       {renaming && <NameDialog title="그룹 이름 바꾸기" initial={name} onSubmit={(next) => rename(name, next)} onClose={() => setRenaming(false)} />}
-    </div>
+    </DropArea>
   );
 }
 
-function NameDialog({ title, initial, onSubmit, onClose }: { title: string; initial: string; onSubmit: (name: string) => void; onClose: () => void }) {
+export function NameDialog({ title, initial, onSubmit, onClose }: { title: string; initial: string; onSubmit: (name: string) => void; onClose: () => void }) {
   const [name, setName] = useState(initial);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>

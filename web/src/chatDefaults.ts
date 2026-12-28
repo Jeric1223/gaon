@@ -29,6 +29,8 @@ export const useChatDefaults = create<ChatDefaults>()(
  * 새로 여는 채팅의 설정. 정한 것이 없으면 undefined.
  * untrusted: 직접 고른 가지(남의 코드일 수 있다)로 여는 채팅. 전체 허용은 기본값으로 켜지 않는다.
  */
+export const bypassByDefault = (harness: string) => useChatDefaults.getState().byHarness[harness]?.permissionMode === "bypassPermissions";
+
 export function defaultSettings(harness: string, opts: { untrusted?: boolean } = {}): ChatSettings | undefined {
   const { permissionMode, ...rest } = useChatDefaults.getState().byHarness[harness] ?? {};
   const mode = opts.untrusted && permissionMode === "bypassPermissions" ? undefined : permissionMode;

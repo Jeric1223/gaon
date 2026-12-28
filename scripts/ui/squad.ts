@@ -29,11 +29,31 @@ export async function squadCheck(run: Run): Promise<void> {
   await page.enter();
   const start = `document.querySelector('.goal-start')`;
   await page.waitFor(start, "목표 설정 상자");
+  // 남은 금액 줄은 서버 답이 온 뒤에 생겨 상자 높이가 바뀐다. 그 뒤에 누른다.
+  await page.waitFor(`${start}.textContent.includes('오늘 남은 금액 $20.00')`, "남은 금액");
   await page.click(`${start}.querySelector('input[type="checkbox"]')`, "분업");
+  // 하루 상한($20)보다 큰 비용 상한은 나누기 전에 막고, 설정에 다녀와도 적던 것이 남는다.
+  const cap = `${start}.querySelector('input[type="number"]')`;
+  await page.click(cap, "전체 비용 상한");
+  await page.type("50");
+  await page.waitFor(`${start}.textContent.includes('오늘 남은 금액 $20.00') && ${button(start, "나누기")}.disabled`, "남은 금액보다 큰 상한은 막힘");
+  await page.click(button(start, "하루 상한 설정 열기"), "설정 열기");
+  await page.waitFor(`document.querySelector('[aria-label="하루 비용 상한"]')`, "비서 설정");
+  await page.click(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('앱으로 돌아가기'))`, "앱으로");
+  await page.waitFor(`${cap}?.value === '50' && ${start}.querySelector('input[type="checkbox"]').checked && ${start}.textContent.includes('두 가지 하기')`, "적던 것이 남음");
+  await page.click(button(start, "남은 금액으로 낮추기"), "낮추기");
+  await page.waitFor(`${cap}.value === '20' && !${button(start, "나누기")}.disabled`, "낮추면 나눌 수 있음");
   await page.click(button(start, "나누기"), "나누기");
   await page.waitFor(`${bar}?.querySelector('.squad-approve')`, "승인 목록", 20_000);
   const radios = `${bar}.querySelectorAll('input[type="radio"]')`;
   expect(await page.eval<boolean>(`${radios}.length === 2 && ${radios}[0].checked && ${bar}.querySelector('[aria-label="완료 검사 명령"]').value === ''`), "승인 화면의 기본은 권한을 내가 승인하고 완료 검사 없음");
+
+  const total = `${bar}.querySelector('[aria-label="전체 비용 상한"]')`;
+  await page.click(total, "전체 비용 상한");
+  await page.type("0");
+  await page.waitFor(`${total}.value === '200' && ${bar}.textContent.includes('오늘 남은 금액 $20.00') && ${button(bar, "2개 시작")}.disabled`, "승인 화면에서도 큰 상한은 막힘");
+  await page.click(button(bar, "남은 금액으로 낮추기"), "낮추기");
+  await page.waitFor(`${total}.value === '20' && !${button(bar, "2개 시작")}.disabled`, "낮추면 시작할 수 있음");
 
   const command = 'pwd >> "$HOME/verified"';
   await page.click(`${radios}[1]`, "권한까지 맡기기");

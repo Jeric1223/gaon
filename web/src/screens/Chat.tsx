@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SetupCard } from "../components/SetupCard";
 import { nextPinned } from "../stickToBottom";
+import { useZoom, zoomKey } from "../zoom";
+import { ZoomFlash } from "../components/ZoomFlash";
 import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MessageList } from "../components/MessageList";
@@ -11,8 +13,10 @@ import { ContextRing, SessionControls } from "../components/SessionControls";
 import { QuestionCard } from "../components/QuestionCard";
 import { GoalBar } from "../components/GoalBar";
 import { GoalStartBox } from "../components/GoalStartBox";
+import { forget, peek } from "../kept";
 import { SquadBar } from "../components/SquadBar";
-import { latestSquad, squadOfGoal } from "../squad";
+import { squadOfGoal } from "../squad";
+import { shownSquad, useDismissed } from "../dismissed";
 import { GoalHistory } from "../components/GoalHistory";
 import { FileMenu, SessionMenu, SlashMenu } from "../components/SlashMenu";
 import { latestTodos, parseQuestions } from "../tools";
@@ -62,7 +66,7 @@ const GOAL: CommandInfo = { name: "goal", kind: "gaon", description: "목표를 
 export function Chat({ chatId }: { chatId?: string } = {}) {
   const s = useStore();
   const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
-  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost, setup } = selectChat(s, chatId);
+  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost, setup, withheld } = selectChat(s, chatId);
   const [usageOpen, setUsageOpen] = useState(false);
   // 이미 열려 있으면 그대로 둔다(toggle은 닫아 버린다).
   const openTerminal = (workspaceId: string) => {
@@ -214,6 +218,13 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
       });
     window.addEventListener("mouseup", onUp, { once: true });
   };
+  // 탭별 확대: 대화와 입력창만 키운다. 맨 아래를 보고 있었으면 계속 맨 아래를 본다.
+  const zoomed = zoomKey("chat", draftKey);
+  const zoom = useZoom((st) => st.values[zoomed]);
+  const scale = zoom ? { zoom: zoom / 100 } : undefined;
+  useLayoutEffect(() => {
+    if (pinned.current) toBottom();
+  }, [zoom]);
   // 다른 채팅으로 바뀌면(팩 chat 위젯은 다시 마운트되지 않는다) 맨 아래부터 본다.
   useEffect(toBottom, [draftKey]);
   useEffect(() => {
@@ -234,10 +245,16 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const todos = latestTodos(messages);
   // /goal 뒤에 뜨는 설정 상자에 담아 둔 목표. 채팅을 옮기면 버린다.
   const [goalDraft, setGoalDraft] = useState<string | null>(null);
-  useEffect(() => setGoalDraft(null), [draftKey]);
+  // 상한 설정을 열러 갔다 돌아온 것이면 상자를 다시 연다.
+  useEffect(() => {
+    setGoalDraft(peek<string>(`goal:${draftKey}`) ?? null);
+    forget(`goal:${draftKey}`);
+  }, [draftKey]);
   const goal = s.goals[draftKey];
   // 분업은 워크스페이스 단위라 그 워크스페이스의 어느 채팅에서도 보인다.
-  const squad = latestSquad(s.squads[w?.id ?? ""]);
+  const openedSquad = useDismissed((d) => d.opened[w?.id ?? ""]);
+  const closedSquads = useDismissed((d) => d.squads);
+  const squad = shownSquad(s.squads[w?.id ?? ""], openedSquad, closedSquads);
   const submit = () => {
     const g = harness === "claude" ? goalQuery(text.trim()) : null;
     if (g !== null) {
@@ -278,7 +295,8 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     >
       {squad && <SquadBar key={`${squad.id}-${squad.status === "awaiting-approval"}`} squad={squad} goals={s.goalHistory[squad.workspaceId] ?? []} onApprove={s.approveSquad} onAction={s.squadAction} />}
       {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} onAdd={s.addToGoal} history={s.goalHistory[goal.workspaceId]} squad={squadOfGoal(s.squads[goal.workspaceId], goal.id)} />}
-      <div className="messages" ref={list} onScroll={onScroll} onMouseDown={copySelection}>
+      {/* 대화를 눌러도 초점이 여기 머물러야 ⌘+가 이 채팅에 간다. */}
+      <div className="messages outline-none" ref={list} onScroll={onScroll} onMouseDown={copySelection} tabIndex={-1} data-zoom-chat={draftKey} style={scale}>
         {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}
         {messages.length === 0 && !streaming && (
           <div className="chat-empty">
@@ -334,7 +352,10 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
           </Button>
         </div>
       )}
-      <div className={settings.permissionMode === "bypassPermissions" ? "composer bypass" : "composer"}>
+      <div className="relative z-10 h-0">
+        <ZoomFlash id={zoomed} />
+      </div>
+      <div className={settings.permissionMode === "bypassPermissions" ? "composer bypass" : "composer"} data-zoom-chat={draftKey} style={scale}>
         {todos && (
           <ol className="todos" aria-label="할 일">
             {todos.map((t, i) => (
@@ -363,11 +384,12 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             ))}
           </ul>
         )}
-        {goalDraft !== null && <GoalHistory goals={s.goalHistory[activeWorkspaceView(s)?.id ?? ""] ?? []} />}
+        {goalDraft !== null && w && <GoalHistory workspaceId={w.id} goals={s.goalHistory[w.id] ?? []} />}
         {goalDraft !== null && (
           <GoalStartBox
             text={goalDraft}
             busy={streaming}
+            keepKey={draftKey}
             onCancel={() => setGoalDraft(null)}
             onStart={(start) => {
               s.startGoal(start, chatId);
@@ -379,6 +401,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             }}
           />
         )}
+        {withheld && <p className="text-xs text-muted-foreground" role="note">직접 고른 가지라 기본 권한으로 시작했습니다</p>}
         {attachError && <p className="attach-error" role="alert">{attachError}</p>}
         {menu.length > 0 && <SlashMenu items={menu} selected={Math.min(picked, menu.length - 1)} onPick={pick} />}
         {resume !== null && !menuClosed && <SessionMenu list={history && sessions} selected={Math.min(picked, sessions.length - 1)} onPick={pickSession} />}

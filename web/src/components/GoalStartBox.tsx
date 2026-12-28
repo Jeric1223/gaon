@@ -3,6 +3,9 @@ import { Button } from "@/components/ui/button";
 import type { GoalStart } from "../../../shared/protocol";
 import { activeWorkspaceView, useStore } from "../store";
 import { issueGoal } from "../slash";
+import { budgetBlock } from "../budget";
+import { forget, keep, peek } from "../kept";
+import { BudgetNote, useLeftUsd } from "./BudgetNote";
 
 interface Props {
   text: string;
@@ -12,6 +15,8 @@ interface Props {
   /** 분업: 하위 작업으로 나눈다(실행은 목록을 승인한 뒤). */
   onSquad(text: string, maxUsd?: number): void;
   onCancel(): void;
+  /** 설정 화면에 다녀와도 적던 것을 잇는 자리. */
+  keepKey: string;
 }
 
 /** "HH:MM"의 다음 시각. 비었으면 undefined(바로 시작). */
@@ -25,27 +30,36 @@ function nextTime(at: string): number | undefined {
 }
 
 /** /goal 뒤에 뜨는 설정 상자. 시작을 눌러야 비서가 돈다. */
-export function GoalStartBox({ text, busy, onStart, onSquad, onCancel }: Props) {
-  const [autonomy, setAutonomy] = useState<"ask-user" | "auto">("ask-user");
-  const [maxSteps, setMaxSteps] = useState("30");
-  const [model, setModel] = useState("sonnet");
-  const [maxUsd, setMaxUsd] = useState("");
-  const [verify, setVerify] = useState("");
-  const [at, setAt] = useState("");
-  const [daily, setDaily] = useState(false);
-  const [split, setSplit] = useState(false);
+export function GoalStartBox({ text, busy, onStart, onSquad, onCancel, keepKey }: Props) {
+  const [was] = useState(() => peek<{ autonomy: "ask-user" | "auto"; maxSteps: string; model: string; maxUsd: string; verify: string; at: string; daily: boolean; split: boolean; edited: string | null }>(`box:${keepKey}`));
+  useEffect(() => forget(`box:${keepKey}`), [keepKey]);
+  const [autonomy, setAutonomy] = useState<"ask-user" | "auto">(was?.autonomy ?? "ask-user");
+  const [maxSteps, setMaxSteps] = useState(was?.maxSteps ?? "30");
+  const [model, setModel] = useState(was?.model ?? "sonnet");
+  const [maxUsd, setMaxUsd] = useState(was?.maxUsd ?? "");
+  const [verify, setVerify] = useState(was?.verify ?? "");
+  const [at, setAt] = useState(was?.at ?? "");
+  const [daily, setDaily] = useState(was?.daily ?? false);
+  const [split, setSplit] = useState(was?.split ?? false);
   // "/goal #12"면 이슈를 읽어 채운다. 남이 쓴 글일 수 있어 고쳐 본 뒤에만 시작한다.
   const number = Number(/^#(\d+)$/.exec(text)?.[1] ?? 0);
   const loadGitIssue = useStore((s) => s.loadGitIssue);
   const loaded = useStore((s) => s.gitIssue[activeWorkspaceView(s)?.id ?? ""]);
   const answer = number && loaded?.number === number ? loaded : undefined;
-  const [edited, setEdited] = useState<string | null>(null);
+  const [edited, setEdited] = useState<string | null>(was?.edited ?? null);
   useEffect(() => {
-    setEdited(null);
+    if (!was) setEdited(null);
     if (number) loadGitIssue(number);
   }, [number, loadGitIssue]);
   const issue = answer?.issue;
   const goalText = !number ? text : (edited ?? (issue ? issueGoal(issue) : ""));
+  const left = useLeftUsd();
+  // 예약은 시작하는 시각의 상한을 보므로 지금 막지 않는다.
+  const block = !split && at ? undefined : budgetBlock(left, Number(maxUsd) > 0 ? Number(maxUsd) : undefined);
+  const budget = <BudgetNote left={left} block={block} onLower={(n) => setMaxUsd(String(n))} onLeave={() => {
+    keep(`goal:${keepKey}`, text);
+    keep(`box:${keepKey}`, { autonomy, maxSteps, model, maxUsd, verify, at, daily, split, edited });
+  }} />;
   return (
     <div className="goal-start" role="group" aria-label="목표 시작">
       {!number ? (
@@ -69,8 +83,9 @@ export function GoalStartBox({ text, busy, onStart, onSquad, onCancel }: Props) 
             </label>
             <span className="warn">나누기는 모델을 1회 호출합니다. 하위 작업은 목록을 승인한 뒤에 시작합니다.</span>
           </div>
+          {budget}
           <div className="row">
-            <Button size="xs" disabled={!goalText.trim()} onClick={() => onSquad(goalText, Number(maxUsd) || undefined)}>나누기</Button>
+            <Button size="xs" disabled={!goalText.trim() || !!block} onClick={() => onSquad(goalText, Number(maxUsd) || undefined)}>나누기</Button>
             <Button size="xs" variant="ghost" onClick={onCancel}>취소</Button>
           </div>
         </>
@@ -117,8 +132,9 @@ export function GoalStartBox({ text, busy, onStart, onSquad, onCancel }: Props) 
         )}
         {at && <span className="warn">앱이 켜져 있어야 시작합니다. 지난 시각이면 내일 시작합니다.</span>}
       </div>
+      {budget}
       <div className="row">
-        <Button size="xs" disabled={busy || !goalText.trim()} onClick={() => onStart({ text: goalText, autonomy, model, maxSteps: Number(maxSteps) || 30, maxUsd: Number(maxUsd) || undefined, verify: verify.trim() || undefined, startAt: nextTime(at), repeat: at && daily ? "daily" : undefined })}>{at ? "예약" : "시작"}</Button>
+        <Button size="xs" disabled={busy || !goalText.trim() || !!block} onClick={() => onStart({ text: goalText, autonomy, model, maxSteps: Number(maxSteps) || 30, maxUsd: Number(maxUsd) || undefined, verify: verify.trim() || undefined, startAt: nextTime(at), repeat: at && daily ? "daily" : undefined })}>{at ? "예약" : "시작"}</Button>
         <Button size="xs" variant="ghost" onClick={onCancel}>취소</Button>
         {busy && <span className="warn">응답이 끝난 뒤 시작할 수 있습니다</span>}
       </div>

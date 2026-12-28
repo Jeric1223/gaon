@@ -5,7 +5,7 @@ import { menuTemplate } from "./menu";
 
 const flat = (items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] =>
   items.flatMap((i) => [i, ...flat(Array.isArray(i.submenu) ? i.submenu : [])]);
-const items = () => flat(menuTemplate(() => {}));
+const items = () => flat(menuTemplate(() => {}, () => {}));
 const roles = () => items().map((i) => String(i.role ?? "").toLowerCase());
 
 test("⌘R·⇧⌘R로 새로고침되는 항목이 없다", () => {
@@ -23,9 +23,17 @@ test("⌘W는 창을 닫지 않는다. 창 닫기는 ⇧⌘W다", () => {
 test("복사·붙여넣기와 직접 누르는 새로고침은 남는다", () => {
   expect(roles()).toContain("editmenu");
   let reloaded = 0;
-  const item = flat(menuTemplate(() => reloaded++)).find((i) => i.label === "새로고침…");
+  const item = flat(menuTemplate(() => reloaded++, () => {})).find((i) => i.label === "새로고침…");
   (item?.click as (() => void) | undefined)?.();
   expect(reloaded).toBe(1);
+});
+
+test("확대·축소는 앱 전체를 키우는 role 없이 직접 넘긴다", () => {
+  for (const r of ["zoomin", "zoomout", "resetzoom"]) expect(roles()).not.toContain(r);
+  const got: string[] = [];
+  const list = flat(menuTemplate(() => {}, (dir) => got.push(dir)));
+  for (const label of ["확대", "축소", "실제 크기"]) (list.find((i) => i.label === label)?.click as (() => void) | undefined)?.();
+  expect(got).toEqual(["in", "out", "reset"]);
 });
 
 test("앱이 이 메뉴를 등록한다", () => {

@@ -142,17 +142,14 @@ async function unavailableCheck(page: Page): Promise<void> {
   // 처음부터 연 Claude 터미널 탭에도 같은 이유가 보인다.
   await page.eval(`void (globalThis.__sent.length = 0)`);
   await page.click(`document.querySelector('[aria-label="탭 추가"]')`, "탭 추가");
-  await page.click(`[...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent.includes('새 Claude 터미널'))`, "새 Claude 터미널");
+  await page.click(`document.querySelector('[aria-label="Claude Code 더 보기"]') ?? document.querySelector('[data-slot="add-expand"]')`, "Claude 하위 메뉴");
+  await page.click(`[...document.querySelectorAll('[role="option"]')].find((i) => i.textContent.includes('새 Claude 터미널'))`, "새 Claude 터미널");
   await page.waitFor(visible(".term-rewind-note", "터미널로 보는 중에는 파일을 되돌릴 수 없습니다"), "터미널 탭의 이유");
   expect((await page.eval<number>(rewindSent)) === 0, "Claude 터미널 탭에도 이유가 보임");
 
   await page.click(`document.querySelector('[aria-label="탭 추가"]')`, "탭 추가");
-  const item = (name: string) => `[...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent.includes('${name}'))`;
-  await page.waitFor(item("다른 에이전트로 새 채팅"), "에이전트 메뉴");
-  // 하위 메뉴는 마우스 좌표로 누르면 건너가는 사이에 닫힐 수 있어 요소를 직접 누른다.
-  await page.eval(`void ${item("다른 에이전트로 새 채팅")}.click()`);
-  await page.waitFor(item("Codex"), "Codex 항목");
-  await page.eval(`void ${item("Codex")}.click()`);
+  const item = (name: string) => `[...document.querySelectorAll('[role="option"]')].find((i) => i.textContent.includes('${name}'))`;
+  await page.click(item("Codex"), "Codex 항목");
   await page.waitFor(`${composer(0)} && !${pane(0)}.querySelector('.msg.user')`, "Codex 입력창");
   await say(page, 0, "[[rewind]] 코덱스에게");
   await page.waitFor(`${idle(0)} && ${last(".msg.user .msg-rewind")}`, "Codex 답");

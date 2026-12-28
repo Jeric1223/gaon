@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { defaultSettings } from "../chatDefaults";
 import { setRatio } from "../terminal/layout";
+import { useZoom, zoomKey } from "../zoom";
 import { type Edge, type PaneLayout, type PaneTab, closeTab, initialLayout, moveTab, openTab, reconcile, revealTab, splitPane, splitToEdge, showBeside } from "./model";
 
 type PanesState = {
@@ -24,6 +25,8 @@ type PanesState = {
   openTerm(workspaceId: string, paneId: string, resume?: string): void;
   /** ~/.ssh/config의 Host로 원격 터미널 탭을 연다. */
   openSsh(workspaceId: string, paneId: string, host: string): void;
+  /** 워크스페이스 폴더의 일반 로그인 셸 탭을 연다. */
+  openShell(workspaceId: string, paneId: string): void;
   /** 셸이 끝난 터미널 탭을 모든 워크스페이스에서 뺀다. */
 };
 
@@ -54,7 +57,10 @@ export const usePanes = create<PanesState>()(persist((set) => {
     activate: (w, paneId, tab) => update(w, (l) => openTab(l, paneId, tab)),
     reveal: (w, paneId, tab) => update(w, (l) => revealTab(l, paneId, tab)),
     showBeside: (w, anchor, tab) => update(w, (l) => showBeside(l, anchor, tab, newId("p"), newId("s"))),
-    close: (w, paneId, tab) => update(w, (l) => closeTab(l, paneId, tab)),
+    close: (w, paneId, tab) => {
+      if (tab.kind === "term") useZoom.getState().drop(zoomKey("term", tab.termId));
+      update(w, (l) => closeTab(l, paneId, tab));
+    },
     split: (w, paneId, direction) => update(w, (l) => splitPane(l, paneId, direction, newId("p"), newId("s"))),
     move: (w, from, to, tab, index) => update(w, (l) => moveTab(l, from, to, tab, index)),
     moveToEdge: (w, from, target, edge, tab) => update(w, (l) => splitToEdge(l, from, target, edge, newId("p"), newId("s"), tab)),
@@ -63,6 +69,7 @@ export const usePanes = create<PanesState>()(persist((set) => {
       const settings = defaultSettings("claude");
       update(w, (l) => openTab(l, paneId, { kind: "term", termId: newTermId(), session: resume ?? crypto.randomUUID(), ...(resume ? { resumed: true as const } : {}), ...(settings ? { settings } : {}) }));
     },
+    openShell: (w, paneId) => update(w, (l) => openTab(l, paneId, { kind: "term", termId: newId("sh-"), shell: true })),
     openSsh: (w, paneId, host) => update(w, (l) => openTab(l, paneId, { kind: "term", termId: newId("ssh-"), ssh: host })),
   };
 }, {

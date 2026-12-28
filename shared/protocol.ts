@@ -494,7 +494,8 @@ export type ClientMsg =
   /** 목표를 하위 작업으로 나눈다(플래너 모델 1회). 승인 전에는 아무것도 실행하지 않는다. */
   | { type: "squad.plan"; workspaceId: string; text: string; maxUsd?: number }
   /** 사용자가 고친 하위 작업 목록으로 실행을 시작한다. */
-  | ({ type: "squad.approve"; squadId: string; tasks: { name: string; text: string }[] } & SquadOptions)
+  /** maxUsd: 승인 화면에서 고친 전체 비용 상한. 안 보내면 그대로, null이면 상한 없음. */
+  | ({ type: "squad.approve"; squadId: string; tasks: { name: string; text: string }[]; maxUsd?: number | null } & SquadOptions)
   /** 끝난 분업의 하위 작업 변경을 본다. 아무것도 바꾸지 않는다. */
   | { type: "squad.compare"; squadId: string; taskId: string }
   /** 본 것(seen)과 지금이 같을 때만 현재 가지에 합친다. */
@@ -551,7 +552,8 @@ export type ClientMsg =
   /** worktree로 꺼낼 수 있는 가지 목록. 응답은 branches. */
   | { type: "branch.list"; workspaceId: string }
   /** worktree 폴더를 지운다(가지는 남긴다). 커밋 안 한 변경이 있거나 채팅이 열려 있으면 거부한다. */
-  | { type: "worktree.remove"; workspaceId: string; name: string }
+  /** close: 그 worktree의 열린 탭. 지울 수 있을 때만 서버가 닫고 지운다. 답(worktrees)에 removed나 failed가 온다. */
+  | { type: "worktree.remove"; workspaceId: string; name: string; close?: { chats: string[]; terms: string[] } }
   /** 가온 worktree의 화면 이름을 바꾼다(가지·폴더는 그대로). 빈 label이면 가지 이름. 응답은 worktrees. */
   | { type: "worktree.rename"; workspaceId: string; name: string; label: string }
   /**
@@ -560,6 +562,8 @@ export type ClientMsg =
    */
   | { type: "tree.list"; workspaceId: string; dir: string; worktree?: string }
   | { type: "file.view"; workspaceId: string; path: string; worktree?: string }
+  /** 워크스페이스 폴더에 빈 .md를 만든다. 이미 있으면 그대로 둔다. */
+  | { type: "file.create"; workspaceId: string; path: string }
   /** base: 편집을 시작할 때의 내용. 디스크가 그사이 바뀌었으면 저장하지 않는다. force면 그래도 덮어쓴다(사용자가 충돌을 보고 고름). */
   | { type: "file.save"; workspaceId: string; path: string; text: string; base: string; force?: true; worktree?: string }
   /** ⌘P 빠른 열기용 전체 파일 목록. */
@@ -617,14 +621,14 @@ export type ServerMsg =
   | { type: "pack.written"; id: string }
   /** worktree: worktree에서 연 채팅이면 그 폴더와 가지. */
   /** fresh: 이어 열려던 터미널 세션에 대화가 없어 새 세션으로 열었다(가지고 있던 세션 id는 버린다). */
-  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string }; fresh?: true; /** 비서가 돌리는 채팅에 붙었다. busy면 응답 중. */ hosted?: true; busy?: true }
+  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string }; fresh?: true; /** 직접 고른 가지의 worktree다. 화면은 기본값의 전체 허용을 켜지 않는다. */ untrusted?: true; /** 이 채팅에 끝나지 않은 목표가 있다. 화면은 되살린 채팅에 기본값을 넣지 않는다. */ hasGoal?: true; /** 비서가 돌리는 채팅에 붙었다. busy면 응답 중. */ hosted?: true; busy?: true }
   | { type: "chat.event"; workspaceId: string; chatId: string; event: ChatEvent }
   /** chat.rewind 결과. */
   | { type: "chat.rewind"; workspaceId: string; chatId: string; uuid: string; result: RewindView }
   /** chat.ready 뒤에 보낸다. permissionModes가 비면 권한 모드를 고를 수 없는 하네스. */
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "goal.update"; goal: Goal }
-  | ({ type: "limits"; spentUsd?: number; error?: string } & GoalLimitSettings)
+  | ({ type: "limits"; spentUsd?: number; /** 도는 목표가 잡아 둔 금액을 뺀 오늘의 남은 금액. */ leftUsd?: number; error?: string } & GoalLimitSettings)
   | ({ type: "chief.state" } & ChiefState)
   | { type: "chief.compare"; goalId: string; view?: SquadCompare; error?: string; notice?: string }
   | { type: "chief.chat"; workspaceId: string; chatId: string }
@@ -674,7 +678,7 @@ export type ServerMsg =
   /** worktree 채팅을 열기 전 준비의 진행. done이면 곧 chat.ready가 온다. skipped는 직접 고른 가지라 아무것도 하지 않은 것. */
   | { type: "chat.setup"; workspaceId: string; chatId: string; worktree: string; state: "ask" | "running" | "failed" | "skipped" | "done"; message?: string; output?: string; ask?: SetupAsk }
   | { type: "worktree.setup"; workspaceId: string; setup: WorktreeSetup; saved?: true; error?: string }
-  | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean; label?: string; untrusted?: true }[]; error?: string }
+  | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean; label?: string; untrusted?: true }[]; error?: string; removed?: string; failed?: string }
   /** checkedOut: 이미 어느 worktree에 체크아웃돼 새로 꺼낼 수 없다. remote면 name이 "origin/이름". */
   | { type: "branches"; workspaceId: string; list: { name: string; remote: boolean; checkedOut: boolean }[] }
   /** git.push 결과. branch는 요청한 가지, done과 error 중 하나. */
@@ -692,6 +696,8 @@ export type ServerMsg =
   | { type: "tree"; workspaceId: string; dir: string; names: string[]; error?: string; worktree?: string }
   /** error가 있으면 view 없음. */
   | { type: "file.view"; workspaceId: string; path: string; view?: FileView; error?: string; worktree?: string }
+  /** error가 없으면 path 파일이 있다. existed면 새로 만들지 않았다. */
+  | { type: "file.create"; workspaceId: string; path: string; existed?: true; error?: string }
   /** 성공하면 저장한 뒤의 내용(view), 실패하면 error. */
   | { type: "file.save"; workspaceId: string; path: string; view?: FileView; error?: string; worktree?: string }
   /** truncated: 파일이 많아 앞부분만(얕은 폴더 먼저). */

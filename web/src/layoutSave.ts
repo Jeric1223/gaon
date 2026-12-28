@@ -6,7 +6,12 @@ export interface SavedChat {
   id: string;
   sessionId?: string;
   worktree?: string;
+  /** 직접 고른 "기본"은 빈 객체로 남는다. */
   settings?: ChatSettings;
+  /** 세션 id 없이 끊긴 대화가 있었다. */
+  talked?: true;
+  /** 직접 고른 가지라 전체 허용을 넣지 않았다(안내를 남긴다). */
+  withheld?: true;
   title?: string;
   /** 그 채팅을 연 하네스. 이 값이 생기기 전에 저장된 탭에는 없다(기본 하네스로 연다). */
   harness?: string;
@@ -34,7 +39,7 @@ export function pickLayout(s: Pick<State, "workspaces" | "activeWorkspace" | "ch
     s.workspaces.map((w) => {
       const list = w.chats.map((id): SavedChat => {
         const c = s.chats[chatKey(w.id, id)];
-        return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}), ...(c && Object.values(c.settings).some(Boolean) ? { settings: c.settings } : {}), ...(c?.title ? { title: c.title } : {}), ...(c?.harness ? { harness: c.harness } : {}), ...(c?.term ? { term: c.term.id } : {}) };
+        return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}), ...(c && (c.chosen || Object.values(c.settings).some(Boolean)) ? { settings: c.settings } : {}), ...(c && !c.sessionId && (c.talked || c.messages?.length) ? { talked: true as const } : {}), ...(c?.withheld ? { withheld: true as const } : {}), ...(c?.title ? { title: c.title } : {}), ...(c?.harness ? { harness: c.harness } : {}), ...(c?.term ? { term: c.term.id } : {}) };
       });
       return [w.dir, { list, active: w.activeChat }];
     }),

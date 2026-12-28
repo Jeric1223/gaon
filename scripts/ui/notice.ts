@@ -21,7 +21,7 @@ export async function noticeCheck(run: Run): Promise<void> {
   const item = `window.__tray.flat().find((i) => i.kind === 'working' && i.title.endsWith('[[stream]] 조각'))`;
   expect(await page.eval<boolean>(`!!${item} && window.__tray.at(-1).length === 0`), "응답 중에는 메뉴 막대에 진행 중으로 보내고, 끝나서 읽으면 비움");
   await page.click(`document.querySelector('[aria-label="탭 추가"]')`, "탭 추가 버튼");
-  await page.click(`[...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent === '새 채팅')`, "새 채팅 메뉴");
+  await page.click(`[...document.querySelectorAll('[role="option"]')].find((i) => i.textContent === '새 채팅')`, "새 채팅 메뉴");
   await page.waitFor(`document.querySelectorAll('[role="tab"]').length === 2 && ${composer(0)} && !document.querySelector('.msg')`, "빈 새 탭");
   await page.click(`document.querySelector('.settings-link')`, "설정 버튼");
   await page.waitFor(`document.querySelector('[data-slot="settings-nav-item"]')`, "설정 화면");

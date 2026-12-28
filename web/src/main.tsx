@@ -23,6 +23,7 @@ import { sameTab, type PaneTab } from "./panes/model";
 import { usePanes } from "./panes/store";
 import { activePacks, secretsOf, selectChat, useStore } from "./store";
 // 한글 글꼴 Pretendard(OFL-1.1). 화면에 나온 글자가 속한 woff2 조각만 받는다. styles.css의 --font-sans에서 Geist 다음 순위.
+import { bindZoom } from "./zoomTarget";
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./styles.css";
 
@@ -64,6 +65,17 @@ function App() {
     }
   }, [justCreated, packs]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 앱 안의 단추가 설정의 한 자리를 열어 달라고 했다.
+  const [section, setSection] = useState<"chief" | "agent">();
+  useEffect(() => {
+    if (!s.settingsRequest) return;
+    setSection(s.settingsRequest);
+    setSettingsOpen(true);
+    s.openSettings(null);
+  }, [s.settingsRequest]);
+  useEffect(() => {
+    if (!settingsOpen) setSection(undefined);
+  }, [settingsOpen]);
   // 알림에서 화면을 열면 설정 화면이 가리지 않게 닫는다.
   useEffect(() => setSettingsOpen(false), [s.revealed]);
   // ⌘, 로 설정을 열고 닫는다(macOS 앱 관례).
@@ -111,7 +123,7 @@ function App() {
     return (
       <div className="h-screen">
         <ErrorBoundary name="설정" className="h-full" onClose={() => setSettingsOpen(false)}>
-          <Settings onClose={() => setSettingsOpen(false)} />
+          <Settings initial={section} onClose={() => setSettingsOpen(false)} />
         </ErrorBoundary>
         <ApprovalDialog />
       </div>
@@ -150,6 +162,7 @@ function App() {
 }
 
 startTheme();
+bindZoom();
 createRoot(document.getElementById("root")!).render(
   // 위의 어느 경계에도 안 걸린 예외의 마지막 방어선. 흰 화면 대신 다시 열 길을 남긴다.
   <ErrorBoundary name="가온" className="h-screen">

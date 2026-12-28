@@ -14,6 +14,9 @@ type ShellUi = {
   newWorktree: boolean;
   /** 워크스페이스별로 마지막에 고른 기준 가지("" = 지금 폴더의 HEAD). 다음 실행에도 유지한다. */
   worktreeBase: Record<string, string>;
+  /** "새 브라우저 탭"·"새 Markdown" 창. 저장하지 않는다. */
+  newItem: "browser" | "markdown" | null;
+  setNewItem(item: "browser" | "markdown" | null): void;
   /** "새 빠른 명령" 창. 저장하지 않는다. */
   quickAdd: boolean;
   setPanel(panel: "git" | "files" | null): void;
@@ -37,6 +40,8 @@ export const useShellUi = create<ShellUi>()(
       branchPicker: false,
       quickAdd: false,
       newWorktree: false,
+      newItem: null,
+      setNewItem: (newItem) => set({ newItem }),
       worktreeBase: {},
       setPanel: (panel) => set({ panel }),
       toggleSidebar: () => set((s) => ({ sidebarHidden: !s.sidebarHidden })),

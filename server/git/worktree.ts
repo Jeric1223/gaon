@@ -161,6 +161,8 @@ export interface Worktree {
   path: string;
   /** 커밋하지 않은 변경(새 파일 포함)이 있다. */
   dirty: boolean;
+  /** git worktree lock으로 잠겨 있다. git이 지우지 않는다. */
+  locked?: true;
   label?: string;
   /** 직접 고른 가지에서 만들었거나 다른 가지를 꺼낸 worktree. */
   untrusted?: true;
@@ -182,7 +184,8 @@ export async function listWorktrees(dir: string, root: string): Promise<Worktree
     const name = path.basename(wt);
     const label = await readLabel(wt).catch(() => "");
     const trusted = await trustedWorktree(wt, `gaon/${name}`);
-    found.push({ name, branch, path: wt, dirty, ...(label && { label }), ...(!trusted && { untrusted: true as const }) });
+    const locked = /^locked( |$)/m.test(block);
+    found.push({ name, branch, path: wt, dirty, ...(locked && { locked: true as const }), ...(label && { label }), ...(!trusted && { untrusted: true as const }) });
   }
   return found.sort((a, b) => a.name.localeCompare(b.name));
 }

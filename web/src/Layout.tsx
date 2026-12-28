@@ -16,6 +16,7 @@ import { StatusBar } from "./components/StatusBar";
 import { WorktreeJump } from "./components/WorktreeJump";
 import { BranchPicker } from "./components/BranchPicker";
 import { NewWorktreeDialog } from "./components/NewWorktreeDialog";
+import { NewItemDialogs } from "./components/NewItemDialogs";
 import { QuickCommandDialog } from "./components/terminal/QuickCommands";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
@@ -184,6 +185,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       <WorktreeJump open={jumpOpen} onOpenChange={setJumpOpen} />
       <BranchPicker />
       <NewWorktreeDialog />
+      <NewItemDialogs />
       <QuickCommandDialog />
       <RewindDialog />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />

@@ -16,7 +16,8 @@ function byPid(out: string): Map<string, string[]> {
 
 /** dir 안에서 실행 중인 프로세스가 열어 둔 TCP 포트. lsof가 없거나 열린 게 없으면 빈 목록(읽기 전용). */
 export async function listPorts(dir: string): Promise<number[]> {
-  const lsof = (args: string[]) => run("lsof", args, { timeout: 5000 }).then((r) => byPid(r.stdout), () => new Map<string, string[]>());
+  // 설치한 앱에는 LANG이 없어 lsof가 한글 경로를 \x.. 로 바꿔 낸다. UTF-8로 정해 받는다.
+  const lsof = (args: string[]) => run("lsof", args, { timeout: 5000, env: { ...process.env, LC_ALL: "en_US.UTF-8" } }).then((r) => byPid(r.stdout), () => new Map<string, string[]>());
   const listening = await lsof(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]);
   if (!listening.size) return [];
   const cwds = await lsof(["-a", "-d", "cwd", "-p", [...listening.keys()].join(","), "-Fpn"]);

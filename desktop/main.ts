@@ -10,6 +10,7 @@ import { applyZoom, interceptZoomKeys, type ZoomDir } from "./zoom";
 import { registerInspect } from "./inspect";
 import { registerPageLog } from "./pageLog";
 import { fitPng } from "./capture";
+import { parseDockPng } from "./dockIcon";
 import { createPickFiles } from "./pickFiles";
 import { LOCAL_PARTITION } from "./navigation";
 import { appWebPreferences, guardWebviews } from "./webviewGuard";
@@ -104,6 +105,14 @@ async function createWindow() {
   drawTray([]);
   ipcMain.on("gaon:tray", (e, raw: unknown) => {
     if (e.sender === win.webContents) drawTray(raw);
+  });
+  // "내 테마"의 Dock 아이콘. 앱을 끄면 Finder의 원래 아이콘이 다시 보인다.
+  ipcMain.on("gaon:dockIcon", (e, raw: unknown) => {
+    if (e.sender !== win.webContents) return;
+    const png = parseDockPng(raw);
+    if (png === undefined) return;
+    const image = png ? nativeImage.createFromBuffer(png) : nativeImage.createFromPath(path.join(import.meta.dirname, "icon.png"));
+    if (!image.isEmpty()) app.dock?.setIcon(image);
   });
   guardWebviews({ app, win, session, openExternal: (url) => shell.openExternal(url) });
   // 브라우저 칸의 "요소 고르기". 이 창의 브라우저 칸 webview만 읽는다.

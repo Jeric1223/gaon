@@ -76,6 +76,7 @@ export function startFakeApi() {
 export async function runIsolated<T>(fixture: string): Promise<T> {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "gaon-rewind-")));
   const api = startFakeApi();
+  let group: number | undefined;
   try {
     const env = {
       PATH: "/usr/bin:/bin",
@@ -90,7 +91,8 @@ export async function runIsolated<T>(fixture: string): Promise<T> {
       YAGAMI_CLAUDE_PATH: resolveClaudeExecutable(),
     };
     // 가짜 API가 이 프로세스에서 돌고 있어 동기 실행(spawnSync)은 쓸 수 없다.
-    const child = spawn(process.execPath, [fixture, root], { env, cwd: root, stdio: ["ignore", "pipe", "pipe"], timeout: 90_000 });
+    const child = spawn(process.execPath, [fixture, root], { env, cwd: root, stdio: ["ignore", "pipe", "pipe"], timeout: 90_000, detached: true });
+    group = child.pid;
     let out = "";
     let err = "";
     child.stdout.on("data", (d) => (out += d));
@@ -100,6 +102,20 @@ export async function runIsolated<T>(fixture: string): Promise<T> {
     return JSON.parse(out.trim().split("\n").at(-1)!) as T;
   } finally {
     api.stop();
+    // fixture가 끝난 뒤에도 claude가 잠깐 남아 지운 폴더를 다시 만들 수 있다. 모두 끝난 뒤에 지운다.
+    if (group) await endGroup(group);
     await rm(root, { recursive: true, force: true });
+  }
+}
+
+/** 프로세스 그룹을 끝내고 없어질 때까지(5초까지) 기다린다. */
+async function endGroup(pid: number): Promise<void> {
+  for (let i = 0; i < 500; i++) {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 10));
   }
 }

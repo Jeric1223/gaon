@@ -112,3 +112,26 @@ test("메시지 번호는 UUID만 받고, 변경 보기의 채팅 id는 모양�
   expect(on({ type: "changes.diff", ...at, path: "a", cwd: "/etc" })).toEqual({ type: "changes.diff", ...at, path: "a" });
   for (const type of ["changes.list", "changes.diff"]) for (const chatId of ["", 3, "x".repeat(301)]) expect(() => on({ type, workspaceId: "/w", chatId, path: "a" })).toThrow("올바르지 않습니다");
 });
+
+test("권한 모드 바꾸기와 목표 시작은 원격 제어를 허용한 기기만", () => {
+  const configure = { type: "chat.configure", ...at, settings: { model: "m", permissionMode: "bypassPermissions" } };
+  const start = { type: "goal.start", ...at, text: "할 일" };
+  // 터미널·변경 보기 허용은 원격 제어를 켜지 않는다.
+  for (const allow of [undefined, {}, { terminal: true, changes: true }, { control: false }]) {
+    expect(() => phoneCommand(configure, allow)).toThrow("맥에서만");
+    expect(() => phoneCommand(start, allow)).toThrow("폰에서 쓸 수 없는 명령");
+  }
+  const on = (m: unknown) => phoneCommand(m, { control: true }) as unknown;
+  expect(on(configure)).toEqual(configure);
+  expect(on(start)).toEqual(start);
+  const full = { ...start, autonomy: "auto", maxSteps: 5, maxUsd: 1.5, model: "opus", verify: "bun test", startAt: 1_800_000_000_000, repeat: "daily" };
+  expect(on({ ...full, cwd: "/etc" })).toEqual(full);
+  for (const bad of [{ text: "  " }, { text: "x".repeat(10_001) }, { autonomy: "root" }, { maxSteps: 0 }, { maxSteps: 1.5 }, { maxUsd: -1 }, { maxUsd: "1" }, { model: "x" }, { verify: 3 }, { verify: "x".repeat(4097) }, { startAt: "now" }, { repeat: "hourly" }, { chatId: undefined }]) {
+    expect(() => on({ ...start, ...bad })).toThrow("올바르지 않습니다");
+  }
+  for (const settings of [{ permissionMode: "root" }, { permissionMode: null }, null, "m"]) expect(() => on({ ...configure, settings })).toThrow("올바르지 않습니다");
+  // 채팅을 열 때는 원격 제어를 허용해도 권한 모드를 받지 않는다.
+  expect(() => on({ type: "chat.open", harness: "claude", settings: { permissionMode: "bypassPermissions" } })).toThrow("맥에서만");
+  // 원격 제어가 다른 명령까지 열지는 않는다.
+  for (const type of ["git.push", "approval.approve", "file.save", "phone.control", "term.input", "changes.list"]) expect(() => on({ ...start, type })).toThrow("폰에서 쓸 수 없는 명령");
+});

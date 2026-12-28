@@ -1,4 +1,4 @@
-import type { ChatImage, ClientMsg } from "../../shared/protocol";
+import type { ChatImage, ClientMsg, PermissionMode } from "../../shared/protocol";
 
 /** 폰이 보낼 수 있는 이미지: 한 장 5MB(Claude API 한도), 한 번에 5장. */
 export const MAX_IMAGES = 5;
@@ -80,11 +80,11 @@ function open(m: Raw): ClientMsg {
   };
 }
 
-/** 모델과 추론 강도만. 권한 모드는 폰에서 바꾸지 못한다. */
+/** 모델과 추론 강도만. 권한 모드는 원격 제어를 허용한 폰이 chat.configure로만 바꾼다(CONTROL). */
 function model(v: unknown): { settings?: { model?: string; effort?: string } } {
   if (v === undefined) return {};
   if (typeof v !== "object" || v === null || Array.isArray(v)) return bad("설정이");
-  if ("permissionMode" in v) throw new Error("권한 모드는 맥에서만 바꿀 수 있습니다");
+  if ("permissionMode" in v) throw new Error("권한 모드는 맥에서만 바꿀 수 있습니다. 폰에서 바꾸려면 원격 제어를 허용하고, 연 채팅에서 바꿔 주세요");
   return { settings: { ...maybe(v as Raw, "model", 200, "모델이"), ...maybe(v as Raw, "effort", 50, "추론 강도가") } };
 }
 
@@ -125,17 +125,58 @@ const CHANGES: Partial<Record<ClientMsg["type"], (m: Raw) => ClientMsg>> = {
   "changes.diff": (m) => ({ type: "changes.diff", workspaceId: str(m.workspaceId, MAX_PATH, "워크스페이스가"), ...maybe(m, "chatId", MAX_ID, "채팅이"), path: str(m.path, MAX_PATH, "파일이") }),
 };
 
-/** 이 폰에 따로 허용한 것. 둘 다 기본은 꺼짐. */
+const PERMISSION_MODES = new Set<PermissionMode>(["default", "acceptEdits", "plan", "bypassPermissions"]);
+const GOAL_MODELS = new Set(["sonnet", "opus", "haiku"]);
+
+/** 권한 모드까지 바꾸는 chat.configure. */
+function configure(m: Raw): ClientMsg {
+  const v = m.settings;
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return bad("설정이");
+  const { permissionMode, ...rest } = v as Raw;
+  if (permissionMode !== undefined && !PERMISSION_MODES.has(permissionMode as PermissionMode)) return bad("권한 모드가");
+  return { type: "chat.configure", ...inChat(m), settings: { ...model(rest).settings, ...(permissionMode !== undefined ? { permissionMode: permissionMode as PermissionMode } : {}) } };
+}
+
+/** 선택 칸: 없으면 빼고, 있으면 조건에 맞아야 한다. */
+const optional = <K extends string, T>(m: Raw, key: K, ok: (v: unknown) => boolean, what: string): { [k in K]?: T } =>
+  (m[key] === undefined ? {} : ok(m[key]) ? { [key]: m[key] } : bad(what)) as { [k in K]?: T };
+
+/** 목표 시작. 완료 검사 명령(verify)은 맥의 셸에서 돌므로 원격 제어를 허용한 폰만 보낼 수 있다. */
+function goalStart(m: Raw): ClientMsg {
+  const text = str(m.text, 10_000, "목표가");
+  if (!text.trim()) return bad("목표가");
+  return {
+    type: "goal.start",
+    ...inChat(m),
+    text,
+    ...optional<"autonomy", "ask-user" | "auto">(m, "autonomy", (v) => v === "ask-user" || v === "auto", "맡기는 범위가"),
+    ...optional<"maxSteps", number>(m, "maxSteps", (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 1000, "지시 상한이"),
+    ...optional<"maxUsd", number>(m, "maxUsd", (v) => typeof v === "number" && v > 0 && v <= 10_000, "비용 상한이"),
+    ...optional<"model", string>(m, "model", (v) => typeof v === "string" && GOAL_MODELS.has(v), "비서 모델이"),
+    ...maybe(m, "verify", MAX_PATH, "완료 검사 명령이"),
+    ...optional<"startAt", number>(m, "startAt", (v) => Number.isSafeInteger(v) && (v as number) > 0, "시작 시각이"),
+    ...optional<"repeat", "daily">(m, "repeat", (v) => v === "daily", "반복이"),
+  };
+}
+
+/** 원격 제어를 허용한 폰만 보내는 것. 같은 이름의 COMMANDS보다 먼저 본다. */
+const CONTROL: Partial<Record<ClientMsg["type"], (m: Raw) => ClientMsg>> = {
+  "chat.configure": configure,
+  "goal.start": goalStart,
+};
+
+/** 이 폰에 따로 허용한 것. 모두 기본은 꺼짐. */
 export interface PhoneAllow {
   terminal?: boolean;
   changes?: boolean;
+  control?: boolean;
 }
 
 /** 폰에서 온 명령을 확인한다. 허용하지 않은 명령이거나 모양이 틀리면 throw. */
 export function phoneCommand(msg: unknown, opts: PhoneAllow = {}): ClientMsg {
   const m = (typeof msg === "object" && msg !== null ? msg : {}) as Raw;
   const type = String(m.type) as ClientMsg["type"];
-  const table = [COMMANDS, opts.terminal ? TERMINAL : {}, opts.changes ? CHANGES : {}].find((t) => Object.hasOwn(t, type));
+  const table = [opts.control ? CONTROL : {}, COMMANDS, opts.terminal ? TERMINAL : {}, opts.changes ? CHANGES : {}].find((t) => Object.hasOwn(t, type));
   const parse = table?.[type];
   if (!parse) throw new Error(`폰에서 쓸 수 없는 명령: ${type.slice(0, 50)}`);
   return parse(m);

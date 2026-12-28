@@ -25,8 +25,9 @@ struct SettingsView: View {
                     }
                     LabeledContent("터미널", value: model.terminalAllowed ? "허용됨" : "허용 안 됨")
                     LabeledContent("변경 보기", value: model.changesAllowed ? "허용됨" : "허용 안 됨")
+                    LabeledContent("원격 제어", value: model.controlAllowed ? "허용됨" : "허용 안 됨")
                 } header: { Text("연결된 맥") } footer: {
-                    Text("터미널은 맥의 가온 설정 → 폰에서 '터미널 허용'을 켜고 만든 QR로 연결했을 때만 쓸 수 있습니다. 변경 보기는 같은 화면의 연결된 폰 목록에서 켭니다.")
+                    Text("터미널은 맥의 가온 설정 → 폰에서 '터미널 허용'을 켜고 만든 QR로 연결했을 때만 쓸 수 있습니다. 변경 보기와 원격 제어(권한 모드, 목표 시작)는 같은 화면의 연결된 폰 목록에서 켭니다.")
                 }
                 Section {
                     Button("다른 QR로 연결") { scanning = true }

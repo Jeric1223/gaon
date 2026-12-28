@@ -117,6 +117,7 @@ struct ChatState: Identifiable, Equatable {
     var harness: String?
     var model: String?
     var effort: String?
+    var permissionMode: String?
     /// 워크스페이스 폴더가 아닌 worktree에서 돈다. 바뀐 파일을 그 채팅의 것으로 본다.
     var worktree = false
 
@@ -226,6 +227,7 @@ struct WireChat: Decodable {
     var harness: String?
     var model: String?
     var effort: String?
+    var permissionMode: String?
     var worktree: Bool?
     var busy: Bool
     var items: [WireItem]
@@ -249,6 +251,7 @@ struct WireConn: Decodable {
 struct WireSettings: Decodable {
     var model: String?
     var effort: String?
+    var permissionMode: String?
 }
 
 /// phone.event의 msg. 종류별로 쓰는 필드만 선택값으로 둔다.
@@ -280,6 +283,7 @@ struct WireEventMsg: Decodable {
     var harness: String?
     var settings: WireSettings?
     var models: [ModelChoice]?
+    var permissionModes: [String]?
     // commands
     var list: [SlashCommand]?
     // goal.update / goal.list
@@ -318,6 +322,8 @@ struct WireServerMsg: Decodable {
     var terminal: Bool?
     /// phone.snapshot: 이 기기가 바뀐 파일을 볼 수 있는지.
     var changes: Bool?
+    /// phone.snapshot: 이 기기가 권한 모드를 바꾸고 목표를 시작할 수 있는지.
+    var control: Bool?
 }
 
 /// 요금제 사용량(%). 맥이 모르는 창은 비어 있다. shared/protocol.ts의 UsageLimits와 같은 모양.

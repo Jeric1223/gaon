@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { ClientMsg } from "../../shared/protocol";
-import type { DeviceStore } from "../devices/store";
+import type { DeviceFlag, DeviceStore } from "../devices/store";
 import { isSendId, MAX_PHONE_MESSAGE, type PhoneAllow } from "./command";
 import type { Hub } from "./hub";
 import type { Pairing } from "./pairing";
@@ -36,7 +36,7 @@ function readJson(req: IncomingMessage): Promise<unknown> {
 const phoneAuth = (req: IncomingMessage, devices: DeviceStore): { id: string; allow: Required<PhoneAllow> } | null => {
   const key = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
   const d = key ? devices.verify(key) : null;
-  return d && (d.scope === "phone" || d.scope === "phone-term") ? { id: d.id, allow: { terminal: d.scope === "phone-term", changes: d.changes === true } } : null;
+  return d && (d.scope === "phone" || d.scope === "phone-term") ? { id: d.id, allow: { terminal: d.scope === "phone-term", changes: d.changes === true, control: d.control === true } } : null;
 };
 
 export interface PhoneServer {
@@ -45,7 +45,7 @@ export interface PhoneServer {
   /** 그 기기의 열린 소켓을 바로 끊는다. */
   disconnect(deviceId: string): void;
   /** 그 기기의 열린 소켓에 변경 보기 허용을 바로 반영하고 새 스냅샷을 보낸다. */
-  allowChanges(deviceId: string, allow: boolean): void;
+  setAllow(deviceId: string, flag: DeviceFlag, allow: boolean): void;
   close(): Promise<void>;
 }
 
@@ -67,7 +67,7 @@ export async function startPhoneServer(opts: {
 }): Promise<PhoneServer> {
   const { hub, devices, pairing, push } = opts;
   /** 기기 id → 열린 소켓과 그 뒷정리. 여기서 빠진 소켓이 보낸 글은 처리하지 않는다. */
-  const live = new Map<string, Map<WebSocket, { drop(): void; allowChanges(on: boolean): void }>>();
+  const live = new Map<string, Map<WebSocket, { drop(): void; setAllow(flag: DeviceFlag, on: boolean): void }>>();
 
   const http = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
@@ -99,10 +99,10 @@ export async function startPhoneServer(opts: {
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       const send = (m: unknown) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m));
-      const snapshot = () => send({ type: "phone.snapshot", conns: hub.snapshot(), terminal: auth.allow.terminal, ...(auth.allow.changes && { changes: true }) });
+      const snapshot = () => send({ type: "phone.snapshot", conns: hub.snapshot(), terminal: auth.allow.terminal, ...(auth.allow.changes && { changes: true }), ...(auth.allow.control && { control: true }) });
       const off = hub.subscribe(({ connId, msg }) => send({ type: "phone.event", connId, msg, at: Date.now() }), auth.allow);
       const closed = push?.opened();
-      const mine = live.get(auth.id) ?? new Map<WebSocket, { drop(): void; allowChanges(on: boolean): void }>();
+      const mine = live.get(auth.id) ?? new Map<WebSocket, { drop(): void; setAllow(flag: DeviceFlag, on: boolean): void }>();
       live.set(auth.id, mine);
       const drop = () => {
         if (!mine.delete(ws)) return;
@@ -113,8 +113,8 @@ export async function startPhoneServer(opts: {
       };
       mine.set(ws, {
         drop,
-        allowChanges(on) {
-          auth.allow.changes = on;
+        setAllow(flag, on) {
+          auth.allow[flag] = on;
           snapshot();
         },
       });
@@ -178,8 +178,8 @@ export async function startPhoneServer(opts: {
         ws.terminate();
       }
     },
-    allowChanges(id, on) {
-      for (const s of live.get(id)?.values() ?? []) s.allowChanges(on);
+    setAllow(id, flag, on) {
+      for (const s of live.get(id)?.values() ?? []) s.setAllow(flag, on);
     },
     close: () =>
       new Promise<void>((resolve) => {

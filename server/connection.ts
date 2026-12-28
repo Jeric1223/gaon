@@ -46,7 +46,7 @@ import { readSshConfig, sshCommand, sshHosts } from "./terminal/ssh";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack, PackManifest } from "../shared/pack";
-import type { GoalStart, Goal, PhoneAgent, PhoneChat, ChatImage, ChatSettings, ModelOption, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SetupAsk, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView } from "../shared/protocol";
+import type { GoalStart, Goal, PhoneAgent, PhoneChat, ChatImage, ChatSettings, ModelOption, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SetupAsk, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView, PermissionMode } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
@@ -115,7 +115,7 @@ export interface ConnectionDeps {
   /** 폰 미러링용 등록부. 있으면 이 연결의 채팅 이벤트를 폰에도 알리고, 폰의 채팅 명령을 받는다. */
   hub?: Hub;
   /** 폰 연결(페어링 링크 발급, 연결된 폰 목록·해제). 없으면 phone.*을 거부한다. */
-  phone?: { pair(opts?: { terminal?: boolean }): Promise<{ link: string; expiresAt: number; pairId?: string }> } & Partial<Pick<PhoneService, "devices" | "revoke" | "subscribe" | "allowChanges">>;
+  phone?: { pair(opts?: { terminal?: boolean }): Promise<{ link: string; expiresAt: number; pairId?: string }> } & Partial<Pick<PhoneService, "devices" | "revoke" | "subscribe" | "allowChanges" | "allowControl">>;
   /** 봇(Slack·Discord·Telegram) 연결. 없으면 bot.*을 거부한다. */
   bots?: BotService;
   /** 폴더별 worktree 준비 설정. 없으면 메모리에만 둔다. */
@@ -226,7 +226,7 @@ type SetupAnswer = { id: string; allow: boolean };
 /** 폰에게 이유를 돌려줘야 하는 거절. 다른 오류와 달리 hub까지 던져 폰에 phone.error로 보낸다. */
 class PhoneRefusal extends Error {}
 /** 실패를 보낸 폰에 알리는 명령. 맥 화면에서 한 일이 아니므로 맥에는 띄우지 않는다. */
-const TELL_PHONE = new Set<ClientMsg["type"]>(["chat.send", "chat.open", "chat.configure", "chat.tool", "commands.list", "goal.pause", "goal.resume", "goal.stop", "goal.reply", "term.open", "changes.list", "changes.diff"]);
+const TELL_PHONE = new Set<ClientMsg["type"]>(["chat.send", "chat.open", "chat.configure", "chat.tool", "commands.list", "goal.start", "goal.pause", "goal.resume", "goal.stop", "goal.reply", "term.open", "changes.list", "changes.diff"]);
 /** 폰이 새 채팅에서 고를 에이전트(openSession이 여는 것). */
 const PHONE_AGENTS = ["claude", "codex"];
 
@@ -257,6 +257,7 @@ export class Connection {
   /** 채팅 이름(맥에서 붙인 것과 첫 메시지에서 뽑은 것)과 마지막으로 글이 오간 시각. 기록은 앞이 잘리므로 따로 둔다. */
   /** 하네스가 알려 준 모델 목록과, 화면에 알린 목표. 폰이 나중에 붙어도 볼 수 있게 둔다. */
   private models = new Map<string, ModelOption[]>();
+  private permissionModes = new Map<string, PermissionMode[]>();
   private seenGoals = new Map<string, Goal>();
   private chatInfo = new Map<string, { title?: string; auto?: string; updatedAt?: number }>();
   private hubId?: string;
@@ -350,7 +351,8 @@ export class Connection {
     const list = this.deps.harness.list();
     const agents = PHONE_AGENTS.flatMap((id) => {
       const h = list.find((x) => x.id === id);
-      return h ? [{ id, label: h.label, installed: h.installed, models: this.models.get(id) ?? [] }] : [];
+      const permissionModes = this.permissionModes.get(id);
+      return h ? [{ id, label: h.label, installed: h.installed, models: this.models.get(id) ?? [], ...(permissionModes?.length ? { permissionModes } : {}) }] : [];
     });
     const last = new Map<string, Goal>();
     for (const g of this.seenGoals.values()) {
@@ -381,6 +383,7 @@ export class Connection {
         harness: chat.harness,
         ...(chat.settings.model ? { model: chat.settings.model } : {}),
         ...(chat.settings.effort ? { effort: chat.settings.effort } : {}),
+        ...(chat.settings.permissionMode ? { permissionMode: chat.settings.permissionMode } : {}),
         ...(chat.cwd !== w.ws.dir ? { worktree: true as const } : {}),
         busy: chat.busy,
         items: this.transcripts.get(this.tkey(id, chatId)) ?? [],
@@ -706,12 +709,14 @@ export class Connection {
         this.send({ type: "phone.devices", list: devices() });
         return;
       }
-      case "phone.changes": {
+      case "phone.changes":
+      case "phone.control": {
         // 폰이 스스로 허용을 켜지 못한다.
         if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
         if (typeof msg.id !== "string" || !msg.id || typeof msg.allow !== "boolean") throw new Error("변경 보기 설정이 올바르지 않습니다");
-        if (!this.deps.phone?.allowChanges) throw new Error("폰 연결을 쓸 수 없습니다");
-        await this.deps.phone.allowChanges(msg.id, msg.allow);
+        const allow = msg.type === "phone.changes" ? this.deps.phone?.allowChanges : this.deps.phone?.allowControl;
+        if (!allow) throw new Error("폰 연결을 쓸 수 없습니다");
+        await allow(msg.id, msg.allow);
         return;
       }
       case "changes.list": {
@@ -1516,12 +1521,13 @@ export class Connection {
     if (phone) this.phoneSettings(w.id, chatId, opened, phone);
     const options = await session.options?.();
     if (options?.models.length) this.models.set(harness, options.models);
+    if (options) this.permissionModes.set(harness, options.permissionModes);
     if (options) this.send({ type: "chat.options", workspaceId: w.id, chatId, ...options });
   }
 
-  /** 폰이 정한 모델·추론 강도를 적용한다. 권한 모드는 맥에서 정한 그대로 둔다. */
-  private phoneSettings(workspaceId: string, chatId: string, chat: Chat, s: { model?: string; effort?: string }): void {
-    const { permissionMode } = chat.settings;
+  /** 폰이 정한 설정을 적용한다. 권한 모드를 보내지 않으면 지금 것을 둔다(보낼 수 있는지는 command.ts가 정한다). */
+  private phoneSettings(workspaceId: string, chatId: string, chat: Chat, s: ChatSettings): void {
+    const permissionMode = s.permissionMode ?? chat.settings.permissionMode;
     chat.settings = { ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), ...(permissionMode ? { permissionMode } : {}) };
     if (Object.keys(chat.settings).length) chat.session.configure?.(chat.settings);
     this.send({ type: "chat.settings", workspaceId, chatId, harness: chat.harness, settings: chat.settings });

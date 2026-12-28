@@ -257,6 +257,19 @@ test("변경 보기는 기본이 꺼짐이고, 켜고 끄면 열린 소켓에 �
   b.ws.close();
 });
 
+test("원격 제어는 따로 켜고 끄며 파일에 남고, 변경 보기를 켜지 않는다", async () => {
+  const devices = new DeviceStore(tmp);
+  const { id } = await devices.create("가", "phone");
+  const s = make(devices);
+  await s.allowControl(id, true);
+  expect(s.devices()[0]).toMatchObject({ control: true });
+  expect(s.devices()[0]!.changes).toBeUndefined();
+  expect(new DeviceStore(tmp).list()[0]).toMatchObject({ control: true });
+  await s.allowControl(id, false);
+  expect(await readFile(path.join(tmp, "devices.json"), "utf8")).not.toContain("control");
+  await expect(s.allowControl("nope", true)).rejects.toThrow("연결된 폰을 찾을 수 없습니다");
+});
+
 test("변경 보기는 폰이 아닌 기기와 없는 id에는 켤 수 없고, 다른 기록을 바꾸지 않는다", async () => {
   const devices = new DeviceStore(tmp);
   const { id } = await devices.create("상태 막대", "status");

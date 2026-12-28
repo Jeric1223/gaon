@@ -1075,3 +1075,16 @@ test("앱 CPU·메모리를 한 번 못 읽으면 오류를 보내지 않고, �
     await rm(bin, { recursive: true, force: true });
   }
 });
+
+test("goal.refine: 다듬은 글을 돌려주고, 실패·길이 초과는 error로 알린다", async () => {
+  const { c, sent } = setup({ goalRefiner: async (t) => (t === "실패" ? Promise.reject(new Error("로그인 필요")) : `다듬음: ${t}`) });
+  const id = await open(c);
+  const refine = async (rid: string, text: string) => {
+    await c.handle({ type: "goal.refine", workspaceId: id, id: rid, text });
+    await Bun.sleep(0);
+    return last(sent, "goal.refine");
+  };
+  expect(await refine("1", "할 일")).toEqual({ type: "goal.refine", workspaceId: id, id: "1", text: "다듬음: 할 일" });
+  expect(await refine("2", "실패")).toEqual({ type: "goal.refine", workspaceId: id, id: "2", error: "로그인 필요" });
+  expect((await refine("3", "가".repeat(8001))) as object).toMatchObject({ id: "3", error: "8000자까지 다듬을 수 있습니다" });
+});

@@ -3,7 +3,7 @@ import { SetupCard } from "../components/SetupCard";
 import { nextPinned } from "../stickToBottom";
 import { useZoom, zoomKey } from "../zoom";
 import { ZoomFlash } from "../components/ZoomFlash";
-import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X } from "lucide-react";
+import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MessageList } from "../components/MessageList";
 import { ChatFind } from "../components/ChatFind";
@@ -287,11 +287,16 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const openedSquad = useDismissed((d) => d.opened[w?.id ?? ""]);
   const closedSquads = useDismissed((d) => d.squads);
   const squad = shownSquad(s.squads[w?.id ?? ""], openedSquad, closedSquads);
+  /** 입력창에 쓰던 글을 들고 목표 상자를 연다. */
+  const openGoal = () => {
+    setGoalDraft(text.trim());
+    setAttachError(null);
+    edit("");
+  };
   const submit = () => {
     const g = harness === "claude" ? goalQuery(text.trim()) : null;
     if (g !== null) {
       if (w?.chat) return setAttachError("일반 채팅에서는 /goal을 쓸 수 없습니다");
-      if (!g) return setAttachError("목표를 함께 적어 주세요: /goal 할 일");
       setGoalDraft(g);
       setAttachError(null);
       edit("");
@@ -434,6 +439,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         {goalDraft !== null && w && <GoalHistory workspaceId={w.id} goals={s.goalHistory[w.id] ?? []} />}
         {goalDraft !== null && (
           <GoalStartBox
+            key={`${draftKey}:${goalDraft}`}
             text={goalDraft}
             busy={streaming}
             keepKey={draftKey}
@@ -515,6 +521,11 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
               e.target.value = "";
             }}
           />
+          {harness === "claude" && !w?.chat && (
+            <Button variant="ghost-muted" size="icon-xs" aria-label="목표 모드" tooltip="목표 모드: 끝날 때까지 맡기기 (쓰던 글을 가져갑니다)" disabled={!chatReady || goalDraft !== null} onClick={openGoal}>
+              <Target />
+            </Button>
+          )}
           {options && <SessionControls options={options} settings={settings} onChange={(v) => configureChat(v, chatId)} />}
           <span className="spacer" />
           {harness === "claude" && sessionId && !streaming && (

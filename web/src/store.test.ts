@@ -908,3 +908,8 @@ test("폰에서 답한 권한 요청(permission.done)은 맥의 카드도 치운
   const s = apply([open("/a"), { type: "chat.ready", workspaceId: "/a", chatId: "main" }, ask("p1"), ask("p2"), { type: "permission.done", workspaceId: "/a", chatId: "main", id: "p1" }]);
   expect(Object.values(s.chats).flatMap((c) => c.pendingPermissions.map((p) => p.id))).toEqual(["p2"]);
 });
+
+test("goal.refine 결과는 워크스페이스별로 둔다", () => {
+  const s = apply([{ type: "goal.refine", workspaceId: "/w", id: "1", text: "다듬음" }]);
+  expect(s.goalRefined["/w"]).toEqual({ id: "1", text: "다듬음", error: undefined });
+});

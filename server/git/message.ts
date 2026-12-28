@@ -48,10 +48,10 @@ export function splitPr(text: string): { title: string; body: string } {
 
 let client: Yagami | undefined;
 
-/** 사용자가 로그인한 claude CLI로 한 번 묻는다(도구 없음). 가볍게 haiku를 쓴다. */
-async function ask(prompt: string, maxTokens: number): Promise<string> {
+/** 사용자가 로그인한 claude CLI로 한 번 묻는다(도구 없음). 따로 정하지 않으면 가볍게 haiku를 쓴다. */
+export async function ask(prompt: string, maxTokens: number, model = "haiku"): Promise<string> {
   client ??= new Yagami({ providers: [new ClaudeProvider()], syncHostConfig: false });
-  const r = await client.messages.create({ model: "haiku", max_tokens: maxTokens, messages: [{ role: "user", content: prompt }] });
+  const r = await client.messages.create({ model, max_tokens: maxTokens, messages: [{ role: "user", content: prompt }] });
   return r.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
 }
 

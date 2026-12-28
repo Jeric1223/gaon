@@ -10,7 +10,7 @@ import type { BotPlatform, BotStatus, PermissionMode, PhoneDevice } from "../../
 import { safeHttpsUrl } from "../safeUrl";
 import { type ThemePref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
-import { useShellUi } from "../shellUi";
+import { type ChatIcon, useShellUi } from "../shellUi";
 import { useChatDefaults } from "../chatDefaults";
 import { chatHarnesses } from "../harness";
 import { PERMISSION_LABEL, SessionControls } from "../components/SessionControls";
@@ -178,9 +178,14 @@ const THEMES: { id: ThemePref; label: string; icon: typeof Sun }[] = [
   { id: "system", label: "시스템", icon: Monitor },
 ];
 
+const CHAT_ICON_PLACES: { id: ChatIcon; label: string }[] = [
+  { id: "top-left", label: "왼쪽 위" },
+  { id: "bottom-right", label: "오른쪽 아래" },
+];
+
 function AppearanceSection() {
   const [pref, setPref] = useThemePref();
-  const { vimMode, setVimMode } = useShellUi();
+  const { vimMode, setVimMode, chatIcon, setChatIcon } = useShellUi();
   return (
     <Section title="화면" description="앱의 밝기를 고릅니다. 시스템을 고르면 macOS 설정을 따라 바뀝니다.">
       <Group title="테마">
@@ -211,6 +216,37 @@ function AppearanceSection() {
       </Group>
       <Group title="내 테마">
         <MyThemeSettings />
+      </Group>
+      <Group title="채팅 배경">
+        <Row
+          label="배경에 아이콘 보이기"
+          description="지금 쓰는 아이콘을 채팅 뒤에 옅게 깝니다. 내 테마를 켜면 고른 이미지가 보입니다. 이 컴퓨터에만 저장됩니다."
+          control={<Switch checked={chatIcon !== "off"} onCheckedChange={(on) => setChatIcon(on ? "bottom-right" : "off")} aria-label="배경에 아이콘 보이기" />}
+        />
+        {chatIcon !== "off" && (
+          <Row
+            label="아이콘 위치"
+            control={
+              <div role="radiogroup" aria-label="아이콘 위치" className="inline-flex rounded-lg bg-muted p-0.5">
+                {CHAT_ICON_PLACES.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    data-slot="chat-icon-place"
+                    role="radio"
+                    aria-checked={chatIcon === id}
+                    onClick={() => setChatIcon(id)}
+                    className={cn(
+                      "h-7 rounded-md px-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                      chatIcon === id ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            }
+          />
+        )}
       </Group>
       <Group title="편집기">
         <Row

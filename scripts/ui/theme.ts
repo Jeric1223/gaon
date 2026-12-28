@@ -106,6 +106,37 @@ export async function iconsEverywhere(page: Page, shot: (name: string) => Promis
   expect(true, "시작 화면 아이콘이 고른 이미지");
 }
 
+/** 채팅 배경 아이콘: 처음에는 없고, 켜면 고른 이미지가 고른 자리에 글 뒤로 깔린다. */
+async function chatIconCheck(page: Page, shot: (name: string) => Promise<void> = async () => {}): Promise<void> {
+  const toggle = `document.querySelector('[aria-label="배경에 아이콘 보이기"]')`;
+  const box = (selector: string) => page.eval<{ left: number; top: number; right: number; bottom: number }>(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().toJSON()`);
+  expect(await page.eval<boolean>(`!document.querySelector('.chat-icon')`), "배경 아이콘은 처음에 꺼져 있음");
+  const before = await box(".messages");
+  await openAppearance(page);
+  await page.click(toggle, "배경 아이콘 켜기");
+  await closeSettings(page);
+  await page.waitFor(`document.querySelector('.chat-icon.bottom-right img')?.src === JSON.parse(localStorage.getItem('gaon.mytheme')).themes.at(-1).image`, "오른쪽 아래 아이콘");
+  let icon = await box(".chat-icon img");
+  const chat = await box(".chat");
+  expect(icon.right <= chat.right && icon.left > (chat.left + chat.right) / 2 && icon.bottom <= (await box(".composer")).top, "오른쪽 아래, 입력창 위에 고른 이미지");
+  expect(JSON.stringify(await box(".messages")) === JSON.stringify(before), "대화 배치를 밀지 않음");
+  expect(await page.eval<boolean>(`(() => { const r = document.querySelector('.chat-icon img').getBoundingClientRect(); return !document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2).closest('.chat-icon'); })()`), "누르기를 가로채지 않음");
+  await shot("chat-icon-bottom-right");
+  await openAppearance(page);
+  await page.click(`[...document.querySelectorAll('[data-slot="chat-icon-place"]')].find((b) => b.textContent === '왼쪽 위')`, "왼쪽 위");
+  await shot("chat-icon-settings");
+  await page.reload();
+  await page.waitFor(`document.querySelector('.chat-icon.top-left img')`, "새로고침 뒤 왼쪽 위 아이콘", 20_000);
+  icon = await box(".chat-icon img");
+  expect(icon.left >= chat.left && icon.right < (chat.left + chat.right) / 2 && icon.top >= chat.top && icon.bottom < (chat.top + chat.bottom) / 2, "새로고침 뒤에도 왼쪽 위");
+  await shot("chat-icon-top-left");
+  await openAppearance(page);
+  await page.click(toggle, "배경 아이콘 끄기");
+  await closeSettings(page);
+  await page.waitFor(`document.querySelector('.chat') && !document.querySelector('.chat-icon')`, "끄면 사라짐");
+  expect(true, "끄면 사라짐");
+}
+
 export async function themeCheck(run: Run): Promise<void> {
   const page = await openApp(run, { initScript: FAKE_BRIDGE });
   await page.waitFor(composer(0), "입력창", 20_000);
@@ -188,6 +219,7 @@ export async function themeCheck(run: Run): Promise<void> {
   await openAppearance(page);
   await page.click(button("사용", `document.querySelector('[data-slot="theme-saved"]')`), "저장한 테마 사용");
   await closeSettings(page);
+  await chatIconCheck(page);
   await iconsEverywhere(page);
   expect(page.errors.length === 0, "페이지 예외 없음");
 }

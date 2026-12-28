@@ -3,6 +3,9 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 export const SIDEBAR_WIDTH = { min: 180, default: 232, max: 420 };
 
+/** 채팅 배경에 앱 아이콘을 옅게 까는 자리. */
+export type ChatIcon = "off" | "top-left" | "bottom-right";
+
 type ShellUi = {
   /** 오른쪽 패널은 하나만 연다. 설정에 다녀와도(Layout이 다시 그려져도) 그대로 둔다. */
   panel: "git" | "files" | null;
@@ -12,6 +15,8 @@ type ShellUi = {
   sidebarWidth: number;
   /** 파일 편집기의 Vim 키. 설정 > 화면에서 켠다. 다음 실행에도 유지한다. */
   vimMode: boolean;
+  /** 채팅 배경의 아이콘. 설정 > 화면에서 켠다. 다음 실행에도 유지한다. */
+  chatIcon: ChatIcon;
   /** "가지 골라 새 채팅" 창. 저장하지 않는다. */
   branchPicker: boolean;
   /** "새 worktree" 창. 저장하지 않는다. */
@@ -27,6 +32,7 @@ type ShellUi = {
   toggleSidebar(): void;
   setSidebarWidth(width: number): void;
   setVimMode(on: boolean): void;
+  setChatIcon(place: ChatIcon): void;
   setBranchPicker(open: boolean): void;
   setQuickAdd(open: boolean): void;
   setNewWorktree(open: boolean): void;
@@ -43,6 +49,7 @@ export const useShellUi = create<ShellUi>()(
       sidebarHidden: false,
       sidebarWidth: SIDEBAR_WIDTH.default,
       vimMode: false,
+      chatIcon: "off",
       branchPicker: false,
       quickAdd: false,
       newWorktree: false,
@@ -53,6 +60,7 @@ export const useShellUi = create<ShellUi>()(
       toggleSidebar: () => set((s) => ({ sidebarHidden: !s.sidebarHidden })),
       setSidebarWidth: (width) => set({ sidebarWidth: Math.round(Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, width))) }),
       setVimMode: (vimMode) => set({ vimMode }),
+      setChatIcon: (chatIcon) => set({ chatIcon }),
       setBranchPicker: (branchPicker) => set({ branchPicker }),
       setQuickAdd: (quickAdd) => set({ quickAdd }),
       setNewWorktree: (newWorktree) => set({ newWorktree }),
@@ -61,7 +69,7 @@ export const useShellUi = create<ShellUi>()(
     {
       name: "gaon.shell",
       storage: createJSONStorage(() => (typeof localStorage === "undefined" ? noStorage : localStorage)),
-      partialize: (s) => ({ sidebarHidden: s.sidebarHidden, sidebarWidth: s.sidebarWidth, vimMode: s.vimMode, worktreeBase: s.worktreeBase }),
+      partialize: (s) => ({ sidebarHidden: s.sidebarHidden, sidebarWidth: s.sidebarWidth, vimMode: s.vimMode, chatIcon: s.chatIcon, worktreeBase: s.worktreeBase }),
     },
   ),
 );

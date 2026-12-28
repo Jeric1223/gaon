@@ -3,6 +3,8 @@
   <head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>가온</title>
     <!-- 첫 화면이 그려지기 전에 테마를 정해 깜빡임을 막는다. 규칙은 src/theme.ts의 resolveTheme와 같다. -->
     <script>try{var t=localStorage.getItem("gaon.theme");document.documentElement.dataset.theme=t==="light"||t==="dark"?t:matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}catch(e){}</script>
+    <!-- "내 테마" 색도 첫 화면 전에 입힌다. mytheme/tokens.ts의 themeCss가 만든 모양만 받는다. -->
+    <script id="my-theme-boot">try{var c=localStorage.getItem("gaon.mytheme.css"),v="(?:--hue:[\\d]+;--tint:[\\d.]+;--gaon:oklch\\([\\d. ]+\\);--gaon-foreground:oklch\\([\\d. ]+\\);)";if(c&&new RegExp('^:root:root\\{'+v+'\\}:root:root\\[data-theme="dark"\\]\\{'+v+'\\}$').test(c)){var s=document.createElement("style");s.id="gaon-my-theme";s.textContent=c;document.head.appendChild(s)}}catch(e){}</script>
   </head>
   <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
 </html>

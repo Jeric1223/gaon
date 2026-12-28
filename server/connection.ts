@@ -18,6 +18,7 @@ import { prComments } from "./git/prComments";
 import { prCreate, prDraft, type PrWriter } from "./git/prCreate";
 import { listPorts } from "./ports";
 import { activeRewinds, activeTurns, displayPath, fingerprint, overlaps, rewindError, touchesActive } from "./rewind";
+import { createMarkdown } from "./files/create";
 import { appStats } from "./stats";
 import { gitDiff, gitDiffAll, gitImageDiff, gitStatus, root as gitRoot } from "./git/status";
 import { changeSummary } from "./goal/changes";
@@ -1370,6 +1371,16 @@ export class Connection {
           this.send({ type: "file.view", workspaceId: w.id, path: msg.path, view: await viewFile(await this.filesIn(w, msg.worktree), msg.path), ...at });
         } catch (e) {
           this.send({ type: "file.view", workspaceId: w.id, path: msg.path, error: e instanceof Error ? e.message : String(e), ...at });
+        }
+        return;
+      }
+      case "file.create": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        try {
+          if (w.ws.dir === this.chatDir()) throw new Error("일반 채팅에서는 파일을 만들 수 없습니다");
+          this.send({ type: "file.create", workspaceId: w.id, ...(await createMarkdown(w.ws, msg.path)) });
+        } catch (e) {
+          this.send({ type: "file.create", workspaceId: w.id, path: String(msg.path), error: e instanceof Error ? e.message : String(e) });
         }
         return;
       }

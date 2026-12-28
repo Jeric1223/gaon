@@ -560,6 +560,8 @@ export type ClientMsg =
    */
   | { type: "tree.list"; workspaceId: string; dir: string; worktree?: string }
   | { type: "file.view"; workspaceId: string; path: string; worktree?: string }
+  /** 워크스페이스 폴더에 빈 .md를 만든다. 이미 있으면 그대로 둔다. */
+  | { type: "file.create"; workspaceId: string; path: string }
   /** base: 편집을 시작할 때의 내용. 디스크가 그사이 바뀌었으면 저장하지 않는다. force면 그래도 덮어쓴다(사용자가 충돌을 보고 고름). */
   | { type: "file.save"; workspaceId: string; path: string; text: string; base: string; force?: true; worktree?: string }
   /** ⌘P 빠른 열기용 전체 파일 목록. */
@@ -692,6 +694,8 @@ export type ServerMsg =
   | { type: "tree"; workspaceId: string; dir: string; names: string[]; error?: string; worktree?: string }
   /** error가 있으면 view 없음. */
   | { type: "file.view"; workspaceId: string; path: string; view?: FileView; error?: string; worktree?: string }
+  /** error가 없으면 path 파일이 있다. existed면 새로 만들지 않았다. */
+  | { type: "file.create"; workspaceId: string; path: string; existed?: true; error?: string }
   /** 성공하면 저장한 뒤의 내용(view), 실패하면 error. */
   | { type: "file.save"; workspaceId: string; path: string; view?: FileView; error?: string; worktree?: string }
   /** truncated: 파일이 많아 앞부분만(얕은 폴더 먼저). */

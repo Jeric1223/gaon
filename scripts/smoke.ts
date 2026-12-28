@@ -29,7 +29,7 @@ try {
     step("표가 있는 답");
 
     await page.click(`document.querySelector('[aria-label="탭 추가"]')`, "탭 추가 버튼");
-    await page.click(`[...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent === '새 채팅')`, "새 채팅 메뉴");
+    await page.click(`[...document.querySelectorAll('[role="option"]')].find((i) => i.textContent === '새 채팅')`, "새 채팅 메뉴");
     await page.waitFor(`${tabs}.length === 2 && ${composer} && !document.querySelector('.msg')`, "빈 새 탭");
     step("탭 추가");
 

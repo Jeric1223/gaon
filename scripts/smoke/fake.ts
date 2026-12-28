@@ -134,7 +134,8 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
       },
     },
     history: {
-      list: async () => [],
+      // 미리 넣은 세션만 지난 세션 목록에 보인다.
+      list: async () => Object.keys(seed).map((id) => ({ id, title: id, updatedAt: Date.now() })),
       // 실제 기록 읽기처럼 첫 메시지 앞의 가온 안내문(strip)을 뺀다.
       read: async (_cwd, id, strip) => {
         const items = sessions.get(id);

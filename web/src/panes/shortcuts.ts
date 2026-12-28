@@ -1,10 +1,14 @@
 import type { CloseKey } from "./closeShortcut";
 
-export type Shortcut = { type: "new-chat" } | { type: "next-attention" } | { type: "split"; direction: "vertical" | "horizontal" } | { type: "workspace"; index: number };
+export type Shortcut = { type: "new-shell" } | { type: "new-browser" } | { type: "new-markdown" } | { type: "new-chat" } | { type: "next-attention" } | { type: "split"; direction: "vertical" | "horizontal" } | { type: "workspace"; index: number };
 
 /** 채팅 칸의 단축키. 한글 입력 상태에서도 되도록 자리(code)로 본다. ⌘0·⌘+·⌘-는 확대·축소 메뉴 몫이다. */
 export function shortcutFor(e: CloseKey): Shortcut | null {
-  if (!e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.defaultPrevented) return null;
+  if (!e.metaKey || e.ctrlKey || e.repeat || e.defaultPrevented) return null;
+  // ⌘T는 새 채팅이고 ⇧⌘T는 쓰지 않는다.
+  if (e.altKey) return !e.shiftKey && e.code === "KeyT" ? { type: "new-shell" } : null;
+  if (e.shiftKey && e.code === "KeyB") return { type: "new-browser" };
+  if (e.shiftKey && e.code === "KeyM") return { type: "new-markdown" };
   if (e.code === "KeyD") return { type: "split", direction: e.shiftKey ? "horizontal" : "vertical" };
   if (e.shiftKey) return null;
   if (e.code === "KeyT") return { type: "new-chat" };

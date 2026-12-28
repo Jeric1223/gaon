@@ -65,7 +65,7 @@ function App() {
   }, [justCreated, packs]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // 앱 안의 단추가 설정의 한 자리를 열어 달라고 했다.
-  const [section, setSection] = useState<"chief">();
+  const [section, setSection] = useState<"chief" | "agent">();
   useEffect(() => {
     if (!s.settingsRequest) return;
     setSection(s.settingsRequest);

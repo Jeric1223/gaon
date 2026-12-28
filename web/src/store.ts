@@ -248,8 +248,10 @@ export interface State {
   /** 마지막으로 받은 Claude 요금제 사용량과 받은 시각(ms). 조회할 수 없으면 null. */
   usage: { claude: UsageLimits; at: number } | null;
   limits: Extract<ServerMsg, { type: "limits" }> | null;
+  /** 마지막 file.create의 답. */
+  fileCreate: Extract<ServerMsg, { type: "file.create" }> | null;
   /** 앱 안에서 연 설정 화면의 자리. main.tsx가 받아 열고 비운다. */
-  settingsRequest: "chief" | null;
+  settingsRequest: "chief" | "agent" | null;
   /** 총괄 비서 대화(서버가 주인)와 그 화면을 보고 있는지, 쓰던 글. */
   chief: ChiefState | null;
   chiefOpen: boolean;
@@ -455,6 +457,7 @@ export const initialState = (): State => ({
   usage: null,
   limits: null,
   settingsRequest: null,
+  fileCreate: null,
   projects: null,
   stats: null,
   history: {},
@@ -924,6 +927,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, notice: { kind: "failed", message: m.message } };
     case "limits":
       return { ...s, limits: m };
+    case "file.create":
+      return { ...s, fileCreate: m };
     case "chief.state": {
       const { type: _, ...chief } = m;
       // 보낸 글이 대화에 실린 것을 확인한 뒤에 입력창을 비운다(거절되면 글이 남는다).
@@ -1358,7 +1363,9 @@ interface Actions {
   setLimits(limits: GoalLimitSettings): void;
   /** 상한과 오늘 남은 금액을 다시 묻는다. */
   loadLimits(): void;
-  openSettings(section: "chief" | null): void;
+  openSettings(section: "chief" | "agent" | null): void;
+  /** 활성 워크스페이스에 빈 .md를 만들고(있으면 그대로) 파일 탭으로 연다. 답은 fileCreate에 온다. */
+  createFile(path: string): void;
   describeProject(id: string, description: string): void;
   removeProject(id: string): void;
   loadStats(): void;
@@ -1406,6 +1413,8 @@ export const useStore = create<State & Actions>((set, get) => {
       if (get().fileRoot[workspaceId] === removed) dispatch({ type: "local.fileRoot", workspaceId });
     }
     set((s) => reduce(s, m));
+    // 만든(또는 이미 있던) 파일을 연다. 그 사이 다른 워크스페이스로 옮겼으면 열지 않는다.
+    if (m.type === "file.create" && !m.error && get().activeWorkspace === m.workspaceId) get().openFile(m.path);
     if (reports.length && !(get().chiefShown && windowFocused())) {
       for (const r of reports) showNotification(chiefNotification(r), () => {
         dispatch({ type: "local.revealed" });
@@ -2031,6 +2040,12 @@ export const useStore = create<State & Actions>((set, get) => {
       socket?.send({ type: "project.list" });
     },
     setLimits: ({ maxConcurrent, dailyUsd }) => socket?.send({ type: "limits.set", maxConcurrent, dailyUsd }),
+    createFile(path) {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      set({ fileCreate: null });
+      socket?.send({ type: "file.create", workspaceId: w.id, path });
+    },
     loadLimits: () => socket?.send({ type: "limits.get" }),
     openSettings: (settingsRequest) => set({ settingsRequest }),
     describeProject: (id, description) => socket?.send({ type: "project.describe", id, description }),

@@ -1,11 +1,11 @@
-import { Bot, ChevronDown, Columns2, FileDiff, FileText, GitBranch, Globe, KanbanSquare, GitBranchPlus, History, LayoutPanelTop, Server, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, Columns2, FileDiff, FileText, GitBranch, Globe, KanbanSquare, LayoutPanelTop, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
 import { useShellUi } from "../../shellUi";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
 import { create } from "zustand";
 import { cn } from "@/lib/class-names";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Chat } from "../../screens/Chat";
 import { type Edge, type PaneLayout, type PaneTab, sameTab, tabKey, paneRects, type Divider } from "../../panes/model";
 import { type RecentEntry, recentTabs, stepIndex, useRecent } from "../../panes/recent";
@@ -24,8 +24,8 @@ import { AllDiffs } from "../AllDiffs";
 import { WebPane } from "../WebPane";
 import { IssueBoard } from "../IssueBoard";
 import { packAccent } from "../../packAccent";
-import { ago } from "../../ago";
-import { chatHarnesses, harnessBadge } from "../../harness";
+import { harnessBadge } from "../../harness";
+import { AddMenu } from "./AddMenu";
 
 /** 끌고 있는 탭. 패널 안의 iframe·webview가 drag 이벤트를 삼키므로 끄는 동안에는 패널 위에 덮개를 씌운다. */
 const useDrag = create<{ d: { from: string; tab: PaneTab } | null }>(() => ({ d: null }));
@@ -108,6 +108,8 @@ export function PaneArea(actions: Actions) {
       const hit = shortcutFor(e);
       // 대화상자가 떠 있거나 하단 터미널 패널(⌘D는 그쪽 몫)이면 지나친다.
       if (!hit || document.querySelector('[role="dialog"]') || (e.target as Element | null)?.closest?.(".term-panel")) return;
+      // 새 터미널·브라우저·Markdown은 아래의 캡처 단계에서 받는다.
+      if (hit.type === "new-shell" || hit.type === "new-browser" || hit.type === "new-markdown") return;
       e.preventDefault();
       const s = useStore.getState();
       if (hit.type === "new-chat") return s.newChat();
@@ -124,6 +126,24 @@ export function PaneArea(actions: Actions) {
     return () => window.removeEventListener("keydown", onKey);
   }, [w?.id]);
 
+  // ⌥⌘T 터미널, ⇧⌘B 브라우저, ⇧⌘M Markdown. 파일 편집기의 ⇧⌘M(진단 창)보다 먼저 받는다.
+  useEffect(() => {
+    if (!w) return;
+    const onKey = (e: KeyboardEvent) => {
+      const hit = shortcutFor(e);
+      if (hit?.type !== "new-shell" && hit?.type !== "new-browser" && hit?.type !== "new-markdown") return;
+      if (useStore.getState().chiefOpen || document.querySelector('[role="dialog"]') || (e.target as Element | null)?.closest?.(".term-panel")) return;
+      // 일반 채팅에는 폴더가 없다.
+      if (w.chat && hit.type !== "new-browser") return;
+      e.preventDefault();
+      const l = usePanes.getState().layouts[w.id];
+      if (hit.type === "new-shell") return l && usePanes.getState().openShell(w.id, l.focused);
+      useShellUi.getState().setNewItem(hit.type === "new-browser" ? "browser" : "markdown");
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [w?.id]);
+
   if (!w || !layout) return null;
   const ctx: Ctx = { ...actions, workspaceId: w.id, layout, chatIds, packs, tabs };
   return (
@@ -136,7 +156,7 @@ export function PaneArea(actions: Actions) {
 
 function tabLabel(t: PaneTab, ctx: Ctx, chats: ReturnType<typeof useStore.getState>["chats"]): string {
   if (t.kind === "chat") return chats[chatKey(ctx.workspaceId, t.chatId)]?.title ?? `채팅 ${Math.max(0, ctx.chatIds.indexOf(t.chatId)) + 1}`;
-  if (t.kind === "term") return t.ssh ? `SSH · ${t.ssh}` : t.resumed ? "Claude 터미널 · 이어서" : "Claude 터미널";
+  if (t.kind === "term") return t.ssh ? `SSH · ${t.ssh}` : t.shell ? "터미널" : t.resumed ? "Claude 터미널 · 이어서" : "Claude 터미널";
   if (t.kind === "file") return t.path.slice(t.path.lastIndexOf("/") + 1);
   if (t.kind === "diff") return "모든 변경";
   if (t.kind === "web") return new URL(t.url).host;
@@ -273,6 +293,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
   const { focus, activate, split, move, moveToEdge, reveal } = usePanes();
   const { selectChat, newChat } = useStore();
   const chats = useStore((s) => s.chats);
+  const chatSpace = useStore((s) => !!s.workspaces.find((w) => w.id === workspaceId)?.chat);
   const drafts = useStore((s) => s.drafts);
   const dragging = useDrag((s) => s.d);
   const [zone, setZone] = useState<Edge | "center" | null>(null);
@@ -319,6 +340,17 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
     if (t.kind === "chat") selectChat(t.chatId);
   };
   const closeAny = (t: PaneTab) => closePaneTab(workspaceId, paneId, t);
+  const openTabs = Object.entries(layout.panes).flatMap(([at, p]) =>
+    p.tabs.map((t) => ({
+      key: tabKey(t),
+      label: tabLabel(t, ctx, chats),
+      Icon: TAB_ICON[t.kind],
+      go: () => {
+        activate(workspaceId, at, t);
+        if (t.kind === "chat") selectChat(t.chatId);
+      },
+    })),
+  );
   const newChatHere = (opts?: { worktree?: boolean; harness?: string }) => {
     focus(workspaceId, paneId);
     newChat(opts);
@@ -436,7 +468,16 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
           );
         })}
         </div>
-        <AddMenu ctx={ctx} paneId={paneId} onNewChat={newChatHere} onNewWorktree={() => { focus(workspaceId, paneId); useShellUi.getState().setNewWorktree(true); }} />
+        <AddMenu
+          workspaceId={workspaceId}
+          paneId={paneId}
+          chatSpace={chatSpace}
+          tabs={openTabs}
+          onNewChat={newChatHere}
+          onNewWorktree={() => useShellUi.getState().setNewWorktree(true)}
+          onSkill={ctx.onSkill}
+          onNewPack={ctx.onNewPack}
+        />
         <ViewToggle paneId={paneId} tab={current} />
         <div className="flex shrink-0 items-center">
           <Button variant="ghost-muted" size="icon-sm" aria-label="오른쪽으로 나누기" tooltip="오른쪽으로 나누기" onClick={() => split(workspaceId, paneId, "vertical")}><Columns2 /></Button>
@@ -470,9 +511,9 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
           <IssueBoard workspaceId={workspaceId} />
         ) : current.kind === "term" ? (
           (() => {
-            const view = <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} {...(current.ssh ? { ssh: current.ssh } : { agent: { ...(current.session ? { session: current.session } : {}), ...(current.settings ? { settings: current.settings } : {}) } })} onClose={() => closePaneTab(workspaceId, paneId, current)} />;
-            // SSH는 Claude 세션이 아니다.
-            return current.ssh ? view : <RewindUnavailable>{view}</RewindUnavailable>;
+            const view = <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} {...(current.ssh ? { ssh: current.ssh } : current.shell ? {} : { agent: { ...(current.session ? { session: current.session } : {}), ...(current.settings ? { settings: current.settings } : {}) } })} onClose={() => closePaneTab(workspaceId, paneId, current)} />;
+            // SSH와 일반 셸은 Claude 세션이 아니다.
+            return current.ssh || current.shell ? view : <RewindUnavailable>{view}</RewindUnavailable>;
           })()
         ) : (
           (() => {
@@ -619,89 +660,5 @@ function PackChips({ ctx, onPick }: { ctx: Ctx; onPick: (t: PaneTab) => void }) 
       </Dialog>
       {groups.length > 0 && <span className="mx-0.5 h-4 w-px shrink-0 bg-border" />}
     </>
-  );
-}
-
-/** 이 칸에 채팅을 더하고 스킬·지난 세션을 연다. */
-function AddMenu({ ctx, paneId, onNewChat, onNewWorktree }: { ctx: Ctx; paneId: string; onNewChat: (opts?: { harness?: string }) => void; onNewWorktree: () => void }) {
-  const { loadHistory, resumeSession } = useStore();
-  const harnesses = chatHarnesses(useStore((s) => s.harnesses));
-  const history = useStore((s) => s.history[ctx.workspaceId]);
-  const sshHosts = useStore((s) => s.sshHosts);
-  const chatSpace = useStore((s) => !!s.workspaces.find((w) => w.id === ctx.workspaceId)?.chat);
-  const { focus, openTerm } = usePanes();
-  return (
-    <DropdownMenu
-      onOpenChange={(o) => {
-        if (!o) return;
-        loadHistory();
-        useStore.getState().loadSshHosts();
-      }}
-    >
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost-muted" size="icon-sm" aria-label="탭 추가" tooltip="채팅·터미널·팩 탭 추가"><Plus /></Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="max-h-96 w-72 overflow-y-auto">
-          <DropdownMenuItem onSelect={() => onNewChat()}><Plus />새 채팅</DropdownMenuItem>
-          {!chatSpace && (
-            <>
-              <DropdownMenuItem onSelect={onNewWorktree}><GitBranch />새 채팅 (worktree)</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => useShellUi.getState().setBranchPicker(true)}><GitBranchPlus />가지 골라 새 채팅 (worktree)</DropdownMenuItem>
-              {harnesses.length > 1 && (
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger><Bot />다른 에이전트로 새 채팅</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="w-72">
-                    {harnesses.map((h) => (
-                      <DropdownMenuItem key={h.id} disabled={!h.installed} onSelect={() => onNewChat({ harness: h.id })}>
-                        <span className="min-w-0 flex-1 truncate">{h.label}</span>
-                        {!h.installed && <span className="shrink-0 truncate text-xs text-muted-foreground" title={h.hint}>설치 필요: {h.hint}</span>}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              )}
-              <DropdownMenuItem onSelect={() => openTerm(ctx.workspaceId, paneId)}><SquareTerminal />새 Claude 터미널</DropdownMenuItem>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger><Server />원격 터미널 (SSH)</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="max-h-80 w-64 overflow-y-auto">
-                  {!sshHosts && <DropdownMenuItem disabled>불러오는 중…</DropdownMenuItem>}
-                  {sshHosts?.length === 0 && <DropdownMenuItem disabled>~/.ssh/config에 Host가 없습니다</DropdownMenuItem>}
-                  {sshHosts?.map((h) => (
-                    <DropdownMenuItem key={h} onSelect={() => usePanes.getState().openSsh(ctx.workspaceId, paneId, h)}>
-                      <span className="min-w-0 flex-1 truncate font-mono text-xs">{h}</span>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              {history && history.length > 0 && (
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger><SquareTerminal />지난 세션을 터미널로</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="max-h-80 w-72 overflow-y-auto">
-                    {history.slice(0, 8).map((x) => (
-                      <DropdownMenuItem key={x.id} onSelect={() => openTerm(ctx.workspaceId, paneId, x.id)}>
-                        <span className="min-w-0 flex-1 truncate">{x.title}</span>
-                        <span className="shrink-0 text-xs text-muted-foreground">{ago(x.updatedAt)}</span>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={ctx.onNewPack}>내 팩 만들기</DropdownMenuItem>
-              <DropdownMenuItem onSelect={ctx.onSkill}>스킬 만들기</DropdownMenuItem>
-            </>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel className="flex items-center gap-1.5"><History className="size-3.5" />지난 세션</DropdownMenuLabel>
-          {!history && <DropdownMenuItem disabled>불러오는 중…</DropdownMenuItem>}
-          {history?.length === 0 && <DropdownMenuItem disabled>이 폴더의 기록이 없습니다</DropdownMenuItem>}
-          {history?.slice(0, 8).map((x) => (
-            <DropdownMenuItem key={x.id} onSelect={() => { focus(ctx.workspaceId, paneId); resumeSession(x.id); }}>
-              <span className="min-w-0 flex-1 truncate">{x.title}</span>
-              <span className="shrink-0 text-xs text-muted-foreground">{ago(x.updatedAt)}</span>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-    </DropdownMenu>
   );
 }

@@ -126,7 +126,7 @@ export function PaneArea(actions: Actions) {
     return () => window.removeEventListener("keydown", onKey);
   }, [w?.id]);
 
-  // ⌥⌘T 터미널, ⇧⌘B 브라우저, ⇧⌘M Markdown. 파일 편집기의 ⇧⌘M(진단 창)보다 먼저 받는다.
+  // ⌥⌘T 터미널, ⇧⌘B 브라우저, ⌥⌘N Markdown. 편집기·터미널에 초점이 있어도 되도록 먼저 받는다.
   useEffect(() => {
     if (!w) return;
     const onKey = (e: KeyboardEvent) => {

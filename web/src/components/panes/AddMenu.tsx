@@ -188,7 +188,7 @@ export function AddMenu(props: Props) {
   const quick: { label: string; keys: string; Icon: LucideIcon; run(): void; folder: boolean }[] = [
     { label: "새 터미널", keys: "⌥⌘T", Icon: SquareTerminal, run: newShell, folder: true },
     { label: "새 브라우저 탭", keys: "⇧⌘B", Icon: Globe, run: newBrowser, folder: false },
-    { label: "새 Markdown", keys: "⇧⌘M", Icon: FileText, run: newMarkdown, folder: true },
+    { label: "새 Markdown", keys: "⌥⌘N", Icon: FileText, run: newMarkdown, folder: true },
   ];
 
   return (

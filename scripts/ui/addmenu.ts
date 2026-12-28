@@ -114,10 +114,14 @@ export async function addmenuCheck(run: Run): Promise<void> {
   await page.waitFor(`${closed} && ${selectedTab}?.includes('localhost:5999')`, "검색한 포트");
   expect(true, "검색칸에 포트를 적어 엶");
 
-  await key(page, "KeyM", 77, SHIFT | META);
+  await key(page, "KeyN", 78, ALT | META);
   await ask(page, "새 Markdown", "notes", "만들기");
   await page.waitFor(`${closed} && ${selectedTab}?.includes('notes.md')`, "Markdown 탭");
-  expect((await readFile(path.join(work, "notes.md"), "utf8")) === "", "빈 .md를 만들고 파일 탭으로 엶");
+  expect((await readFile(path.join(work, "notes.md"), "utf8")) === "", "⌥⌘N으로 빈 .md를 만들고 파일 탭으로 엶");
+  await page.click(`document.querySelector('.cm-content')`, "편집기");
+  await key(page, "KeyM", 77, SHIFT | META, "M");
+  await page.waitFor(`document.querySelector('.cm-panel-lint')`, "편집기의 진단 창");
+  expect(await page.eval<boolean>(`!document.querySelector('[role="dialog"]')`), "편집기의 ⇧⌘M은 원래대로 진단 창을 엶");
   await writeFile(path.join(work, "keep.md"), "남길 글\n");
   await openMenu(page);
   await page.click(icon("새 Markdown"), "새 Markdown");

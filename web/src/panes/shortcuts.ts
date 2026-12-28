@@ -6,9 +6,9 @@ export type Shortcut = { type: "new-shell" } | { type: "new-browser" } | { type:
 export function shortcutFor(e: CloseKey): Shortcut | null {
   if (!e.metaKey || e.ctrlKey || e.repeat || e.defaultPrevented) return null;
   // ⌘T는 새 채팅이고 ⇧⌘T는 쓰지 않는다.
-  if (e.altKey) return !e.shiftKey && e.code === "KeyT" ? { type: "new-shell" } : null;
+  // ⇧⌘M은 파일 편집기의 진단 창이라 Markdown은 ⌥⌘N이다(⌥⌘M은 macOS의 "모두 최소화").
+  if (e.altKey) return e.shiftKey ? null : e.code === "KeyT" ? { type: "new-shell" } : e.code === "KeyN" ? { type: "new-markdown" } : null;
   if (e.shiftKey && e.code === "KeyB") return { type: "new-browser" };
-  if (e.shiftKey && e.code === "KeyM") return { type: "new-markdown" };
   if (e.code === "KeyD") return { type: "split", direction: e.shiftKey ? "horizontal" : "vertical" };
   if (e.shiftKey) return null;
   if (e.code === "KeyT") return { type: "new-chat" };

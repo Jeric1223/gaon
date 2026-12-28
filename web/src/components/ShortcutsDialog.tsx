@@ -21,7 +21,7 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
       ["⌘T", "새 채팅"],
       ["⌥⌘T", "새 터미널 탭 (일반 셸)"],
       ["⇧⌘B", "새 브라우저 탭"],
-      ["⇧⌘M", "새 Markdown"],
+      ["⌥⌘N", "새 Markdown"],
       ["⌘D", "오른쪽으로 나누기"],
       ["⇧⌘D", "아래로 나누기"],
       ["⌘W", "탭 닫기"],

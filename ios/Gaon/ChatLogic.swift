@@ -102,6 +102,12 @@ func filterCommands(_ list: [SlashCommand], _ query: String) -> [SlashCommand] {
     return head + usable.filter { !$0.name.lowercased().hasPrefix(q) && $0.name.lowercased().contains(q) }
 }
 
+/// / 목록. goal은 맥 화면처럼 맨 위에 둔다(보내면 목표 시작 화면이 열린다).
+func commandMenu(_ list: [SlashCommand], _ query: String, goal: Bool) -> [SlashCommand] {
+    let item = SlashCommand(name: "goal", kind: "phone", description: "목표를 주면 끝날 때까지 지시")
+    return filterCommands((goal ? [item] : []) + list.filter { $0.name != "goal" }, query)
+}
+
 /// 채팅별로 쓰다 만 글. 앱을 껐다 켜도 남고, 맥을 다시 켜면 바뀌는 연결 id는 쓰지 않는다.
 struct Drafts: Codable, Equatable {
     private var texts: [String: String] = [:]

@@ -28,7 +28,10 @@ struct Composer: View {
         let claude = (chat.harness ?? "claude") == "claude"
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty
         VStack(alignment: .leading, spacing: Space.s) {
-            if claude, let q = slashQuery(text) { commandList(filterCommands(model.commands[chat.workspaceId] ?? [], q)) }
+            if claude, let q = slashQuery(text) {
+                let plain = model.workspaces.first { $0.connId == chat.connId && $0.workspaceId == chat.workspaceId }?.plain ?? false
+                commandList(commandMenu(model.commands[chat.workspaceId] ?? [], q, goal: !plain))
+            }
             if let p = problem ?? dictation.problem {
                 Text(p).font(.footnote).foregroundStyle(Tone.danger).padding(.horizontal, Space.xs)
                     .onTapGesture { problem = nil; dictation.problem = nil }

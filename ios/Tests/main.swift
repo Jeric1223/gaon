@@ -259,6 +259,10 @@ expect(slashQuery("/Com") == "com" && slashQuery("/") == "" && slashQuery("/a b"
 let cmds = ["recompact", "compact", "goal"].map { SlashCommand(name: $0, kind: $0 == "goal" ? "gaon" : "harness", description: nil) }
 expect(filterCommands(cmds, "com").map(\.name) == ["compact", "recompact"], "앞부분 일치 먼저")
 expect(filterCommands(cmds, "").count == 2, "맥 화면 전용 명령은 뺌")
+expect(commandMenu(cmds, "", goal: true).map(\.name) == ["goal", "recompact", "compact"], "goal은 맨 위에 한 번")
+expect(commandMenu([], "go", goal: true).map(\.name) == ["goal"], "명령 목록이 오기 전에도 goal")
+expect(commandMenu(cmds, "com", goal: true).map(\.name) == ["compact", "recompact"], "안 맞으면 goal 뺌")
+expect(commandMenu(cmds, "", goal: false).map(\.name) == ["recompact", "compact"], "목표가 안 되는 채팅에는 goal 없음")
 
 // 초안: 채팅마다 따로, 연결이 바뀌어도 남음
 var dr = Drafts()

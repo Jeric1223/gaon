@@ -16,6 +16,30 @@ test("채팅 배경 아이콘은 꺼진 채 시작하고 고른 자리를 저장
   useShellUi.getState().setChatIcon("off");
 });
 
+test("배경 아이콘 크기는 범위를 벗어나지 않고 저장한다", () => {
+  const { setChatIconSize } = useShellUi.getState();
+  expect(useShellUi.getState().chatIconSize).toBe(160);
+  setChatIconSize(9999);
+  expect(useShellUi.getState().chatIconSize).toBe(480);
+  setChatIconSize(0);
+  expect(useShellUi.getState().chatIconSize).toBe(120);
+  setChatIconSize(300);
+  expect(useShellUi.persist.getOptions().partialize!(useShellUi.getState())).toMatchObject({ chatIconSize: 300 });
+  setChatIconSize(160);
+});
+
+test("배경 아이콘 진하기는 범위를 벗어나지 않고 저장한다", () => {
+  const { setChatIconOpacity } = useShellUi.getState();
+  expect(useShellUi.getState().chatIconOpacity).toBe(10);
+  setChatIconOpacity(100);
+  expect(useShellUi.getState().chatIconOpacity).toBe(40);
+  setChatIconOpacity(0);
+  expect(useShellUi.getState().chatIconOpacity).toBe(5);
+  setChatIconOpacity(25);
+  expect(useShellUi.persist.getOptions().partialize!(useShellUi.getState())).toMatchObject({ chatIconOpacity: 25 });
+  setChatIconOpacity(10);
+});
+
 test("사이드바 폭은 범위를 벗어나지 않는다", () => {
   const { setSidebarWidth } = useShellUi.getState();
   expect(useShellUi.getState().sidebarWidth).toBe(232);

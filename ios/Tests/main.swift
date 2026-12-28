@@ -293,11 +293,26 @@ expect(gf.questions.map(\.id) == ["g"] && gf.questions[0].chat?.chatId == "a" &&
 expect(gf.working.map(\.chat.chatId) == ["b"], "질문이 있는 채팅은 진행 중에 또 나오지 않음")
 expect(Feed([], goals: [goal("h")]).questions.count == 1, "채팅이 목록에 없어도 질문은 보임")
 expect(goal("g").progress == "지시 2/20 · $0.50 / $3" && goal("g").statusText == "답 대기", "진행 표시")
+// 목표 카드: 지금 하는 일, 최근 것부터인 타임라인, 지난 목표
+var card = goal("c", status: "running")
+expect(card.nowLine == "작업 채팅이 일하고 있습니다" && card.timeline.isEmpty, "일지가 없을 때")
+card.goal.log = [.init(at: 1000, step: 1, action: "instruct", note: "첫 지시"), .init(at: 2000, step: 1, action: "verify", note: "bun test: 실패"), .init(step: 2, action: "mystery", note: "?")]
+expect(card.nowLine == "첫 지시", "도는 중에는 마지막 지시")
+expect(card.timeline.map(\.label) == ["mystery", "완료 검사", "지시"] && card.timeline.map(\.id) == [2, 1, 0], "타임라인은 최근 것부터")
+expect(card.timeline[1].failed && card.timeline[1].icon == "xmark.circle" && !card.timeline[2].failed && card.timeline[2].at == Date(timeIntervalSince1970: 1), "실패한 검사와 시각")
+card.goal.status = "paused"
+card.goal.pauseReason = "일시정지"
+expect(card.nowLine == "일시정지", "멈춘 이유")
+var elsewhere = goal("x")
+elsewhere.goal.workspaceId = "/other"
+let past = goalHistory([goal("old", created: 1), goal("new", created: 5), goal("다른 창", conn: "d"), elsewhere], of: card)
+expect(past.list.map(\.id) == ["new", "old"] && past.summary == "목표 2개 · 비용 합계 $1.00", "지난 목표는 같은 워크스페이스만")
 let merged = mergeGoal(mergeGoal([goal("g", updated: 5)], goal("g", status: "running", updated: 3)), goal("n", created: 9))
 expect(merged.count == 2 && merged[0].goal.status == "waiting-user", "늦게 온 옛 소식은 무시")
 expect(merged.of(chat("a"))?.id == "n", "채팅의 마지막 목표")
-let gj = #"{"type":"phone.event","connId":"a","msg":{"type":"goal.update","goal":{"id":"g","workspaceId":"/w","chatId":"m","cwd":"/w","text":"t","autonomy":"auto","model":"opus","step":1,"maxSteps":5,"costUsd":0.1,"status":"paused","pauseReason":"일시정지","log":[{"at":1,"step":1,"action":"instruct","note":"n"}],"createdAt":1,"updatedAt":2}}}"#
+let gj = #"{"type":"phone.event","connId":"a","msg":{"type":"goal.update","goal":{"id":"g","workspaceId":"/w","chatId":"m","cwd":"/w","text":"t","autonomy":"auto","model":"opus","step":1,"maxSteps":5,"costUsd":0.1,"status":"paused","pauseReason":"일시정지","log":[{"at":1,"step":1,"action":"instruct","note":"n"}],"added":["더"],"verify":"true","createdAt":1,"updatedAt":2}}}"#
 expect((try? JSONDecoder().decode(WireServerMsg.self, from: Data(gj.utf8)))?.msg?.goal?.log?.first?.note == "n", "목표 디코딩")
+expect((try? JSONDecoder().decode(WireServerMsg.self, from: Data(gj.utf8)))?.msg?.goal.map { $0.added == ["더"] && $0.verify == "true" && $0.log?.first?.at == 1 } == true, "덧붙인 일·검사 명령·시각 디코딩")
 let sj = #"{"type":"phone.snapshot","conns":[{"connId":"a","agents":[{"id":"claude","label":"Claude","installed":true,"models":[{"id":"o","label":"O","efforts":[],"defaultEffort":"x"}]}],"goals":[],"workspaces":[{"workspaceId":"/w","name":"w","plain":true,"chats":[]}]}]}"#
 let sd = try? JSONDecoder().decode(WireServerMsg.self, from: Data(sj.utf8))
 expect(sd?.conns?.first?.agents?.first?.models.first?.id == "o" && sd?.conns?.first?.workspaces.first?.plain == true, "에이전트와 모델 디코딩")

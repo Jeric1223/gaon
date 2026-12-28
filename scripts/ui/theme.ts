@@ -55,6 +55,57 @@ export async function openAppearance(page: Page): Promise<void> {
 
 export const closeSettings = (page: Page) => page.click(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('앱으로 돌아가기'))`, "돌아가기");
 
+/** xterm은 받은 색 문자열을 viewport style에 그대로 적는다. 캔버스로 칠해 실제 색으로 견준다. */
+const termBg = `(() => {
+  const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  g.fillStyle = document.querySelector('.term-view .xterm-viewport').style.backgroundColor;
+  g.fillRect(0, 0, 1, 1);
+  return [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].join(',');
+})()`;
+
+/** 터미널이 떠 있는 채로 테마 속성이 바뀌면 xterm 바탕색이 따라온다. 설정 화면은 터미널을 내리므로 apply()가 하는 두 일을 그대로 한다. */
+async function openTerminalFollows(page: Page, css: string): Promise<void> {
+  await page.eval(`void (document.documentElement.dataset.theme = 'dark')`);
+  await page.eval(`void window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Backquote', key: '\`', ctrlKey: true, bubbles: true }))`);
+  await page.waitFor(`document.querySelector('.term-view .xterm-viewport')?.style.backgroundColor`, "터미널", 20_000);
+  await page.eval(`void (window.__term = document.querySelector('.term-view .xterm-viewport'))`);
+  const before = await page.eval<string>(termBg);
+  expect(before === (await page.eval<string>(color("--background"))), "터미널 바탕이 지금 --background와 같음");
+  await page.eval(`void (document.getElementById('gaon-my-theme').textContent = ${JSON.stringify(css)})`);
+  await new Promise((r) => setTimeout(r, 200));
+  expect((await page.eval<string>(termBg)) === before, "속성이 바뀌기 전에는 터미널이 그대로");
+  await page.eval(`void (document.documentElement.dataset.myTheme = 'check')`);
+  const want = await page.eval<string>(color("--background"));
+  expect(want !== before, "테마의 다크 바탕은 기본과 다름");
+  await page.waitFor(`${termBg} === ${JSON.stringify(want)}`, "터미널 바탕이 바로 따라옴");
+  expect(await page.eval<boolean>(`window.__term === document.querySelector('.term-view .xterm-viewport')`), "터미널을 다시 만들지 않고 바탕색이 바로 바뀜");
+  await page.eval(`void (document.documentElement.dataset.theme = 'light')`);
+}
+
+/** 왼쪽 위, 비서(머리·빈 화면·답), 시작 화면의 아이콘이 모두 저장한 이미지다. */
+export async function iconsEverywhere(page: Page, shot: (name: string) => Promise<void> = async () => {}): Promise<void> {
+  const image = await page.eval<string>(`JSON.parse(localStorage.getItem('gaon.mytheme')).themes.at(-1).image`);
+  const all = (selector: string) => `[...document.querySelectorAll(${JSON.stringify(selector)})].length > 0 && [...document.querySelectorAll(${JSON.stringify(selector)})].every((e) => e.tagName === 'IMG' && e.src === ${JSON.stringify(image)})`;
+  const icon = (inside: string) => all(`${inside} > img, ${inside} > svg[viewBox="100 100 824 824"]`);
+  await page.waitFor(icon(".mark"), "왼쪽 위 아이콘");
+  await page.click(`document.querySelector('.chief-link')`, "비서");
+  await page.waitFor(`${icon(".chief-head")} && ${icon(".chief-empty")}`, "비서 머리와 빈 화면 아이콘");
+  await shot("chief-empty");
+  await page.click(`document.querySelector('[aria-label="비서에게 보낼 글"]')`, "비서 입력창");
+  await page.type("지금 뭐 돌고 있어?");
+  await page.waitFor(`[...document.querySelectorAll('.chief-input button:not([disabled])')].find((b) => b.textContent === '보내기')`, "보낼 수 있음");
+  await page.enter();
+  await page.waitFor(icon(".chief-answer"), "비서 답의 아이콘");
+  await shot("chief-answer");
+  expect(true, "비서의 머리·빈 화면·답 아이콘이 고른 이미지");
+  await page.click(`document.querySelector('aside.side [data-slot="chat-row"]')`, "채팅");
+  await page.click(`document.querySelector('[data-slot="ws-close"]')`, "워크스페이스 닫기");
+  await page.waitFor(`document.querySelector('.start img.start-mark')?.src === ${JSON.stringify(image)}`, "시작 화면 아이콘");
+  await page.waitFor(icon(".mark"), "시작 화면의 왼쪽 위 아이콘");
+  await shot("start");
+  expect(true, "시작 화면 아이콘이 고른 이미지");
+}
+
 export async function themeCheck(run: Run): Promise<void> {
   const page = await openApp(run, { initScript: FAKE_BRIDGE });
   await page.waitFor(composer(0), "입력창", 20_000);
@@ -125,5 +176,18 @@ export async function themeCheck(run: Run): Promise<void> {
   await page.reload();
   await page.waitFor(composer(0), "깨진 값 뒤 입력창", 20_000);
   expect(JSON.stringify(await colors(page)) === JSON.stringify(original) && (await page.eval<boolean>(`getComputedStyle(document.body).display !== 'none'`)), "깨진 저장값은 기본으로 엶");
+
+  await openAppearance(page);
+  await upload(page, ["#8b3fd1"]);
+  await page.click(button("적용", draft), "적용");
+  await page.waitFor(`document.querySelector('[data-slot="theme-saved"]')`, "저장");
+  const css = await page.eval<string>(`localStorage.getItem('gaon.mytheme.css')`);
+  await page.click(button("기본으로 되돌리기"), "기본으로");
+  await closeSettings(page);
+  await openTerminalFollows(page, css);
+  await openAppearance(page);
+  await page.click(button("사용", `document.querySelector('[data-slot="theme-saved"]')`), "저장한 테마 사용");
+  await closeSettings(page);
+  await iconsEverywhere(page);
   expect(page.errors.length === 0, "페이지 예외 없음");
 }

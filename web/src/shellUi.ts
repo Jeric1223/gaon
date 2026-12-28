@@ -1,11 +1,15 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+export const SIDEBAR_WIDTH = { min: 180, default: 232, max: 420 };
+
 type ShellUi = {
   /** 오른쪽 패널은 하나만 연다. 설정에 다녀와도(Layout이 다시 그려져도) 그대로 둔다. */
   panel: "git" | "files" | null;
   /** 사이드바(워크스페이스 목록)를 접었는지. ⌘B. 다음 실행에도 유지한다. */
   sidebarHidden: boolean;
+  /** 사이드바 폭(px). 오른쪽 가장자리를 끌어 바꾼다. 다음 실행에도 유지한다. */
+  sidebarWidth: number;
   /** 파일 편집기의 Vim 키. 설정 > 화면에서 켠다. 다음 실행에도 유지한다. */
   vimMode: boolean;
   /** "가지 골라 새 채팅" 창. 저장하지 않는다. */
@@ -21,6 +25,7 @@ type ShellUi = {
   quickAdd: boolean;
   setPanel(panel: "git" | "files" | null): void;
   toggleSidebar(): void;
+  setSidebarWidth(width: number): void;
   setVimMode(on: boolean): void;
   setBranchPicker(open: boolean): void;
   setQuickAdd(open: boolean): void;
@@ -36,6 +41,7 @@ export const useShellUi = create<ShellUi>()(
     (set) => ({
       panel: null,
       sidebarHidden: false,
+      sidebarWidth: SIDEBAR_WIDTH.default,
       vimMode: false,
       branchPicker: false,
       quickAdd: false,
@@ -45,6 +51,7 @@ export const useShellUi = create<ShellUi>()(
       worktreeBase: {},
       setPanel: (panel) => set({ panel }),
       toggleSidebar: () => set((s) => ({ sidebarHidden: !s.sidebarHidden })),
+      setSidebarWidth: (width) => set({ sidebarWidth: Math.round(Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, width))) }),
       setVimMode: (vimMode) => set({ vimMode }),
       setBranchPicker: (branchPicker) => set({ branchPicker }),
       setQuickAdd: (quickAdd) => set({ quickAdd }),
@@ -54,7 +61,7 @@ export const useShellUi = create<ShellUi>()(
     {
       name: "gaon.shell",
       storage: createJSONStorage(() => (typeof localStorage === "undefined" ? noStorage : localStorage)),
-      partialize: (s) => ({ sidebarHidden: s.sidebarHidden, vimMode: s.vimMode, worktreeBase: s.worktreeBase }),
+      partialize: (s) => ({ sidebarHidden: s.sidebarHidden, sidebarWidth: s.sidebarWidth, vimMode: s.vimMode, worktreeBase: s.worktreeBase }),
     },
   ),
 );

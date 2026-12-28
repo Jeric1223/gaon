@@ -188,3 +188,59 @@ export async function groupdragCheck(run: Run): Promise<void> {
   expect(await page.eval<boolean>(is(before)), "새로 읽어도 유지");
   expect(page.errors.length === 0, `페이지 예외 없음 ${page.errors.join()}`);
 }
+
+const names = `[...document.querySelectorAll('[data-slot="ws-row"], [data-slot="ws-card-head"]')].map((r) => ['alpha', 'beta', 'gamma', 'gaon'].find((n) => r.textContent.trim().startsWith(n))).join()`;
+
+/** from을 끌어 to의 위(top)나 아래 가장자리에 놓는다. 놓기 전에 그 자리의 선을 확인한다. */
+async function dragEdge(page: Page, from: string, to: string, side: "before" | "after"): Promise<void> {
+  const { data } = await pickUp(page, from);
+  await page.waitFor(to, "놓을 곳");
+  const at = await page.eval<{ x: number; y: number }>(`(() => { const r = ${to}.closest('[data-slot="ws-drop-folder"], [data-slot="ws-drop-item"]').getBoundingClientRect(); return { x: r.x + 60, y: ${side === "before" ? "r.top + 3" : "r.bottom - 3"} }; })()`);
+  for (const type of ["dragEnter", "dragOver"]) await dragEvent(page, type, at, data);
+  await page.waitFor(`document.querySelector('[data-drop-place="${side}"]')?.contains(${to}) && ${over}.length === 1`, "순서를 바꿀 자리의 선");
+  await dragEvent(page, "drop", at, data);
+  await mouse(page, "mouseReleased", at);
+  await page.waitFor(`${over}.length === 0 && !${ungroup}`, "끌기 끝");
+}
+
+/** 사이드바의 순서 바꾸기: 그룹 밖·그룹 안에서 끌기, 메뉴, 새로고침 뒤 유지. */
+export async function wsorderCheck(run: Run): Promise<void> {
+  const home = path.join(run.dir, "home");
+  const page = await openApp(run, { initScript: RECORD });
+  await page.waitFor(composer(0), "입력창", 20_000);
+  for (const n of ["alpha", "beta", "gamma"]) {
+    await mkdir(path.join(home, n));
+    await page.eval(`globalThis.__ws.send(JSON.stringify({ type: "workspace.open", dir: ${JSON.stringify(await realpath(path.join(home, n)))} }))`);
+    await page.waitFor(row(n), n);
+  }
+  await page.send("Input.setInterceptDrags", { enabled: true });
+  await page.waitFor(`${names} === "gaon,alpha,beta,gamma"`, "연 순서");
+
+  await dragEdge(page, row("beta"), row("gaon"), "before");
+  await page.waitFor(`${names} === "beta,gaon,alpha,gamma"`, "위 가장자리에 놓기");
+  await dragEdge(page, row("beta"), row("alpha"), "after");
+  await page.waitFor(`${names} === "gaon,alpha,beta,gamma"`, "아래 가장자리에 놓기");
+  await dragEdge(page, row("gamma"), row("alpha"), "before");
+  await page.waitFor(`${names} === "gaon,gamma,alpha,beta"`, "펼쳐진 카드 옮기기");
+  expect(await page.eval<boolean>(is({})), "그룹 밖에서 가장자리에 놓으면 새 그룹 없이 순서만 바뀜");
+
+  // 가운데에 놓으면 지금처럼 새 그룹. 그 안에서 순서를 바꾼다.
+  await drag(page, row("alpha"), row("beta"));
+  await name(page, "work");
+  await page.waitFor(`${names} === "alpha,beta,gaon,gamma"`, "그룹 안은 정한 순서");
+  await dragEdge(page, row("beta"), row("alpha"), "before");
+  await page.waitFor(`${names} === "beta,alpha,gaon,gamma"`, "그룹 안 순서");
+  expect(await page.eval<boolean>(is({ alpha: "work", beta: "work" })), "그룹 안에서 순서를 바꿔도 그룹은 그대로");
+
+  // 끌지 않고 메뉴로.
+  await page.send("Input.setInterceptDrags", { enabled: false });
+  await page.click(`${row("gamma")}.parentElement.querySelector('[data-slot="ws-group"]')`, "gamma 메뉴");
+  await page.click(`[...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent === "위로 옮기기")`, "위로 옮기기");
+  await page.waitFor(`${names} === "beta,alpha,gamma,gaon"`, "메뉴로 옮기기");
+  expect(true, "메뉴의 위로 옮기기");
+
+  await page.reload();
+  await page.waitFor(`${names} === "beta,alpha,gamma,gaon"`, "새로고침 뒤 순서", 20_000);
+  expect(true, "새로고침해도 순서가 유지됨");
+  expect(page.errors.length === 0, `페이지 예외 없음 ${page.errors.join()}`);
+}

@@ -19,3 +19,12 @@ test("그룹에 없는 워크스페이스 위에 놓으면 새 그룹. 자기 �
   expect(dropAction(groupOf, "/a", { kind: "folder", dir: "/y" })).toEqual({ type: "new-group", with: "/y" });
   expect(dropAction(groupOf, "/x", { kind: "folder", dir: "/x" })).toBeNull();
 });
+
+test("같은 묶음의 가장자리에 놓으면 순서를 바꾼다. 다른 묶음이면 원래대로 넣거나 새 그룹", () => {
+  expect(dropAction(groupOf, "/x", { kind: "folder", dir: "/y", place: "before" })).toEqual({ type: "reorder", target: "/y", after: false });
+  const same = { "/a": "회사", "/b": "회사" };
+  expect(dropAction(same, "/a", { kind: "folder", dir: "/b", place: "after" })).toEqual({ type: "reorder", target: "/b", after: true });
+  expect(dropAction(groupOf, "/a", { kind: "folder", dir: "/b", place: "after" })).toEqual({ type: "assign", name: "개인" });
+  expect(dropAction(groupOf, "/a", { kind: "folder", dir: "/y", place: "after" })).toEqual({ type: "new-group", with: "/y" });
+  expect(dropAction(groupOf, "/x", { kind: "folder", dir: "/x", place: "after" })).toBeNull();
+});

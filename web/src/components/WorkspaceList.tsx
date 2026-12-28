@@ -23,7 +23,8 @@ export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
   const workspaces = all.filter((w) => !w.chat);
   const [folded, setFolded] = useState(false);
   const groupOf = useGroups((s) => s.groupOf);
-  const { groups, rest } = groupedWorkspaces(workspaces, groupOf);
+  const order = useGroups((s) => s.order);
+  const { groups, rest } = groupedWorkspaces(workspaces, groupOf, order);
   const dragging = useWsDrag((s) => s.dir);
   const naming = useWsDrag((s) => s.naming);
   const item = (w: WorkspaceView) => (w.id === activeWorkspace ? <ActiveCard key={w.id} w={w} /> : <Row key={w.id} w={w} />);
@@ -65,7 +66,11 @@ export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
           )}
           {groups.map((g) => (
             <GroupSection key={g.name} name={g.name} items={g.items}>
-              {g.items.map(item)}
+              {g.items.map((w) => (
+                <DropArea key={w.id} target={{ kind: "folder", dir: w.dir }} slot="ws-drop-item">
+                  {item(w)}
+                </DropArea>
+              ))}
             </GroupSection>
           ))}
           {/* 그룹 밖 영역: 그룹에 있던 것을 놓으면 빠진다. 그룹에 없는 것 위에 놓으면 둘을 새 그룹으로 묶는다. */}

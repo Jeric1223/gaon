@@ -4,7 +4,7 @@ import { groupNames, groupedWorkspaces, useGroups } from "./groups";
 const ws = (...dirs: string[]) => dirs.map((dir) => ({ dir }));
 const g = () => useGroups.getState();
 
-beforeEach(() => useGroups.setState({ groupOf: {}, folded: [] }));
+beforeEach(() => useGroups.setState({ groupOf: {}, folded: [], order: [] }));
 
 test("그룹에 넣은 폴더는 이름순 그룹으로 묶고 나머지는 따로 둔다", () => {
   g().assign("/a", "회사 프로젝트");
@@ -44,4 +44,27 @@ test("그룹을 풀면 폴더는 남고 소속만 사라진다", () => {
   g().dissolve("회사");
   expect(g().groupOf).toEqual({ "/b": "개인" });
   expect(g().folded).toEqual([]);
+});
+
+test("끌어서 바꾼 순서를 지키고, 새로 연 폴더는 뒤에 온다", () => {
+  const dirs = ["/a", "/b", "/c"];
+  g().reorder("/c", "/a", false, dirs);
+  const shown = (...open: string[]) => groupedWorkspaces(ws(...open), g().groupOf, g().order).rest.map((w) => w.dir);
+  expect(shown(...dirs)).toEqual(["/c", "/a", "/b"]);
+  expect(shown("/a", "/b", "/c", "/new")).toEqual(["/c", "/a", "/b", "/new"]);
+  g().reorder("/c", "/b", true, dirs);
+  expect(shown(...dirs)).toEqual(["/a", "/b", "/c"]);
+});
+
+test("닫아 둔 폴더는 다시 열어도 정한 자리에 온다", () => {
+  g().reorder("/b", "/a", false, ["/a", "/b"]);
+  g().reorder("/c", "/a", true, ["/a", "/c"]);
+  expect(groupedWorkspaces(ws("/a", "/b", "/c"), {}, g().order).rest.map((w) => w.dir)).toEqual(["/b", "/a", "/c"]);
+});
+
+test("그룹 안에서도 순서를 지킨다", () => {
+  g().assign("/a", "회사");
+  g().assign("/b", "회사");
+  g().reorder("/b", "/a", false, ["/a", "/b"]);
+  expect(groupedWorkspaces(ws("/a", "/b"), g().groupOf, g().order).groups[0]!.items.map((w) => w.dir)).toEqual(["/b", "/a"]);
 });

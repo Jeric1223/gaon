@@ -3,7 +3,7 @@ import { Activity, ChevronDown, Ellipsis, ShieldAlert, Tag } from "lucide-react"
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "@/lib/class-names";
 import { workspaceAttention } from "../attention";
-import { groupNames, useGroups } from "../groups";
+import { groupNames, groupedWorkspaces, useGroups } from "../groups";
 import { useStore, type WorkspaceView } from "../store";
 import { DropArea } from "./WorkspaceDrag";
 import { Button } from "./ui/button";
@@ -15,18 +15,26 @@ const trigger = "grid size-5 shrink-0 place-items-center rounded text-muted-fore
 
 /** 워크스페이스를 어느 그룹에 둘지 고른다. */
 export function GroupMenu({ dir, className }: { dir: string; className?: string }) {
-  const { groupOf, assign } = useGroups();
+  const { groupOf, order, assign, reorder } = useGroups();
+  // 끌지 않고도 순서를 바꾸게: 같은 묶음의 앞·뒤 폴더.
+  const open = useStore(useShallow((s) => s.workspaces.filter((w) => !w.chat).map((w) => w.dir)));
+  const { groups, rest } = groupedWorkspaces(open.map((d) => ({ dir: d })), groupOf, order);
+  const bundle = (groupOf[dir] ? (groups.find((g) => g.name === groupOf[dir])?.items ?? []) : rest).map((w) => w.dir);
+  const at = bundle.indexOf(dir);
   const [naming, setNaming] = useState(false);
   const current = groupOf[dir];
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button data-slot="ws-group" className={cn(trigger, className)} aria-label={`${dir} 그룹 지정`} title="그룹 지정">
+          <button data-slot="ws-group" className={cn(trigger, className)} aria-label={`${dir} 그룹 지정`} title="그룹 지정·순서">
             <Tag className="size-3.5" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          <DropdownMenuItem disabled={at <= 0} onSelect={() => reorder(dir, bundle[at - 1]!, false, open)}>위로 옮기기</DropdownMenuItem>
+          <DropdownMenuItem disabled={at < 0 || at >= bundle.length - 1} onSelect={() => reorder(dir, bundle[at + 1]!, true, open)}>아래로 옮기기</DropdownMenuItem>
+          <DropdownMenuSeparator />
           <DropdownMenuLabel>그룹</DropdownMenuLabel>
           {groupNames(groupOf).filter((n) => n !== current).map((n) => (
             <DropdownMenuItem key={n} onSelect={() => assign(dir, n)}>{n}</DropdownMenuItem>

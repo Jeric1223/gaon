@@ -102,6 +102,12 @@ func filterCommands(_ list: [SlashCommand], _ query: String) -> [SlashCommand] {
     return head + usable.filter { !$0.name.lowercased().hasPrefix(q) && $0.name.lowercased().contains(q) }
 }
 
+/// / 목록. goal은 맥 화면처럼 맨 위에 둔다(보내면 목표 시작 화면이 열린다).
+func commandMenu(_ list: [SlashCommand], _ query: String, goal: Bool) -> [SlashCommand] {
+    let item = SlashCommand(name: "goal", kind: "phone", description: "목표를 주면 끝날 때까지 지시")
+    return filterCommands((goal ? [item] : []) + list.filter { $0.name != "goal" }, query)
+}
+
 /// 채팅별로 쓰다 만 글. 앱을 껐다 켜도 남고, 맥을 다시 켜면 바뀌는 연결 id는 쓰지 않는다.
 struct Drafts: Codable, Equatable {
     private var texts: [String: String] = [:]
@@ -131,6 +137,8 @@ struct AgentChoice: Decodable, Equatable, Identifiable {
     let label: String
     let installed: Bool
     var models: [ModelChoice]
+    /// 고를 수 있는 권한 모드. 맥이 주지 않으면 고를 수 없다.
+    var permissionModes: [String]?
 }
 
 /// 그 워크스페이스에서 고를 수 있는 에이전트. 일반 채팅은 Claude만 된다. 맥이 목록을 주지 않으면(예전 버전) Claude로 연다.
@@ -147,7 +155,64 @@ func chatSettings(model: String?, effort: String?, in models: [ModelChoice]) -> 
     return out
 }
 
+// MARK: 권한 모드
+
+/// 화면에 보일 이름(맥의 PERMISSION_LABEL과 같은 뜻). 모르는 모드는 그대로 보인다.
+func permissionLabel(_ mode: String) -> String {
+    ["default": "기본(매번 승인)", "acceptEdits": "파일 수정 자동 승인", "plan": "계획만", "bypassPermissions": "전체 허용"][mode] ?? mode
+}
+
 // MARK: 목표
+
+/// "/goal 할 일"이면 할 일("/goal"뿐이면 ""), 아니면 nil(맥 화면의 goalQuery와 같다).
+func goalQuery(_ text: String) -> String? {
+    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard t.range(of: #"^/goal(\s|$)"#, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
+    return String(t.dropFirst("/goal".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// 목표를 시작할 때 고르는 것. 서버 GoalStart(shared/protocol.ts)와 같은 뜻.
+struct GoalDraft: Equatable {
+    var text = ""
+    /// 권한까지 비서에게 맡긴다.
+    var auto = false
+    var maxSteps = 30
+    var model = "sonnet"
+    var maxUsd = ""
+    var verify = ""
+    /// nil이면 바로 시작한다.
+    var startAt: Date?
+    var daily = false
+
+    /// 맥에 보낼 수 없는 까닭. 보낼 수 있으면 nil.
+    var problem: String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return "목표를 적어 주세요" }
+        if t.range(of: #"^#\d+$"#, options: .regularExpression) != nil { return "이슈로 시작하는 목표는 맥에서만 됩니다" }
+        if t.utf16.count > 10_000 { return "목표가 너무 깁니다" }
+        if !maxUsd.isEmpty, !(Double(maxUsd).map { $0 > 0 && $0 <= 10_000 } ?? false) { return "비용 상한은 0보다 큰 숫자로 적어 주세요" }
+        return nil
+    }
+
+    /// goal.start에 실을 칸(workspaceId·chatId는 부르는 쪽이 더한다).
+    func message(now: Date = .now) -> [String: Any] {
+        var out: [String: Any] = ["type": "goal.start", "text": text.trimmingCharacters(in: .whitespacesAndNewlines), "autonomy": auto ? "auto" : "ask-user", "maxSteps": maxSteps, "model": model]
+        if let usd = Double(maxUsd) { out["maxUsd"] = usd }
+        let check = verify.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !check.isEmpty { out["verify"] = check }
+        if let startAt {
+            out["startAt"] = Int(nextTime(startAt, after: now).timeIntervalSince1970 * 1000)
+            if daily { out["repeat"] = "daily" }
+        }
+        return out
+    }
+}
+
+/// 고른 시:분의 다음 시각. 지난 시각이면 내일이다(맥 화면의 nextTime과 같다).
+func nextTime(_ time: Date, after now: Date, calendar: Calendar = .current) -> Date {
+    let hm = calendar.dateComponents([.hour, .minute], from: time)
+    return calendar.nextDate(after: now, matching: hm, matchingPolicy: .nextTime) ?? now
+}
 
 struct WireGoal: Decodable, Equatable {
     struct Log: Decodable, Equatable { var step: Int; var action: String; var note: String }

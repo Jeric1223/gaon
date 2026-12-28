@@ -72,9 +72,9 @@ export async function phoneCheck(run: Run): Promise<void> {
   await page.waitFor(text("접속 중 · 터미널 허용"), "접속 상태");
 
   // 변경 보기는 따로 켠다. 켜고 끈 것이 이미 접속한 폰에 바로 간다.
-  const snaps: { changes?: boolean }[] = [];
+  const snaps: { changes?: boolean; control?: boolean }[] = [];
   phone.on("message", (d) => {
-    const m = JSON.parse(String(d)) as { type: string; changes?: boolean };
+    const m = JSON.parse(String(d)) as { type: string; changes?: boolean; control?: boolean };
     if (m.type === "phone.snapshot") snaps.push(m);
   });
   const arrived = async (n: number) => {
@@ -90,6 +90,18 @@ export async function phoneCheck(run: Run): Promise<void> {
   await page.waitFor(`!${changes}.checked`, "변경 보기 꺼짐");
   const last = await arrived(2);
   expect(!!last && !last.changes, "끄면 접속한 폰에 바로 알림");
+
+  // 원격 제어(권한 모드, 목표 시작)도 따로 켠다.
+  const control = `document.querySelector('[aria-label="점검용 아이폰 원격 제어 허용"]')`;
+  expect(await page.eval<boolean>(`${control}.checked === false`), "원격 제어는 처음에 꺼져 있음");
+  await page.click(control, "원격 제어 허용");
+  await page.waitFor(`${control}.checked && ${text("터미널 허용 · 원격 제어 허용")}`, "원격 제어 켜짐");
+  const on = await arrived(3);
+  expect(on?.control === true && !on.changes, "켜면 접속한 폰에 바로 알림");
+  await page.click(control, "원격 제어 끄기");
+  await page.waitFor(`!${control}.checked`, "원격 제어 꺼짐");
+  const off = await arrived(4);
+  expect(!!off && !off.control, "끄면 접속한 폰에 바로 알림");
 
   const closed = new Promise<number>((r) => phone.once("close", () => r(Date.now())));
   await page.click(`document.querySelector('[aria-label="점검용 아이폰 연결 해제"]')`, "연결 해제");

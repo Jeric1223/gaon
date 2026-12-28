@@ -233,6 +233,8 @@ export interface PhoneDevice {
   terminal: boolean;
   /** 바뀐 파일과 diff를 볼 수 있는지. 없으면 꺼짐. */
   changes?: true;
+  /** 권한 모드를 바꾸고 목표를 시작할 수 있는지. 없으면 꺼짐. */
+  control?: true;
   /** 지금 소켓이 열려 있는지. */
   online: boolean;
 }
@@ -251,6 +253,7 @@ export interface PhoneChat {
   /** 이 채팅의 에이전트와, 고른 모델·추론 강도(고르지 않았으면 생략). */
   harness?: string;
   model?: string;
+  permissionMode?: PermissionMode;
   effort?: string;
   /** worktree에서 돈다. 바뀐 파일이 워크스페이스 폴더가 아니라 따로 있다. */
   worktree?: true;
@@ -264,6 +267,8 @@ export interface PhoneAgent {
   label: string;
   installed: boolean;
   models: ModelOption[];
+  /** 고를 수 있는 권한 모드. 비었거나 없으면 고를 수 없거나 아직 모른다. */
+  permissionModes?: PermissionMode[];
 }
 export interface PhoneWorkspace {
   workspaceId: string;
@@ -372,6 +377,8 @@ export type ClientMsg =
   | { type: "phone.revoke"; id: string }
   /** 연결된 폰의 "변경 보기 허용"을 켜거나 끈다(맥에서만). 응답은 phone.devices. */
   | { type: "phone.changes"; id: string; allow: boolean }
+  /** 연결된 폰의 "원격 제어 허용"(권한 모드 바꾸기, 목표 시작)을 켜거나 끈다(맥에서만). 응답은 phone.devices. */
+  | { type: "phone.control"; id: string; allow: boolean }
   /** 폰의 변경 보기(읽기 전용). 허용한 폰만 보낼 수 있다. 응답은 changes. */
   | { type: "changes.list"; workspaceId: string; /** worktree에서 도는 채팅이면 그 채팅의 폴더를 본다. 폴더는 맥이 정한다. */ chatId?: string }
   /** path는 방금 받은 목록에 있는 것만. 응답은 changes.diff. */

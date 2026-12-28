@@ -11,9 +11,16 @@ interface Record_ {
   hash: string;
   /** 맥에서 "변경 보기 허용"을 켠 폰. 없으면 꺼짐(이 칸이 생기기 전의 파일도 그대로 읽는다). */
   changes?: boolean;
+  /** 맥에서 "원격 제어 허용"(권한 모드 바꾸기, 목표 시작)을 켠 폰. 없으면 꺼짐. */
+  control?: boolean;
 }
 
+/** 페어링 뒤에 맥에서 폰마다 켜고 끄는 것. */
+export type DeviceFlag = "changes" | "control";
+
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+const flags = (r: Record_): { changes?: true; control?: true } => ({ ...(r.changes === true && { changes: true as const }), ...(r.control === true && { control: true as const }) });
 
 /** 기기 키 저장소. 원문 키는 create 반환값에만 존재하고 파일에는 SHA-256 해시만 남는다. */
 export class DeviceStore {
@@ -39,18 +46,20 @@ export class DeviceStore {
     return { id, key };
   }
 
-  verify(key: string): { id: string; scope: string; changes?: true } | null {
+  verify(key: string): { id: string; scope: string; changes?: true; control?: true } | null {
     const hash = sha256(key);
     const r = this.records.find((x) => x.hash === hash);
-    return r ? { id: r.id, scope: r.scope, ...(r.changes === true && { changes: true as const }) } : null;
+    return r ? { id: r.id, scope: r.scope, ...flags(r) } : null;
   }
 
-  /** 변경 보기를 켜거나 끈다. 파일에 쓰는 것은 뒤따르며, 끝났는지는 flush로 본다. */
-  setChanges(id: string, allow: boolean): void {
+  /** 기기별 허용을 켜거나 끈다. 파일에 쓰는 것은 뒤따르며, 끝났는지는 flush로 본다. */
+  setAllow(id: string, flag: DeviceFlag, allow: boolean): void {
     this.records = this.records.map((r) => {
       if (r.id !== id) return r;
-      const { changes: _, ...rest } = r;
-      return allow ? { ...rest, changes: true } : rest;
+      const next = { ...r };
+      if (allow) next[flag] = true;
+      else delete next[flag];
+      return next;
     });
     this.save().catch((e) => console.error("기기 설정을 파일에 저장하지 못했습니다:", e));
   }
@@ -60,8 +69,8 @@ export class DeviceStore {
     this.save().catch((e) => console.error("기기 폐기를 파일에 저장하지 못했습니다:", e));
   }
 
-  list(): { id: string; name: string; scope: string; changes?: true }[] {
-    return this.records.map(({ id, name, scope, changes }) => ({ id, name, scope, ...(changes === true && { changes: true as const }) }));
+  list(): { id: string; name: string; scope: string; changes?: true; control?: true }[] {
+    return this.records.map((r) => ({ id: r.id, name: r.name, scope: r.scope, ...flags(r) }));
   }
 
   /** 진행 중인 저장이 끝날 때까지 기다린다. */

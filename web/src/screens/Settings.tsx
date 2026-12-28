@@ -617,12 +617,13 @@ function PhonePairing({ pair, onRenew }: { pair: { link: string; expiresAt: numb
 function PhoneRow({ phone }: { phone: PhoneDevice }) {
   const revokePhone = useStore((s) => s.revokePhone);
   const allowPhoneChanges = useStore((s) => s.allowPhoneChanges);
+  const allowPhoneControl = useStore((s) => s.allowPhoneControl);
   const [asking, setAsking] = useState(false);
   return (
     <>
       <Row
         label={phone.name}
-        description={asking ? "이 폰의 연결을 끊습니다. 다시 쓰려면 QR을 새로 찍어야 합니다." : [phone.online ? "접속 중" : "접속 안 함", ...(phone.terminal ? ["터미널 허용"] : []), ...(phone.changes ? ["변경 보기 허용"] : [])].join(" · ")}
+        description={asking ? "이 폰의 연결을 끊습니다. 다시 쓰려면 QR을 새로 찍어야 합니다." : [phone.online ? "접속 중" : "접속 안 함", ...(phone.terminal ? ["터미널 허용"] : []), ...(phone.changes ? ["변경 보기 허용"] : []), ...(phone.control ? ["원격 제어 허용"] : [])].join(" · ")}
         control={
           asking ? (
             <div className="flex gap-2">
@@ -644,6 +645,19 @@ function PhoneRow({ phone }: { phone: PhoneDevice }) {
             checked={!!phone.changes}
             onChange={(e) => allowPhoneChanges(phone.id, e.target.checked)}
             aria-label={`${phone.name} 변경 보기 허용`}
+          />
+        }
+      />
+      <Row
+        label={<span className="pl-4 font-normal">원격 제어 허용</span>}
+        description={<span className="block pl-4">켜면 이 폰에서 권한 모드를 바꾸고(전체 허용 포함) 목표를 시작할 수 있습니다. 완료 검사 명령은 이 컴퓨터에서 실행됩니다.</span>}
+        control={
+          <input
+            type="checkbox"
+            className="size-4"
+            checked={!!phone.control}
+            onChange={(e) => allowPhoneControl(phone.id, e.target.checked)}
+            aria-label={`${phone.name} 원격 제어 허용`}
           />
         }
       />

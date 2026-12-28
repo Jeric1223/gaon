@@ -53,6 +53,8 @@ final class GaonModel {
     private(set) var opening: Set<String> = []
     /// 이 기기가 바뀐 파일을 볼 수 있는지. 맥에서 언제든 켜고 끈다.
     private(set) var changesAllowed = false
+    /// 이 기기가 권한 모드를 바꾸고 목표를 시작할 수 있는지. 맥에서 언제든 켜고 끈다.
+    private(set) var controlAllowed = false
     /// 바뀐 파일(changesKey별)과, 열어 본 파일의 diff(diffKey별).
     private(set) var changes: [String: ChangeList] = [:]
     private(set) var diffs: [String: DiffAnswer] = [:]
@@ -274,6 +276,7 @@ final class GaonModel {
             workspaces = []
             goals = []
             toolDetails = [:]
+            controlAllowed = false
             dropChanges()
         }
         return false
@@ -325,6 +328,7 @@ final class GaonModel {
             workspaces = (m.conns ?? []).flatMap { c in c.workspaces.map { Self.workspace(connId: c.connId, $0) } }
             terminalAllowed = m.terminal ?? false
             if m.changes == true { changesAllowed = true } else { dropChanges() }
+            controlAllowed = m.control ?? false
             goals = (m.conns ?? []).flatMap { c in (c.goals ?? []).map { GoalState(connId: c.connId, goal: $0) } }
             agents = Dictionary((m.conns ?? []).map { ($0.connId, $0.agents ?? []) }, uniquingKeysWith: { $1 })
             unknown.subtract(workspaces.flatMap(\.chats).map(\.id))
@@ -361,6 +365,7 @@ final class GaonModel {
             chat.harness = c.harness
             chat.model = c.model
             chat.effort = c.effort
+            chat.permissionMode = c.permissionMode
             chat.worktree = c.worktree ?? false
             chat.pending = c.pending.map { PendingPermission($0) }
             return chat
@@ -401,13 +406,13 @@ final class GaonModel {
         case "goal.list":
             for g in msg.goals ?? [] { goals = mergeGoal(goals, GoalState(connId: connId, goal: g)) }
         case "chat.settings":
-            mutate(connId, msg) { $0.harness = msg.harness; $0.model = msg.settings?.model; $0.effort = msg.settings?.effort }
+            mutate(connId, msg) { $0.harness = msg.harness; $0.model = msg.settings?.model; $0.effort = msg.settings?.effort; $0.permissionMode = msg.settings?.permissionMode }
         case "chat.options":
-            // 어느 에이전트의 모델인지는 그 채팅이 안다.
-            guard let models = msg.models, !models.isEmpty,
-                  let harness = workspaces.first(where: { $0.connId == connId && $0.workspaceId == msg.workspaceId })?.chats.first(where: { $0.chatId == msg.chatId })?.harness,
+            // 어느 에이전트의 것인지는 그 채팅이 안다.
+            guard let harness = workspaces.first(where: { $0.connId == connId && $0.workspaceId == msg.workspaceId })?.chats.first(where: { $0.chatId == msg.chatId })?.harness,
                   let i = agents[connId]?.firstIndex(where: { $0.id == harness }) else { return }
-            agents[connId]?[i].models = models
+            if let models = msg.models, !models.isEmpty { agents[connId]?[i].models = models }
+            if let modes = msg.permissionModes { agents[connId]?[i].permissionModes = modes }
         case "commands":
             if let w = msg.workspaceId { commands[w] = msg.list ?? [] }
         case "chat.tool":
@@ -591,7 +596,23 @@ final class GaonModel {
         command(chat, ["type": "chat.configure", "workspaceId": chat.workspaceId, "chatId": chat.chatId, "settings": chatSettings(model: model, effort: effort, in: models(for: chat))])
     }
 
+    func permissionModes(for chat: ChatState) -> [String] { agents[chat.connId]?.first { $0.id == chat.harness }?.permissionModes ?? [] }
+
+    /// 맥은 보낸 설정으로 모델·추론 강도를 갈아 끼우므로 지금 것을 같이 보낸다.
+    func setPermission(_ mode: String, in chat: ChatState) {
+        var settings = chatSettings(model: chat.model, effort: chat.effort, in: models(for: chat))
+        settings["permissionMode"] = mode
+        command(chat, ["type": "chat.configure", "workspaceId": chat.workspaceId, "chatId": chat.chatId, "settings": settings])
+    }
+
     // MARK: 목표
+
+    func startGoal(_ draft: GoalDraft, in chat: ChatState) {
+        var msg = draft.message()
+        msg["workspaceId"] = chat.workspaceId
+        msg["chatId"] = chat.chatId
+        command(chat, msg)
+    }
 
     /// action: pause, resume, stop.
     func control(_ goal: GoalState, _ action: String) {

@@ -259,6 +259,10 @@ expect(slashQuery("/Com") == "com" && slashQuery("/") == "" && slashQuery("/a b"
 let cmds = ["recompact", "compact", "goal"].map { SlashCommand(name: $0, kind: $0 == "goal" ? "gaon" : "harness", description: nil) }
 expect(filterCommands(cmds, "com").map(\.name) == ["compact", "recompact"], "앞부분 일치 먼저")
 expect(filterCommands(cmds, "").count == 2, "맥 화면 전용 명령은 뺌")
+expect(commandMenu(cmds, "", goal: true).map(\.name) == ["goal", "recompact", "compact"], "goal은 맨 위에 한 번")
+expect(commandMenu([], "go", goal: true).map(\.name) == ["goal"], "명령 목록이 오기 전에도 goal")
+expect(commandMenu(cmds, "com", goal: true).map(\.name) == ["compact", "recompact"], "안 맞으면 goal 뺌")
+expect(commandMenu(cmds, "", goal: false).map(\.name) == ["recompact", "compact"], "목표가 안 되는 채팅에는 goal 없음")
 
 // 초안: 채팅마다 따로, 연결이 바뀌어도 남음
 var dr = Drafts()
@@ -385,5 +389,23 @@ expect(!usage(#"{"fiveHour":0}"#).isEmpty && !usage(#"{"scoped":{"label":"Opus",
 
 // 긴 대화: 끝의 20~39줄은 늘 그리고 나머지만 보일 때 그린다
 expect([0, 19, 39, 40, 59, 60, 2000].map(lazySplit) == [0, 0, 0, 20, 20, 40, 1980], "보일 때만 그릴 줄 수")
+
+
+// 목표 시작: /goal 뒤의 글이 목표이고, 고른 것만 맥에 보낸다
+expect(goalQuery("/goal 할 일") == "할 일" && goalQuery(" /GOAL ") == "" && goalQuery("/goals x") == nil && goalQuery("말 /goal") == nil, "goalQuery는 맥과 같음")
+var gd = GoalDraft(text: "  할 일 ")
+let plain = gd.message()
+expect(gd.problem == nil && plain["text"] as? String == "할 일" && plain["autonomy"] as? String == "ask-user" && plain["maxSteps"] as? Int == 30, "기본값")
+expect(plain["maxUsd"] == nil && plain["verify"] == nil && plain["startAt"] == nil && plain["repeat"] == nil, "비운 칸은 보내지 않음")
+gd.daily = true; expect(gd.message()["repeat"] == nil, "시각이 없으면 반복하지 않음")
+gd.auto = true; gd.maxUsd = "1.5"; gd.verify = " bun test "
+let now = Date(timeIntervalSince1970: 1_800_000_000)
+gd.startAt = now.addingTimeInterval(-60)
+let later = gd.message(now: now)
+expect(later["autonomy"] as? String == "auto" && later["maxUsd"] as? Double == 1.5 && later["verify"] as? String == "bun test" && later["repeat"] as? String == "daily", "고른 것")
+expect((later["startAt"] as? Int ?? 0) > 1_800_000_000_000 + 80_000_000, "지난 시각은 내일")
+for bad in ["", "  ", "#12"] { expect(GoalDraft(text: bad).problem != nil, "보낼 수 없는 목표: \(bad)") }
+gd.maxUsd = "abc"; expect(gd.problem != nil, "숫자가 아닌 상한")
+expect(permissionLabel("bypassPermissions") == "전체 허용" && permissionLabel("새것") == "새것", "권한 모드 이름")
 
 if failed == 0 { print("로직 검사 통과") } else { print("실패 \(failed)건"); exit(1) }

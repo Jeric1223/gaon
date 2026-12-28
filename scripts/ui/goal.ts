@@ -34,6 +34,25 @@ export async function goalCheck(run: Run): Promise<void> {
   expect(await page.eval<boolean>(`[...document.querySelectorAll('.goal-timeline .goal-step')].map((s) => s.textContent).join() === '완료 판단,지시,지시'`), "최근 것부터 한글 라벨로 보임");
   await shot(page, "goal-done");
 
+  // 목표 버튼: 쓰던 글을 상자로 가져가고, 다듬은 뒤 되돌릴 수 있다. 시작은 누르지 않는다.
+  const box = `document.querySelector('.goal-start textarea')`;
+  const button = (label: string) => `[...document.querySelectorAll('.goal-start button')].find((b) => b.textContent.trim() === '${label}')`;
+  // 상자에도 textarea가 있어 입력창은 .composer 바로 아래 것으로 집는다.
+  const input = `document.querySelector('.composer > textarea')`;
+  await page.click(input, "입력창");
+  await page.type("환불 흐름 확인");
+  await page.click(`document.querySelector('[aria-label="목표 모드"]')`, "목표 버튼");
+  await page.waitFor(`${box}?.value === '환불 흐름 확인' && ${input}.value === ''`, "쓰던 글이 상자로");
+  await page.click(button("AI로 다듬기"), "다듬기");
+  await page.waitFor(`${box}.value.endsWith('(다듬음)')`, "다듬은 글");
+  await shot(page, "goal-refined");
+  expect(await page.eval<boolean>(`(() => { const b = document.querySelector('.goal-start'); b.scrollTop = b.scrollHeight; const s = ${button("시작")}.getBoundingClientRect(); return s.bottom <= innerHeight; })()`), "상자를 내리면 시작 단추가 창 안에 있음");
+  await shot(page, "goal-scrolled");
+  await page.click(button("원문으로 되돌리기"), "되돌리기");
+  await page.waitFor(`${box}.value === '환불 흐름 확인'`, "원문");
+  await page.click(button("취소"), "취소");
+  await page.waitFor(`!document.querySelector('.goal-start')`, "상자 닫힘");
+
   await start(page, "[[ask]] 결제 수단 고르기");
   await page.waitFor(`${card}?.classList.contains('waiting-user')`, "답 대기", 20_000);
   await page.click(`document.querySelector('[aria-label="목표에 추가"]')`, "+ 단추");

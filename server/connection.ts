@@ -94,6 +94,8 @@ export interface ConnectionDeps {
   sshConfig?: () => Promise<string>;
   /** 올린 변경으로 커밋 메시지를 만든다. 없으면 git.suggest에 error를 보낸다. */
   commitMessage?: (s: { diff: string; recent: string[] }) => Promise<string>;
+  /** 목표 글을 다듬는 AI. 없으면 goal.refine에 error를 보낸다. */
+  goalRefiner?: (text: string) => Promise<string>;
   /** PR 초안을 쓰는 AI. 없으면 커밋 제목과 파일 목록으로 채운다. */
   prWriter?: PrWriter;
   /** gh 실행. 테스트가 가짜를 넣는다. */
@@ -230,6 +232,8 @@ class PhoneRefusal extends Error {}
 const TELL_PHONE = new Set<ClientMsg["type"]>(["chat.send", "chat.open", "chat.configure", "chat.tool", "commands.list", "goal.start", "goal.pause", "goal.resume", "goal.stop", "goal.reply", "term.open", "changes.list", "changes.diff"]);
 /** 폰이 새 채팅에서 고를 에이전트(openSession이 여는 것). */
 const PHONE_AGENTS = ["claude", "codex"];
+
+const MAX_REFINE_CHARS = 8000;
 
 /** 분업 하위 작업의 채팅 id. */
 const squadChat = (squad: { id: string }, task: { name: string }) => `sq-${squad.id.slice(0, 6)}-${task.name}`;
@@ -1008,6 +1012,18 @@ export class Connection {
       case "goal.add":
         await this.goals?.add(msg.goalId, msg.text);
         return;
+      case "goal.refine": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        if (typeof msg.id !== "string" || typeof msg.text !== "string" || !msg.text.trim()) throw new Error("다듬을 목표가 올바르지 않습니다");
+        const answer = (reply: { text: string } | { error: string }) => this.send({ type: "goal.refine", workspaceId: w.id, id: msg.id, ...reply });
+        const refine = this.deps.goalRefiner;
+        if (!refine) return answer({ error: "AI 다듬기를 쓸 수 없습니다" });
+        if (msg.text.length > MAX_REFINE_CHARS) return answer({ error: `${MAX_REFINE_CHARS}자까지 다듬을 수 있습니다` });
+        // 답이 오래 걸린다. 기다리면 같은 연결의 다음 메시지(중단)가 밀린다.
+        void refine(msg.text).then((text) => answer({ text }), (e: Error) => answer({ error: e.message }));
+        return;
+      }
       case "goal.list": {
         const w = this.requireWorkspace(msg.workspaceId);
         const real = this.realDirs.get(w.id) ?? w.id;

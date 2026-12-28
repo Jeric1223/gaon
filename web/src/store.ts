@@ -176,6 +176,8 @@ export interface State {
   gitIssue: Record<string, { number: number; issue: Extract<ServerMsg, { type: "git.issue" }>["issue"] }>;
   /** 워크스페이스별 이슈 칸반 목록(git.issues 응답). null이면 못 읽었다. */
   gitIssues: Record<string, IssueCard[] | null>;
+  /** 워크스페이스별 마지막 목표 다듬기 결과. */
+  goalRefined: Record<string, { id: string; text?: string; error?: string }>;
   /** 원격 터미널을 열 수 있는 ~/.ssh/config Host. 받기 전에는 null. */
   sshHosts: string[] | null;
   /** 봇 연결 상태(bots 응답). 받기 전에는 null. */
@@ -480,6 +482,7 @@ export const initialState = (): State => ({
   branches: {},
   gitIssue: {},
   gitIssues: {},
+  goalRefined: {},
   sshHosts: null,
   bots: null,
   ports: {},
@@ -1134,6 +1137,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, bots: m.list };
     case "git.issues":
       return { ...s, gitIssues: { ...s.gitIssues, [m.workspaceId]: m.issues } };
+    case "goal.refine":
+      return { ...s, goalRefined: { ...s.goalRefined, [m.workspaceId]: { id: m.id, text: m.text, error: m.error } } };
     case "git.issue":
       return { ...s, gitIssue: { ...s.gitIssue, [m.workspaceId]: { number: m.number, issue: m.issue } } };
     case "local.setup.open":
@@ -1231,6 +1236,7 @@ interface Actions {
   loadHistory(): void;
   loadGitPr(): void;
   loadGitIssue(number: number): void;
+  refineGoal(id: string, text: string): void;
   loadIssues(): void;
   loadSshHosts(): void;
   loadBots(): void;
@@ -1835,6 +1841,10 @@ export const useStore = create<State & Actions>((set, get) => {
     loadGitIssue(number) {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "git.issue", workspaceId: w.id, number });
+    },
+    refineGoal(id, text) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "goal.refine", workspaceId: w.id, id, text });
     },
     loadSshHosts() {
       socket?.send({ type: "ssh.hosts" });

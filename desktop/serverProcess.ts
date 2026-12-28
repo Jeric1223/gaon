@@ -19,6 +19,7 @@ import { readItermProfile } from "../server/terminal/itermProfile";
 import { fetchClaudeUsage } from "../server/usage/claude";
 import { claudeHistory } from "../server/history/claude";
 import { createJudge } from "../server/goal/judge";
+import { refineGoal } from "../server/goal/refine";
 import { AccountStore } from "../server/accounts";
 import { createPlanner, createSynth } from "../server/goal/squadJudge";
 import { GoalStore, SquadStore } from "../server/goal/store";
@@ -65,6 +66,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     usage: fetchClaudeUsage,
     termProfile: readItermProfile,
     commitMessage: suggestCommitMessage,
+    goalRefiner: refineGoal,
     prWriter: suggestPr,
     history: claudeHistory,
     goals,

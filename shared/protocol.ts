@@ -491,6 +491,8 @@ export type ClientMsg =
   /** 끝나지 않은 목표에 일을 덧붙인다. 멈추지 않는다. */
   | { type: "goal.add"; goalId: string; text: string }
   | { type: "goal.list"; workspaceId: string }
+  /** 목표 글을 AI가 다듬는다(시작하지는 않는다). id는 늦게 온 답을 가르는 표시. */
+  | { type: "goal.refine"; workspaceId: string; id: string; text: string }
   /** 목표를 하위 작업으로 나눈다(플래너 모델 1회). 승인 전에는 아무것도 실행하지 않는다. */
   | { type: "squad.plan"; workspaceId: string; text: string; maxUsd?: number }
   /** 사용자가 고친 하위 작업 목록으로 실행을 시작한다. */
@@ -635,6 +637,8 @@ export type ServerMsg =
   | { type: "chief.draft.confirm"; draftId: string; token: string; content: GoalDraftContent; project: { name: string; path: string } }
   | { type: "projects"; list: Project[] }
   | { type: "goal.list"; workspaceId: string; goals: Goal[] }
+  /** goal.refine 결과: text나 error 중 하나. */
+  | { type: "goal.refine"; workspaceId: string; id: string; text?: string; error?: string }
   | { type: "squad.compare"; workspaceId: string; squadId: string; taskId: string; view?: SquadCompare; error?: string; notice?: string }
   | { type: "squad.update"; squad: Squad }
   | { type: "squad.list"; workspaceId: string; squads: Squad[] }

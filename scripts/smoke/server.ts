@@ -141,6 +141,7 @@ async function main() {
     spawnPty: fakePty,
     // 분업 점검용 가짜 비서: 바로 완료라고 답한다. 모델은 부르지 않는다.
     goals,
+    goalRefiner: async (t) => `## 목표\n${t} (다듬음)`,
     squads,
     limits,
     projects,

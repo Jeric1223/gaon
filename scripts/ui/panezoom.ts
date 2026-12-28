@@ -30,6 +30,54 @@ const chatZoom = `(document.querySelector('.messages').style.zoom || "1") + "/" 
 const resizes = `globalThis.__sent.filter((m) => m.type === "term.resize")`;
 const stored = `JSON.parse(localStorage.getItem("gaon.zoom") ?? '{"state":{"values":{}}}').state.values`;
 
+const leaf = (mark: string) => `document.querySelector('.pane-leaf[data-mark="${mark}"]')`;
+const markLeaf = (page: Page, pick: string, mark: string) => page.eval(`(() => { document.querySelectorAll('[data-mark="${mark}"]').forEach((l) => delete l.dataset.mark); (${pick}).dataset.mark = "${mark}"; })()`);
+const lastLeaf = `[...document.querySelectorAll('.pane-leaf')].at(-1)`;
+
+/** from 칸의 켜진 탭을 끌어 to 칸 본문의 가운데(옮기기)나 오른쪽 가장자리(새 칸)에 놓는다. */
+async function dragTab(page: Page, from: string, to: string, zone: "center" | "right"): Promise<void> {
+  await page.eval(`(() => { globalThis.__dt = new DataTransfer(); ${from}.querySelector('[role="tab"][aria-selected="true"]').parentElement.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: __dt })); })()`);
+  await page.waitFor(`${to}.querySelector('.pane-drop')`, "놓을 자리");
+  const fire = (type: string) => page.eval(`(() => { const d = ${to}.querySelector('.pane-drop'); const r = d.getBoundingClientRect(); d.dispatchEvent(new DragEvent("${type}", { bubbles: true, cancelable: true, dataTransfer: __dt, clientX: r.x + r.width * ${zone === "right" ? 0.95 : 0.5}, clientY: r.y + r.height / 2 })); })()`);
+  await fire("dragover");
+  await page.waitFor(`${to}.querySelector('.pane-drop-hint')`, "놓을 자리 강조");
+  await fire("drop");
+  await page.waitFor(`!document.querySelector('.pane-drop')`, "끌기 끝");
+}
+
+async function keepsSize(page: Page, kind: "term" | "chat"): Promise<void> {
+  const name = kind === "term" ? "터미널" : "채팅";
+  // 새 탭을 만들어 키운다.
+  await markLeaf(page, lastLeaf, "a");
+  await page.click(`${leaf("a")}.querySelector('[role="tab"][aria-selected="true"]') ?? ${leaf("a")}.querySelector('.pane-empty')`, "칸 고르기");
+  if (kind === "term") await key(page, "KeyT", 84, ALT | META);
+  else await key(page, "KeyT", 84);
+  const body = kind === "term" ? ".term-wrap" : ".composer";
+  await page.waitFor(`${leaf("a")}.querySelector('${body}')`, `새 ${name}`);
+  await page.click(`${leaf("a")}.querySelector('${kind === "term" ? ".xterm-screen" : ".composer textarea:not(:disabled)"}')`, name);
+  await times(3, () => bigger(page));
+  const id = await page.eval<string>(`${leaf("a")}.querySelector('${body}').dataset.${kind === "term" ? "zoomTerm" : "zoomChat"}`);
+  const value = kind === "term" ? `.dataset.zoomSize` : `.style.zoom`;
+  const el = (mark: string) => `[...${leaf(mark)}.querySelectorAll('${body}')].find((x) => x.dataset.${kind === "term" ? "zoomTerm" : "zoomChat"} === ${JSON.stringify(id)})`;
+  await page.waitFor(`${el("a")}?${value}`, `${name} 키움`);
+  const want = JSON.stringify(await page.eval<string>(`${el("a")}${value}`));
+  const same = (mark: string) => `${el(mark)}?${value} === ${want}`;
+
+  await page.click(`${leaf("a")}.querySelector('[aria-label="오른쪽으로 나누기"]')`, "나누기");
+  await markLeaf(page, lastLeaf, "b");
+  await page.waitFor(same("a"), `${name}: 칸을 나눠도 크기 유지`);
+  await dragTab(page, leaf("a"), leaf("b"), "center");
+  await page.waitFor(same("b"), `${name}: 다른 칸으로 옮겨도 크기 유지`);
+  // 가장자리에 놓아 새 칸으로 떼어 낸다(같은 칸에 탭이 하나면 안 나뉘므로 원래 칸에 놓는다).
+  await markLeaf(page, `[...document.querySelectorAll('.pane-leaf')].find((l) => l !== ${leaf("b")})`, "c");
+  const panes = await page.eval<number>(`document.querySelectorAll('.pane-leaf').length`);
+  await dragTab(page, leaf("b"), leaf("c"), "right");
+  await page.waitFor(`document.querySelectorAll('.pane-leaf').length >= ${panes}`, "떼어 낸 칸");
+  await markLeaf(page, `[...document.querySelectorAll('.pane-leaf')].find((l) => [...l.querySelectorAll('${body}')].some((x) => x.dataset.${kind === "term" ? "zoomTerm" : "zoomChat"} === ${JSON.stringify(id)}))`, "d");
+  await page.waitFor(same("d"), `${name}: 가장자리에 떼어 새 칸을 만들어도 크기 유지`);
+  expect(await page.eval<boolean>(`${leaf("d")} !== ${leaf("b")}`), `${name}: 나누고 옮겨도 크기 유지`);
+}
+
 export async function panezoomCheck(run: Run): Promise<void> {
   const page = await openApp(run, { initScript: RECORD });
   await page.waitFor(composer(0), "입력창", 20_000);
@@ -164,6 +212,11 @@ export async function panezoomCheck(run: Run): Promise<void> {
   await page.eval(`(async () => { const t = [...document.querySelectorAll('.pane-leaf[data-probe] [role="tab"]')]; for (let i = 0; i < 6; i++) { t[i % 2].click(); for (let j = 0; j < 5; j++) await null; } })()`);
   await Bun.sleep(500);
   expect(page.errors.length === 0, `페이지 예외 없음 ${page.errors.join()}`);
+
+  // 크기를 바꾼 탭을 다른 칸으로 옮기거나 칸을 나눠도 크기는 탭을 따라간다.
+  await keepsSize(page, "term");
+  await keepsSize(page, "chat");
+  expect(page.errors.length === 0, `옮긴 뒤에도 페이지 예외 없음 ${page.errors.join()}`);
 
   await runElectron(run, "scripts/electron/zoomMain.ts", { GAON_CHECK_URL: await page.eval<string>("location.href") });
 }

@@ -3,6 +3,7 @@ import { withRun } from "./smoke/run";
 import { outsideCheck, paneCheck } from "./ui/boundary";
 import { chatcopyCheck } from "./ui/chatcopy";
 import { chiefCheck } from "./ui/chief";
+import { findCheck, reopenCheck } from "./ui/find";
 import { goalCheck } from "./ui/goal";
 import { guardCheck } from "./ui/guard";
 import { inspectCheck } from "./ui/inspect";
@@ -25,7 +26,7 @@ import { splitCheck } from "./ui/split";
 import { termcopyCheck } from "./ui/termcopy";
 import { webpaneCheck } from "./ui/webpane";
 
-const CHECKS = { pane: paneCheck, outside: outsideCheck, scroll: scrollCheck, logs: logsCheck, render: renderCheck, rewind: rewindCheck, ship: shipCheck, setup: setupCheck, squad: squadCheck, inspect: inspectCheck, split: splitCheck, guard: guardCheck, webpane: webpaneCheck, chief: chiefCheck, notice: noticeCheck, phone: phoneCheck, termcopy: termcopyCheck, chatcopy: chatcopyCheck, wtmenu: wtmenuCheck, addmenu: addmenuCheck, panezoom: panezoomCheck, groupdrag: groupdragCheck, permdefault: permdefaultCheck, goaldismiss: goaldismissCheck, goal: goalCheck };
+const CHECKS = { pane: paneCheck, outside: outsideCheck, scroll: scrollCheck, logs: logsCheck, render: renderCheck, rewind: rewindCheck, ship: shipCheck, setup: setupCheck, squad: squadCheck, inspect: inspectCheck, split: splitCheck, guard: guardCheck, webpane: webpaneCheck, chief: chiefCheck, notice: noticeCheck, phone: phoneCheck, termcopy: termcopyCheck, chatcopy: chatcopyCheck, find: findCheck, reopen: reopenCheck, wtmenu: wtmenuCheck, addmenu: addmenuCheck, panezoom: panezoomCheck, groupdrag: groupdragCheck, permdefault: permdefaultCheck, goaldismiss: goaldismissCheck, goal: goalCheck };
 const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(CHECKS);
 let failed = 0;
 for (const name of names) {

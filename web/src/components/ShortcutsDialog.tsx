@@ -19,6 +19,7 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
     title: "칸·탭",
     rows: [
       ["⌘T", "새 채팅"],
+      ["⇧⌘T", "방금 닫은 채팅 다시 열기"],
       ["⌥⌘T", "새 터미널 탭 (일반 셸)"],
       ["⇧⌘B", "새 브라우저 탭"],
       ["⌥⌘N", "새 Markdown"],
@@ -35,6 +36,7 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
       ["⌘B", "사이드바 접기·펴기"],
       ["⌃`", "터미널 열기·닫기"],
       ["⌘D · ⇧⌘D · ⌘W", "터미널 안에서 나누기·닫기"],
+      ["⌘F", "대화 안에서 찾기 (Enter 위로 · ⇧Enter 아래로)"],
       ["⌘F", "터미널 안에서 찾기"],
       ["⌘S", "파일 탭 저장"],
       ["⌘L", "고른 코드(파일·diff)를 채팅 입력창에"],

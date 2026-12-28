@@ -215,7 +215,7 @@ func nextTime(_ time: Date, after now: Date, calendar: Calendar = .current) -> D
 }
 
 struct WireGoal: Decodable, Equatable {
-    struct Log: Decodable, Equatable { var step: Int; var action: String; var note: String }
+    struct Log: Decodable, Equatable { var at: Double?; var step: Int; var action: String; var note: String }
     var id: String
     var workspaceId: String
     var chatId: String
@@ -232,6 +232,37 @@ struct WireGoal: Decodable, Equatable {
     var createdAt: Double?
     var updatedAt: Double?
     var log: [Log]?
+    var added: [String]?
+    var verify: String?
+}
+
+/// 타임라인 한 줄. 맥 카드(GoalBar.tsx)와 같은 말을 쓴다.
+struct GoalStep: Identifiable, Equatable {
+    let id: Int
+    var label: String
+    var icon: String
+    var failed: Bool
+    var at: Date?
+    var note: String
+
+    init(id: Int, _ log: WireGoal.Log) {
+        let (label, icon): (String, String) = switch log.action {
+        case "instruct": ("지시", "paperplane")
+        case "done": ("완료 판단", "checkmark.circle")
+        case "ask_user": ("질문", "questionmark.circle")
+        case "answer": ("대신 답함", "arrowshape.turn.up.left")
+        case "permit": ("권한 판단", "checkmark.shield")
+        case "verify": ("완료 검사", "checkmark.circle")
+        case "add": ("목표 추가", "plus")
+        default: (log.action, "paperplane")
+        }
+        failed = log.action == "verify" && log.note.hasSuffix(": 실패")
+        self.id = id
+        self.label = label
+        self.icon = failed ? "xmark.circle" : icon
+        at = log.at.map { Date(timeIntervalSince1970: $0 / 1000) }
+        note = log.note
+    }
 }
 
 struct GoalState: Identifiable, Equatable {
@@ -266,6 +297,31 @@ struct GoalState: Identifiable, Equatable {
         }
         return out.joined(separator: " · ")
     }
+}
+
+extension GoalState {
+    /// 접어 둔 상태에서도 보이는 "지금 무슨 일인지" 한 줄.
+    var nowLine: String? {
+        func last(_ action: String) -> String? { goal.log?.last { $0.action == action }?.note }
+        return switch goal.status {
+        case "deciding": "비서가 다음 할 일을 정하고 있습니다"
+        case "running": last("instruct") ?? "작업 채팅이 일하고 있습니다"
+        case "paused", "failed": goal.pauseReason
+        case "done": last("done")
+        default: nil
+        }
+    }
+    /// 최근 것부터.
+    var timeline: [GoalStep] { (goal.log ?? []).enumerated().map { GoalStep(id: $0.offset, $0.element) }.reversed() }
+}
+
+/// 같은 워크스페이스의 목표를 새것부터. 비용 합계는 아는 금액만 더한다.
+func goalHistory(_ goals: [GoalState], of current: GoalState) -> (list: [GoalState], summary: String) {
+    let list = goals.filter { $0.connId == current.connId && $0.goal.workspaceId == current.goal.workspaceId }
+        .sorted { ($0.goal.createdAt ?? 0) > ($1.goal.createdAt ?? 0) }
+    let total = list.reduce(0) { $0 + ($1.goal.costUsd ?? 0) }
+    let unknown = list.contains { $0.goal.costUnknown == true } ? " + 알 수 없는 비용" : ""
+    return (list, "목표 \(list.count)개 · 비용 합계 \(String(format: "$%.2f", total))\(unknown)")
 }
 
 /// 목표를 넣거나 바꾼다. 창마다 같은 목표를 알리므로 늦게 온 옛 소식으로 되돌리지 않는다.

@@ -198,6 +198,22 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     lastTop.current = el.scrollTop;
     setAway(!pinned.current);
   };
+  // 터미널처럼 대화에서 끌어서(두 번·세 번 눌러서) 선택하면 바로 복사한다. 누르는 것(버튼·링크·답 입력칸)에서 시작한 것은 뺀다.
+  const [copied, setCopied] = useState(false);
+  const copySelection = (e: React.MouseEvent) => {
+    if (e.button !== 0 || (e.target as Element).closest("button, a, input, textarea, select")) return;
+    // 선택한 곳을 그냥 누르면 mouseup 뒤에야 선택이 풀리므로 한 박자 늦게 읽는다.
+    const onUp = () =>
+      setTimeout(() => {
+        const picked = window.getSelection();
+        if (!picked?.toString() || !list.current?.contains(picked.anchorNode)) return;
+        void navigator.clipboard?.writeText(picked.toString()).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1200);
+        }, () => {});
+      });
+    window.addEventListener("mouseup", onUp, { once: true });
+  };
   // 다른 채팅으로 바뀌면(팩 chat 위젯은 다시 마운트되지 않는다) 맨 아래부터 본다.
   useEffect(toBottom, [draftKey]);
   useEffect(() => {
@@ -262,7 +278,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     >
       {squad && <SquadBar key={`${squad.id}-${squad.status === "awaiting-approval"}`} squad={squad} goals={s.goalHistory[squad.workspaceId] ?? []} onApprove={s.approveSquad} onAction={s.squadAction} />}
       {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} history={s.goalHistory[goal.workspaceId]} squad={squadOfGoal(s.squads[goal.workspaceId], goal.id)} />}
-      <div className="messages" ref={list} onScroll={onScroll}>
+      <div className="messages" ref={list} onScroll={onScroll} onMouseDown={copySelection}>
         {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}
         {messages.length === 0 && !streaming && (
           <div className="chat-empty">
@@ -305,6 +321,11 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         )}
         {streaming && <Activity label={activityLabel(messages, pendingPermissions.length)} />}
       </div>
+      {copied && (
+        <div className="relative z-10 h-0">
+          <span className="term-toast">복사됨</span>
+        </div>
+      )}
       {away && (
         // 높이 0인 자리에 띄워 목록과 입력창의 배치를 밀지 않는다.
         <div className="relative z-10 h-0">

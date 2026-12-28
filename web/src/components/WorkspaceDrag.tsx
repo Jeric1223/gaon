@@ -44,7 +44,8 @@ export function DropArea({ target, className, slot, children }: { target: DropTa
     <div
       data-slot={slot}
       data-drop-over={over || undefined}
-      className={cn("rounded-lg", over && "bg-foreground/6 outline-2 -outline-offset-2 outline-ring outline-solid", className)}
+      // 펼쳐진 카드는 자기 배경이 있어, 강조는 자식 위에 덮어 그린다.
+      className={cn("relative rounded-lg", over && "after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-lg after:border-2 after:border-ring after:bg-foreground/6 after:content-['']", className)}
       onDragOver={(e) => {
         if (!action(e)) return;
         e.preventDefault();

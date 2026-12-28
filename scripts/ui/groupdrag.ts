@@ -43,6 +43,13 @@ async function hover(page: Page, to: string, data: unknown): Promise<{ x: number
   return at;
 }
 
+/** 활성 카드 왼쪽 가장자리의 화면. 속성만 있고 카드 배경에 덮여 안 보이는 강조를 잡는다. */
+async function cardEdge(page: Page): Promise<string> {
+  const at = await page.eval<{ x: number; y: number }>(`(() => { const r = document.querySelector('[data-slot="ws-card-head"]').parentElement.getBoundingClientRect(); return { x: r.x, y: r.y + r.height / 2 }; })()`);
+  await Bun.sleep(200);
+  return (await page.send<{ data: string }>("Page.captureScreenshot", { format: "png", clip: { x: at.x, y: at.y - 8, width: 2, height: 16, scale: 1 } })).data;
+}
+
 /** from을 끌어 to에 놓는다. to는 끌기를 시작한 뒤에 생기는 요소일 수 있다. */
 async function drag(page: Page, from: string, to: string, highlighted = true): Promise<void> {
   const { data } = await pickUp(page, from);
@@ -75,6 +82,15 @@ export async function groupdragCheck(run: Run): Promise<void> {
   }
   await page.send("Input.setInterceptDrags", { enabled: true });
   await page.waitFor(`${active} === "gamma"`, "마지막에 연 폴더가 활성");
+
+  const still = await cardEdge(page);
+  const lifted = await pickUp(page, row("alpha"));
+  const onCard = await hover(page, row("gamma"), lifted.data);
+  await page.waitFor(`${over}.length === 1`, "활성 카드 위");
+  expect((await cardEdge(page)) !== still, "펼쳐진 활성 카드 위에서도 강조가 화면에 보임");
+  await dragEvent(page, "dragCancel", onCard, lifted.data);
+  await mouse(page, "mouseReleased", onCard);
+  await page.waitFor(`${over}.length === 0 && !${ungroup}`, "끌기 취소");
 
   // 새 그룹: 취소하면 그대로, 이름을 적으면 둘이 함께.
   await drag(page, row("alpha"), row("beta"));

@@ -11,12 +11,16 @@ import { StatusDot } from "./StatusDot";
 import { WorktreeDialog } from "./WorktreeDialog";
 import { WorktreeSetupDialog } from "./WorktreeSetupDialog";
 import { Tip } from "./Tip";
+import { GroupMenu, GroupSection } from "./WorkspaceGroups";
+import { groupedWorkspaces, useGroups } from "../groups";
 
 // 접이식 섹션 머리말 + 활성 워크스페이스만 카드로 펼치는 구성은 Orca 사이드바(SidebarSectionHeader, WorktreeCard)를 따랐다.
 export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
   const { workspaces: all, activeWorkspace } = useStore();
   const workspaces = all.filter((w) => !w.chat);
   const [folded, setFolded] = useState(false);
+  const { groups, rest } = groupedWorkspaces(workspaces, useGroups((s) => s.groupOf));
+  const item = (w: WorkspaceView) => (w.id === activeWorkspace ? <ActiveCard key={w.id} w={w} /> : <Row key={w.id} w={w} />);
   return (
     <div className="flex min-h-0 flex-col overflow-y-auto">
       <ChatSection />
@@ -53,7 +57,12 @@ export function WorkspaceList({ onAdd }: { onAdd: () => void }) {
               열린 워크스페이스가 없습니다. 작업할 폴더를 고르세요.
             </button>
           )}
-          {workspaces.map((w) => (w.id === activeWorkspace ? <ActiveCard key={w.id} w={w} /> : <Row key={w.id} w={w} />))}
+          {groups.map((g) => (
+            <GroupSection key={g.name} name={g.name} items={g.items}>
+              {g.items.map(item)}
+            </GroupSection>
+          ))}
+          {rest.map(item)}
         </div>
       )}
     </div>
@@ -134,6 +143,7 @@ function Row({ w }: { w: WorkspaceView }) {
         {att.unread > 0 && <RowChip>새 답 {att.unread}</RowChip>}
         {goal && <span className="shrink-0 text-xs font-normal text-gaon">{goal}</span>}
       </button>
+      <GroupMenu dir={w.dir} className="invisible group-focus-within/row:visible group-hover/row:visible" />
       <CloseButton w={w} onClose={() => closeWorkspace(w.id)} className="invisible group-hover/row:visible" />
     </div>
   );
@@ -163,6 +173,7 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
       <div className="flex items-center gap-2">
         <Folder className="size-4 shrink-0 text-gaon" />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold">{nameOf(w.dir)}</span>
+        <GroupMenu dir={w.dir} />
         <CloseButton w={w} onClose={() => closeWorkspace(w.id)} />
       </div>
       <p className="mt-1 truncate pl-6 text-xs text-muted-foreground" title={w.dir}>{w.dir}</p>

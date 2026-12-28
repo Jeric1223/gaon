@@ -10,3 +10,17 @@ export function parseDockPng(raw: unknown): Buffer | null | undefined {
   const isPng = png.length > 33 && png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) && png.toString("latin1", 12, 16) === "IHDR";
   return isPng && png.readUInt32BE(16) === 256 && png.readUInt32BE(20) === 256 ? png : undefined;
 }
+
+/** 창의 "gaon:dockIcon"을 받는다. 다른 창·webview가 보낸 것과 형식이 틀린 값은 무시한다. */
+export function registerDockIcon<I extends { isEmpty(): boolean }>(
+  ipc: { on(channel: string, listener: (e: { sender: unknown }, raw: unknown) => void): unknown },
+  deps: { host: () => unknown; fromBuffer: (png: Buffer) => I; original: () => I; setIcon: (image: I) => void },
+): void {
+  ipc.on("gaon:dockIcon", (e, raw) => {
+    if (e.sender !== deps.host()) return;
+    const png = parseDockPng(raw);
+    if (png === undefined) return;
+    const image = png ? deps.fromBuffer(png) : deps.original();
+    if (!image.isEmpty()) deps.setIcon(image);
+  });
+}

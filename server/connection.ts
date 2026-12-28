@@ -229,7 +229,7 @@ type SetupAnswer = { id: string; allow: boolean };
 /** 폰에게 이유를 돌려줘야 하는 거절. 다른 오류와 달리 hub까지 던져 폰에 phone.error로 보낸다. */
 class PhoneRefusal extends Error {}
 /** 실패를 보낸 폰에 알리는 명령. 맥 화면에서 한 일이 아니므로 맥에는 띄우지 않는다. */
-const TELL_PHONE = new Set<ClientMsg["type"]>(["chat.send", "chat.open", "chat.configure", "chat.tool", "commands.list", "goal.start", "goal.refine", "goal.pause", "goal.resume", "goal.stop", "goal.reply", "term.open", "changes.list", "changes.diff"]);
+const TELL_PHONE = new Set<ClientMsg["type"]>(["chat.send", "chat.open", "chat.configure", "chat.tool", "commands.list", "goal.start", "goal.refine", "goal.add", "goal.pause", "goal.resume", "goal.stop", "goal.reply", "term.open", "changes.list", "changes.diff"]);
 /** 폰이 새 채팅에서 고를 에이전트(openSession이 여는 것). */
 const PHONE_AGENTS = ["claude", "codex"];
 

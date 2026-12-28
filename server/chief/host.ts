@@ -252,7 +252,8 @@ export class ChiefHost {
       case "goal.pause":
       case "goal.stop":
       case "goal.resume":
-      case "goal.reply": {
+      case "goal.reply":
+      case "goal.add": {
         const goal = await this.conn.findGoal(msg.goalId);
         const chat = goal && owned(goal.workspaceId, goal.chatId);
         if (!chat) return false;

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Pause, Play, Square, X } from "lucide-react";
+import { Pause, Play, Plus, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GoalHistory } from "./GoalHistory";
 import type { Goal, Squad } from "../../../shared/protocol";
@@ -21,15 +21,18 @@ interface Props {
   history?: Goal[];
   onAction(goalId: string, action: "pause" | "resume" | "stop"): void;
   onReply(goalId: string, text: string): void;
+  onAdd(goalId: string, text: string): void;
   /** 이 목표가 하위 작업인 분업. 하위 작업별 비용과 합계를 보여 준다. */
   squad?: Squad;
 }
 
 /** 채팅 위의 목표 띠: 한 줄 요약, 펼치면 비서의 판단 일지. */
-export function GoalBar({ goal, history = [], onAction, onReply, squad }: Props) {
+export function GoalBar({ goal, history = [], onAction, onReply, onAdd, squad }: Props) {
   const [open, setOpen] = useState(false);
   const [closed, setClosed] = useState(false);
   const [answer, setAnswer] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [more, setMore] = useState("");
   const finished = goal.status === "done" || goal.status === "stopped" || goal.status === "failed";
   if (closed && finished) return null;
   return (
@@ -44,6 +47,9 @@ export function GoalBar({ goal, history = [], onAction, onReply, squad }: Props)
         )}
         <span className="goal-num">지시 {goal.step}/{goal.maxSteps}</span>
         <span className="goal-num">${goal.costUsd.toFixed(2)}{goal.maxUsd !== undefined && ` / $${goal.maxUsd}`}{goal.costUnknown && " + 비용을 알 수 없음"}</span>
+        {!finished && (
+          <Button variant="ghost" size="icon-xs" aria-label="목표에 추가" aria-expanded={adding} tooltip="목표에 추가(멈추지 않고 다음 판단부터 반영합니다)" onClick={() => setAdding(!adding)}><Plus /></Button>
+        )}
         {goal.status === "paused" ? (
           <Button variant="ghost" size="icon-xs" aria-label="재개" tooltip="재개" onClick={() => onAction(goal.id, "resume")}><Play /></Button>
         ) : !finished ? (
@@ -57,6 +63,27 @@ export function GoalBar({ goal, history = [], onAction, onReply, squad }: Props)
       </div>
       {goal.pauseReason && (goal.status === "paused" || goal.status === "failed") && <span className="goal-num">{goal.pauseReason}</span>}
       {squad && <SquadCost squad={squad} goals={history} />}
+      {adding && !finished && (
+        <form
+          className="goal-add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!more.trim()) return;
+            onAdd(goal.id, more.trim());
+            setMore("");
+          }}
+        >
+          <input autoFocus aria-label="목표에 추가할 일" placeholder="이것도 해 주세요" maxLength={2000} value={more} onChange={(e) => setMore(e.target.value)} />
+          <Button type="submit" size="xs" disabled={!more.trim()}>추가</Button>
+        </form>
+      )}
+      {!!goal.added?.length && (
+        <ul className="goal-added" aria-label="추가한 목표">
+          {goal.added.map((a, i) => (
+            <li key={i} title={a}>+ {a}</li>
+          ))}
+        </ul>
+      )}
       {goal.status === "waiting-user" && (
         <div className="goal-ask">
           {goal.question ? (

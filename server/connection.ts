@@ -270,6 +270,8 @@ export class Connection {
   private harnessId?: string;
   /** 이미 돌린 예약(워크스페이스·스킬·분). 같은 분에 두 번 돌지 않게 한다. */
   private scheduled = new Set<string>();
+  /** 닫는 중인 채팅(tkey). 같은 id로 다시 열 때 늦게 끝난 닫기가 새 채팅을 닫지 않게 기다린다. */
+  private closingChats = new Map<string, Promise<void>>();
   /** 승인 필요 알림을 이미 보낸 스킬 지문. 같은 내용으로는 30초마다 반복해 알리지 않는다. */
   private skillNotified = new Set<string>();
   private scheduleTimer: ReturnType<typeof setInterval>;
@@ -934,6 +936,7 @@ export class Connection {
         if ([msg.base, msg.label].some((v) => v !== undefined && typeof v !== "string")) throw new Error("worktree 요청이 올바르지 않습니다");
         if (msg.base !== undefined && (!msg.worktree || msg.branch !== undefined)) throw new Error("기준 가지는 새 worktree를 만들 때만 고를 수 있습니다");
         if (origin === "phone" && msg.settings) this.checkModel(msg.harness, msg.settings);
+        await this.closingChats.get(this.tkey(this.requireWorkspace(msg.workspaceId).id, msg.chatId ?? DEFAULT_CHAT))?.catch(() => {});
         await this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork, msg.branch, msg.fromTerm, origin, undefined, origin === "phone" ? (msg.settings ?? {}) : undefined, { base: msg.base, label: msg.label });
         return;
       case "chat.setup.retry": {
@@ -1065,8 +1068,14 @@ export class Connection {
       }
       case "chat.close": {
         const w = this.requireWorkspace(msg.workspaceId);
-        await this.goals?.chatClosed(w.id, msg.chatId ?? DEFAULT_CHAT);
-        return this.closeChat(w.id, msg.chatId ?? DEFAULT_CHAT);
+        const chatId = msg.chatId ?? DEFAULT_CHAT;
+        const key = this.tkey(w.id, chatId);
+        const closing = (async () => {
+          await this.goals?.chatClosed(w.id, chatId);
+          await this.closeChat(w.id, chatId);
+        })();
+        this.closingChats.set(key, closing);
+        return closing.finally(() => this.closingChats.delete(key));
       }
       case "chat.configure": {
         const w = this.requireWorkspace(msg.workspaceId);

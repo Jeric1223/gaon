@@ -81,7 +81,11 @@ function setup(harness = "claude") {
     await c.handle({ type: "chat.open", workspaceId: repo, chatId: "main", harness });
     await c.handle({ type: "goal.start", workspaceId: repo, chatId: "main", text: "목표" });
   };
-  return { c, sent, goal, squad, passReset, start, timers: () => timers.length };
+  /** 채팅이 다른 응답을 하는 중인 것처럼 만든다. 사용자가 보내면 예약이 취소되므로 상태를 직접 바꾼다. */
+  const busy = () => {
+    (c as unknown as { workspaces: Map<string, { chats: Map<string, { busy: boolean }> }> }).workspaces.get(repo)!.chats.get("main")!.busy = true;
+  };
+  return { c, sent, goal, squad, passReset, start, busy, timers: () => timers.length };
 }
 
 test("Claude 채팅의 목표는 리셋 뒤에 재개해 끝난다", async () => {
@@ -99,6 +103,18 @@ test("Claude가 아닌 에이전트의 작업 턴 한도는 예약하지 않는�
   await until(() => t.goal()?.status === "paused");
   await Bun.sleep(20);
   expect([t.goal()?.resumeAt, t.timers()]).toEqual([undefined, 0]);
+  await t.c.close();
+});
+
+test("리셋 때 채팅이 응답 중이면 재개하지 않고 이유를 남긴다", async () => {
+  const t = setup();
+  await t.start();
+  await until(() => t.goal()?.resumeAt !== undefined);
+  t.busy();
+  t.passReset();
+  await until(() => !!t.goal()?.pauseReason?.startsWith("자동 재개하지 못했습니다"));
+  expect(t.goal()).toMatchObject({ status: "paused", pauseReason: "자동 재개하지 못했습니다: 응답이 끝난 뒤에 재개해 주세요" });
+  expect(t.goal()?.resumeAt).toBeUndefined();
   await t.c.close();
 });
 

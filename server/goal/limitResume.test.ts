@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Goal, Squad, UsageLimits } from "../../shared/protocol";
-import type { GoalLimits } from "../chief/limits";
+import { GoalLimits } from "../chief/limits";
 import type { Decision } from "./judge";
 import { RECHECK_MS, RESUME_AFTER_MS, resetAt, type Clock } from "./limitResume";
 import { GoalRunner, type GoalHost, type TurnResult } from "./runner";
@@ -65,7 +65,7 @@ function setup(o: { usage?: Array<UsageLimits | null>; turns?: TurnResult[]; res
   };
   const store = new GoalStore();
   const runner = new GoalRunner(store, async () => ({ decision: decisions.shift(), costUsd: 0.1 }), host, time.clock.now, o.limits, time.clock);
-  const start = () => runner.start({ text: "목표", workspaceId: "/w", chatId: "main", cwd: "/w" });
+  const start = (over: { chatId?: string; maxUsd?: number } = {}) => runner.start({ text: "목표", workspaceId: "/w", chatId: "main", cwd: "/w", ...over });
   const get = async () => (await runner.list("/w"))[0]!;
   const settle = (status: Goal["status"]) => until(async () => (await get()).status === status);
   const scheduled = () => until(async () => (await get()).resumeAt !== undefined);
@@ -75,6 +75,7 @@ function setup(o: { usage?: Array<UsageLimits | null>; turns?: TurnResult[]; res
 test("다 찬 창들 중 가장 늦은 리셋 시각, 모르거나 지났으면 없음", () => {
   const u: UsageLimits = { fiveHour: 100, weekly: 100, scoped: { label: "Opus", percent: 40 }, resets: { fiveHour: START + HOUR, weekly: START + 5 * HOUR, scoped: START + 9 * HOUR } };
   expect(resetAt(u, START)).toBe(START + 5 * HOUR);
+  expect(resetAt({ ...u, scoped: { label: "Opus", percent: 100 } }, START)).toBe(START + 9 * HOUR);
   expect(resetAt({ fiveHour: 99, resets: { fiveHour: START + HOUR } }, START)).toBeUndefined();
   expect(resetAt({ fiveHour: 100 }, START)).toBeUndefined();
   expect(resetAt({ fiveHour: 100, weekly: 100, resets: { fiveHour: START + HOUR } }, START)).toBeUndefined();
@@ -186,27 +187,90 @@ test("다른 창에서 일시정지해 예정 시각이 지워지면 재개하�
   expect(await t.get()).toMatchObject({ status: "paused", pauseReason: "일시정지" });
 });
 
-test("자동 재개가 상한이나 채팅 확인에 막히면 이유를 남기고 멈춘다", async () => {
-  let open = false;
-  const limits = {
-    lock: <T>(fn: () => Promise<T>) => fn(),
-    refusal: async () => (open ? "하루 비용 상한" : undefined),
-    stopReason: async () => undefined,
-    spend: async () => {},
-  } as unknown as GoalLimits;
-  const a = setup({ limits });
-  await a.start();
-  await a.scheduled();
-  open = true;
-  await a.advance(2 * HOUR);
-  await until(async () => (await a.get()).pauseReason === "자동 재개하지 못했습니다: 하루 비용 상한");
+test("사용량 조회가 실패하면 예약하지 않고 멈춘 채 둔다", async () => {
+  const t = setup();
+  let asked = 0;
+  t.host.usage = async () => {
+    asked++;
+    throw new Error("조회 실패");
+  };
+  await t.start();
+  await t.settle("paused");
+  await t.advance(24 * HOUR);
+  expect(await t.get()).toMatchObject({ status: "paused", pauseReason: "사용량 한도" });
+  expect([(await t.get()).resumeAt, asked, t.timers.size]).toEqual([undefined, 1, 0]);
+});
 
-  const b = setup({ resume: async () => { throw new Error("응답이 끝난 뒤에 재개해 주세요"); } });
-  await b.start();
-  await b.scheduled();
-  await b.advance(2 * HOUR);
-  expect(await b.get()).toMatchObject({ status: "paused", pauseReason: "자동 재개하지 못했습니다: 응답이 끝난 뒤에 재개해 주세요" });
-  expect((await b.get()).resumeAt).toBeUndefined();
+test("리셋 시각이 이미 지났으면 한 번만 더 묻고 반복하지 않는다", async () => {
+  const t = setup({ usage: [full(START - 1)] });
+  await t.start();
+  await t.settle("paused");
+  await t.advance(RECHECK_MS);
+  await t.advance(24 * HOUR);
+  expect([(await t.get()).status, (await t.get()).resumeAt, t.asked.length, t.timers.size]).toEqual(["paused", undefined, 2, 0]);
+});
+
+test("재개해서 또 걸렸는데 시각이 그대로(지남)면 다시 예약하지 않는다", async () => {
+  const t = setup({ usage: [full()], turns: [limit, limit, limit] });
+  await t.start();
+  await t.scheduled();
+  await t.advance(HOUR + RESUME_AFTER_MS);
+  await t.advance(24 * HOUR);
+  // 처음 한 번, 재개 뒤 한 번과 그 재확인. 작업 턴은 두 번만 돌았다.
+  expect([(await t.get()).step, t.asked.length, t.timers.size]).toEqual([2, 3, 0]);
+  expect(await t.get()).toMatchObject({ status: "paused", pauseReason: "사용량 한도" });
+});
+
+test("시각을 알아내는 중에 closeAll하면 뒤늦은 답으로 예약하지 않는다", async () => {
+  const t = setup();
+  let release!: (u: UsageLimits) => void;
+  let asked = false;
+  t.host.usage = () => ((asked = true), new Promise((r) => (release = r)));
+  await t.start();
+  await until(() => asked);
+  await t.settle("paused");
+  await t.runner.closeAll("연결 끊김");
+  release(full());
+  await rest();
+  expect([(await t.get()).resumeAt, t.timers.size]).toEqual([undefined, 0]);
+});
+
+test("자동 재개: 목표의 비용 상한에 닿았으면 지시 없이 멈춘다", async () => {
+  const t = setup({ turns: [{ reply: "", error: "limit", costUsd: 1 }] });
+  await t.start({ maxUsd: 0.5 });
+  await t.scheduled();
+  await t.advance(2 * HOUR);
+  await until(async () => (await t.get()).pauseReason === "비용 상한");
+  expect([(await t.get()).status, (await t.get()).step]).toEqual(["paused", 1]);
+});
+
+test("자동 재개: 하루 비용 상한에 막히면 이유를 남기고 멈춘다", async () => {
+  const limits = new GoalLimits(undefined);
+  await limits.setSettings({ maxConcurrent: 3, dailyUsd: 10 });
+  const t = setup({ limits });
+  await t.start();
+  await t.scheduled();
+  await limits.spend(10);
+  await t.advance(2 * HOUR);
+  await until(async () => !!(await t.get()).pauseReason?.startsWith("자동 재개하지 못했습니다:"));
+  expect((await t.get()).pauseReason).toContain("하루");
+  expect([(await t.get()).status, (await t.get()).resumeAt, (await t.get()).step]).toEqual(["paused", undefined, 1]);
+});
+
+test("자동 재개: 같은 폴더에서 다른 목표가 돌면 이유를 남기고 멈춘다", async () => {
+  const limits = new GoalLimits(undefined);
+  await limits.setSettings({ maxConcurrent: 3, dailyUsd: 10 });
+  const t = setup({ limits });
+  await t.start();
+  await t.scheduled();
+  // 비서의 목표가 같은 폴더에서 끝나지 않는 턴을 돈다.
+  t.host.instruct = () => new Promise<TurnResult>(() => {});
+  await t.start({ chatId: "chief-1" });
+  await until(async () => (await t.runner.list("/w"))[1]?.status === "running");
+  await t.advance(2 * HOUR);
+  await until(async () => !!(await t.get()).pauseReason?.startsWith("자동 재개하지 못했습니다:"));
+  expect((await t.get()).pauseReason).toContain("이 폴더에서 이미 도는 목표");
+  expect((await t.get()).status).toBe("paused");
 });
 
 test("앱을 다시 켜면 예정 시각을 지워 읽는다", async () => {

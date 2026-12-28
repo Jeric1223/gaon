@@ -1,14 +1,16 @@
 // 03의 7번: gh 없음·로그인 전·원격 없음·뒤처진 가지에서 각각 어떤 할 일이 나오는지.
-// gh를 끼워 넣지 않고 실제 실행기를 쓴다. PATH에는 가짜 gh(또는 아무것도)와 /usr/bin·/bin만 둔다.
+// gh를 끼워 넣지 않고 실제 실행기를 쓴다. PATH에는 가짜 gh(또는 아무것도)와 진짜 git 폴더·/usr/bin·/bin만 둔다.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ClientMsg, ServerMsg } from "../shared/protocol";
+import { realGitDir } from "../scripts/realGit";
 import { Connection } from "./connection";
 import { ghError } from "./git/gh";
 import { commit, featureRepo, git } from "./git/prFixture";
 
 const PATH = process.env.PATH;
+const SYSTEM = [...realGitDir(), "/usr/bin", "/bin"].join(":");
 let repo: Awaited<ReturnType<typeof featureRepo>>;
 const opened: Connection[] = [];
 beforeEach(async () => void (repo = await featureRepo()));
@@ -19,7 +21,7 @@ afterEach(async () => {
 });
 afterAll(() => void (process.env.PATH = PATH));
 
-const noGh = () => void (process.env.PATH = "/usr/bin:/bin");
+const noGh = () => void (process.env.PATH = SYSTEM);
 /** stderr에 그대로 쓰고 실패하는 gh. */
 async function failingGh(stderr: string, code = 1) {
   const bin = path.join(repo.tmp, "bin");
@@ -27,7 +29,7 @@ async function failingGh(stderr: string, code = 1) {
   await writeFile(path.join(bin, "err"), stderr);
   await writeFile(path.join(bin, "gh"), `#!/bin/sh\ncat '${bin}/err' >&2\nexit ${code}\n`);
   await chmod(path.join(bin, "gh"), 0o755);
-  process.env.PATH = `${bin}:/usr/bin:/bin`;
+  process.env.PATH = `${bin}:${SYSTEM}`;
 }
 // gh가 실제로 내는 글(설치된 gh 실행 파일의 문자열에서 옮김).
 const LOGGED_OUT = "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n";

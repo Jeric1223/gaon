@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { ago } from "../ago";
 import { resumable } from "../slash";
-import { Activity, ChevronDown, FileDiff, Folder,FolderPlus, GitBranch, MessageSquare, Plus, ShieldAlert, X } from "lucide-react";
+import { Activity, ChevronDown, FileDiff, Folder,FolderPlus, MessageSquare, Pencil, Plus, ShieldAlert, X } from "lucide-react";
 import { cn } from "@/lib/class-names";
 import { useShallow } from "zustand/react/shallow";
 import { chatKey, useStore, type WorkspaceView } from "../store";
 import { workspaceAttention } from "../attention";
-import { chatGroups, workspaceSummary } from "../chatGroups";
+import { chatGroups, workspaceSummary, type ChatGroup } from "../chatGroups";
 import { StatusDot } from "./StatusDot";
 import { WorktreeDialog } from "./WorktreeDialog";
 import { WorktreeSetupDialog } from "./WorktreeSetupDialog";
@@ -200,20 +200,77 @@ function ActiveCard({ w }: { w: WorkspaceView }) {
   );
 }
 
+/** worktree 묶음 머리: 윗줄은 이름(없으면 가지), 아랫줄은 가지. 누르면 그 묶음의 채팅으로 가고, 없으면 거기서 새 채팅을 연다. */
+function GroupHead({ w, group }: { w: WorkspaceView; group: ChatGroup }) {
+  const { selectChat, newChat, renameWorktree } = useStore();
+  const base = useStore((s) => s.git[w.id]?.branch);
+  const [editing, setEditing] = useState(false);
+  const name = group.worktree;
+  const branch = name ? group.branch ?? `gaon/${name}` : base;
+  const title = name ? group.label ?? branch : base ?? "기본";
+  // 채팅 상태는 급한 것부터(승인 대기 > 응답 중 > 안 읽음 > 완료) 하나만 보인다.
+  const status = (["waiting", "working", "unread", "done"] as const).find((x) => group.chats.some((c) => c.status === x));
+  const open = () => {
+    const first = group.chats.find((c) => c.id === w.activeChat) ?? group.chats[0];
+    if (first) selectChat(first.id);
+    else newChat(name ? { worktree: name, untrusted: group.untrusted } : undefined);
+  };
+  return (
+    <div className="group/wt flex min-w-0 items-start gap-2 rounded-md px-2 py-1 hover:bg-foreground/6">
+      <span className="grid h-5 w-2 shrink-0 place-items-center">
+        {status ? <StatusDot status={status} /> : <span className="size-2 rounded-full bg-foreground/20" />}
+      </span>
+      {editing && name ? (
+        <input
+          autoFocus
+          aria-label="worktree 이름"
+          placeholder="비우면 가지 이름을 씁니다"
+          defaultValue={group.label ?? ""}
+          className="h-7 min-w-0 flex-1 rounded-md border border-foreground/20 bg-transparent px-2 text-sm"
+          onFocus={(e) => e.currentTarget.select()}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") e.currentTarget.blur();
+            if (e.key === "Escape") setEditing(false);
+          }}
+          onBlur={(e) => {
+            if (e.currentTarget.value !== (group.label ?? "")) renameWorktree(name, e.currentTarget.value);
+            setEditing(false);
+          }}
+        />
+      ) : (
+        <button data-slot="wt-row" className="flex min-w-0 flex-1 flex-col text-left" title={branch} onClick={open} onKeyDown={(e) => name && e.key === "F2" && setEditing(true)}>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-sm font-medium">{title}</span>
+            {!name && base && <span className="shrink-0 rounded bg-muted px-1 text-xs text-muted-foreground">기본</span>}
+          </span>
+          {branch && <span className="truncate text-xs text-muted-foreground">{branch}</span>}
+        </button>
+      )}
+      {name && !editing && (
+        <button className="invisible grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-foreground/8 hover:text-foreground group-hover/wt:visible focus-visible:visible" aria-label={`${title} 이름 바꾸기`} title="이름 바꾸기 (F2)" onClick={() => setEditing(true)}>
+          <Pencil className="size-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 // Orca처럼 프로젝트 아래에 worktree 묶음, 그 아래에 채팅 행을 둔다. 기본 묶음은 폴더 자체.
 function ChatTree({ w }: { w: WorkspaceView }) {
   const state = useStore();
   const groups = chatGroups(state, w);
   const [renaming, setRenaming] = useState<string | null>(null);
+  // 채팅이 없는 worktree와 붙인 이름은 서버 목록에 있다. worktree 채팅이 열리면(가지가 생기면) 다시 읽는다.
+  const opened = groups.filter((g) => g.chats.length > 0).map((g) => `${g.worktree ?? ""}:${g.branch ?? ""}`).join("\n");
+  useEffect(() => {
+    state.loadWorktrees(w.id);
+  }, [w.id, opened, state.connected]);
   return (
     <div className="mt-2 flex flex-col gap-1.5 border-t border-foreground/8 pt-2">
       {groups.map((g) => (
         <div key={g.worktree ?? ""} className="flex flex-col gap-0.5">
-          <div className="flex h-5 items-center gap-1.5 px-1 text-xs font-semibold text-muted-foreground" title={g.branch}>
-            <GitBranch className="size-3.5 shrink-0" />
-            <span className="truncate">{g.worktree ? g.branch ?? g.worktree : g.branch ?? "기본"}</span>
-            {!g.worktree && g.branch && <span className="rounded bg-muted px-1 text-xs font-normal">기본</span>}
-          </div>
+          <GroupHead w={w} group={g} />
           {g.chats.map((c) => c.id === renaming ? (
             <input
               key={c.id}
@@ -221,7 +278,7 @@ function ChatTree({ w }: { w: WorkspaceView }) {
               aria-label="채팅 이름"
               placeholder="비우면 첫 메시지를 씁니다"
               defaultValue={c.title}
-              className="h-7 min-w-0 rounded-md border border-foreground/20 bg-transparent px-2 text-xs"
+              className="ml-4 h-7 min-w-0 rounded-md border border-foreground/20 bg-transparent px-2 text-xs"
               onFocus={(e) => e.currentTarget.select()}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
@@ -238,7 +295,7 @@ function ChatTree({ w }: { w: WorkspaceView }) {
             <button
               key={c.id}
               data-slot="chat-row"
-              className={cn("flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs hover:bg-foreground/6", c.id === w.activeChat && "bg-foreground/8 font-medium")}
+              className={cn("ml-4 flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs hover:bg-foreground/6", c.id === w.activeChat && "bg-foreground/8 font-medium")}
               title="두 번 누르거나 F2로 이름 바꾸기"
               onClick={() => state.selectChat(c.id)}
               onDoubleClick={() => setRenaming(c.id)}

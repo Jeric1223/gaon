@@ -7,6 +7,8 @@ export interface WorktreeTarget {
   name: string;
   branch?: string;
   dirty: boolean;
+  label?: string;
+  untrusted?: true;
   /** 이 worktree에서 열린 채팅. 없으면 고를 때 새로 연다. */
   chatId?: string;
 }
@@ -25,7 +27,7 @@ export function worktreeTargets(s: Pick<State, "workspaces" | "activeWorkspace" 
     const list = s.worktrees[w.id]?.list ?? [];
     const known = new Set(list.map((x) => x.name));
     const targets: WorktreeTarget[] = [
-      ...list.map((x) => ({ workspaceId: w.id, folder, name: x.name, branch: x.branch, dirty: x.dirty, ...(open.has(x.name) ? { chatId: open.get(x.name)! } : {}) })),
+      ...list.map((x) => ({ workspaceId: w.id, folder, name: x.name, branch: x.branch, dirty: x.dirty, ...(x.label ? { label: x.label } : {}), ...(x.untrusted ? { untrusted: x.untrusted } : {}), ...(open.has(x.name) ? { chatId: open.get(x.name)! } : {}) })),
       ...[...open].filter(([name]) => !known.has(name)).map(([name, chatId]) => ({ workspaceId: w.id, folder, name, branch: s.chats[chatKey(w.id, chatId)]?.worktree?.branch, dirty: false, chatId })),
     ];
     return [...targets.filter((t) => t.chatId), ...targets.filter((t) => !t.chatId)];
@@ -37,5 +39,5 @@ export function jumpToWorktree(t: WorktreeTarget): void {
   const s = useStore.getState();
   s.selectWorkspace(t.workspaceId);
   if (t.chatId) s.selectChat(t.chatId);
-  else useStore.getState().newChat({ worktree: t.name });
+  else useStore.getState().newChat({ worktree: t.name, ...(t.untrusted ? { untrusted: true } : {}) });
 }

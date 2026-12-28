@@ -65,3 +65,13 @@ test("작업 현황은 변경 파일 수와 목표 비용 합계이고, 없으�
   const cut = reduce(s, { type: "git", workspaceId: "/w", status: { branch: "m", ahead: 0, behind: 0, files, truncated: true } });
   expect(workspaceSummary(cut, "/w").changed).toBe("2+");
 });
+
+test("채팅이 없는 worktree도 묶음으로 보이고, 붙인 이름과 가지가 실린다", () => {
+  const s = reduce(initialState(), {
+    type: "worktrees",
+    workspaceId: "/w",
+    list: [{ name: "ab12", branch: "gaon/ab12", path: "/wt/ab12", dirty: false, label: "연동건", untrusted: true }],
+  });
+  const w = { id: "/w", chats: [] } as unknown as Parameters<typeof chatGroups>[1];
+  expect(chatGroups(s, w)).toEqual([{ chats: [] }, { worktree: "ab12", branch: "gaon/ab12", label: "연동건", untrusted: true, chats: [] }]);
+});

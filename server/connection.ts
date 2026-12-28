@@ -31,7 +31,7 @@ import { exec } from "./git/status";
 import { compareOrMerge, worktreeTarget } from "./compareMerge";
 import { headOf, isPrepared, prepare, preparingIn, sha } from "./worktreePrepare";
 import { SetupStore } from "./worktreeSetup";
-import { ensureWorktree, listBranches, listWorktrees, removeWorktree, worktreeCwd } from "./git/worktree";
+import { ensureWorktree, listBranches, listWorktrees, removeWorktree, renameWorktree, worktreeCwd } from "./git/worktree";
 import { loadPack } from "./packs/loader";
 import { createPackReader, type Connect, type PackReader } from "./packs/reader";
 import { startRecords, type RecordClock } from "./packs/records";
@@ -922,8 +922,10 @@ export class Connection {
         this.harnessId = msg.harness;
         if (msg.fork && (msg.harness !== "claude" || !msg.resume)) throw new Error("대화 갈라지기는 Claude 채팅의 지난 세션에서만 됩니다");
         if (msg.branch !== undefined && !msg.worktree) throw new Error("가지를 고르면 worktree 이름도 줘야 합니다");
+        if ([msg.base, msg.label].some((v) => v !== undefined && typeof v !== "string")) throw new Error("worktree 요청이 올바르지 않습니다");
+        if (msg.base !== undefined && (!msg.worktree || msg.branch !== undefined)) throw new Error("기준 가지는 새 worktree를 만들 때만 고를 수 있습니다");
         if (origin === "phone" && msg.settings) this.checkModel(msg.harness, msg.settings);
-        await this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork, msg.branch, msg.fromTerm, origin, undefined, origin === "phone" ? (msg.settings ?? {}) : undefined);
+        await this.openChat(msg.harness, msg.workspaceId, msg.chatId ?? DEFAULT_CHAT, msg.resume, msg.worktree, msg.fork, msg.branch, msg.fromTerm, origin, undefined, origin === "phone" ? (msg.settings ?? {}) : undefined, { base: msg.base, label: msg.label });
         return;
       case "chat.setup.retry": {
         if (origin === "phone") throw new Error("worktree 준비는 맥에서 해 주세요");
@@ -1171,6 +1173,16 @@ export class Connection {
         this.send({ type: "branches", workspaceId: w.id, list: await listBranches(w.ws.dir) });
         return;
       }
+      case "worktree.rename": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        if (typeof msg.name !== "string" || typeof msg.label !== "string") throw new Error("worktree 이름 바꾸기 요청이 올바르지 않습니다");
+        const root = this.deps.worktreeRoot;
+        const error = !root ? "worktree 폴더가 정해지지 않았습니다" : await renameWorktree(w.ws.dir, root, msg.name, msg.label).then(
+          () => undefined,
+          (e: Error) => e.message,
+        );
+        return this.sendWorktrees(w, error);
+      }
       case "worktree.remove": {
         const w = this.requireWorkspace(msg.workspaceId);
         const error = await this.removeWorktreeIn(w, msg.name).then(
@@ -1388,7 +1400,7 @@ export class Connection {
     this.send({ type: "secrets", workspaceId, packId: pack.manifest.id, names });
   }
 
-  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true, branch?: string, fromTerm?: string, origin?: "phone", answer?: SetupAnswer, phone?: { model?: string; effort?: string }): Promise<{ setupFailed: string } | void> {
+  private async openChat(harness: string, workspaceId: string | undefined, chatId: string, resume?: string, worktree?: string, fork?: true, branch?: string, fromTerm?: string, origin?: "phone", answer?: SetupAnswer, phone?: { model?: string; effort?: string }, fresh?: { base?: string; label?: string }): Promise<{ setupFailed: string } | void> {
     const w = this.requireWorkspace(workspaceId);
     const { ws } = w;
     if (w.loading) await w.loading;
@@ -1397,7 +1409,7 @@ export class Connection {
     if (chatOnly && worktree) throw new Error("일반 채팅에서는 worktree를 쓸 수 없습니다");
     // worktree 채팅은 저장소의 별도 작업 폴더에서 돌아 다른 채팅의 변경과 섞이지 않는다.
     if (worktree && !this.deps.worktreeRoot) throw new Error("worktree 폴더가 정해지지 않아 worktree 채팅을 열 수 없습니다");
-    const wt = worktree ? await ensureWorktree(ws.dir, this.deps.worktreeRoot!, worktree, branch) : undefined;
+    const wt = worktree ? await ensureWorktree(ws.dir, this.deps.worktreeRoot!, worktree, branch, fresh) : undefined;
     const cwd = wt?.cwd ?? ws.dir;
     // 폰 요청으로는 맥에서 준비 명령이 시작되지 않는다. 열려 있던 채팅을 닫기 전에 거절한다.
     if (wt && origin === "phone") {
@@ -1406,7 +1418,7 @@ export class Connection {
     }
     await this.closeChat(w.id, chatId);
     this.transcripts.delete(this.tkey(w.id, chatId));
-    let fresh = false;
+    let lostSession = false;
     if (fromTerm !== undefined) {
       // 한 세션을 터미널과 채팅이 동시에 쓰지 않게, 터미널의 claude가 끝난 뒤에 잇는다.
       await this.termOpening.get(fromTerm);
@@ -1414,7 +1426,7 @@ export class Connection {
       // 터미널에서 한마디도 하지 않았으면 이어 열 기록이 없다. 그대로 이으면 첫 메시지가 실패한다.
       if (resume && this.deps.history?.has && !(await this.deps.history.has(cwd, resume))) {
         resume = undefined;
-        fresh = true;
+        lostSession = true;
       }
     }
 
@@ -1499,7 +1511,7 @@ export class Connection {
       const past = await this.deps.history?.read(cwd, resume, MAKER_INSTRUCTION);
       if (past) this.send({ type: "chat.transcript", workspaceId: w.id, chatId, items: past.items });
     }
-    this.send({ type: "chat.ready", workspaceId: w.id, chatId, ...(wt ? { worktree: wt } : {}), ...(fresh ? { fresh: true as const } : {}) });
+    this.send({ type: "chat.ready", workspaceId: w.id, chatId, ...(wt ? { worktree: wt } : {}), ...(lostSession ? { fresh: true as const } : {}) });
     // 폰이 연 채팅의 에이전트와 모델을 맥 화면은 모른다.
     if (phone) this.phoneSettings(w.id, chatId, opened, phone);
     const options = await session.options?.();

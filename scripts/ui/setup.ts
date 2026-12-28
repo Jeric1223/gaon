@@ -79,6 +79,9 @@ async function prepareCheck(run: Run, page: Page): Promise<void> {
   const item = `[...document.querySelectorAll('[role="option"]')].find((e) => e.textContent.includes('새 채팅 (worktree)'))`;
   await page.waitFor(`${item} && ${dialog}.getAnimations({ subtree: true }).every((a) => a.playState === 'finished')`, "명령 팔레트");
   await page.click(item, "새 채팅 (worktree)");
+  const create = `[...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === '만들기' && !b.disabled)`;
+  await page.waitFor(`${create} && ${dialog}.getAnimations({ subtree: true }).every((a) => a.playState === 'finished')`, "새 worktree 창");
+  await page.click(create, "만들기");
   await page.waitFor(`${card}?.getAttribute('role') === 'alert' && ${card}.checkVisibility()`, "준비 실패", 20_000);
   expect(await page.eval<boolean>(`${card}.textContent.includes('종료 코드 1') && ${card}.querySelector('pre').textContent.includes('설치하는 중') && !${composer(0)}`), "준비가 실패하면 이유와 출력이 보이고 채팅은 열리지 않음");
 

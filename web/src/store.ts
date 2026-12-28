@@ -1173,7 +1173,7 @@ interface Actions {
   /** worktree: 저장소의 새 git worktree(가지 gaon/<이름>)에서 연다. */
   /** worktree: true면 새 이름으로, 문자열이면 그 이름의 worktree를 다시 써서 연다. */
   /** branch: worktree를 새 가지 대신 이 가지로 만든다(worktree 이름과 같이). */
-  newChat(opts?: { worktree?: boolean | string; harness?: string; branch?: string }): void;
+  newChat(opts?: { worktree?: boolean | string; harness?: string; branch?: string; base?: string; label?: string; untrusted?: boolean }): void;
   /** 이 채팅(기본은 활성 채팅)의 대화를 갈라 새 탭으로 연다. Claude 채팅만. */
   forkChat(chatId?: string): void;
   /** 채팅 탭을 같은 세션의 Claude 터미널로 본다. Claude 채팅만. */
@@ -1202,6 +1202,8 @@ interface Actions {
   loadBranches(): void;
   /** 활성 워크스페이스의 worktree 폴더를 지운다(가지는 남는다). */
   removeWorktree(name: string): void;
+  /** 활성 워크스페이스의 worktree 화면 이름을 바꾼다(가지는 그대로). */
+  renameWorktree(name: string, label: string): void;
   /** 활성 워크스페이스의 지난 세션 내용을 찾는다. 빈 글이면 결과를 지운다. */
   searchHistory(query: string): void;
   /** 활성 워크스페이스의 / 메뉴 항목을 받는다. */
@@ -1531,8 +1533,8 @@ export const useStore = create<State & Actions>((set, get) => {
       const chatId = `c${++chatSeq}`;
       // chatId는 실행마다 c1부터 다시 세므로, 지난 실행의 worktree를 엉뚱하게 이어 쓰지 않게 이름은 따로 무작위로 만든다.
       const worktree = typeof opts?.worktree === "string" ? opts.worktree : opts?.worktree ? crypto.randomUUID().slice(0, 8) : undefined;
-      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, harness, settings: defaultSettings(harness, { untrusted: !!opts?.branch }), ...(worktree ? { worktree } : {}) });
-      socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, ...(worktree ? { worktree, ...(opts?.branch ? { branch: opts.branch } : {}) } : {}) });
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, harness, settings: defaultSettings(harness, { untrusted: !!(opts?.branch || opts?.base || opts?.untrusted) }), ...(worktree ? { worktree } : {}) });
+      socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, ...(worktree ? { worktree, ...(opts?.branch ? { branch: opts.branch } : {}), ...(opts?.base ? { base: opts.base } : {}), ...(opts?.label ? { label: opts.label } : {}) } : {}) });
     },
     forkChat(chatId) {
       const w = activeWorkspaceView(get());
@@ -1786,6 +1788,10 @@ export const useStore = create<State & Actions>((set, get) => {
     removeWorktree(name) {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "worktree.remove", workspaceId: w.id, name });
+    },
+    renameWorktree(name, label) {
+      const w = activeWorkspaceView(get());
+      if (w) socket?.send({ type: "worktree.rename", workspaceId: w.id, name, label });
     },
     searchHistory(query) {
       const w = activeWorkspaceView(get());

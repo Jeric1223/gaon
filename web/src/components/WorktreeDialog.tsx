@@ -33,7 +33,7 @@ export function WorktreeDialog() {
           <ul className="flex max-h-72 flex-col gap-1 overflow-y-auto">
             {state?.list.map((w) => (
               <li key={w.name} className="flex items-center gap-2 text-sm">
-                <span className="min-w-0 flex-1 truncate" title={w.path}>{w.branch || w.name}</span>
+                <span className="min-w-0 flex-1 truncate" title={w.path}>{w.label ? `${w.label} (${w.branch || w.name})` : w.branch || w.name}</span>
                 {w.dirty ? (
                   <span className="shrink-0 text-xs text-status-warning">커밋 안 한 변경 있음</span>
                 ) : confirming === w.name ? (

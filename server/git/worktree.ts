@@ -15,11 +15,12 @@ const hasRef = (top: string, ref: string) => exec(top, ["rev-parse", "--verify",
  * 채팅 하나가 쓸 worktree를 <root>/<저장소 이름>/<name>에 만들고(가지 gaon/<name>), 그 안에서 워크스페이스에 해당하는 폴더를 돌려준다.
  * branch를 주면 새 가지 대신 그 가지(로컬, 또는 원격만 있으면 추적 로컬 가지를 만들어)를 꺼낸다.
  * 이미 있으면 그대로 쓴다. 채팅을 닫아도 지우지 않는다(지우는 것은 removeWorktree).
+ * fresh는 새 가지를 만들 때만 쓴다: base는 갈라 낼 기준 가지(없으면 지금 폴더의 HEAD), label은 화면에 보일 이름.
  */
-export async function ensureWorktree(dir: string, root: string, name: string, branch?: string): Promise<{ cwd: string; branch: string; trusted: boolean }> {
+export async function ensureWorktree(dir: string, root: string, name: string, branch?: string, fresh?: { base?: string; label?: string }): Promise<{ cwd: string; branch: string; trusted: boolean }> {
   // 같은 worktree를 동시에 열면 둘 다 만들려다 하나가 실패하므로 차례로 한다.
   const key = `${root}\0${name}`;
-  const next = (creating.get(key) ?? Promise.resolve()).catch(() => {}).then(() => createWorktree(dir, root, name, branch));
+  const next = (creating.get(key) ?? Promise.resolve()).catch(() => {}).then(() => createWorktree(dir, root, name, branch, fresh));
   creating.set(key, next);
   try {
     return await next;
@@ -30,7 +31,7 @@ export async function ensureWorktree(dir: string, root: string, name: string, br
 
 const creating = new Map<string, Promise<unknown>>();
 
-async function createWorktree(dir: string, root: string, name: string, branch?: string): Promise<{ cwd: string; branch: string; trusted: boolean }> {
+async function createWorktree(dir: string, root: string, name: string, branch?: string, fresh?: { base?: string; label?: string }): Promise<{ cwd: string; branch: string; trusted: boolean }> {
   if (!NAME.test(name)) throw new Error(`worktree 이름으로 쓸 수 없습니다: ${name}`);
   const top = (await exec(dir, ["rev-parse", "--show-toplevel"]).catch(() => "")).trim();
   if (!top) throw new Error(`git 저장소가 아니라 worktree를 만들 수 없습니다: ${dir}`);
@@ -67,9 +68,22 @@ async function createWorktree(dir: string, root: string, name: string, branch?: 
     await markOrigin(wt, "branch");
     return { cwd, branch: own, trusted: false };
   }
-  await exec(top, ["worktree", "add", "-b", own, wt, "HEAD"], {}, ADD_TIMEOUT);
-  await markOrigin(wt, "head");
-  return { cwd, branch: own, trusted: true };
+  const base = fresh?.base;
+  if (base === undefined) {
+    await exec(top, ["worktree", "add", "-b", own, wt, "HEAD"], {}, ADD_TIMEOUT);
+    await markOrigin(wt, "head");
+  } else {
+    // 전체 ref 이름으로 넘겨 옵션이나 커밋 식(main~1 등)으로 읽히지 않게, 있는 가지만 받는다.
+    // rev-parse는 main~1 같은 식도 통과시키므로 show-ref로 확인한다.
+    const isRef = (r: string) => exec(top, ["show-ref", "--verify", "--quiet", r]).then(() => true, () => false);
+    const ref = (await isRef(`refs/heads/${base}`)) ? `refs/heads/${base}` : (await isRef(`refs/remotes/${base}`)) ? `refs/remotes/${base}` : undefined;
+    if (!ref) throw new Error(`기준 가지를 찾을 수 없습니다: ${base}`);
+    // 고른 가지의 내용이므로 믿지 않는다. --no-track: 원격 기준이어도 새 가지가 그 원격 가지를 따라가지 않는다.
+    await exec(top, ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--no-track", "-b", own, wt, ref], {}, ADD_TIMEOUT);
+    await markOrigin(wt, "branch");
+  }
+  if (fresh?.label) await writeLabel(wt, fresh.label);
+  return { cwd, branch: own, trusted: base === undefined };
 }
 
 /**
@@ -81,6 +95,23 @@ const adminDir = async (wt: string) => (await exec(wt, ["rev-parse", "--absolute
 
 async function markOrigin(wt: string, origin: "head" | "branch"): Promise<void> {
   await writeFile(path.join(await adminDir(wt), ORIGIN), origin);
+}
+
+/** 화면에 보일 이름. 가지·폴더 이름은 바꾸지 않는다. 표시와 같은 git 관리 폴더에 두어 worktree를 지우면 함께 사라진다. */
+const LABEL = "gaon-label";
+export const LABEL_MAX = 60;
+
+async function writeLabel(wt: string, label: string): Promise<void> {
+  await writeFile(path.join(await adminDir(wt), LABEL), label.replace(/\s+/g, " ").trim().slice(0, LABEL_MAX));
+}
+
+const readLabel = async (wt: string) => (await readFile(path.join(await adminDir(wt), LABEL), "utf8").catch(() => "")).trim();
+
+/** 가온 worktree의 이름을 바꾼다. 빈 이름이면 다시 가지 이름으로 보인다. */
+export async function renameWorktree(dir: string, root: string, name: string, label: string): Promise<void> {
+  const wt = (await listWorktrees(dir, root)).find((w) => w.name === name);
+  if (!wt) throw new Error(`worktree를 찾을 수 없습니다: ${name}`);
+  await writeLabel(wt.path, label);
 }
 
 /**
@@ -130,6 +161,9 @@ export interface Worktree {
   path: string;
   /** 커밋하지 않은 변경(새 파일 포함)이 있다. */
   dirty: boolean;
+  label?: string;
+  /** 직접 고른 가지에서 만들었거나 다른 가지를 꺼낸 worktree. */
+  untrusted?: true;
 }
 
 /** 이 저장소의 worktree 중 가온이 <root>/<저장소 이름>/ 아래에 만든 것. */
@@ -145,7 +179,10 @@ export async function listWorktrees(dir: string, root: string): Promise<Worktree
     const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1] ?? "";
     // 상태를 읽지 못하면 지우지 않는 쪽으로 본다.
     const dirty = await exec(wt, ["status", "--porcelain"]).then((out) => out.trim() !== "", () => true);
-    found.push({ name: path.basename(wt), branch, path: wt, dirty });
+    const name = path.basename(wt);
+    const label = await readLabel(wt).catch(() => "");
+    const trusted = await trustedWorktree(wt, `gaon/${name}`);
+    found.push({ name, branch, path: wt, dirty, ...(label && { label }), ...(!trusted && { untrusted: true as const }) });
   }
   return found.sort((a, b) => a.name.localeCompare(b.name));
 }

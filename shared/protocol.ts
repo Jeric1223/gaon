@@ -413,7 +413,7 @@ export type ClientMsg =
   /** worktree: 이 이름의 git worktree(가지 gaon/<이름>)를 만들거나 다시 써서 그 안에서 채팅한다. 영소문자·숫자·하이픈. */
   /** fork: resume 세션을 그대로 잇지 않고 갈라 새 세션으로 연다(Claude만). */
   /** branch: worktree를 새 가지 대신 이 가지(로컬 또는 "origin/이름")로 만든다. worktree와 같이 준다. */
-  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string; worktree?: string; fork?: true; branch?: string; /** 터미널로 보던 세션을 채팅으로 연다. 이 터미널이 완전히 끝난 뒤에 연다. */ fromTerm?: string; /** 여는 채팅의 모델·추론 강도(폰). 맥 화면은 연 뒤에 chat.configure로 알린다. */ settings?: { model?: string; effort?: string } }
+  | { type: "chat.open"; harness: string; workspaceId?: string; chatId?: string; resume?: string; worktree?: string; fork?: true; branch?: string; /** 새 worktree 가지를 갈라 낼 기준 가지. 없으면 지금 폴더의 HEAD. worktree와 같이, branch 없이 준다. */ base?: string; /** 새 worktree의 화면 이름. */ label?: string; /** 터미널로 보던 세션을 채팅으로 연다. 이 터미널이 완전히 끝난 뒤에 연다. */ fromTerm?: string; /** 여는 채팅의 모델·추론 강도(폰). 맥 화면은 연 뒤에 chat.configure로 알린다. */ settings?: { model?: string; effort?: string } }
   /** images: Claude 채팅만 받는다. */
   | { type: "chat.send"; text: string; images?: ChatImage[]; workspaceId?: string; chatId?: string; /** 폰이 붙인 번호. 같은 번호는 한 번만 채팅에 넣는다. */ sendId?: string }
   | { type: "chat.interrupt"; workspaceId?: string; chatId?: string }
@@ -543,6 +543,8 @@ export type ClientMsg =
   | { type: "branch.list"; workspaceId: string }
   /** worktree 폴더를 지운다(가지는 남긴다). 커밋 안 한 변경이 있거나 채팅이 열려 있으면 거부한다. */
   | { type: "worktree.remove"; workspaceId: string; name: string }
+  /** 가온 worktree의 화면 이름을 바꾼다(가지·폴더는 그대로). 빈 label이면 가지 이름. 응답은 worktrees. */
+  | { type: "worktree.rename"; workspaceId: string; name: string; label: string }
   /**
    * 파일 탐색기. dir·path는 워크스페이스 기준("" = 루트, 폴더는 끝에 "/").
    * worktree를 주면 그 가온 worktree 안의 같은 자리를 본다(응답에도 같은 worktree가 실린다).
@@ -663,7 +665,7 @@ export type ServerMsg =
   /** worktree 채팅을 열기 전 준비의 진행. done이면 곧 chat.ready가 온다. skipped는 직접 고른 가지라 아무것도 하지 않은 것. */
   | { type: "chat.setup"; workspaceId: string; chatId: string; worktree: string; state: "ask" | "running" | "failed" | "skipped" | "done"; message?: string; output?: string; ask?: SetupAsk }
   | { type: "worktree.setup"; workspaceId: string; setup: WorktreeSetup; saved?: true; error?: string }
-  | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean }[]; error?: string }
+  | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean; label?: string; untrusted?: true }[]; error?: string }
   /** checkedOut: 이미 어느 worktree에 체크아웃돼 새로 꺼낼 수 없다. remote면 name이 "origin/이름". */
   | { type: "branches"; workspaceId: string; list: { name: string; remote: boolean; checkedOut: boolean }[] }
   /** git.push 결과. branch는 요청한 가지, done과 error 중 하나. */

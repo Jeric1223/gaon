@@ -26,14 +26,14 @@ export function WorktreeJump({ open, onOpenChange }: { open: boolean; onOpenChan
         {targets.map((t) => (
           <CommandItem
             key={`${t.workspaceId}\n${t.name}`}
-            value={`${t.name} ${t.branch ?? ""} ${t.folder} ${t.workspaceId}`}
+            value={`${t.label ?? ""} ${t.name} ${t.branch ?? ""} ${t.folder} ${t.workspaceId}`}
             onSelect={() => {
               onOpenChange(false);
               jumpToWorktree(t);
             }}
           >
             <GitBranch />
-            <span className="truncate">{t.name}</span>
+            <span className="truncate">{t.label ?? t.name}</span>
             {t.branch && <span className="truncate text-xs text-muted-foreground">{t.branch}</span>}
             <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
               {t.dirty && <span className="text-status-warning">변경 있음</span>}

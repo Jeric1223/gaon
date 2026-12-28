@@ -436,7 +436,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
           );
         })}
         </div>
-        <AddMenu ctx={ctx} paneId={paneId} onNewChat={newChatHere} />
+        <AddMenu ctx={ctx} paneId={paneId} onNewChat={newChatHere} onNewWorktree={() => { focus(workspaceId, paneId); useShellUi.getState().setNewWorktree(true); }} />
         <ViewToggle paneId={paneId} tab={current} />
         <div className="flex shrink-0 items-center">
           <Button variant="ghost-muted" size="icon-sm" aria-label="오른쪽으로 나누기" tooltip="오른쪽으로 나누기" onClick={() => split(workspaceId, paneId, "vertical")}><Columns2 /></Button>
@@ -623,7 +623,7 @@ function PackChips({ ctx, onPick }: { ctx: Ctx; onPick: (t: PaneTab) => void }) 
 }
 
 /** 이 칸에 채팅을 더하고 스킬·지난 세션을 연다. */
-function AddMenu({ ctx, paneId, onNewChat }: { ctx: Ctx; paneId: string; onNewChat: (opts?: { worktree?: boolean; harness?: string }) => void }) {
+function AddMenu({ ctx, paneId, onNewChat, onNewWorktree }: { ctx: Ctx; paneId: string; onNewChat: (opts?: { harness?: string }) => void; onNewWorktree: () => void }) {
   const { loadHistory, resumeSession } = useStore();
   const harnesses = chatHarnesses(useStore((s) => s.harnesses));
   const history = useStore((s) => s.history[ctx.workspaceId]);
@@ -645,7 +645,7 @@ function AddMenu({ ctx, paneId, onNewChat }: { ctx: Ctx; paneId: string; onNewCh
           <DropdownMenuItem onSelect={() => onNewChat()}><Plus />새 채팅</DropdownMenuItem>
           {!chatSpace && (
             <>
-              <DropdownMenuItem onSelect={() => onNewChat({ worktree: true })}><GitBranch />새 채팅 (worktree)</DropdownMenuItem>
+              <DropdownMenuItem onSelect={onNewWorktree}><GitBranch />새 채팅 (worktree)</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => useShellUi.getState().setBranchPicker(true)}><GitBranchPlus />가지 골라 새 채팅 (worktree)</DropdownMenuItem>
               {harnesses.length > 1 && (
                 <DropdownMenuSub>

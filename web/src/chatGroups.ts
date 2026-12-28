@@ -14,6 +14,9 @@ export interface ChatRow {
 export interface ChatGroup {
   worktree?: string;
   branch?: string;
+  /** 사용자가 붙인 worktree 이름. */
+  label?: string;
+  untrusted?: true;
   chats: ChatRow[];
 }
 
@@ -46,7 +49,7 @@ export function workspaceSummary(s: State, id: string): { changed?: string; cost
   };
 }
 
-/** 워크스페이스의 채팅을 worktree별로 묶는다. 기본 그룹이 항상 먼저, 나머지는 처음 나온 순서. */
+/** 워크스페이스의 채팅을 worktree별로 묶는다. 기본 그룹이 항상 먼저, 나머지는 처음 나온 순서, 채팅이 없는 worktree는 맨 뒤. */
 export function chatGroups(s: State, w: WorkspaceView): ChatGroup[] {
   const groups = new Map<string, ChatGroup>([["", { chats: [] }]]);
   for (const id of w.chats) {
@@ -57,6 +60,13 @@ export function chatGroups(s: State, w: WorkspaceView): ChatGroup[] {
     if (!g) groups.set(name, (g = { worktree: name, chats: [] }));
     if (c?.worktree?.branch) g.branch = c.worktree.branch;
     g.chats.push({ id, title: chatTitle(c), status: chatStatus(c), ...(c?.settings.model ? { model: c.settings.model } : {}), ...(goal ? { goal } : {}) });
+  }
+  for (const t of s.worktrees[w.id]?.list ?? []) {
+    let g = groups.get(t.name);
+    if (!g) groups.set(t.name, (g = { worktree: t.name, chats: [] }));
+    g.branch = t.branch || g.branch;
+    if (t.label) g.label = t.label;
+    if (t.untrusted) g.untrusted = true;
   }
   return [...groups.values()];
 }

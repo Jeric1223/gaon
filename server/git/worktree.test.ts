@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ensureWorktree, listBranches, listWorktrees, removeWorktree, worktreeCwd } from "./worktree";
+import { ensureWorktree, listBranches, listWorktrees, removeWorktree, renameWorktree, worktreeCwd } from "./worktree";
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd: dir, encoding: "utf8" });
@@ -233,4 +233,45 @@ test("이미 있던 gaon/<이름> 가지로 만든 worktree는 믿지 않고, �
   expect((await ensureWorktree(dir, r, "pre")).trusted).toBe(false);
   expect((await ensureWorktree(dir, r, "pre")).trusted).toBe(false);
   expect(await stat(marker).then(() => true, () => false)).toBe(false);
+});
+
+test("기준 가지를 고르면 그 가지에서 갈라 내고, 그 내용은 믿지 않으며 원격을 따라가지 않는다", async () => {
+  const dir = await repo();
+  const r = await root();
+  const first = git(dir, "rev-parse", "HEAD").trim();
+  git(dir, "branch", "release");
+  git(dir, "update-ref", "refs/remotes/origin/release", first);
+  await writeFile(path.join(dir, "app", "a.txt"), "2\n");
+  git(dir, "commit", "-am", "next");
+
+  for (const [name, base] of [["b1", "release"], ["b2", "origin/release"]] as const) {
+    const wt = await ensureWorktree(dir, r, name, undefined, { base });
+    expect(wt).toMatchObject({ branch: `gaon/${name}`, trusted: false });
+    expect(git(wt.cwd, "rev-parse", "HEAD").trim()).toBe(first);
+    expect(() => git(wt.cwd, "rev-parse", "@{upstream}")).toThrow();
+    // 다시 열어도 믿지 않는다.
+    expect((await ensureWorktree(dir, r, name)).trusted).toBe(false);
+  }
+  expect((await listWorktrees(dir, r)).map((w) => w.untrusted)).toEqual([true, true]);
+});
+
+test("없는 기준 가지나 가지 이름이 아닌 값은 거부한다", async () => {
+  const dir = await repo();
+  const r = await root();
+  for (const base of ["nope", "--force", "HEAD", "main~0"]) await expect(ensureWorktree(dir, r, "bad", undefined, { base })).rejects.toThrow("기준 가지를 찾을 수 없습니다");
+  expect(await listWorktrees(dir, r)).toEqual([]);
+});
+
+test("화면 이름은 만들 때 정하고 바꿀 수 있으며, 비우면 없어지고 가지는 그대로다", async () => {
+  const dir = await repo();
+  const r = await root();
+  await ensureWorktree(dir, r, "n1", undefined, { label: "  테크에스지\n연동건 " });
+  const one = async () => (await listWorktrees(dir, r))[0]!;
+  expect(await one()).toMatchObject({ label: "테크에스지 연동건", branch: "gaon/n1" });
+  await renameWorktree(dir, r, "n1", "x".repeat(100));
+  expect((await one()).label).toBe("x".repeat(60));
+  await renameWorktree(dir, r, "n1", "");
+  expect((await one()).label).toBeUndefined();
+  expect((await one()).branch).toBe("gaon/n1");
+  await expect(renameWorktree(dir, r, "nope", "a")).rejects.toThrow("worktree를 찾을 수 없습니다");
 });

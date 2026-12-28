@@ -103,7 +103,7 @@ export function CommandPalette({ onOpenFolder, onOpenSettings, onPanel, onToggle
             </CommandItem>
           )}
           {activeWorkspace && (
-            <CommandItem value="새 채팅 worktree 격리 git branch" onSelect={run(() => newChat({ worktree: true }))}>
+            <CommandItem value="새 채팅 worktree 격리 git branch" onSelect={run(() => useShellUi.getState().setNewWorktree(true))}>
               <GitBranch />새 채팅 (worktree)
             </CommandItem>
           )}

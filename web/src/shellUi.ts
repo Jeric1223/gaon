@@ -10,6 +10,10 @@ type ShellUi = {
   vimMode: boolean;
   /** "가지 골라 새 채팅" 창. 저장하지 않는다. */
   branchPicker: boolean;
+  /** "새 worktree" 창. 저장하지 않는다. */
+  newWorktree: boolean;
+  /** 워크스페이스별로 마지막에 고른 기준 가지("" = 지금 폴더의 HEAD). 다음 실행에도 유지한다. */
+  worktreeBase: Record<string, string>;
   /** "새 빠른 명령" 창. 저장하지 않는다. */
   quickAdd: boolean;
   setPanel(panel: "git" | "files" | null): void;
@@ -17,6 +21,8 @@ type ShellUi = {
   setVimMode(on: boolean): void;
   setBranchPicker(open: boolean): void;
   setQuickAdd(open: boolean): void;
+  setNewWorktree(open: boolean): void;
+  setWorktreeBase(workspaceId: string, base: string): void;
 };
 
 // 테스트(bun)에는 localStorage가 없다. 없으면 저장하지 않는다.
@@ -30,16 +36,20 @@ export const useShellUi = create<ShellUi>()(
       vimMode: false,
       branchPicker: false,
       quickAdd: false,
+      newWorktree: false,
+      worktreeBase: {},
       setPanel: (panel) => set({ panel }),
       toggleSidebar: () => set((s) => ({ sidebarHidden: !s.sidebarHidden })),
       setVimMode: (vimMode) => set({ vimMode }),
       setBranchPicker: (branchPicker) => set({ branchPicker }),
       setQuickAdd: (quickAdd) => set({ quickAdd }),
+      setNewWorktree: (newWorktree) => set({ newWorktree }),
+      setWorktreeBase: (workspaceId, base) => set((s) => ({ worktreeBase: { ...s.worktreeBase, [workspaceId]: base } })),
     }),
     {
       name: "gaon.shell",
       storage: createJSONStorage(() => (typeof localStorage === "undefined" ? noStorage : localStorage)),
-      partialize: (s) => ({ sidebarHidden: s.sidebarHidden, vimMode: s.vimMode }),
+      partialize: (s) => ({ sidebarHidden: s.sidebarHidden, vimMode: s.vimMode, worktreeBase: s.worktreeBase }),
     },
   ),
 );

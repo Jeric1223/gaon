@@ -75,7 +75,7 @@ async function* perfStream(): AsyncGenerator<string> {
 }
 
 /** seed: 이어 열 수 있게 미리 넣어 두는 세션(id → 기록). */
-export function createFake(reply: string = REPLY, seed: Record<string, TranscriptItem[]> = {}, opts: { codex?: boolean } = {}): Pick<ConnectionDeps, "harness" | "history"> {
+export function createFake(reply: string = REPLY, seed: Record<string, TranscriptItem[]> = {}, opts: { codex?: boolean; /** 모델·권한 선택칸을 띄운다. */ options?: boolean } = {}): Pick<ConnectionDeps, "harness" | "history"> {
   const sessions = new Map<string, TranscriptItem[]>(Object.entries(seed));
   let seq = 0;
   // 화면 점검의 되돌리기: uuid → 미리보기 결과와 실행할 일.
@@ -128,6 +128,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
                   return { ...REWIND, ...(dryRun ? {} : { skippedLinks: found.left?.length ?? 0 }), filesChanged: files.map((name) => `${o.cwd}/${name}`) };
                 },
               }),
+          ...(opts.options ? { options: async () => ({ models: [{ id: "default", label: "기본", efforts: [] }, { id: "opus", label: "Opus", efforts: ["high"] }], permissionModes: ["default" as const, "acceptEdits" as const, "plan" as const, "bypassPermissions" as const] }), configure: () => {} } : {}),
           interrupt: async () => {},
           close: async () => {},
         };

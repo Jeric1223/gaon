@@ -2,7 +2,7 @@ import { useZoom, zoomKey } from "./zoom";
 import { composeCiFix, composeReviewComments } from "./untrusted";
 import { create } from "zustand";
 import { localUrl, ownPorts } from "./localUrl";
-import { type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
+import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import type { ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView } from "../../shared/protocol";
@@ -14,7 +14,7 @@ import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
 import { usePanes } from "./panes/store";
 import { worktreeTabs } from "./worktreeRemove";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
-import { defaultSettings } from "./chatDefaults";
+import { bypassByDefault, defaultSettings } from "./chatDefaults";
 import { connectSocket } from "./ws";
 import type { Attachment } from "./attach";
 
@@ -90,6 +90,16 @@ export interface ChatState {
   hosted?: true;
   /** 이 채팅의 세션을 채팅 대신 Claude 터미널로 보고 있다. id는 서버 터미널 id, 세션은 sessionId. 그동안 서버에는 채팅이 없다. */
   term?: { id: string };
+  /** 설정을 직접 골랐거나 저장돼 있었다. 빈 설정이어도 저장해 다시 켤 때 기본값을 덮어 넣지 않는다. */
+  chosen?: true;
+  /** 설정이 기본값에서 왔다. 믿지 않는 worktree로 열리면 전체 허용을 거둔다. */
+  defaulted?: true;
+  /** 설정도 대화도 없이 되살린 채팅. 서버가 열면 지금의 기본값을 넣는다. */
+  blank?: true;
+  /** 세션 id를 받기 전에 끊긴 대화가 있었다. 빈 채팅으로 치지 않는다. */
+  talked?: true;
+  /** 직접 고른 가지라 전체 허용 기본값을 넣지 않았다. */
+  withheld?: true;
   /** git worktree에서 도는 채팅. name은 재연결 때 같은 worktree로 다시 열려고 기억하고, branch는 chat.ready가 알려 준다. */
   worktree?: { name: string; branch?: string; cwd?: string };
 }
@@ -351,7 +361,7 @@ export type LocalMsg =
   | { type: "local.git.draft"; workspaceId: string; draft: string }
   | { type: "local.git.busy"; workspaceId: string; busy: "commit" | "suggest" }
   | { type: "local.workspace.select"; id: string }
-  | { type: "local.chat.new"; workspaceId: string; chatId: string; worktree?: string; sessionId?: string; harness?: string; settings?: ChatSettings }
+  | { type: "local.chat.new"; workspaceId: string; chatId: string; worktree?: string; sessionId?: string; harness?: string; settings?: ChatSettings; defaulted?: true; withheld?: true }
   /** 채팅을 터미널로 보거나(term) 채팅으로 되돌린다(null). 실제 전환은 term.open·chat.open이 한다. */
   | { type: "local.chat.term"; workspaceId: string; chatId: string; term: { id: string; session: string } | null }
   /** 지난 실행에서 열어 두었던 채팅 탭을 되살린다. */
@@ -509,6 +519,28 @@ function withChat(s: State, workspaceId: string, chatId: string, f: (c: ChatStat
   const key = chatKey(workspaceId, chatId);
   const workspaces = s.workspaces.map((w) => (w.id === workspaceId && !w.chats.includes(chatId) ? { ...w, chats: [...w.chats, chatId] } : w));
   return { ...s, workspaces, chats: { ...s.chats, [key]: f(s.chats[key] ?? EMPTY_CHAT) } };
+}
+
+/** 화면이 만드는 채팅 id. 그 밖(폰·예약·비서·분업)이 연 채팅에는 전체 허용을 넣지 않는다. */
+const OWN_CHAT = /^(main|c\d+)$/;
+
+/** 대화도 저장한 설정도 없이 되살리는 내 채팅. */
+const blankChat = (c: SavedChat) => !c.settings && !c.sessionId && !c.talked && !c.term && OWN_CHAT.test(c.id);
+
+/**
+ * 서버가 연 채팅의 설정. 빈 채로 되살린 채팅에는 지금의 기본값을 넣는다.
+ * 직접 고른 가지의 worktree(서버가 알려 주거나, worktree인데 알 수 없는 경우)에는 기본값의 전체 허용을 켜지 않는다.
+ */
+function openedSettings(c: ChatState, m: Extract<ServerMsg, { type: "chat.ready" }>, harness: string | null): Partial<ChatState> {
+  const untrusted = !!m.untrusted || (!!c.worktree && !m.worktree);
+  if (c.blank) {
+    if (m.hosted || m.hasGoal || c.messages.length || !harness) return {};
+    const settings = defaultSettings(harness, { untrusted });
+    return { ...(settings ? { settings, defaulted: true } : {}), ...(untrusted && bypassByDefault(harness) ? { withheld: true } : {}) };
+  }
+  if (!untrusted || !c.defaulted || c.settings.permissionMode !== "bypassPermissions") return {};
+  const { permissionMode: _, ...settings } = c.settings;
+  return { settings, withheld: true };
 }
 
 /** 채팅을 갈라 새 탭으로 여는 메시지. 세션 id가 있는 Claude 채팅만(같은 worktree에서 연다). 못 가르면 null. */
@@ -734,7 +766,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, packConfirm: { ...s.packConfirm, [m.workspaceId]: { ...s.packConfirm[m.workspaceId], [m.packId ?? ""]: { fingerprint: m.fingerprint, diff: m.diff } } } };
     case "local.chatRequested": {
       const w = activeWorkspaceView(s);
-      return w ? withChat(s, w.id, w.activeChat, (c) => ({ ...c, requested: true, ...(m.settings && !Object.values(c.settings).some(Boolean) ? { settings: m.settings } : {}) })) : s;
+      return w ? withChat(s, w.id, w.activeChat, (c) => ({ ...c, requested: true, ...(m.settings && !Object.values(c.settings).some(Boolean) ? { settings: m.settings, defaulted: true as const } : {}) })) : s;
     }
     case "local.user": {
       const w = activeWorkspaceView(s);
@@ -756,13 +788,13 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.packTab":
       return { ...s, packTab: m.tab === null ? omit(s.packTab, m.workspaceId) : { ...s.packTab, [m.workspaceId]: m.tab } };
     case "local.chat.new": {
-      const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true, ...(m.worktree ? { worktree: { name: m.worktree } } : {}), ...(m.sessionId ? { sessionId: m.sessionId } : {}), ...(m.harness ? { harness: m.harness } : {}), ...(m.settings ? { settings: m.settings } : {}) }));
+      const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true, ...(m.worktree ? { worktree: { name: m.worktree } } : {}), ...(m.sessionId ? { sessionId: m.sessionId } : {}), ...(m.harness ? { harness: m.harness } : {}), ...(m.settings ? { settings: m.settings, ...(m.defaulted ? { defaulted: true as const } : {}) } : {}), ...(m.withheld ? { withheld: true as const } : {}) }));
       return { ...s2, fileRoot: omit(s.fileRoot, m.workspaceId), packTab: omit(s.packTab, m.workspaceId), workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId ? { ...w, activeChat: m.chatId } : w)) };
     }
     case "local.chats.restore": {
       // 끊겼다 붙은 채팅과 같은 모양(requested·stale)으로 두면 reopenChats가 sessionId로 이어 열고 서버가 지난 대화를 보낸다.
       const s2 = m.list.reduce(
-        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}), ...(c.settings ? { settings: c.settings } : {}), ...(c.title ? { title: c.title } : {}), ...(c.harness ? { harness: c.harness } : {}), ...(c.term && c.sessionId ? { term: { id: c.term } } : {}) })),
+        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}), ...(c.settings ? { settings: c.settings, chosen: true as const } : {}), ...(c.talked ? { talked: true as const } : {}), ...(c.withheld ? { withheld: true as const } : {}), ...(blankChat(c) ? { blank: true as const } : {}), ...(c.title ? { title: c.title } : {}), ...(c.harness ? { harness: c.harness } : {}), ...(c.term && c.sessionId ? { term: { id: c.term } } : {}) })),
         s,
       );
       return { ...s2, workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.active) ? { ...w, activeChat: m.active } : w)) };
@@ -780,7 +812,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.chat.rename":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, title: m.title.trim() || undefined }));
     case "local.chat.configure":
-      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, settings: m.settings }));
+      // 권한을 직접 고르면 안내를 걷는다.
+      return withChat(s, m.workspaceId, m.chatId, ({ blank: _, defaulted: _d, withheld, ...c }) => ({ ...c, settings: m.settings, chosen: true, ...(withheld && !m.settings.permissionMode ? { withheld } : {}) }));
     case "local.queue.add":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, queue: [...c.queue, { text: m.text, ...(m.images?.length ? { images: m.images } : {}) }] }));
     case "local.queue.remove":
@@ -908,10 +941,11 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       }));
     }
     case "chat.ready":
-      return withChat({ ...s, notice: null }, m.workspaceId, m.chatId, ({ stale: _stale, term: _term, sessionId, setup, ...c }) => ({
+      return withChat({ ...s, notice: null }, m.workspaceId, m.chatId, ({ stale: _stale, term: _term, sessionId, setup, blank, ...c }) => ({
         // 건너뛴 이유는 채팅이 열린 뒤에도 남긴다.
         ...(setup?.state === "skipped" ? { setup } : {}),
         ...c,
+        ...openedSettings({ ...c, blank }, m, c.harness ?? s.harness),
         ...(sessionId && !m.fresh ? { sessionId } : {}),
         // 비서가 돌리는 채팅에 붙었다: 늘 Claude이고, 응답 중일 수 있다.
         ...(m.hosted ? { hosted: true, harness: "claude", streaming: !!m.busy, pendingPermissions: [] } : {}),
@@ -1568,7 +1602,8 @@ export const useStore = create<State & Actions>((set, get) => {
       const chatId = `c${++chatSeq}`;
       // chatId는 실행마다 c1부터 다시 세므로, 지난 실행의 worktree를 엉뚱하게 이어 쓰지 않게 이름은 따로 무작위로 만든다.
       const worktree = typeof opts?.worktree === "string" ? opts.worktree : opts?.worktree ? crypto.randomUUID().slice(0, 8) : undefined;
-      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, harness, settings: defaultSettings(harness, { untrusted: !!(opts?.branch || opts?.base || opts?.untrusted) }), ...(worktree ? { worktree } : {}) });
+      const untrusted = !!(opts?.branch || opts?.base || opts?.untrusted);
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, harness, settings: defaultSettings(harness, { untrusted }), defaulted: true, ...(untrusted && bypassByDefault(harness) ? { withheld: true } : {}), ...(worktree ? { worktree } : {}) });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, ...(worktree ? { worktree, ...(opts?.branch ? { branch: opts.branch } : {}), ...(opts?.base ? { base: opts.base } : {}), ...(opts?.label ? { label: opts.label } : {}) } : {}) });
     },
     forkChat(chatId) {
@@ -1847,7 +1882,7 @@ export const useStore = create<State & Actions>((set, get) => {
       const w = activeWorkspaceView(get());
       if (!harness || !w) return;
       const chatId = `c${++chatSeq}`;
-      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, sessionId, harness, settings: defaultSettings(harness) });
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, sessionId, harness, settings: defaultSettings(harness), defaulted: true });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, resume: sessionId });
     },
     renameChat(chatId, title) {

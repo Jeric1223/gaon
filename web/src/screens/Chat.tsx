@@ -65,7 +65,7 @@ const GOAL: CommandInfo = { name: "goal", kind: "gaon", description: "목표를 
 export function Chat({ chatId }: { chatId?: string } = {}) {
   const s = useStore();
   const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
-  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost, setup } = selectChat(s, chatId);
+  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost, setup, withheld } = selectChat(s, chatId);
   const [usageOpen, setUsageOpen] = useState(false);
   // 이미 열려 있으면 그대로 둔다(toggle은 닫아 버린다).
   const openTerminal = (workspaceId: string) => {
@@ -398,6 +398,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             }}
           />
         )}
+        {withheld && <p className="text-xs text-muted-foreground" role="note">직접 고른 가지라 기본 권한으로 시작했습니다</p>}
         {attachError && <p className="attach-error" role="alert">{attachError}</p>}
         {menu.length > 0 && <SlashMenu items={menu} selected={Math.min(picked, menu.length - 1)} onPick={pick} />}
         {resume !== null && !menuClosed && <SessionMenu list={history && sessions} selected={Math.min(picked, sessions.length - 1)} onPick={pickSession} />}

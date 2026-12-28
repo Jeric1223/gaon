@@ -44,7 +44,7 @@ const fakePty: SpawnPty = (file) => {
 async function main() {
   // GAON_SMOKE_SEED=N이면 메시지 N개짜리 지난 세션 "perf"를 준비한다.
   const seed = Number(process.env.GAON_SMOKE_SEED) || 0;
-  const fake = createFake(REPLY, seed ? { perf: history(seed) } : {}, { codex: process.env.GAON_SMOKE_CODEX === "1" });
+  const fake = createFake(REPLY, seed ? { perf: history(seed) } : {}, { codex: process.env.GAON_SMOKE_CODEX === "1", options: process.env.GAON_SMOKE_OPTIONS === "1" });
   const secrets = new Map<string, string>();
   const trust = new TrustStore(path.join(homedir(), BRAND.settingsDir, "trusted-packs.json"));
   const setups = new SetupStore(path.join(homedir(), BRAND.settingsDir, "worktree-setup.json"));

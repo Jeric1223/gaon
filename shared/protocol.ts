@@ -619,7 +619,7 @@ export type ServerMsg =
   | { type: "pack.written"; id: string }
   /** worktree: worktree에서 연 채팅이면 그 폴더와 가지. */
   /** fresh: 이어 열려던 터미널 세션에 대화가 없어 새 세션으로 열었다(가지고 있던 세션 id는 버린다). */
-  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string }; fresh?: true; /** 비서가 돌리는 채팅에 붙었다. busy면 응답 중. */ hosted?: true; busy?: true }
+  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string }; fresh?: true; /** 직접 고른 가지의 worktree다. 화면은 기본값의 전체 허용을 켜지 않는다. */ untrusted?: true; /** 이 채팅에 끝나지 않은 목표가 있다. 화면은 되살린 채팅에 기본값을 넣지 않는다. */ hasGoal?: true; /** 비서가 돌리는 채팅에 붙었다. busy면 응답 중. */ hosted?: true; busy?: true }
   | { type: "chat.event"; workspaceId: string; chatId: string; event: ChatEvent }
   /** chat.rewind 결과. */
   | { type: "chat.rewind"; workspaceId: string; chatId: string; uuid: string; result: RewindView }

@@ -1533,7 +1533,8 @@ export class Connection {
       const past = await this.deps.history?.read(cwd, resume, MAKER_INSTRUCTION);
       if (past) this.send({ type: "chat.transcript", workspaceId: w.id, chatId, items: past.items });
     }
-    this.send({ type: "chat.ready", workspaceId: w.id, chatId, ...(wt ? { worktree: wt } : {}), ...(lostSession ? { fresh: true as const } : {}) });
+    const hasGoal = !!(await this.goals?.active(w.id, chatId));
+    this.send({ type: "chat.ready", workspaceId: w.id, chatId, ...(wt ? { worktree: wt } : {}), ...(wt && !wt.trusted ? { untrusted: true as const } : {}), ...(hasGoal ? { hasGoal: true as const } : {}), ...(lostSession ? { fresh: true as const } : {}) });
     // 폰이 연 채팅의 에이전트와 모델을 맥 화면은 모른다.
     if (phone) this.phoneSettings(w.id, chatId, opened, phone);
     const options = await session.options?.();

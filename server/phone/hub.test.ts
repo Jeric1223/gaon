@@ -141,3 +141,19 @@ test("채팅 이름·닫힘·권한 끝남·사용량은 폰에 알리고, 폰�
   await expect(hub.route(id, { type: "chat.title", workspaceId: "/w", chatId: "main", title: "x" })).rejects.toThrow("폰에서 쓸 수 없는 명령");
   expect(handled.map((h) => h.msg.type)).toEqual(["usage.get"]);
 });
+
+test("goal.refine: 원격 제어를 허용한 폰만 보내고, 답은 부탁한 폰에만 간다", async () => {
+  const hub = new Hub();
+  const { id } = hub.register({ snapshot: () => [], handle: async () => {} });
+  const mine = { control: true };
+  const got: string[] = [];
+  hub.subscribe(() => got.push("mine"), mine);
+  hub.subscribe(() => got.push("other"), { control: true });
+  const ask = { type: "goal.refine", workspaceId: "/w", id: "r1", text: "할 일" } as const;
+  await expect(hub.route(id, ask)).rejects.toThrow("폰에서 쓸 수 없는 명령");
+  await hub.route(id, ask, mine);
+  hub.emit(id, { type: "goal.refine", workspaceId: "/w", id: "r1", text: "다듬음" });
+  // 맥 화면이 부탁한 답은 어느 폰에도 가지 않는다.
+  hub.emit(id, { type: "goal.refine", workspaceId: "/w", id: "mac", text: "x" });
+  expect(got).toEqual(["mine"]);
+});

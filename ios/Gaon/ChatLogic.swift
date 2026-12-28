@@ -208,6 +208,12 @@ struct GoalDraft: Equatable {
     }
 }
 
+struct RefineAnswer: Equatable {
+    var id: String
+    var text: String?
+    var error: String?
+}
+
 /// 고른 시:분의 다음 시각. 지난 시각이면 내일이다(맥 화면의 nextTime과 같다).
 func nextTime(_ time: Date, after now: Date, calendar: Calendar = .current) -> Date {
     let hm = calendar.dateComponents([.hour, .minute], from: time)

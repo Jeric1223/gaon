@@ -1088,3 +1088,11 @@ test("goal.refine: 다듬은 글을 돌려주고, 실패·길이 초과는 error
   expect(await refine("2", "실패")).toEqual({ type: "goal.refine", workspaceId: id, id: "2", error: "로그인 필요" });
   expect((await refine("3", "가".repeat(8001))) as object).toMatchObject({ id: "3", error: "8000자까지 다듬을 수 있습니다" });
 });
+
+test("goal.refine: 폰이 부탁한 답은 맥 화면에 보내지 않는다", async () => {
+  const { c, sent } = setup({ goalRefiner: async (t) => t });
+  const id = await open(c);
+  await c.handle({ type: "goal.refine", workspaceId: id, id: "p", text: "할 일" }, "phone");
+  await Bun.sleep(0);
+  expect(last(sent, "goal.refine")).toBeUndefined();
+});

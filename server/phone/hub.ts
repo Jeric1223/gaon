@@ -47,6 +47,8 @@ export class Hub {
   private listeners = new Map<(e: HubEvent) => void, PhoneAllow>();
   /** 지금 넘기는 중이라 아직 채팅에 들어갔는지 모르는 전송 번호. */
   private sending = new Set<string>();
+  /** 다듬기를 부탁한 폰(요청 id → 그 소켓의 allow). 답은 그 폰에만 보낸다. */
+  private refiners = new Map<string, PhoneAllow>();
 
   constructor(private log = new SentLog()) {}
 
@@ -64,6 +66,12 @@ export class Hub {
 
   emit(connId: string, msg: ServerMsg): void {
     if (msg.type === "chat.user" && msg.sendId) this.log.add(msg.sendId);
+    if (msg.type === "goal.refine") {
+      const asker = this.refiners.get(msg.id);
+      this.refiners.delete(msg.id);
+      for (const [fn, o] of this.listeners) if (o === asker && o.control) fn({ connId, msg });
+      return;
+    }
     const term = TERMINAL_EVENTS.has(msg.type);
     const changes = CHANGES_EVENTS.has(msg.type);
     if (!term && !changes && !PHONE_EVENTS.has(msg.type)) return;
@@ -83,6 +91,7 @@ export class Hub {
     const checked = phoneCommand(msg, opts);
     const m = this.members.get(connId);
     if (!m) throw new Error("연결을 찾을 수 없습니다");
+    if (checked.type === "goal.refine") this.refiners.set(checked.id, opts);
     const id = checked.type === "chat.send" ? checked.sendId : undefined;
     if (!id) return m.handle(checked, "phone");
     // 같은 메시지를 다시 보냈다. 넘기는 중이면 chat.user가 곧 알리고, 이미 들어갔으면 부른 쪽이 sent로 확인해 알린다.

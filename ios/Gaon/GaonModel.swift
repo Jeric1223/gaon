@@ -67,7 +67,9 @@ final class GaonModel {
     var notice: String?
     /// 보여 줄 화면이 있는 명령의 오류(명령 → 이유). 그 명령을 다시 보내면 지운다.
     private(set) var errors: [String: String] = [:]
-    private static let ownScreen: Set<String> = ["changes.list", "changes.diff", "chat.tool", "chat.open", "term.open"]
+    /// 마지막 목표 다듬기의 답.
+    private(set) var refined: RefineAnswer?
+    private static let ownScreen: Set<String> = ["changes.list", "changes.diff", "chat.tool", "chat.open", "term.open", "goal.refine"]
 
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// 스냅샷을 다시 받아도 없던 채팅.
@@ -405,6 +407,8 @@ final class GaonModel {
             if let g = msg.goal { goals = mergeGoal(goals, GoalState(connId: connId, goal: g)) }
         case "goal.list":
             for g in msg.goals ?? [] { goals = mergeGoal(goals, GoalState(connId: connId, goal: g)) }
+        case "goal.refine":
+            if let id = msg.id { refined = RefineAnswer(id: id, text: msg.text, error: msg.error) }
         case "chat.settings":
             mutate(connId, msg) { $0.harness = msg.harness; $0.model = msg.settings?.model; $0.effort = msg.settings?.effort; $0.permissionMode = msg.settings?.permissionMode }
         case "chat.options":
@@ -612,6 +616,11 @@ final class GaonModel {
         msg["workspaceId"] = chat.workspaceId
         msg["chatId"] = chat.chatId
         command(chat, msg)
+    }
+
+    /// 목표 글을 맥의 AI가 다듬는다. 답은 refined로 온다.
+    func refineGoal(id: String, _ text: String, in chat: ChatState) {
+        command(chat, ["type": "goal.refine", "workspaceId": chat.workspaceId, "id": id, "text": text])
     }
 
     /// action: pause, resume, stop.

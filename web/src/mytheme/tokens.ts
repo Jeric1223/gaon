@@ -67,3 +67,13 @@ const STATUS: [label: string, hue: number][] = [["성공(초록)", 150], ["오�
 export function similarStatus(seed: Seed): string[] {
   return seed.c === 0 ? [] : STATUS.filter(([, h]) => hueGap(seed.h, h) <= 20).map(([label]) => label);
 }
+
+/** 미리보기용: 지금 화면의 테마와 상관없이 그 테마·밝기의 색을 모두 풀어 적는다. */
+export function previewColors(seed: Seed, strength: Strength, mode: Mode) {
+  const t = modeTokens(seed, strength, mode);
+  const of = (name: string) => {
+    const [l, c, h] = NEUTRALS[mode][name]!;
+    return css({ l, c: Math.round(c * t.tint * 10000) / 10000, h: h ?? seed.h });
+  };
+  return { frame: of("frame"), background: of("background"), foreground: of("foreground"), muted: of("muted-foreground"), secondary: of("secondary"), gaon: css(t.gaon), onGaon: css(t.onGaon) };
+}

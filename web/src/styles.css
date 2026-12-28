@@ -133,7 +133,8 @@ button.status-item:focus-visible, a.status-item:focus-visible { outline: 2px sol
 .recent-tab[aria-selected="true"] { background: var(--accent); color: var(--accent-foreground); }
 .recent-tab-path { margin-left: auto; padding-left: 12px; font-size: var(--text-caption); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; direction: rtl; text-align: left; }
 .rail { display: flex; flex-direction: column; align-items: center; padding-top: 10px; gap: 8px; }
-.rail .mark { width: 28px; height: 28px; border-radius: var(--r-md); display: grid; place-items: center; font-weight: 600; background: var(--gaon); color: var(--gaon-foreground); box-shadow: 0 1px 2px rgb(20 28 60 / .2); }
+.rail .mark { width: 32px; height: 32px; display: grid; place-items: center; }
+.rail .mark svg { filter: drop-shadow(0 1px 2px rgb(20 28 60 / .25)); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); } .dot.on { background: var(--ok); }
 aside.side { padding: 12px 8px 8px 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; position: relative; }
 .side-resize { position: absolute; top: 0; bottom: 0; right: 0; width: 6px; cursor: col-resize; touch-action: none; border-radius: var(--r-xs); }
@@ -426,7 +427,7 @@ main > .chat { flex: 1; min-height: 0; }
 .start-head { display: flex; gap: 14px; align-items: center; margin-bottom: 24px; }
 .start-head h2 { margin: 0; font-size: var(--text-display); font-weight: 600; letter-spacing: -0.01em; }
 .start-head p { margin: 2px 0 0; color: var(--muted-foreground); font-size: var(--text-body); }
-.start-mark { width: 44px; height: 44px; flex-shrink: 0; border-radius: var(--r-xl); display: grid; place-items: center; font-size: var(--text-heading); font-weight: 600; background: var(--gaon); color: var(--gaon-foreground); box-shadow: 0 1px 2px rgb(20 28 60 / .2); }
+.start-mark { flex-shrink: 0; filter: drop-shadow(0 1px 2px rgb(20 28 60 / .25)); }
 /* 단계 표시: 끝난 단계는 체크, 지금 단계만 가온 색. */
 .start-steps { display: flex; gap: 16px; list-style: none; margin: 0 0 16px; padding: 0; font-size: var(--text-caption); color: var(--muted-foreground); }
 .start-steps li { display: flex; align-items: center; gap: 6px; }
@@ -754,27 +755,51 @@ aside.side[hidden] { display: none; }
 
 /* 총괄 비서: 작업 칸 위에 덮는다(아래 칸과 터미널은 그대로 남는다). */
 main { position: relative; }
-.chief { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; min-height: 0; background: var(--background); }
-.chief-head { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
+/* 총괄 비서: 둥글고 말랑한 대화 화면. 색은 가온 색과 중립색만 섞어 라이트·다크를 함께 따른다. */
+.chief { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; min-height: 0; background: color-mix(in oklab, var(--gaon) 3%, var(--background)); --chief-soft: color-mix(in oklab, var(--gaon) 9%, var(--background)); --chief-edge: color-mix(in oklab, var(--gaon) 22%, var(--border)); }
+.chief-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--chief-edge); background: var(--background); }
+.chief-head b { font-size: var(--text-title); }
+.chief-head div { display: flex; flex-direction: column; min-width: 0; }
 .chief-head small { color: var(--muted-foreground); }
-.chief-log { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 16px; }
-.chief-log > * { margin: 0; width: 100%; max-width: 720px; align-self: center; overflow-wrap: anywhere; }
-.chief-log .chief-user { width: fit-content; max-width: min(560px, 90%); align-self: flex-end; margin-right: max(0px, calc((100% - 720px) / 2)); padding: 8px 12px; border-radius: var(--r-xl); background: var(--muted); white-space: pre-wrap; }
-.chief-tool, .chief-empty { color: var(--muted-foreground); font-size: var(--text-caption); }
-.chief-notice { padding: 8px 12px; border-radius: var(--r-sm); border: 1px solid var(--border); font-size: var(--text-body); white-space: pre-wrap; }
-.chief-input { display: flex; align-items: flex-end; gap: 8px; width: 100%; max-width: 752px; align-self: center; padding: 8px 16px 12px; }
-.chief-input textarea { flex: 1; min-width: 0; resize: none; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--background); color: var(--foreground); font: inherit; }
+.chief-log { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 20px 16px; }
+.chief-log > * { margin: 0; width: 100%; max-width: 720px; align-self: center; overflow-wrap: anywhere; flex-shrink: 0; }
+/* 빈 상태: 무엇을 물을 수 있는지 바로 누를 수 있게. */
+.chief-log > .chief-empty { margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.chief-empty p { margin: 0; color: var(--muted-foreground); }
+.chief-empty p.title { font-size: var(--text-heading); font-weight: 600; color: var(--foreground); }
+.chief-suggest { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+.chief-suggest button:where(:not([data-slot])) { height: 32px; padding: 0 14px; border-radius: var(--r-full); border: 1px solid var(--chief-edge); background: var(--background); color: var(--foreground); }
+.chief-suggest button:where(:not([data-slot])):hover:not(:disabled) { background: var(--chief-soft); opacity: 1; }
+.chief-log .chief-user { width: fit-content; max-width: min(560px, 85%); align-self: flex-end; margin-right: max(0px, calc((100% - 720px) / 2)); padding: 9px 14px; border-radius: 18px 18px 4px 18px; background: var(--gaon); color: var(--gaon-foreground); white-space: pre-wrap; }
+.chief-user::selection { background: var(--background); color: var(--foreground); }
+.chief-answer { display: flex; align-items: flex-start; gap: 8px; }
+.chief-answer > svg { flex-shrink: 0; }
+.chief-bubble { min-width: 0; max-width: calc(100% - 40px); padding: 9px 14px; border-radius: 4px 18px 18px 18px; border: 1px solid var(--chief-edge); background: var(--background); line-height: 1.65; }
+.chief-bubble .md > :first-child { margin-top: 0; } .chief-bubble .md > :last-child { margin-bottom: 0; }
+.chief-tool { color: var(--muted-foreground); font-size: var(--text-caption); }
+.chief-log > .chief-tool { padding-left: 40px; }
+.chief-log > .chief-typing::after { content: " • • •"; color: var(--gaon); letter-spacing: 1px; animation: chief-blink 1.2s ease-in-out infinite; }
+@keyframes chief-blink { 50% { opacity: .25; } }
+.chief-notice { padding: 8px 14px; border-radius: var(--r-xl); border: 1px dashed var(--chief-edge); font-size: var(--text-body); white-space: pre-wrap; }
+.chief-input { display: flex; align-items: flex-end; gap: 8px; width: calc(100% - 32px); max-width: 720px; align-self: center; margin: 0 16px 14px; padding: 6px 6px 6px 16px; border: 1px solid var(--chief-edge); border-radius: 24px; background: var(--background); box-shadow: 0 4px 16px -8px color-mix(in srgb, var(--gaon) 45%, transparent); }
+.chief-input:focus-within { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--gaon) 20%, transparent); }
+.chief-input textarea:where(:not([data-slot])) { flex: 1; min-width: 0; resize: none; padding: 6px 0; border: 0; border-radius: 0; background: transparent; color: var(--foreground); font: inherit; field-sizing: content; min-height: 32px; max-height: 160px; outline: none; }
+.chief-input button { height: 32px; border-radius: var(--r-full); padding: 0 14px; }
 aside.side .chief-link { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .chief-unread { margin-left: auto; min-width: 18px; padding: 0 6px; border-radius: var(--r-xl); background: var(--status-warning-background); color: var(--status-warning-text); font-size: var(--text-caption); font-variant-numeric: tabular-nums; text-align: center; }
-.chief-draft { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--card); }
+.chief-draft { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--chief-edge); border-radius: 20px; background: var(--card); box-shadow: 0 6px 20px -14px color-mix(in srgb, var(--gaon) 60%, transparent); }
+.chief-draft > b { display: flex; align-items: center; gap: 8px; }
+.chief-draft > b::before { content: ""; flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--gaon); }
+.chief-draft button { border-radius: var(--r-full); }
 .chief-draft label { display: flex; flex-direction: column; gap: 2px; font-size: var(--text-caption); color: var(--muted-foreground); }
 .chief-draft .chief-draft-check { flex-direction: row; align-items: center; gap: 6px; }
-.chief-draft select, .chief-draft textarea, .chief-draft input:not([type="radio"]) { padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--background); color: var(--foreground); font: inherit; font-size: var(--text-body); }
+.chief-draft select, .chief-draft textarea, .chief-draft input:not([type="radio"]) { padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--background); color: var(--foreground); font: inherit; font-size: var(--text-body); }
 .chief-draft textarea { resize: vertical; }
 .chief-draft p { margin: 0; }
 .chief-draft-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .chief-draft-text { white-space: pre-wrap; }
-.chief-confirm { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--muted); }
+.chief-confirm { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--chief-edge); border-radius: var(--r-xl); background: var(--chief-soft); }
 .chief-confirm pre { margin: 0; white-space: pre-wrap; word-break: break-all; font: var(--text-caption) var(--font-mono); }
-.chief-report { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-left: 2px solid var(--border); }
+.chief-report { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; border: 1px solid var(--chief-edge); border-radius: 20px; background: var(--chief-soft); }
+.chief-report button { border-radius: var(--r-full); background: var(--background); }
 .chief-report p { margin: 0; white-space: pre-wrap; }

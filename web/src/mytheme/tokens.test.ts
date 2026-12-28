@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { contrast, linearRgb, oklchOf, type Rgb } from "./color";
-import { BUBBLE_MIX, modeTokens, neutral, NEUTRALS, similarStatus, STRENGTHS, SURFACES, themeCss, themeVars, type Mode } from "./tokens";
+import { BUBBLE_MIX, modeTokens, neutral, NEUTRALS, similarStatus, STRENGTHS, themeCss, themeVars, type Mode } from "./tokens";
 
 const hex = (v: string) => oklchOf(...([1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16)) as [number, number, number]));
 
@@ -31,6 +31,7 @@ test("NEUTRALS는 styles.css의 중립 토큰과 같다", () => {
 test("모든 색상각·밝기·물드는 정도에서 글자 대비가 4.5:1 이상이다", () => {
   const seeds = [...Array.from({ length: 36 }, (_, i) => i * 10).flatMap((h) => [{ h, c: 0.19 }, { h, c: 0.04 }]), { h: 0, c: 0 }];
   const low: string[] = [];
+  let checked = 0;
   for (const seed of seeds) for (const strength of STRENGTHS) for (const mode of ["light", "dark"] as const) {
     const t = modeTokens(seed, strength, mode);
     const gaon = linearRgb(t.gaon.l, t.gaon.c, t.gaon.h);
@@ -39,7 +40,7 @@ test("모든 색상각·밝기·물드는 정도에서 글자 대비가 4.5:1 �
     const bubble = mix(t.gaon, { l: sl, c: sc * t.tint, h: seed.h }, BUBBLE_MIX[mode]);
     const pairs: [string, Rgb, Rgb][] = [
       ["gaon 위 글자", linearRgb(t.onGaon.l, t.onGaon.c, t.onGaon.h), gaon],
-      ...SURFACES.map((s): [string, Rgb, Rgb] => [`${s} 위 gaon`, gaon, at(s)]),
+      ...["frame", "background", "card", "secondary", "accent"].map((s): [string, Rgb, Rgb] => [`${s} 위 gaon`, gaon, at(s)]),
       ...["frame", "background", "card", "secondary", "accent"].flatMap((s): [string, Rgb, Rgb][] => [
         [`${s} 본문`, at("foreground"), at(s)],
         [`${s} 보조`, at("muted-foreground"), at(s)],
@@ -47,11 +48,14 @@ test("모든 색상각·밝기·물드는 정도에서 글자 대비가 4.5:1 �
       ["말풍선 본문", at("foreground"), bubble],
     ];
     for (const [name, a, b] of pairs) {
+      checked++;
       const r = contrast(a, b);
       if (r < 4.5) low.push(`${seed.h}/${seed.c}/${strength}/${mode} ${name} ${r.toFixed(2)}`);
     }
   }
   expect(low).toEqual([]);
+  // (색상각 36 × 채도 2 + 무채색 1) × 3단계 × 라이트·다크 × 조합 17
+  expect(checked).toBe(73 * 3 * 2 * 17);
 });
 
 test("무채색 씨앗은 바탕도 강조색도 무채색이다", () => {

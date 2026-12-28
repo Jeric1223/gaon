@@ -7,6 +7,8 @@ export const SIDEBAR_WIDTH = { min: 180, default: 232, max: 420 };
 export type ChatIcon = "off" | "top-left" | "bottom-right";
 /** 배경 아이콘의 한 변(px). */
 export const CHAT_ICON_SIZE = { min: 120, default: 160, max: 480, step: 20 } as const;
+/** 배경 아이콘의 진하기(%). 글을 읽는 데 걸리지 않게 위를 막는다. */
+export const CHAT_ICON_OPACITY = { min: 5, default: 10, max: 40, step: 5 } as const;
 
 type ShellUi = {
   /** 오른쪽 패널은 하나만 연다. 설정에 다녀와도(Layout이 다시 그려져도) 그대로 둔다. */
@@ -20,6 +22,7 @@ type ShellUi = {
   /** 채팅 배경의 아이콘. 설정 > 화면에서 켠다. 다음 실행에도 유지한다. */
   chatIcon: ChatIcon;
   chatIconSize: number;
+  chatIconOpacity: number;
   /** "가지 골라 새 채팅" 창. 저장하지 않는다. */
   branchPicker: boolean;
   /** "새 worktree" 창. 저장하지 않는다. */
@@ -37,6 +40,7 @@ type ShellUi = {
   setVimMode(on: boolean): void;
   setChatIcon(place: ChatIcon): void;
   setChatIconSize(size: number): void;
+  setChatIconOpacity(percent: number): void;
   setBranchPicker(open: boolean): void;
   setQuickAdd(open: boolean): void;
   setNewWorktree(open: boolean): void;
@@ -55,6 +59,7 @@ export const useShellUi = create<ShellUi>()(
       vimMode: false,
       chatIcon: "off",
       chatIconSize: CHAT_ICON_SIZE.default,
+      chatIconOpacity: CHAT_ICON_OPACITY.default,
       branchPicker: false,
       quickAdd: false,
       newWorktree: false,
@@ -64,6 +69,7 @@ export const useShellUi = create<ShellUi>()(
       setPanel: (panel) => set({ panel }),
       toggleSidebar: () => set((s) => ({ sidebarHidden: !s.sidebarHidden })),
       setSidebarWidth: (width) => set({ sidebarWidth: Math.round(Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, width))) }),
+      setChatIconOpacity: (percent) => set({ chatIconOpacity: Math.round(Math.min(CHAT_ICON_OPACITY.max, Math.max(CHAT_ICON_OPACITY.min, percent))) }),
       setVimMode: (vimMode) => set({ vimMode }),
       setChatIcon: (chatIcon) => set({ chatIcon }),
       setChatIconSize: (size) => set({ chatIconSize: Math.round(Math.min(CHAT_ICON_SIZE.max, Math.max(CHAT_ICON_SIZE.min, size))) }),
@@ -75,7 +81,7 @@ export const useShellUi = create<ShellUi>()(
     {
       name: "gaon.shell",
       storage: createJSONStorage(() => (typeof localStorage === "undefined" ? noStorage : localStorage)),
-      partialize: (s) => ({ sidebarHidden: s.sidebarHidden, sidebarWidth: s.sidebarWidth, vimMode: s.vimMode, chatIcon: s.chatIcon, chatIconSize: s.chatIconSize, worktreeBase: s.worktreeBase }),
+      partialize: (s) => ({ sidebarHidden: s.sidebarHidden, sidebarWidth: s.sidebarWidth, vimMode: s.vimMode, chatIcon: s.chatIcon, chatIconSize: s.chatIconSize, chatIconOpacity: s.chatIconOpacity, worktreeBase: s.worktreeBase }),
     },
   ),
 );

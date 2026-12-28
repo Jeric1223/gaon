@@ -137,11 +137,14 @@ async function chatIconCheck(page: Page, shot: (name: string) => Promise<void> =
   // React는 값 설정자를 거쳐야 input 이벤트를 알아챈다.
   await page.eval(`(() => { const r = document.querySelector('[data-slot="chat-icon-size"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(r, '420'); r.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await page.waitFor(`${preview} > ${small}`, "미리보기가 커짐");
+  await page.eval(`(() => { const r = document.querySelector('[data-slot="chat-icon-opacity"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(r, '30'); r.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await page.waitFor(`getComputedStyle(document.querySelector('[data-slot="chat-icon-preview"] img').parentElement).opacity === '0.3'`, "미리보기가 진해짐");
   await page.eval(`void document.querySelector('[data-slot="chat-icon-preview"]').scrollIntoView({ block: 'center' })`);
   await shot("chat-icon-preview");
   await closeSettings(page);
   await page.waitFor(`document.querySelector('.chat-icon img')?.getBoundingClientRect().width === 420`, "420px");
   expect(true, "크기 바를 움직이면 미리보기와 채팅의 아이콘이 커짐");
+  expect((await page.eval<string>(`getComputedStyle(document.querySelector('.chat-icon')).opacity`)) === "0.3", "진하기 바가 채팅에도 적용됨");
   await openAppearance(page);
   await page.click(toggle, "배경 아이콘 끄기");
   await closeSettings(page);

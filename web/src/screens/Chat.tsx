@@ -277,6 +277,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   }, [connected, refreshUsage]);
   const chatIcon = useShellUi((st) => st.chatIcon);
   const chatIconSize = useShellUi((st) => st.chatIconSize);
+  const chatIconStyle = { opacity: useShellUi((st) => st.chatIconOpacity) / 100 };
   const usage = s.usage && usageView(s.usage.claude);
   const todos = latestTodos(messages);
   // /goal 뒤에 뜨는 설정 상자에 담아 둔 목표. 채팅을 옮기면 버린다.
@@ -352,7 +353,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         </div>
       )}
       {/* 높이 0인 자리에 둬 목표 카드·입력창에 가리지 않고 배치도 밀지 않는다. */}
-      {chatIcon === "top-left" && <div className="chat-icon top-left"><AppIcon size={chatIconSize} /></div>}
+      {chatIcon === "top-left" && <div className="chat-icon top-left" style={chatIconStyle}><AppIcon size={chatIconSize} /></div>}
       {/* 대화를 눌러도 초점이 여기 머물러야 ⌘+가 이 채팅에 간다. */}
       <div className="messages outline-none" ref={list} onScroll={onScroll} onMouseDown={copySelection} tabIndex={-1} data-zoom-chat={draftKey} style={scale}>
         {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}
@@ -413,7 +414,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
       <div className="relative z-10 h-0">
         <ZoomFlash id={zoomed} />
       </div>
-      {chatIcon === "bottom-right" && <div className="chat-icon bottom-right"><AppIcon size={chatIconSize} /></div>}
+      {chatIcon === "bottom-right" && <div className="chat-icon bottom-right" style={chatIconStyle}><AppIcon size={chatIconSize} /></div>}
       <div className={settings.permissionMode === "bypassPermissions" ? "composer bypass" : "composer"} data-zoom-chat={draftKey} style={scale}>
         {todos && (
           <ol className="todos" aria-label="할 일">

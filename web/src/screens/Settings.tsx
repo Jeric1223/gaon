@@ -10,7 +10,7 @@ import type { BotPlatform, BotStatus, PermissionMode, PhoneDevice } from "../../
 import { safeHttpsUrl } from "../safeUrl";
 import { type ThemePref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
-import { CHAT_ICON_SIZE, type ChatIcon, useShellUi } from "../shellUi";
+import { CHAT_ICON_OPACITY, CHAT_ICON_SIZE, type ChatIcon, useShellUi } from "../shellUi";
 import { useChatDefaults } from "../chatDefaults";
 import { chatHarnesses } from "../harness";
 import { PERMISSION_LABEL, SessionControls } from "../components/SessionControls";
@@ -187,10 +187,29 @@ const CHAT_ICON_PLACES: { id: ChatIcon; label: string }[] = [
 /** 미리보기는 1000px 너비 채팅을 이 비율로 줄여 그린다. */
 const PREVIEW_SCALE = 0.4;
 
-function ChatIconPreview({ place, size }: { place: ChatIcon; size: number }) {
+function Range({ label, slot, range, value, unit, onChange }: { label: string; slot: string; range: { min: number; max: number; step: number }; value: number; unit: string; onChange: (v: number) => void }) {
+  return (
+    <span className="flex items-center gap-2">
+      <input
+        type="range"
+        data-slot={slot}
+        aria-label={label}
+        className="w-48 accent-(--gaon)"
+        min={range.min}
+        max={range.max}
+        step={range.step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+      <span className="w-12 text-right text-xs tabular-nums text-muted-foreground">{value}{unit}</span>
+    </span>
+  );
+}
+
+function ChatIconPreview({ place, size, opacity }: { place: ChatIcon; size: number; opacity: number }) {
   return (
     <div data-slot="chat-icon-preview" aria-hidden className="relative mx-auto my-3 h-64 w-full max-w-[400px] overflow-hidden rounded-lg border border-border bg-background">
-      <div className={cn("absolute opacity-10", place === "top-left" ? "top-2 left-2" : "right-2 bottom-16")}>
+      <div className={cn("absolute", place === "top-left" ? "top-2 left-2" : "right-2 bottom-16")} style={{ opacity: opacity / 100 }}>
         <AppIcon size={size * PREVIEW_SCALE} />
       </div>
       <div className="relative space-y-2 p-3">
@@ -205,7 +224,7 @@ function ChatIconPreview({ place, size }: { place: ChatIcon; size: number }) {
 
 function AppearanceSection() {
   const [pref, setPref] = useThemePref();
-  const { vimMode, setVimMode, chatIcon, setChatIcon, chatIconSize, setChatIconSize } = useShellUi();
+  const { vimMode, setVimMode, chatIcon, setChatIcon, chatIconSize, setChatIconSize, chatIconOpacity, setChatIconOpacity } = useShellUi();
   return (
     <Section title="화면" description="앱의 밝기를 고릅니다. 시스템을 고르면 macOS 설정을 따라 바뀝니다.">
       <Group title="테마">
@@ -267,26 +286,9 @@ function AppearanceSection() {
                 </div>
               }
             />
-            <Row
-              label="아이콘 크기"
-              control={
-                <span className="flex items-center gap-2">
-                  <input
-                    type="range"
-                    data-slot="chat-icon-size"
-                    aria-label="아이콘 크기"
-                    className="w-48 accent-(--gaon)"
-                    min={CHAT_ICON_SIZE.min}
-                    max={CHAT_ICON_SIZE.max}
-                    step={CHAT_ICON_SIZE.step}
-                    value={chatIconSize}
-                    onChange={(e) => setChatIconSize(Number(e.target.value))}
-                  />
-                  <span className="w-12 text-right text-xs tabular-nums text-muted-foreground">{chatIconSize}px</span>
-                </span>
-              }
-            />
-            <ChatIconPreview place={chatIcon} size={chatIconSize} />
+            <Row label="아이콘 크기" control={<Range label="아이콘 크기" slot="chat-icon-size" range={CHAT_ICON_SIZE} value={chatIconSize} unit="px" onChange={setChatIconSize} />} />
+            <Row label="아이콘 진하기" description="낮출수록 더 투명합니다." control={<Range label="아이콘 진하기" slot="chat-icon-opacity" range={CHAT_ICON_OPACITY} value={chatIconOpacity} unit="%" onChange={setChatIconOpacity} />} />
+            <ChatIconPreview place={chatIcon} size={chatIconSize} opacity={chatIconOpacity} />
           </>
         )}
       </Group>

@@ -167,7 +167,7 @@ input, textarea { caret-color: var(--gaon); }
 .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 /* 채팅 배경의 아이콘: 글 뒤에 깔고, 읽는 데 걸리지 않게 옅게 둔다. */
 .chat:has(> .chat-icon) { isolation: isolate; }
-.chat-icon { position: relative; z-index: -1; height: 0; opacity: 0.1; pointer-events: none; user-select: none; }
+.chat-icon { position: relative; z-index: -1; height: 0; pointer-events: none; user-select: none; }
 .chat-icon > * { position: absolute; }
 .chat-icon.top-left > * { top: 20px; left: 20px; }
 .chat-icon.bottom-right > * { bottom: 20px; right: 20px; }

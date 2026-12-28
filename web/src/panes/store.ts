@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { defaultSettings } from "../chatDefaults";
 import { setRatio } from "../terminal/layout";
+import { useZoom, zoomKey } from "../zoom";
 import { type Edge, type PaneLayout, type PaneTab, closeTab, initialLayout, moveTab, openTab, reconcile, revealTab, splitPane, splitToEdge, showBeside } from "./model";
 
 type PanesState = {
@@ -56,7 +57,10 @@ export const usePanes = create<PanesState>()(persist((set) => {
     activate: (w, paneId, tab) => update(w, (l) => openTab(l, paneId, tab)),
     reveal: (w, paneId, tab) => update(w, (l) => revealTab(l, paneId, tab)),
     showBeside: (w, anchor, tab) => update(w, (l) => showBeside(l, anchor, tab, newId("p"), newId("s"))),
-    close: (w, paneId, tab) => update(w, (l) => closeTab(l, paneId, tab)),
+    close: (w, paneId, tab) => {
+      if (tab.kind === "term") useZoom.getState().drop(zoomKey("term", tab.termId));
+      update(w, (l) => closeTab(l, paneId, tab));
+    },
     split: (w, paneId, direction) => update(w, (l) => splitPane(l, paneId, direction, newId("p"), newId("s"))),
     move: (w, from, to, tab, index) => update(w, (l) => moveTab(l, from, to, tab, index)),
     moveToEdge: (w, from, target, edge, tab) => update(w, (l) => splitToEdge(l, from, target, edge, newId("p"), newId("s"), tab)),

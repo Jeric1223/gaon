@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { ClientMsg, ServerMsg, TermProfile } from "../../../shared/protocol";
+import { useZoom, zoomKey } from "../zoom";
 import { BUSY_MS, TermActivity, type TermStatus } from "./activity";
 import { type PaneNode, leaves, removeLeaf, setRatio, split } from "./layout";
 
@@ -147,6 +148,7 @@ export const useTerminals = create<TerminalState>()(persist((set, get) => {
       opened.delete(termId);
       pendingInput.delete(termId);
       forgetActivity(termId);
+      useZoom.getState().drop(zoomKey("term", termId));
       set((s) => withoutPane(s, workspaceId, termId));
     },
     focusPane(workspaceId, termId) {
@@ -160,6 +162,8 @@ export const useTerminals = create<TerminalState>()(persist((set, get) => {
     },
     workspaceReady: (workspaceId) => set((s) => ({ generation: { ...s.generation, [workspaceId]: (s.generation[workspaceId] ?? 0) + 1 } })),
     forgetWorkspace(workspaceId) {
+      const gone = get().layouts[workspaceId];
+      if (gone) useZoom.getState().drop(...leaves(gone.root).map((id) => zoomKey("term", id)));
       set((s) => {
         const { [workspaceId]: _, ...rest } = s.layouts;
         return { layouts: rest };

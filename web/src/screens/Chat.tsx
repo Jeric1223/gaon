@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SetupCard } from "../components/SetupCard";
 import { nextPinned } from "../stickToBottom";
+import { useZoom, zoomKey } from "../zoom";
+import { ZoomFlash } from "../components/ZoomFlash";
 import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MessageList } from "../components/MessageList";
@@ -215,6 +217,13 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
       });
     window.addEventListener("mouseup", onUp, { once: true });
   };
+  // 탭별 확대: 대화와 입력창만 키운다. 맨 아래를 보고 있었으면 계속 맨 아래를 본다.
+  const zoomed = zoomKey("chat", draftKey);
+  const zoom = useZoom((st) => st.values[zoomed]);
+  const scale = zoom ? { zoom: zoom / 100 } : undefined;
+  useLayoutEffect(() => {
+    if (pinned.current) toBottom();
+  }, [zoom]);
   // 다른 채팅으로 바뀌면(팩 chat 위젯은 다시 마운트되지 않는다) 맨 아래부터 본다.
   useEffect(toBottom, [draftKey]);
   useEffect(() => {
@@ -283,7 +292,8 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     >
       {squad && <SquadBar key={`${squad.id}-${squad.status === "awaiting-approval"}`} squad={squad} goals={s.goalHistory[squad.workspaceId] ?? []} onApprove={s.approveSquad} onAction={s.squadAction} />}
       {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} history={s.goalHistory[goal.workspaceId]} squad={squadOfGoal(s.squads[goal.workspaceId], goal.id)} />}
-      <div className="messages" ref={list} onScroll={onScroll} onMouseDown={copySelection}>
+      {/* 대화를 눌러도 초점이 여기 머물러야 ⌘+가 이 채팅에 간다. */}
+      <div className="messages outline-none" ref={list} onScroll={onScroll} onMouseDown={copySelection} tabIndex={-1} data-zoom-chat={draftKey} style={scale}>
         {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}
         {messages.length === 0 && !streaming && (
           <div className="chat-empty">
@@ -339,7 +349,10 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
           </Button>
         </div>
       )}
-      <div className={settings.permissionMode === "bypassPermissions" ? "composer bypass" : "composer"}>
+      <div className="relative z-10 h-0">
+        <ZoomFlash id={zoomed} />
+      </div>
+      <div className={settings.permissionMode === "bypassPermissions" ? "composer bypass" : "composer"} data-zoom-chat={draftKey} style={scale}>
         {todos && (
           <ol className="todos" aria-label="할 일">
             {todos.map((t, i) => (

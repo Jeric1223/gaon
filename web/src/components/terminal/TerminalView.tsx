@@ -8,6 +8,8 @@ import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
 import type { TermAgent, TermProfile } from "../../../../shared/protocol";
 import { useTerminals } from "../../terminal/store";
+import { useZoom, zoomKey } from "../../zoom";
+import { ZoomFlash } from "../ZoomFlash";
 import { RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -28,10 +30,10 @@ function theme(profile: TermProfile | null) {
   };
 }
 
-/** iTerm 글꼴이 이 맥에 없으면 앱 모노 글꼴로 그린다. */
-function font(profile: TermProfile | null) {
+/** iTerm 글꼴이 이 맥에 없으면 앱 모노 글꼴로 그린다. 직접 바꾼 크기(size)가 프로필보다 앞선다. */
+function font(profile: TermProfile | null, size?: number) {
   const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim();
-  return { fontFamily: profile?.fontFamily ? `"${profile.fontFamily}", ${mono}` : mono, fontSize: profile?.fontSize ?? 12 };
+  return { fontFamily: profile?.fontFamily ? `"${profile.fontFamily}", ${mono}` : mono, fontSize: size ?? profile?.fontSize ?? 12 };
 }
 
 /** 선택한 글자, 없으면 지금 화면에 보이는 줄들(끝의 빈 줄 제외). 에이전트에게 붙여 넣을 맥락으로 쓴다. */
@@ -48,13 +50,18 @@ function contextText(term: Xterm) {
  * 칸 하나의 셸 화면. 마운트되면 서버에 term.open을 보내고(이미 떠 있으면 replay를 받는다) 언마운트돼도 셸은 남는다.
  * agent를 주면 셸 대신 Claude Code를, ssh를 주면 그 Host로 ssh를 띄운다. termId마다 고정이라 바뀌어도 다시 열지 않는다.
  */
-export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose, closeLabel = "닫기" }: { workspaceId: string; termId: string; focused: boolean; agent?: TermAgent; /** 원격 터미널: ~/.ssh/config Host. */ ssh?: string; onClose?: () => void; closeLabel?: string }) {
+export function TerminalView({ workspaceId, termId, zoomId = termId, focused, agent, ssh, onClose, closeLabel = "닫기" }: { workspaceId: string; termId: string; /** 크기를 기억할 이름. 채팅을 터미널로 볼 때는 채팅 키(터미널 id는 바꿀 때마다 새로 생긴다). */ zoomId?: string; focused: boolean; agent?: TermAgent; /** 원격 터미널: ~/.ssh/config Host. */ ssh?: string; onClose?: () => void; closeLabel?: string }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Xterm | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const [copied, setCopied] = useState(false);
+  const zoomed = zoomKey("term", zoomId);
+  const size = useZoom((s) => s.values[zoomed]);
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  const refitRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     const host = hostRef.current;
@@ -62,7 +69,7 @@ export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose
     const { send, listen, profile } = useTerminals.getState();
     const term = new Xterm({
       cursorBlink: true,
-      ...font(profile),
+      ...font(profile, sizeRef.current),
       lineHeight: 1.2,
       theme: theme(profile),
       scrollback: 5000,
@@ -139,6 +146,7 @@ export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose
       last = size;
       send({ type: "term.resize", termId, cols: term.cols, rows: term.rows });
     };
+    refitRef.current = refit;
     const observer = new ResizeObserver(refit);
     observer.observe(host);
     // 테마는 루트의 data-theme이 바뀔 때 바뀐다(theme.ts). 그때 색을 다시 읽는다.
@@ -147,7 +155,7 @@ export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose
     // iTerm 프로필이 칸보다 늦게 오면 그때 입힌다. 글꼴 크기가 바뀌면 칸 수도 바뀌므로 다시 맞춘다.
     const stopProfile = useTerminals.subscribe((s, prev) => {
       if (s.profile === prev.profile) return;
-      term.options = { ...font(s.profile), theme: theme(s.profile) };
+      term.options = { ...font(s.profile, sizeRef.current), theme: theme(s.profile) };
       refit();
     });
 
@@ -162,7 +170,8 @@ export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose
       typing.dispose();
       stop();
       termRef.current = null;
-      term.dispose();
+      // 연 직후에 닫으면 xterm이 open 때 예약한 화면 맞춤이 뒤에 돌아 예외를 낸다(5.5). 그것이 끝난 뒤 버린다.
+      setTimeout(() => term.dispose());
     };
   }, [workspaceId, termId]);
 
@@ -189,6 +198,15 @@ export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose
     term.focus();
   }, [restarts, termId, workspaceId]);
 
+  // 직접 바꾼 크기: 다시 그리고 칸 수를 맞춰 term.resize를 보낸다.
+  useEffect(() => {
+    const term = termRef.current;
+    const next = size ?? useTerminals.getState().profile?.fontSize ?? 12;
+    if (!term || term.options.fontSize === next) return;
+    term.options.fontSize = next;
+    refitRef.current();
+  }, [size]);
+
   useEffect(() => {
     if (focused) termRef.current?.focus();
   }, [focused]);
@@ -200,7 +218,7 @@ export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose
   };
 
   return (
-    <div className="term-wrap">
+    <div className="term-wrap" data-zoom-term={zoomId} data-zoom-size={size}>
       <div ref={hostRef} className="term-view" title="끌어서 선택하면 복사 · 우클릭: 선택(없으면 보이는 화면)을 복사" />
       {searching && (
         <input
@@ -219,6 +237,7 @@ export function TerminalView({ workspaceId, termId, focused, agent, ssh, onClose
         />
       )}
       {copied && <span className="term-toast">복사됨</span>}
+      <ZoomFlash id={zoomed} />
       {exited && (
         <div className="term-exited" role="status">
           <span>{ssh ? "SSH 연결이" : agent ? "Claude가" : "셸이"} 끝났습니다{exited.code !== undefined ? ` (종료 코드 ${exited.code})` : ""}</span>

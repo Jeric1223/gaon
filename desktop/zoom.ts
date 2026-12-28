@@ -1,0 +1,29 @@
+/**
+ * 확대·축소는 메인의 한 곳으로 모은다: 메뉴 클릭과 단축키가 같은 함수를 부르고, 단축키는 before-input-event에서
+ * 가로채 화면과 메뉴 가속키가 다시 받지 않는다. 그래서 한 번 누르면 한 곳만 바뀐다.
+ */
+export type ZoomDir = "in" | "out" | "reset";
+
+type Key = { type: string; code: string; meta: boolean; control: boolean; alt: boolean };
+type Contents = { getZoomLevel(): number; setZoomLevel(level: number): void; send(channel: string, dir: ZoomDir): void };
+
+const CODES: Record<string, ZoomDir> = { Equal: "in", NumpadAdd: "in", Minus: "out", NumpadSubtract: "out", Digit0: "reset", Numpad0: "reset" };
+
+export function zoomShortcut(k: Key): ZoomDir | null {
+  return k.type === "keyDown" && k.meta && !k.control && !k.alt ? (CODES[k.code] ?? null) : null;
+}
+
+/** 앱 화면이면 화면이 대상을 정한다. 브라우저 칸(webview) 같은 다른 곳에 초점이 있으면 지금처럼 거기를 확대한다. */
+export function applyZoom(dir: ZoomDir, host: Contents, focused: Contents | null): void {
+  if (!focused || focused === host) return host.send("gaon:zoom", dir);
+  focused.setZoomLevel(dir === "reset" ? 0 : focused.getZoomLevel() + (dir === "in" ? 0.5 : -0.5));
+}
+
+export function interceptZoomKeys(host: { on(event: "before-input-event", listener: (e: { preventDefault(): void }, input: Key) => void): unknown }, zoom: (dir: ZoomDir) => void): void {
+  host.on("before-input-event", (e, input) => {
+    const dir = zoomShortcut(input);
+    if (!dir) return;
+    e.preventDefault();
+    zoom(dir);
+  });
+}

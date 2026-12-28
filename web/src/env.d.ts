@@ -10,6 +10,8 @@ interface GaonBridge {
   pickFolder(): Promise<string | null>;
   inspectPick?(id: number, options?: { file?: boolean }): Promise<import("../../shared/inspect").PickReply>;
   inspectCancel?(id: number): void;
+  /** 확대·축소를 눌렀을 때. 초점이 있는 터미널·채팅을 바꿨으면 true(아니면 앱 전체가 바뀐다). */
+  onZoom?(handler: (dir: "in" | "out" | "reset") => boolean): void;
   onPageLog?(listener: (id: number, counts: import("../../shared/pageLog").PageLogCounts) => void): () => void;
   readPageLog?(id: number): Promise<import("../../shared/pageLog").PageLog | null>;
   /** 독 배지 숫자, 응답 중인 채팅 수와 진행 중인 목표 수(잠자기 방지, 목표가 있으면 창을 닫아도 숨기기만 한다), 저장하지 않은 편집 수(닫기 전에 묻는다). */

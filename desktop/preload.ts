@@ -1,9 +1,16 @@
 import type { TrayItem } from "../shared/tray";
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webFrame } from "electron";
 import type { PickReply } from "../shared/inspect";
 import type { PageLog, PageLogCounts } from "../shared/pageLog";
 
+// 확대·축소: 화면이 초점이 있는 터미널·채팅을 바꿨다고 하지 않으면 앱 전체를 바꾼다. 화면이 아직 안 떴어도 된다.
+let onZoom: ((dir: "in" | "out" | "reset") => boolean) | undefined;
+ipcRenderer.on("gaon:zoom", (_e, dir: "in" | "out" | "reset") => {
+  if (!onZoom?.(dir)) webFrame.setZoomLevel(dir === "reset" ? 0 : webFrame.getZoomLevel() + (dir === "in" ? 0.5 : -0.5));
+});
+
 contextBridge.exposeInMainWorld("gaon", {
+  onZoom: (handler: (dir: "in" | "out" | "reset") => boolean) => void (onZoom = handler),
   webview: true as const,
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke("gaon:pickFolder"),
   /** 실패 이유를 돌려준다(열었으면 ""). 경로는 메인이 정하므로 아무것도 넘기지 않는다. */

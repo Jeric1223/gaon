@@ -1,3 +1,4 @@
+import { useZoom, zoomKey } from "./zoom";
 import { composeCiFix, composeReviewComments } from "./untrusted";
 import { create } from "zustand";
 import { localUrl, ownPorts } from "./localUrl";
@@ -1422,6 +1423,11 @@ export const useStore = create<State & Actions>((set, get) => {
       });
     }
     // 탭이 사라졌거나 서버가 채팅으로 다시 열었으면 그 채팅의 터미널도 끝낸다. 되돌리는 중(local.chat.term)이면 chat.open의 fromTerm이 끝낸다.
+    // 닫은 채팅의 확대 값은 지운다.
+    if (before !== get().chats) {
+      const gone = Object.keys(before).filter((k) => !get().chats[k]);
+      if (gone.length) useZoom.getState().drop(...gone.flatMap((k) => [zoomKey("chat", k), zoomKey("term", k)]));
+    }
     if (m.type !== "local.chat.term" && before !== get().chats) {
       for (const [k, c] of Object.entries(before)) if (c.term && get().chats[k]?.term?.id !== c.term.id) socket?.send({ type: "term.close", termId: c.term.id });
     }
@@ -1601,6 +1607,8 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, sessionId: tab.session, harness: "claude", ...(tab.settings ? { settings: tab.settings } : {}) });
       // 채팅 탭을 먼저 넣어야 탭이 하나뿐인 칸이 접히지 않는다.
       usePanes.getState().reveal(w.id, paneId, { kind: "chat", chatId });
+      // 터미널에서 바꾼 크기는 이 채팅을 터미널로 볼 때 그대로 쓴다.
+      useZoom.getState().move(zoomKey("term", tab.termId), zoomKey("term", chatKey(w.id, chatId)));
       usePanes.getState().close(w.id, paneId, tab);
       socket?.send({ type: "chat.open", harness: "claude", workspaceId: w.id, chatId, resume: tab.session, fromTerm: tab.termId });
     },

@@ -552,7 +552,7 @@ function ChatOrTerminal({ workspaceId, chatId, focused }: { workspaceId: string;
   };
   return (
     <RewindUnavailable>
-      <TerminalView key={c.term.id} workspaceId={workspaceId} termId={c.term.id} focused={focused} agent={agent} onClose={() => viewAsChat(chatId)} closeLabel="채팅으로 보기" />
+      <TerminalView key={c.term.id} workspaceId={workspaceId} termId={c.term.id} zoomId={chatKey(workspaceId, chatId)} focused={focused} agent={agent} onClose={() => viewAsChat(chatId)} closeLabel="채팅으로 보기" />
     </RewindUnavailable>
   );
 }

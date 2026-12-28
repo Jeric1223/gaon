@@ -161,6 +161,12 @@ input, textarea { caret-color: var(--gaon); }
 .pack:hover:not(:disabled) { background: var(--accent); }
 
 .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+/* 대화에서 찾기(⌘F): 대화 오른쪽 위에 띄운다. */
+.chat-find { position: absolute; top: 8px; right: 12px; display: flex; align-items: center; gap: 2px; padding: 3px 4px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-dialog); }
+.chat-find input:where(:not([data-slot])) { width: 180px; height: 24px; padding: 0 6px; border: 0; font-size: var(--text-body); }
+.chat-find-count { min-width: 44px; text-align: right; padding-right: 4px; font-size: var(--text-caption); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+::highlight(chat-find) { background-color: color-mix(in srgb, var(--gaon) 28%, transparent); }
+::highlight(chat-find-current) { background-color: var(--gaon); color: var(--gaon-foreground); }
 .chat-empty { margin: auto 0; padding: 24px 0; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; color: var(--muted-foreground); font-size: var(--text-caption); }
 .chat-empty p { margin: 0; }
 .chat-empty .title { font-size: var(--text-heading); font-weight: 600; color: var(--foreground); letter-spacing: -0.01em; }

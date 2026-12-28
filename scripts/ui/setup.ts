@@ -92,6 +92,12 @@ async function prepareCheck(run: Run, page: Page): Promise<void> {
   const copied = (await readdir(path.join(home, ".gaon", "worktrees"), { recursive: true })).find((f) => f.endsWith(".env.local"));
   expect(!!copied && (await readFile(path.join(home, ".gaon", "worktrees", copied), "utf8")) === "TOKEN=1\n", "다시 시도하면 준비를 마치고 채팅이 열리며, 파일이 worktree에 복사됨");
 
+  // data-slot이 없으면 styles.css의 기본 버튼 모양(채운 배경·좌우 여백)이 입혀져 아이콘이 틀 밖으로 밀린다.
+  const pencil = `document.querySelector('[aria-label$="이름 바꾸기"]')`;
+  await page.waitFor(`!!${pencil}`, "이름 바꾸기 버튼");
+  const look = await page.eval<string>(`(({ paddingLeft, height, backgroundColor }) => [paddingLeft, height, backgroundColor].join(' '))(getComputedStyle(${pencil}))`);
+  expect(look === "0px 20px rgba(0, 0, 0, 0)", `worktree 이름 바꾸기 버튼은 배경·여백 없는 아이콘 버튼 (${look})`);
+
   await askCheck(page, home, git);
 }
 

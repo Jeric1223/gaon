@@ -248,7 +248,7 @@ function GroupHead({ w, group }: { w: WorkspaceView; group: ChatGroup }) {
         </button>
       )}
       {name && !editing && (
-        <button className="invisible grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-foreground/8 hover:text-foreground group-hover/wt:visible focus-visible:visible" aria-label={`${title} 이름 바꾸기`} title="이름 바꾸기 (F2)" onClick={() => setEditing(true)}>
+        <button data-slot="wt-rename" className="invisible grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-foreground/8 hover:text-foreground group-hover/wt:visible focus-visible:visible" aria-label={`${title} 이름 바꾸기`} title="이름 바꾸기 (F2)" onClick={() => setEditing(true)}>
           <Pencil className="size-3.5" />
         </button>
       )}

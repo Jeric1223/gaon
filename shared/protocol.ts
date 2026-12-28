@@ -550,7 +550,8 @@ export type ClientMsg =
   /** worktree로 꺼낼 수 있는 가지 목록. 응답은 branches. */
   | { type: "branch.list"; workspaceId: string }
   /** worktree 폴더를 지운다(가지는 남긴다). 커밋 안 한 변경이 있거나 채팅이 열려 있으면 거부한다. */
-  | { type: "worktree.remove"; workspaceId: string; name: string }
+  /** close: 그 worktree의 열린 탭. 지울 수 있을 때만 서버가 닫고 지운다. 답(worktrees)에 removed나 failed가 온다. */
+  | { type: "worktree.remove"; workspaceId: string; name: string; close?: { chats: string[]; terms: string[] } }
   /** 가온 worktree의 화면 이름을 바꾼다(가지·폴더는 그대로). 빈 label이면 가지 이름. 응답은 worktrees. */
   | { type: "worktree.rename"; workspaceId: string; name: string; label: string }
   /**
@@ -673,7 +674,7 @@ export type ServerMsg =
   /** worktree 채팅을 열기 전 준비의 진행. done이면 곧 chat.ready가 온다. skipped는 직접 고른 가지라 아무것도 하지 않은 것. */
   | { type: "chat.setup"; workspaceId: string; chatId: string; worktree: string; state: "ask" | "running" | "failed" | "skipped" | "done"; message?: string; output?: string; ask?: SetupAsk }
   | { type: "worktree.setup"; workspaceId: string; setup: WorktreeSetup; saved?: true; error?: string }
-  | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean; label?: string; untrusted?: true }[]; error?: string }
+  | { type: "worktrees"; workspaceId: string; list: { name: string; branch: string; path: string; dirty: boolean; label?: string; untrusted?: true }[]; error?: string; removed?: string; failed?: string }
   /** checkedOut: 이미 어느 worktree에 체크아웃돼 새로 꺼낼 수 없다. remote면 name이 "origin/이름". */
   | { type: "branches"; workspaceId: string; list: { name: string; remote: boolean; checkedOut: boolean }[] }
   /** git.push 결과. branch는 요청한 가지, done과 error 중 하나. */

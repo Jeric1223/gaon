@@ -1193,11 +1193,14 @@ export class Connection {
       }
       case "worktree.remove": {
         const w = this.requireWorkspace(msg.workspaceId);
-        const error = await this.removeWorktreeIn(w, msg.name).then(
+        const { name, close } = msg;
+        const ids = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+        if (typeof name !== "string" || (close !== undefined && !(ids(close?.chats) && ids(close?.terms)))) throw new Error("worktree 지우기 요청이 올바르지 않습니다");
+        const error = await this.removeWorktreeIn(w, name, close).then(
           () => undefined,
           (e: Error) => e.message,
         );
-        return this.sendWorktrees(w, error);
+        return this.sendWorktrees(w, error, close && (error ? { failed: name } : { removed: name }));
       }
       case "git.pr": {
         const w = this.requireWorkspace(msg.workspaceId);
@@ -2074,25 +2077,51 @@ export class Connection {
     return openWorkspace(await worktreeCwd(w.ws.dir, this.deps.worktreeRoot, worktree));
   }
 
-  private async sendWorktrees(w: OpenWorkspace & { id: string }, error?: string): Promise<void> {
+  private async sendWorktrees(w: OpenWorkspace & { id: string }, error?: string, result?: { removed?: string; failed?: string }): Promise<void> {
     const root = this.deps.worktreeRoot;
     const list = root ? await listWorktrees(w.ws.dir, root) : [];
-    this.send({ type: "worktrees", workspaceId: w.id, list, ...(error ? { error } : {}) });
+    this.send({ type: "worktrees", workspaceId: w.id, list, ...(error ? { error } : {}), ...result });
   }
 
-  private async removeWorktreeIn(w: OpenWorkspace, name: string): Promise<void> {
+  /** close를 주면 그 탭들을 뺀 나머지로 먼저 확인하고, 지울 수 있을 때만 닫는다. 닫은 뒤에는 전부 다시 확인한다. */
+  private async removeWorktreeIn(w: OpenWorkspace & { id: string }, name: string, close?: { chats: string[]; terms: string[] }): Promise<void> {
+    if (close) {
+      const chats = new Set(close.chats);
+      const terms = new Set(close.terms);
+      const wt = await this.removableWorktree(w, name, { chats, terms });
+      // 탭을 닫은 뒤에야 거절되면 탭만 사라진다. git이 거절할 변경도 먼저 본다.
+      if (wt.dirty) throw new Error(`커밋하지 않은 변경이 있어 지우지 않았습니다: ${wt.branch}`);
+      const inside = (dir: string) => dir === wt.path || dir.startsWith(wt.path + path.sep);
+      for (const chatId of chats) {
+        const chat = w.chats.get(chatId);
+        if (!chat || !inside(chat.cwd)) continue;
+        await this.goals?.chatClosed(w.id, chatId);
+        await this.closeChat(w.id, chatId);
+      }
+      for (const termId of terms) if (this.terminals.runsIn(termId, wt.path)) this.terminals.close(termId);
+    }
+    await this.removableWorktree(w, name);
+    await removeWorktree(w.ws.dir, this.deps.worktreeRoot!, name);
+  }
+
+  /** 지금 지워도 되는 worktree. 안 되면 이유를 던진다. */
+  private async removableWorktree(w: OpenWorkspace & { id: string }, name: string, closing?: { chats: Set<string>; terms: Set<string> }) {
     const root = this.deps.worktreeRoot;
     const wt = root ? (await listWorktrees(w.ws.dir, root)).find((x) => x.name === name) : undefined;
     if (!wt) throw new Error(`worktree를 찾을 수 없습니다: ${name}`);
-    const inUse = [...this.workspaces.values()].some((o) => [...o.chats.values()].some((chat) => chat.cwd === wt.path || chat.cwd.startsWith(wt.path + path.sep)));
+    const inside = (dir: string) => dir === wt.path || dir.startsWith(wt.path + path.sep);
+    const chats = [...this.workspaces].flatMap(([workspaceId, o]) => [...o.chats].map(([chatId, chat]) => ({ chat, closing: workspaceId === w.id && !!closing?.chats.has(chatId) })));
+    if (chats.some((x) => x.closing && x.chat.busy && inside(x.chat.cwd))) throw new Error(`응답 중이라 지우지 않았습니다: ${wt.branch}`);
+    const inUse = chats.some((x) => !x.closing && inside(x.chat.cwd));
     if (overlaps(activeRewinds, wt.path)) throw new Error(`파일을 바꾸는 중이라 지우지 않았습니다: ${wt.branch}`);
     if (preparingIn(wt.path)) throw new Error(`준비 중이라 지우지 않았습니다: ${wt.branch}`);
     // 비서의 목표는 이 창이 아니라 호스트가 연다. 멈춰 있어도 이어서 할 곳이라 지우지 않는다.
-    const unfinished = ((await this.deps.goals?.all()) ?? []).some((g) => byChief(g) && !["done", "stopped", "failed"].includes(g.status) && (g.cwd === wt.path || g.cwd.startsWith(wt.path + path.sep)));
-    if (unfinished) throw new Error(`비서의 끝나지 않은 목표가 쓰고 있어 지우지 않았습니다: ${wt.branch}`);
+    const unfinished = ((await this.deps.goals?.all()) ?? []).filter((g) => !["done", "stopped", "failed"].includes(g.status) && inside(g.cwd));
+    if (unfinished.some(byChief)) throw new Error(`비서의 끝나지 않은 목표가 쓰고 있어 지우지 않았습니다: ${wt.branch}`);
+    if (unfinished.length) throw new Error(`끝나지 않은 목표가 쓰고 있어 지우지 않았습니다. 목표를 중단한 뒤 지워 주세요: ${wt.branch}`);
     if (inUse || this.deps.host?.usesDir(wt.path)) throw new Error(`채팅이 열려 있어 지우지 않았습니다. 그 채팅을 먼저 닫아 주세요: ${wt.branch}`);
-    if (this.terminals.usesDir(wt.path)) throw new Error(`터미널이 열려 있어 지우지 않았습니다. 그 탭을 먼저 닫아 주세요: ${wt.branch}`);
-    await removeWorktree(w.ws.dir, root!, name);
+    if (this.terminals.usesDir(wt.path, closing?.terms)) throw new Error(`터미널이 열려 있어 지우지 않았습니다. 그 탭을 먼저 닫아 주세요: ${wt.branch}`);
+    return wt;
   }
 
   private async closeAllChats(): Promise<void> {

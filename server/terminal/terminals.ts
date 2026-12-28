@@ -104,9 +104,15 @@ export class Terminals {
     return this.shells.has(termId);
   }
 
-  /** dir 안에서 띄운 터미널이 있는가. */
-  usesDir(dir: string): boolean {
-    return [...this.shells.values()].some((s) => s.cwd === dir || s.cwd.startsWith(dir + path.sep));
+  /** dir 안에서 띄운 터미널이 있는가. except의 터미널은 빼고 본다. */
+  usesDir(dir: string, except?: ReadonlySet<string>): boolean {
+    return [...this.shells].some(([id, s]) => !except?.has(id) && (s.cwd === dir || s.cwd.startsWith(dir + path.sep)));
+  }
+
+  /** 그 터미널이 dir 안에서 떴는가. */
+  runsIn(termId: string, dir: string): boolean {
+    const cwd = this.shells.get(termId)?.cwd;
+    return cwd === dir || !!cwd?.startsWith(dir + path.sep);
   }
 
   /** 셸 말고 다른 명령이 앞에서 도는 터미널 수. 프롬프트에서 쉬는 셸은 닫아도 잃는 것이 없어 세지 않는다. */

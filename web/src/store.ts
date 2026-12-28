@@ -11,6 +11,7 @@ import { goalAlert, goalMoving } from "../../shared/goalNotice";
 import { askNotificationPermission, goalNotificationFor, notificationFor, showNotification, windowFocused } from "./notify";
 import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
 import { usePanes } from "./panes/store";
+import { worktreeTabs } from "./worktreeRemove";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
 import { defaultSettings } from "./chatDefaults";
 import { connectSocket } from "./ws";
@@ -170,7 +171,7 @@ export interface State {
   /** 워크스페이스별 worktree 준비 설정(worktree.setup 응답). */
   worktreeSetup: Record<string, Omit<Extract<ServerMsg, { type: "worktree.setup" }>, "type" | "workspaceId">>;
   /** 워크스페이스별 가온 worktree 목록(worktrees 응답). error는 마지막 삭제가 거부된 이유. */
-  worktrees: Record<string, { list: Extract<ServerMsg, { type: "worktrees" }>["list"]; error?: string }>;
+  worktrees: Record<string, { list: Extract<ServerMsg, { type: "worktrees" }>["list"]; error?: string; failed?: string }>;
   /** 워크스페이스별 지난 세션 내용 검색. hits가 없으면 찾는 중. */
   historySearch: Record<string, { query: string; hits?: SessionHit[] }>;
   /** 워크스페이스별 컴포저 / 메뉴 항목. */
@@ -1101,7 +1102,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, worktreeSetup: { ...s.worktreeSetup, [workspaceId]: state } };
     }
     case "worktrees":
-      return { ...s, worktrees: { ...s.worktrees, [m.workspaceId]: { list: m.list, ...(m.error ? { error: m.error } : {}) } } };
+      return { ...s, worktrees: { ...s.worktrees, [m.workspaceId]: { list: m.list, ...(m.error ? { error: m.error } : {}), ...(m.failed ? { failed: m.failed } : {}) } } };
     case "history":
       return { ...s, history: { ...s.history, [m.workspaceId]: m.sessions } };
     case "local.history.search":
@@ -1204,9 +1205,10 @@ interface Actions {
   loadWorktrees(workspaceId?: string): void;
   loadBranches(): void;
   /** 활성 워크스페이스의 worktree 폴더를 지운다(가지는 남는다). */
-  removeWorktree(name: string): void;
+  /** workspaceId를 주면 그 워크스페이스의 열린 탭을 닫고 지운다(지울 수 없으면 아무것도 닫지 않는다). */
+  removeWorktree(name: string, workspaceId?: string): void;
   /** 활성 워크스페이스의 worktree 화면 이름을 바꾼다(가지는 그대로). */
-  renameWorktree(name: string, label: string): void;
+  renameWorktree(name: string, label: string, workspaceId?: string): void;
   /** 활성 워크스페이스의 지난 세션 내용을 찾는다. 빈 글이면 결과를 지운다. */
   searchHistory(query: string): void;
   /** 활성 워크스페이스의 / 메뉴 항목을 받는다. */
@@ -1392,6 +1394,17 @@ export const useStore = create<State & Actions>((set, get) => {
     const before = get().chats;
     const reports = m.type === "chief.state" ? newReports(get().chief, m) : [];
     const goals = m.type === "goal.update" || m.type === "goal.list" ? goalChanges(get(), m) : [];
+    // 서버가 worktree를 지웠다. 그 폴더를 보던 탭을 닫는다(채팅 탭은 서버가 이미 닫았다).
+    if (m.type === "worktrees" && m.removed) {
+      const { workspaceId, removed } = m;
+      const { chats, files } = worktreeTabs(get(), usePanes.getState().layouts[workspaceId], workspaceId, removed);
+      for (const chatId of chats) dispatch({ type: "local.chat.closed", workspaceId, chatId });
+      for (const { paneId, tab } of files) {
+        usePanes.getState().close(workspaceId, paneId, tab);
+        dispatch({ type: "local.file.close", workspaceId, path: tab.path, worktree: removed });
+      }
+      if (get().fileRoot[workspaceId] === removed) dispatch({ type: "local.fileRoot", workspaceId });
+    }
     set((s) => reduce(s, m));
     if (reports.length && !(get().chiefShown && windowFocused())) {
       for (const r of reports) showNotification(chiefNotification(r), () => {
@@ -1792,13 +1805,18 @@ export const useStore = create<State & Actions>((set, get) => {
       const id = workspaceId ?? activeWorkspaceView(get())?.id;
       if (id) socket?.send({ type: "worktree.list", workspaceId: id });
     },
-    removeWorktree(name) {
-      const w = activeWorkspaceView(get());
-      if (w) socket?.send({ type: "worktree.remove", workspaceId: w.id, name });
+    removeWorktree(name, workspaceId) {
+      const id = workspaceId ?? activeWorkspaceView(get())?.id;
+      if (!id) return;
+      if (!workspaceId) return void socket?.send({ type: "worktree.remove", workspaceId: id, name });
+      const { chats, terms } = worktreeTabs(get(), undefined, id, name);
+      // 지난 답이 남아 있으면 새 답으로 착각한다.
+      set((s) => ({ worktrees: { ...s.worktrees, [id]: { list: s.worktrees[id]?.list ?? [] } } }));
+      socket?.send({ type: "worktree.remove", workspaceId: id, name, close: { chats, terms } });
     },
-    renameWorktree(name, label) {
-      const w = activeWorkspaceView(get());
-      if (w) socket?.send({ type: "worktree.rename", workspaceId: w.id, name, label });
+    renameWorktree(name, label, workspaceId) {
+      const id = workspaceId ?? activeWorkspaceView(get())?.id;
+      if (id) socket?.send({ type: "worktree.rename", workspaceId: id, name, label });
     },
     searchHistory(query) {
       const w = activeWorkspaceView(get());

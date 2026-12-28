@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ago } from "../ago";
 import { resumable } from "../slash";
 import { Activity, ChevronDown, FileDiff, Folder,FolderPlus, MessageSquare, Pencil, Plus, ShieldAlert, X } from "lucide-react";
@@ -12,6 +12,8 @@ import { WorktreeDialog } from "./WorktreeDialog";
 import { WorktreeSetupDialog } from "./WorktreeSetupDialog";
 import { Tip } from "./Tip";
 import { GroupMenu, GroupSection } from "./WorkspaceGroups";
+import { RemoveWorktreeDialog } from "./RemoveWorktreeDialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { groupedWorkspaces, useGroups } from "../groups";
 
 // 접이식 섹션 머리말 + 활성 워크스페이스만 카드로 펼치는 구성은 Orca 사이드바(SidebarSectionHeader, WorktreeCard)를 따랐다.
@@ -216,6 +218,12 @@ function GroupHead({ w, group }: { w: WorkspaceView; group: ChatGroup }) {
   const { selectChat, newChat, renameWorktree } = useStore();
   const base = useStore((s) => s.git[w.id]?.branch);
   const [editing, setEditing] = useState(false);
+  // 오른쪽 클릭 메뉴가 뜨는 자리(줄 안의 좌표).
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const row = useRef<HTMLButtonElement>(null);
+  // 메뉴가 닫힌 뒤에 한다: 그 전에 열면 메뉴가 초점을 가져가 이름 칸이 바로 닫힌다.
+  const after = useRef<() => void>(null);
   const name = group.worktree;
   const branch = name ? group.branch ?? `gaon/${name}` : base;
   const title = name ? group.label ?? branch : base ?? "기본";
@@ -226,8 +234,26 @@ function GroupHead({ w, group }: { w: WorkspaceView; group: ChatGroup }) {
     if (first) selectChat(first.id);
     else newChat(name ? { worktree: name, untrusted: group.untrusted } : undefined);
   };
+  /** at이 없으면(키보드) 줄 아래에 연다. */
+  const openMenu = (box: HTMLElement, at?: { x: number; y: number }) => {
+    const r = box.getBoundingClientRect();
+    setMenu(at && (at.x || at.y) ? { x: at.x - r.x, y: at.y - r.y } : { x: 24, y: r.height });
+  };
   return (
-    <div className="group/wt flex min-w-0 items-start gap-2 rounded-md px-2 py-1 hover:bg-foreground/6">
+    <div
+      data-slot="wt-head"
+      className="group/wt relative flex min-w-0 items-start gap-2 rounded-md px-2 py-1 hover:bg-foreground/6"
+      onContextMenu={(e) => {
+        if (!name || editing) return;
+        e.preventDefault();
+        openMenu(e.currentTarget, { x: e.clientX, y: e.clientY });
+      }}
+      onKeyDown={(e) => {
+        if (!name || editing || !(e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) return;
+        e.preventDefault();
+        openMenu(e.currentTarget);
+      }}
+    >
       <span className="grid h-5 w-2 shrink-0 place-items-center">
         {status ? <StatusDot status={status} /> : <span className="size-2 rounded-full bg-foreground/20" />}
       </span>
@@ -245,12 +271,12 @@ function GroupHead({ w, group }: { w: WorkspaceView; group: ChatGroup }) {
             if (e.key === "Escape") setEditing(false);
           }}
           onBlur={(e) => {
-            if (e.currentTarget.value !== (group.label ?? "")) renameWorktree(name, e.currentTarget.value);
+            if (e.currentTarget.value !== (group.label ?? "")) renameWorktree(name, e.currentTarget.value, w.id);
             setEditing(false);
           }}
         />
       ) : (
-        <button data-slot="wt-row" className="flex min-w-0 flex-1 flex-col text-left" title={branch} onClick={open} onKeyDown={(e) => name && e.key === "F2" && setEditing(true)}>
+        <button ref={row} data-slot="wt-row" className="flex min-w-0 flex-1 flex-col text-left" title={branch} onClick={open} onKeyDown={(e) => name && e.key === "F2" && setEditing(true)}>
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-sm font-medium">{title}</span>
             {!name && base && <span className="shrink-0 rounded bg-muted px-1 text-xs text-muted-foreground">기본</span>}
@@ -263,6 +289,28 @@ function GroupHead({ w, group }: { w: WorkspaceView; group: ChatGroup }) {
           <Pencil className="size-3.5" />
         </button>
       )}
+      {name && (
+        <DropdownMenu open={!!menu} onOpenChange={(o) => !o && setMenu(null)}>
+          <DropdownMenuTrigger asChild>
+            <span aria-hidden className="pointer-events-none absolute size-0" style={{ left: menu?.x ?? 0, top: menu?.y ?? 0 }} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            aria-label={`${title} 메뉴`}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              const run = after.current;
+              after.current = null;
+              if (run) run();
+              else row.current?.focus();
+            }}
+          >
+            <DropdownMenuItem onSelect={() => (after.current = () => setEditing(true))}>이름 바꾸기</DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onSelect={() => (after.current = () => setRemoving(true))}>삭제…</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {name && removing && <RemoveWorktreeDialog workspaceId={w.id} name={name} title={title ?? name} onClose={() => setRemoving(false)} />}
     </div>
   );
 }

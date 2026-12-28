@@ -39,7 +39,7 @@
 
 /* 디자인 토큰·치수는 Orca(stablyai/orca, MIT)의 main.css를 참고했다. THIRD_PARTY_NOTICES.md 참조. */
 @font-face { font-family: "Geist"; src: url("./fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
-/* 가온 고유색은 쪽빛(oklch 색상각 262). 상태색(초록·주황·빨강)과 팩 대표색에 겹치지 않게 골랐다.
+/* 가온 고유색은 쪽빛(oklch 색상각, 아래 --hue). 상태색(초록·주황·빨강)과 팩 대표색에 겹치지 않게 골랐다.
    --frame은 레일·사이드바가 놓이는 옅게 물든 바깥 틀, --background는 그 위에 뜬 작업 패널. 중립색도 같은 색상각으로 아주 약하게 물들였다. */
 :root {
   color-scheme: light;
@@ -52,10 +52,13 @@
   --radius: 0.625rem; --app-header-height: 36px; --tab-row-height: 32px; --chat-max: 46rem;
   --font-sans: "Geist", "Pretendard Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
-  --gaon: oklch(0.5 0.15 262); --gaon-foreground: #fff; --frame: oklch(0.952 0.011 262);
-  --background: #fff; --foreground: oklch(0.2 0.014 262); --card: #fff; --primary: oklch(0.22 0.014 262); --primary-foreground: #fafafa;
-  --secondary: oklch(0.966 0.005 262); --muted: oklch(0.966 0.005 262); --accent: oklch(0.95 0.008 262); --muted-foreground: oklch(0.5 0.016 262);
-  --border: oklch(0.915 0.008 262); --input: oklch(0.89 0.01 262); --ring: color-mix(in oklab, var(--gaon) 75%, transparent); --overlay: rgb(10 14 30 / .4); --overlay-strong: rgb(10 14 30 / .6);
+  /* 색상각과 바탕에 물드는 정도. 내 테마(mytheme/)가 이 둘과 --gaon만 덮어쓴다. */
+  --hue: 262;
+  --tint: 1;
+  --gaon: oklch(0.5 0.15 var(--hue)); --gaon-foreground: #fff; --frame: oklch(0.952 calc(0.011 * var(--tint)) var(--hue));
+  --background: #fff; --foreground: oklch(0.2 calc(0.014 * var(--tint)) var(--hue)); --card: #fff; --primary: oklch(0.22 calc(0.014 * var(--tint)) var(--hue)); --primary-foreground: #fafafa;
+  --secondary: oklch(0.966 calc(0.005 * var(--tint)) var(--hue)); --muted: oklch(0.966 calc(0.005 * var(--tint)) var(--hue)); --accent: oklch(0.95 calc(0.008 * var(--tint)) var(--hue)); --muted-foreground: oklch(0.5 calc(0.016 * var(--tint)) var(--hue));
+  --border: oklch(0.915 calc(0.008 * var(--tint)) var(--hue)); --input: oklch(0.89 calc(0.01 * var(--tint)) var(--hue)); --ring: color-mix(in oklab, var(--gaon) 75%, transparent); --overlay: rgb(10 14 30 / .4); --overlay-strong: rgb(10 14 30 / .6);
   /* 메뉴·팔레트에서 고른 줄, 대화상자 아래 띠. ui 부품이 흑백 알파 직접값 대신 쓴다. */
   --row-active: color-mix(in oklab, var(--foreground) 8%, transparent); --dialog-band: color-mix(in srgb, var(--foreground) 6%, var(--background));
   /* 터미널 ANSI 16색(xterm 기본값은 어두운 바탕용이라 라이트에서 노랑 등이 안 읽힌다). */
@@ -80,9 +83,9 @@
 /* data-theme은 theme.ts(시작 직후 index.html의 짧은 스크립트)가 늘 light/dark 중 하나로 넣는다. 다크에서는 패널이 틀보다 밝다. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --gaon: oklch(0.74 0.12 262); --gaon-foreground: oklch(0.18 0.04 262); --frame: oklch(0.15 0.008 262);
-  --background: oklch(0.19 0.008 262); --foreground: oklch(0.95 0.004 262); --card: oklch(0.225 0.009 262); --primary: oklch(0.92 0.006 262); --primary-foreground: oklch(0.2 0.01 262);
-  --secondary: oklch(0.25 0.009 262); --muted: oklch(0.25 0.009 262); --accent: oklch(0.3 0.011 262); --muted-foreground: oklch(0.72 0.012 262);
+  --gaon: oklch(0.74 0.12 var(--hue)); --gaon-foreground: oklch(0.18 0.04 var(--hue)); --frame: oklch(0.15 calc(0.008 * var(--tint)) var(--hue));
+  --background: oklch(0.19 calc(0.008 * var(--tint)) var(--hue)); --foreground: oklch(0.95 calc(0.004 * var(--tint)) var(--hue)); --card: oklch(0.225 calc(0.009 * var(--tint)) var(--hue)); --primary: oklch(0.92 calc(0.006 * var(--tint)) var(--hue)); --primary-foreground: oklch(0.2 calc(0.01 * var(--tint)) var(--hue));
+  --secondary: oklch(0.25 calc(0.009 * var(--tint)) var(--hue)); --muted: oklch(0.25 calc(0.009 * var(--tint)) var(--hue)); --accent: oklch(0.3 calc(0.011 * var(--tint)) var(--hue)); --muted-foreground: oklch(0.72 calc(0.012 * var(--tint)) var(--hue));
   --border: rgb(255 255 255 / .08); --input: rgb(255 255 255 / .15); --overlay: rgb(0 0 0 / .6); --overlay-strong: rgb(0 0 0 / .8);
   --row-active: color-mix(in oklab, var(--foreground) 12%, transparent); --dialog-band: color-mix(in srgb, var(--foreground) 12%, var(--background));
   /* 터미널 ANSI 16색(xterm 기본값은 어두운 바탕용이라 라이트에서 노랑 등이 안 읽힌다). */

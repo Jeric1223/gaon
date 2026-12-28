@@ -1,8 +1,9 @@
-// `bun run check:ui [pane outside scroll logs render rewind ship setup squad inspect split guard webpane chief notice phone termcopy chatcopy wtmenu addmenu panezoom groupdrag permdefault goaldismiss goal wsorder]`: 화면 동작을 실제 Chrome에서 확인한다(Chrome 필요, inspect·guard는 숨긴 Electron 창. 모델은 부르지 않는다).
+// `bun run check:ui [pane outside scroll logs render rewind ship setup squad inspect split guard webpane chief notice phone termcopy chatcopy wtmenu addmenu panezoom groupdrag permdefault goaldismiss goal wsorder theme dock]`: 화면 동작을 실제 Chrome에서 확인한다(Chrome 필요, inspect·guard·dock은 숨긴 Electron 창. 모델은 부르지 않는다).
 import { withRun } from "./smoke/run";
 import { outsideCheck, paneCheck } from "./ui/boundary";
 import { chatcopyCheck } from "./ui/chatcopy";
 import { chiefCheck } from "./ui/chief";
+import { dockCheck } from "./ui/dock";
 import { findCheck, reopenCheck } from "./ui/find";
 import { goalCheck } from "./ui/goal";
 import { guardCheck } from "./ui/guard";
@@ -24,9 +25,10 @@ import { goaldismissCheck } from "./ui/goaldismiss";
 import { shipCheck } from "./ui/ship";
 import { splitCheck } from "./ui/split";
 import { termcopyCheck } from "./ui/termcopy";
+import { themeCheck } from "./ui/theme";
 import { webpaneCheck } from "./ui/webpane";
 
-const CHECKS = { pane: paneCheck, outside: outsideCheck, scroll: scrollCheck, logs: logsCheck, render: renderCheck, rewind: rewindCheck, ship: shipCheck, setup: setupCheck, squad: squadCheck, inspect: inspectCheck, split: splitCheck, guard: guardCheck, webpane: webpaneCheck, chief: chiefCheck, notice: noticeCheck, phone: phoneCheck, termcopy: termcopyCheck, chatcopy: chatcopyCheck, find: findCheck, reopen: reopenCheck, wtmenu: wtmenuCheck, addmenu: addmenuCheck, panezoom: panezoomCheck, groupdrag: groupdragCheck, wsorder: wsorderCheck, permdefault: permdefaultCheck, goaldismiss: goaldismissCheck, goal: goalCheck };
+const CHECKS = { pane: paneCheck, outside: outsideCheck, scroll: scrollCheck, logs: logsCheck, render: renderCheck, rewind: rewindCheck, ship: shipCheck, setup: setupCheck, squad: squadCheck, inspect: inspectCheck, split: splitCheck, guard: guardCheck, webpane: webpaneCheck, chief: chiefCheck, notice: noticeCheck, phone: phoneCheck, termcopy: termcopyCheck, chatcopy: chatcopyCheck, find: findCheck, reopen: reopenCheck, wtmenu: wtmenuCheck, addmenu: addmenuCheck, panezoom: panezoomCheck, groupdrag: groupdragCheck, wsorder: wsorderCheck, permdefault: permdefaultCheck, goaldismiss: goaldismissCheck, goal: goalCheck, theme: themeCheck, dock: dockCheck };
 const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(CHECKS);
 let failed = 0;
 for (const name of names) {

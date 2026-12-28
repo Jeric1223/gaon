@@ -149,9 +149,9 @@ export function TerminalView({ workspaceId, termId, zoomId = termId, focused, ag
     refitRef.current = refit;
     const observer = new ResizeObserver(refit);
     observer.observe(host);
-    // 테마는 루트의 data-theme이 바뀔 때 바뀐다(theme.ts). 그때 색을 다시 읽는다.
+    // 루트의 data-theme(theme.ts)이나 data-my-theme(mytheme/store.ts)이 바뀌면 색을 다시 읽는다.
     const themeWatch = new MutationObserver(() => (term.options.theme = theme(useTerminals.getState().profile)));
-    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-my-theme"] });
     // iTerm 프로필이 칸보다 늦게 오면 그때 입힌다. 글꼴 크기가 바뀌면 칸 수도 바뀌므로 다시 맞춘다.
     const stopProfile = useTerminals.subscribe((s, prev) => {
       if (s.profile === prev.profile) return;

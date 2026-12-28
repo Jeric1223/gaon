@@ -15,6 +15,7 @@ import { useChatDefaults } from "../chatDefaults";
 import { chatHarnesses } from "../harness";
 import { PERMISSION_LABEL, SessionControls } from "../components/SessionControls";
 import { QrCode } from "../components/QrCode";
+import { MyThemeSettings } from "../components/MyThemeSettings";
 import { Switch } from "@/components/ui/switch";
 
 // 화면 구성(280px 내비, h2 머리말, 카드 그룹)은 Orca의 settings/navigation·section-layout을 따랐다.
@@ -207,6 +208,9 @@ function AppearanceSection() {
             </div>
           }
         />
+      </Group>
+      <Group title="내 테마">
+        <MyThemeSettings />
       </Group>
       <Group title="편집기">
         <Row

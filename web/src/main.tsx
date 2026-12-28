@@ -11,6 +11,7 @@ import { Layout } from "./Layout";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { pickLayout, saveLayout } from "./layoutSave";
 import { desktopStatus } from "./notify";
+import { startMyTheme } from "./mytheme/store";
 import { startTheme } from "./theme";
 import { trayItems } from "./tray";
 import { Onboarding } from "./screens/Onboarding";
@@ -162,6 +163,7 @@ function App() {
 }
 
 startTheme();
+startMyTheme();
 bindZoom();
 createRoot(document.getElementById("root")!).render(
   // 위의 어느 경계에도 안 걸린 예외의 마지막 방어선. 흰 화면 대신 다시 열 길을 남긴다.

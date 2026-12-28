@@ -17,6 +17,8 @@ interface GaonBridge {
   /** 독 배지 숫자, 응답 중인 채팅 수와 진행 중인 목표 수(잠자기 방지, 목표가 있으면 창을 닫아도 숨기기만 한다), 저장하지 않은 편집 수(닫기 전에 묻는다). */
   /** 로그 폴더를 연다. 실패 이유를 돌려주고, 열었으면 "". */
   openLogs?(): Promise<string>;
+  /** 실행 중인 Dock 아이콘을 바꾼다. null이면 원래 아이콘. */
+  setDockIcon?(png: string | null): void;
   /** 숨기거나 최소화한 창을 다시 띄운다. */
   showWindow?(): void;
   /** 메뉴 막대에 보여 줄 채팅들. */

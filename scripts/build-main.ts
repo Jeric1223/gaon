@@ -14,5 +14,7 @@ for (const b of builds) {
 
 // 메뉴 막대 아이콘(@2x는 Electron이 같은 폴더에서 찾는다). dist/main/**이 앱에 들어간다.
 for (const f of ["trayTemplate.png", "trayTemplate@2x.png"]) await Bun.write(`dist/main/${f}`, Bun.file(`desktop/assets/${f}`));
+// Dock 아이콘을 원래대로 돌릴 때 쓴다.
+await Bun.write("dist/main/icon.png", Bun.file("build/icon.png"));
 
 export {};

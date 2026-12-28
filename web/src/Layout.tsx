@@ -7,7 +7,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { CommandPalette } from "./components/CommandPalette";
 import { FilePanel } from "./components/FilePanel";
 import { FolderPicker } from "./components/FolderPicker";
-import { Mascot } from "./components/Mascot";
+import { AppIcon } from "./components/AppIcon";
 import { PackMenu } from "./components/PackMenu";
 import { GitPanel } from "./components/GitPanel";
 import { QuickOpen } from "./components/QuickOpen";
@@ -114,7 +114,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
     <div className={cn("shell", (showGit || showFiles) && "with-side", sidebarHidden && "no-side")} style={{ "--side-w": `${sidebarWidth}px` } as CSSProperties}>
       <nav className="rail" aria-label={BRAND.name}>
         <div className="mark" role="img" aria-label={BRAND.name}>
-          <Mascot size={32} />
+          <AppIcon size={32} />
         </div>
         <span className={connected ? "dot on" : "dot"} title={connected ? "연결됨" : "서버에 연결 중…"} />
         {folder && (

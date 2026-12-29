@@ -7,6 +7,7 @@ import { riskOf } from "../shared/maker";
 import type { LoadedPack, PackManifest } from "../shared/pack";
 import type { ChatEvent, ServerMsg } from "../shared/protocol";
 import { Connection, type ConnectionDeps } from "./connection";
+import { writeBundle } from "./packs/bundle";
 import { loadPack } from "./packs/loader";
 import { TrustStore } from "./packs/trust";
 
@@ -222,6 +223,7 @@ test("고른 화면에 필요한 선언만 담고, 미리 보기는 네트워크
   const p = (await preview(t, a, ["screen:my-mk:quote"])).preview!;
   expect(p.network).toEqual(["https://api.example.com"]);
   expect(p.commands).toEqual(["npx -y feed"]);
+  expect(p.scripts).toEqual([]);
   expect(p.commitTools).toEqual(["buy"]);
   expect(p.notices.join()).toContain("goals.md");
   const id = await save(t, a, ["screen:my-mk:quote"]);
@@ -341,4 +343,28 @@ test("금융 팩에서 도구를 묶어도 guard와 commit 등급이 그대로�
   const c = await folder(t.c, "c");
   await attach(t, c, "finance");
   expect(JSON.parse(await read(c, ".gaon/packs/finance/pack.json"))).toEqual(finance.manifest);
+});
+
+test("미리 보기는 스크립트 파일을 알리고, 저장본 어디에도 비밀값이 없다. 미리 보기만 하면 아무것도 저장하지 않는다", async () => {
+  const t = setup({ secrets: { get: async () => "s3cr3t-value", set: async () => {} } });
+  await source(t, two(), twoFiles);
+  await source(t, market(), marketFiles);
+  const a = await folder(t.c, "a");
+  await attach(t, a, "my-two");
+  await attach(t, a, "my-mk");
+  const picks = ["screen:my-mk:quote", "script:my-two:scripts/hex.sh"];
+  expect((await preview(t, a, picks)).preview!.scripts).toEqual(["scripts/hex.sh"]);
+  expect(await saved()).toEqual([]);
+  const dir = path.join(users(), await save(t, a, picks));
+  for (const rel of await readdir(dir, { recursive: true })) {
+    const file = path.join(dir, rel as string);
+    if ((await stat(file)).isFile()) expect(await readFile(file, "utf8")).not.toContain("s3cr3t-value");
+  }
+});
+
+test("파일을 쓰다가 실패하면 반쯤 저장된 팩이 남지 않는다", async () => {
+  const file = { body: Buffer.from("x"), mode: 0o644, hash: "h" };
+  const files = new Map([["docs/a", file], ["docs/a/b", file]]);
+  await expect(writeBundle(users(), { manifest: manifest({ id: "my-half" }), files, preview: {} as never })).rejects.toThrow();
+  expect(await saved()).toEqual([]);
 });

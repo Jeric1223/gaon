@@ -33,6 +33,7 @@ export function ToolDialogs() {
           <DialogTitle>새 스킬: {toolSkills.skills.join(", ")}</DialogTitle>
           <DialogDescription>
             지금 열린 채팅은 아직 모릅니다. {toolSkills.codex ? "Codex 채팅은 .claude의 스킬을 읽지 않습니다. Claude의 새 채팅부터 쓸 수 있습니다." : "새 채팅부터 쓸 수 있습니다."}
+            {toolSkills.worktree && " worktree 채팅에서는 새로 열어도 안 보일 수 있습니다."}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

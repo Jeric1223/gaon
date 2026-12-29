@@ -1,6 +1,7 @@
 // 말로 만든 도구 하나(.gaon/drafts/<채팅>/)를 팩에 넣는 흐름. 가짜 하네스가 응답 중에 파일을 쓴다.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LoadedPack, PackManifest } from "../shared/pack";
@@ -265,12 +266,17 @@ for (const [label, tool, files] of [
 test("앱을 다시 켜도 만든 도구와 설치한 스킬이 남는다", async () => {
   const trust = new TrustStore();
   const first = setup({ trust });
-  const { dir, id } = await withCalc(first);
+  const dir = await project(first.c);
+  first.state.turn = draft({ title: "계산", tabs: [calc()] }, { "widgets/calc.html": "<p>c</p>", "skills/hex/SKILL.md": skill("hex") });
+  await say(first.c, dir);
+  await approve(first.c, first.sent, dir);
+  const [id] = await packIds(dir);
   await first.c.close();
   const again = setup({ trust });
   await again.c.handle({ type: "workspace.open", dir });
   expect(last(again.sent, "pack")).toMatchObject({ packId: id, manifest: { tabs: [{ id: "calc" }] } });
   expect(last(again.sent, "pack.confirm")).toBeUndefined();
+  expect(await readFile(path.join(dir, ".claude/skills/hex/SKILL.md"), "utf8")).toBe(skill("hex"));
 });
 
 test("폴더를 열면 팩을 모두 보낸 뒤 workspace.loaded를 보낸다", async () => {
@@ -420,4 +426,73 @@ test("다시 열 때 고를 팩이 하나만 남았으면 바로 넣는다", asy
   await t.c.handle({ type: "tool.choose.open", workspaceId: dir, draftId });
   expect((await manifest(dir, id)).tabs.map((x) => x.id)).toContain("later");
   expect(last(t.sent, "tool.pending")!.items).toEqual([]);
+});
+
+const git = (dir: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, encoding: "utf8" });
+const hexTool = { title: "계산", tabs: [calc()] };
+const hexFiles = { "widgets/calc.html": "<p>c</p>", "skills/hex/SKILL.md": skill("hex") };
+
+test("실제 git worktree 채팅에서 만든 도구와 스킬은 워크스페이스에 들어가고, worktree에서는 안 보일 수 있다고 알린다", async () => {
+  const root = await realpath(tmp);
+  const repo = path.join(root, "repo");
+  await put(repo, "a.txt", "1\n");
+  git(repo, "init");
+  git(repo, "add", ".");
+  git(repo, "commit", "-m", "init");
+  const { c, sent, state } = setup({ worktreeRoot: path.join(root, "worktrees") });
+  await c.handle({ type: "workspace.open", dir: repo });
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: repo, chatId: "w", worktree: "wt1" });
+  const wt = (last(sent, "chat.ready") as { worktree?: { cwd: string } }).worktree!.cwd;
+  expect(wt).not.toBe(repo);
+  state.turn = async (cwd) => {
+    await draft(hexTool, hexFiles, "w")(cwd);
+  };
+  await say(c, repo, "w");
+  await approve(c, sent, repo);
+  expect(await packIds(repo)).toHaveLength(1);
+  expect(await packIds(wt)).toEqual([]);
+  expect(await exists(path.join(repo, ".claude/skills/hex/SKILL.md"))).toBe(true);
+  expect(await exists(path.join(wt, ".claude/skills/hex"))).toBe(false);
+  expect(last(sent, "tool.added")).toMatchObject({ skills: ["hex"], worktree: true });
+});
+
+test("열린 채팅이 Codex면 새 스킬 알림에 codex를 싣고, worktree 채팅이 없으면 worktree를 싣지 않는다", async () => {
+  const { c, sent, state } = setup();
+  const dir = await project(c);
+  await c.handle({ type: "chat.open", harness: "codex", workspaceId: dir, chatId: "x" });
+  state.turn = draft(hexTool, hexFiles);
+  await say(c, dir);
+  await approve(c, sent, dir);
+  expect(last(sent, "tool.added")).toMatchObject({ skills: ["hex"], codex: true });
+  expect(last(sent, "tool.added")).not.toHaveProperty("worktree");
+});
+
+test("말로 만든 도구의 예약 스킬은 승인 전에는 돌지 않는다", async () => {
+  const { c, sent, state } = setup();
+  const dir = await project(c);
+  state.turn = draft(hexTool, { ...hexFiles, "skills/hex/SKILL.md": "---\nname: hex\ndescription: d\nschedule: \"* * * * *\"\n---\n\n돌기\n" });
+  await say(c, dir);
+  await approve(c, sent, dir);
+  expect(await exists(path.join(dir, ".claude/skills/hex/SKILL.md"))).toBe(true);
+  const turns = state.texts.length;
+  await c.scheduleTick(new Date());
+  expect(state.texts.length).toBe(turns);
+  expect(last(sent, "error")!.message).toContain("승인되지 않아");
+});
+
+test("응답 중인 채팅이 있어도 MCP 없는 팩을 붙이면 채팅을 닫지 않고 응답이 끝까지 간다", async () => {
+  const src = path.join(tmp, "src");
+  await put(src, "skills/note/SKILL.md", skill("note"));
+  const pack: LoadedPack = { dir: src, manifest: { id: "notes", name: "노트", description: "", onboarding: [], tabs: [], summary: [] } };
+  const { c, sent, state } = setup({ packs: [pack] });
+  const dir = await project(c);
+  let finish = () => {};
+  state.turn = () => new Promise<void>((r) => void (finish = r));
+  const turn = say(c, dir);
+  while (!state.texts.length) await Bun.sleep(5);
+  await c.handle({ type: "pack.attach", workspaceId: dir, packId: "notes" });
+  expect(state.closed).toBe(0);
+  finish();
+  await turn;
+  expect(sent.filter((m) => m.type === "chat.event").at(-1)).toMatchObject({ event: { type: "done" } });
 });

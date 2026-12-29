@@ -2030,8 +2030,11 @@ export class Connection {
 
   private tellSkills(workspaceId: string, w: OpenWorkspace, packId: string, skills: string[]): void {
     if (!skills.length || !w.chats.size) return;
-    const codex = [...w.chats.values()].some((c) => c.harness === "codex");
-    this.send({ type: "tool.added", workspaceId, packId, skills, ...(codex ? { codex: true as const } : {}) });
+    const chats = [...w.chats.values()];
+    const codex = chats.some((c) => c.harness === "codex");
+    // worktree에 자체 .claude/skills가 있으면 Claude는 워크스페이스의 스킬을 읽지 않는다.
+    const worktree = chats.some((c) => c.cwd !== w.ws.dir);
+    this.send({ type: "tool.added", workspaceId, packId, skills, ...(codex ? { codex: true as const } : {}), ...(worktree ? { worktree: true as const } : {}) });
   }
 
   /** 파일 되돌리기. 하는 동안 이 채팅과 같은 폴더의 전송을 막는다. 거절 사유는 던진다. */

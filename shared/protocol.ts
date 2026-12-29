@@ -635,7 +635,7 @@ export type ServerMsg =
   /** 폴더를 열며 붙은 팩을 모두 보냈다. */
   | { type: "workspace.loaded"; workspaceId: string }
   /** 만든 도구를 팩에 넣었다(tabId: 옆 칸에 열 탭). skills: 열린 채팅이 아직 모르는 새 스킬(codex면 Codex 채팅이 열려 있음). */
-  | { type: "tool.added"; workspaceId: string; packId: string; tabId?: string; skills?: string[]; codex?: true }
+  | { type: "tool.added"; workspaceId: string; packId: string; tabId?: string; skills?: string[]; codex?: true; worktree?: true }
   /** 직접 만든 팩이 둘 이상이라 도구를 넣을 곳을 묻는다. tool.place로 답한다. */
   | { type: "bundle.items"; workspaceId: string; items: BundleItem[] }
   /** 묶을 수 없으면 error에 이유가 온다. */

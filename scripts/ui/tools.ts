@@ -1,5 +1,5 @@
 // 도구 만들기: 한 문장 → 새 팩 승인 → 채팅 옆 칸에 열림 → 다시 켜도 남음 → 묶어서 저장 → 다른 폴더에 붙이기 → 팩 고르기. 임시 HOME만 쓴다.
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { openApp } from "../smoke/app";
 import type { Page } from "../smoke/chrome";
@@ -44,6 +44,41 @@ async function makeTool(page: Page): Promise<void> {
   await page.waitFor(`document.body.textContent.includes('어떤 도구를 만들까요?') && document.activeElement?.tagName === 'TEXTAREA'`, "도구 만들기 화면");
   await page.type("[[make-tool]] 16진수 계산기");
   await page.enter();
+}
+
+/** commit 도구와 명령은 하나씩 확인해야 저장 단추가 켜지고, 취소하면 아무것도 저장하지 않는다. */
+async function confirmRisks(run: Run, page: Page, other: string): Promise<void> {
+  const root = path.join(other, ".gaon/packs");
+  const id = (await readdir(root))[0]!;
+  const file = path.join(root, id, "pack.json");
+  const manifest = JSON.parse(await readFile(file, "utf8")) as { tabs: object[] };
+  manifest.tabs.push({ id: "ord", title: "주문 확인", widgets: [{ type: "approvals" }] });
+  await writeFile(file, JSON.stringify({ ...manifest, mcp: { shop: { command: "shop-mcp", args: ["serve"], tools: { buy: "commit" } } } }));
+  await ask(page, "승인하고 적용");
+  await page.click(button("승인하고 적용"), "승인");
+  const saved = () => readdir(path.join(run.dir, "home/.gaon/user-packs"));
+  const before = (await saved()).length;
+
+  await packMenu(page, "묶어서 저장");
+  await ask(page, "도구 묶어서 저장");
+  const order = `[...${dialog}.querySelectorAll('label')].find((l) => l.textContent.includes('주문 확인'))?.querySelector('input')`;
+  await page.waitFor(order, "묶을 목록");
+  await page.click(order, "주문 화면 고르기");
+  await page.click(`${dialog}.querySelector('[aria-label="묶음 이름"]')`, "이름 칸");
+  await page.type("주문 묶음");
+  await page.click(button("다음"), "다음");
+  await ask(page, "저장 전 확인");
+  expect(await page.eval<boolean>(`['commit 도구: buy', '실행 command: shop-mcp serve'].every((t) => ${dialog}.textContent.includes(t))`), "commit 도구와 명령줄을 보임");
+  const off = `${button("저장")}.disabled`;
+  const box = (n: number) => `${dialog}.querySelectorAll('input[data-risk]')[${n}]`;
+  expect(await page.eval<boolean>(off), "확인 전에는 저장 불가");
+  await page.click(box(0), "commit 도구 확인");
+  expect(await page.eval<boolean>(off), "하나만 확인하면 저장 불가");
+  await page.click(box(1), "명령 확인");
+  await page.waitFor(`!${off}`, "모두 확인하면 저장 가능");
+  await page.click(button("취소"), "취소");
+  await page.waitFor(noDialog, "창 닫힘");
+  expect((await saved()).length === before, "취소하면 저장하지 않음");
 }
 
 /** 묶어서 저장한 팩을 다른 폴더에 붙이고, 그 폴더에서 팩 고르기 창까지 본다. */
@@ -105,6 +140,7 @@ async function bundleAndAttach(run: Run, page: Page): Promise<void> {
   await page.click(button("확인"), "확인");
   await page.waitFor(noDialog, "창 닫힘");
   expect(true, "다른 폴더에 붙이기 → 나중에 → 팩 메뉴에서 다시 고르기");
+  await confirmRisks(run, page, other);
 }
 
 export async function toolsCheck(run: Run): Promise<void> {

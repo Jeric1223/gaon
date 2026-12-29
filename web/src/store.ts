@@ -163,7 +163,7 @@ export interface State {
   /** 방금 만든 도구의 탭. 팩이 반영되면 채팅 옆 칸에 열고 지운다. */
   openTool: { workspaceId: string; packId: string; tabId: string } | null;
   /** 열린 채팅이 아직 모르는 새 스킬. */
-  toolSkills: { skills: string[]; codex: boolean } | null;
+  toolSkills: { skills: string[]; codex: boolean; worktree?: true } | null;
   /** 도구를 넣을 팩을 고르는 중. */
   toolChoice: { workspaceId: string; draftId: string; title: string; packs: { id: string; name: string }[] } | null;
   /** 팩을 고르지 않아 남은 도구. 팩 메뉴에서 다시 고른다. */
@@ -999,7 +999,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return {
         ...s,
         ...(m.tabId ? { openTool: { workspaceId: m.workspaceId, packId: m.packId, tabId: m.tabId } } : {}),
-        ...(m.skills ? { toolSkills: { skills: m.skills, codex: !!m.codex } } : {}),
+        ...(m.skills ? { toolSkills: { skills: m.skills, codex: !!m.codex, ...(m.worktree ? { worktree: true as const } : {}) } } : {}),
       };
     case "tool.choose":
       return { ...s, toolChoice: { workspaceId: m.workspaceId, draftId: m.draftId, title: m.title, packs: m.packs } };

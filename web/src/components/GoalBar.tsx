@@ -8,6 +8,10 @@ import { squadCosts } from "../squad";
 import { goalFinished, useDismissed } from "../dismissed";
 
 /** 판단 일지의 action(서버 runner.ts)을 화면의 말과 아이콘으로. */
+import { answerRule, ruleTarget } from "../rules";
+
+/** 서버(rules.ts)의 상한과 같다. */
+const MAX_RULE_TEXT = 1000;
 const ACTIONS: Record<string, { label: string; icon: typeof Send }> = {
   instruct: { label: "지시", icon: Send },
   done: { label: "완료 판단", icon: CircleCheck },
@@ -16,6 +20,7 @@ const ACTIONS: Record<string, { label: string; icon: typeof Send }> = {
   permit: { label: "권한 판단", icon: ShieldCheck },
   verify: { label: "완료 검사", icon: CircleCheck },
   add: { label: "목표 추가", icon: Plus },
+  rule: { label: "규칙", icon: ShieldCheck },
 };
 
 export const when = (at: number) => new Date(at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -34,14 +39,20 @@ interface Props {
   goal: Goal;
   history?: Goal[];
   onAction(goalId: string, action: "pause" | "resume" | "stop"): void;
-  onReply(goalId: string, text: string): void;
+  onReply(goalId: string, text: string, rule?: string): void;
+  onRule(goalId: string, offerId: string, accept: boolean): void;
   onAdd(goalId: string, text: string): void;
   /** 이 목표가 하위 작업인 분업. 하위 작업별 비용과 합계를 보여 준다. */
   squad?: Squad;
 }
 
 /** 채팅 위의 목표 카드: 상태·목표·지금 하는 일, 펼치면 목표 전문과 진행 타임라인. */
-export function GoalBar({ goal, history = [], onAction, onReply, onAdd, squad }: Props) {
+export function GoalBar({ goal, history = [], onAction, onReply, onRule, onAdd, squad }: Props) {
+  // 믿지 않는 worktree의 답은 규칙으로 저장하지 않는다(서버도 거절한다).
+  const learn = !goal.untrusted;
+  const [keep, setKeep] = useState(false);
+  /** 고친 규칙 글. 고치기 전에는 질문과 답을 따라간다. */
+  const [ruleText, setRuleText] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const closed = useDismissed((s) => goal.id in s.goals);
   const [answer, setAnswer] = useState("");
@@ -108,6 +119,17 @@ export function GoalBar({ goal, history = [], onAction, onReply, onAdd, squad }:
           ))}
         </ul>
       )}
+      {goal.ruleError && <p className="goal-rule-error" role="alert">{goal.ruleError}. 규칙 없이 사람에게 묻습니다.</p>}
+      {goal.offers?.map((o) => (
+        <div key={o.id} className="goal-offer" role="group" aria-label="규칙 제안">
+          <p>같은 요청에 3번 연속 {o.allow ? "허용" : "거부"}했습니다. 이 프로젝트의 목표에서 늘 {o.allow ? "허용" : "거부"}할까요?</p>
+          <code>{ruleTarget(o)}</code>
+          <span>
+            <Button size="xs" onClick={() => onRule(goal.id, o.id, true)}>늘 {o.allow ? "허용" : "거부"}</Button>
+            <Button size="xs" variant="ghost" onClick={() => onRule(goal.id, o.id, false)}>아니요</Button>
+          </span>
+        </div>
+      ))}
       {goal.status === "waiting-user" && (
         <div className="goal-ask">
           {goal.question ? (
@@ -117,13 +139,24 @@ export function GoalBar({ goal, history = [], onAction, onReply, onAdd, squad }:
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!answer.trim()) return;
-                  onReply(goal.id, answer.trim());
+                  const rule = learn && keep ? (ruleText ?? answerRule(goal.question!, answer.trim(), MAX_RULE_TEXT)).trim() : "";
+                  onReply(goal.id, answer.trim(), rule || undefined);
                   setAnswer("");
+                  setKeep(false);
+                  setRuleText(null);
                 }}
               >
                 <input aria-label="비서 질문에 답하기" value={answer} onChange={(e) => setAnswer(e.target.value)} />
                 <Button type="submit" size="xs" disabled={!answer.trim()}>답하기</Button>
               </form>
+              {learn && (
+                <label className="goal-keep">
+                  <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> 다음에도 이렇게
+                </label>
+              )}
+              {learn && keep && (
+                <textarea aria-label="저장할 규칙" rows={3} maxLength={MAX_RULE_TEXT} value={ruleText ?? answerRule(goal.question, answer.trim(), MAX_RULE_TEXT)} onChange={(e) => setRuleText(e.target.value)} />
+              )}
             </>
           ) : (
             <p>아래 권한 요청에 답하면 이어서 진행합니다.</p>

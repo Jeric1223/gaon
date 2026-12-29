@@ -157,3 +157,16 @@ test("goal.refine: 원격 제어를 허용한 폰만 보내고, 답은 부탁한
   hub.emit(id, { type: "goal.refine", workspaceId: "/w", id: "mac", text: "x" });
   expect(got).toEqual(["mine"]);
 });
+
+test("단계 대화는 폰에 보내지 않고, 단계의 권한 요청은 원래 채팅의 요청으로 간다", () => {
+  const hub = new Hub();
+  const got: ServerMsg[] = [];
+  hub.subscribe((e) => got.push(e.msg), { control: true, terminal: true, changes: true });
+  const { id } = hub.register(member().m);
+  const head = { workspaceId: "/w", goalId: "g", run: 0 };
+  hub.emit(id, { type: "relay.item", chatId: "main", ...head, item: { type: "text", text: "단계 글" } });
+  hub.emit(id, { type: "relay.log", ...head, items: [] });
+  expect(got).toEqual([]);
+  hub.emit(id, { type: "permission.request", workspaceId: "/w", chatId: "main", id: "p", tool: "Bash", input: { command: "ls" }, stage: "계획" });
+  expect(got).toMatchObject([{ type: "permission.request", chatId: "main", stage: "계획" }]);
+});

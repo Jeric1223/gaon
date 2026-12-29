@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SetupCard } from "../components/SetupCard";
-import { nextPinned } from "../stickToBottom";
+import { bottomLabel, nextPinned } from "../stickToBottom";
 import { useZoom, zoomKey } from "../zoom";
 import { AppIcon } from "../components/AppIcon";
 import { useShellUi } from "../shellUi";
@@ -20,11 +20,14 @@ import { GoalStartBox } from "../components/GoalStartBox";
 import { forget, peek } from "../kept";
 import { SquadBar } from "../components/SquadBar";
 import { squadOfGoal } from "../squad";
-import { shownSquad, useDismissed } from "../dismissed";
+import { goalFinished, shownSquad, useDismissed } from "../dismissed";
+import { RelayMap } from "../components/RelayMap";
 import { GoalHistory } from "../components/GoalHistory";
 import { FileMenu, SessionMenu, SlashMenu } from "../components/SlashMenu";
 import { latestTodos, parseQuestions } from "../tools";
-import { activeWorkspaceView, chatKey, selectChat, useStore } from "../store";
+import { activeWorkspaceView, chatKey, relayKey, selectChat, useStore } from "../store";
+import { currentModel, effortKey, stepEffort } from "../effort";
+import { modesOf, useWorkModes } from "../workModes";
 import { draftFor, recall, saveDraft } from "../promptHistory";
 import { activityLabel, elapsedLabel } from "../activity";
 import { usageView } from "../usage";
@@ -92,6 +95,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const notice = selectChat(s, chatId).notice ?? s.notice;
   // 탭마다 하네스가 다를 수 있다. 예전에 연 채팅은 기본 하네스.
   const harness = selectChat(s, chatId).harness ?? s.harness;
+  const modes = useWorkModes((st) => modesOf(st.byHarness, harness ?? ""));
   const w = activeWorkspaceView(s);
   const rewindChat = chatId ?? w?.activeChat ?? "";
   const rewindBlocked = w ? rewindBlock(s, w.id, rewindChat) : null;
@@ -201,6 +205,14 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     setAttachments((a) => [...a, ...ok]);
     setAttachError(errors.length ? errors.join("\n") : null);
   };
+  // 이어달리기: 단계 카드를 누르면 대화 자리에 그 회차를 읽기 전용으로 보인다.
+  const goal = s.goals[draftKey];
+  const goalClosed = useDismissed((d) => !!goal && goal.id in d.goals);
+  const relayGoal = goal?.relay && !(goalClosed && goalFinished(goal)) ? goal : undefined;
+  const view = relayGoal && s.relayView[draftKey]?.goalId === relayGoal.id ? s.relayView[draftKey] : undefined;
+  const viewLog = view ? s.relayLogs[relayKey(view.goalId, view.run)] : undefined;
+  const viewRun = view ? relayGoal!.relay!.runs[view.run] : undefined;
+  const shown = view ? (viewLog?.messages ?? []) : messages;
   // 맨 아래를 보고 있을 때만 새 글을 따라간다. 위로 올려 읽는 중이면 그대로 두고 "맨 아래로" 버튼을 보인다.
   const list = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -217,6 +229,26 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     pinned.current = nextPinned(pinned.current, lastTop.current, { top: el.scrollTop, height: el.scrollHeight, client: el.clientHeight });
     lastTop.current = el.scrollTop;
     setAway(!pinned.current);
+  };
+  // 답을 기다리는 첫 질문·권한 카드가 화면 안에 있는지. 읽던 위치는 옮기지 않고 아래 버튼의 글만 바꾼다.
+  const [requestSeen, setRequestSeen] = useState(true);
+  const firstRequest = pendingPermissions[0]?.id;
+  useEffect(() => {
+    const root = list.current;
+    const card = root?.querySelector("[data-request]");
+    if (!root || !card) return setRequestSeen(true);
+    const observer = new IntersectionObserver((entries) => setRequestSeen(entries.at(-1)!.isIntersecting), { root });
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [firstRequest]);
+  const unseenRequests = requestSeen ? 0 : pendingPermissions.length;
+  const toRequest = () => {
+    const el = list.current;
+    const card = el?.querySelector("[data-request]");
+    if (!el || !card) return;
+    const box = el.getBoundingClientRect();
+    // 확대한 채팅은 화면 좌표와 스크롤 좌표의 배율이 다르다. 8px는 카드 위에 남기는 틈.
+    el.scrollTop += (card.getBoundingClientRect().top - box.top) / (box.height / el.offsetHeight || 1) - 8;
   };
   // ⌘F: 이 채팅에서 찾기. 0이면 닫힘, 다시 누를 때마다 커져 입력칸에 초점을 준다.
   const [find, setFind] = useState(0);
@@ -263,7 +295,21 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   useEffect(toBottom, [draftKey]);
   useEffect(() => {
     if (pinned.current) toBottom();
-  }, [messages, pendingPermissions.length, notice]);
+  }, [shown, pendingPermissions.length, notice]);
+  const viewKey = view ? relayKey(view.goalId, view.run) : "";
+  useEffect(() => {
+    toBottom();
+    if (!view) return;
+    list.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
+      if (!section.current || !findTarget(section.current, e.target as Element)) return;
+      e.preventDefault();
+      s.closeRelayRun(draftKey);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [viewKey]);
   // 접속하면 한 번, 이후에는 창으로 돌아왔을 때 5분 넘게 묵은 값만 다시 묻는다(턴이 끝날 때는 스토어가 묻는다).
   useEffect(() => {
     if (!connected) return;
@@ -287,7 +333,6 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     setGoalDraft(peek<string>(`goal:${draftKey}`) ?? null);
     forget(`goal:${draftKey}`);
   }, [draftKey]);
-  const goal = s.goals[draftKey];
   // 분업은 워크스페이스 단위라 그 워크스페이스의 어느 채팅에서도 보인다.
   const openedSquad = useDismissed((d) => d.opened[w?.id ?? ""]);
   const closedSquads = useDismissed((d) => d.squads);
@@ -320,7 +365,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   return (
     <section
       ref={section}
-      className={dragging ? "chat dragging" : "chat"}
+      className={`chat${dragging ? " dragging" : ""}${relayGoal ? " relay" : ""}`}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -337,12 +382,13 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
       }}
     >
       {squad && <SquadBar key={`${squad.id}-${squad.status === "awaiting-approval"}`} squad={squad} goals={s.goalHistory[squad.workspaceId] ?? []} onApprove={s.approveSquad} onAction={s.squadAction} />}
-      {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} onAdd={s.addToGoal} history={s.goalHistory[goal.workspaceId]} squad={squadOfGoal(s.squads[goal.workspaceId], goal.id)} />}
+      {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} onRule={s.answerRuleOffer} onAdd={s.addToGoal} history={s.goalHistory[goal.workspaceId]} squad={squadOfGoal(s.squads[goal.workspaceId], goal.id)} />}
+      {relayGoal && <RelayMap key={`relay-${relayGoal.id}`} goal={relayGoal} models={options?.models ?? []} viewing={view?.run} onView={(run) => s.openRelayRun(draftKey, relayGoal.workspaceId, relayGoal.id, run)} />}
       {find > 0 && (
         <div className="relative z-20 h-0">
           <ChatFind
             list={list}
-            messages={messages}
+            messages={shown}
             focusKey={find}
             onMove={() => {
               pinned.current = false;
@@ -357,7 +403,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
       {/* 대화를 눌러도 초점이 여기 머물러야 ⌘+가 이 채팅에 간다. */}
       <div className="messages outline-none" ref={list} onScroll={onScroll} onMouseDown={copySelection} tabIndex={-1} data-zoom-chat={draftKey} style={scale}>
         {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}
-        {messages.length === 0 && !streaming && (
+        {!view && messages.length === 0 && !streaming && (
           <div className="chat-empty">
             <p className="title">무엇을 할까요?</p>
             {w && <p className="dir" title={w.dir}>{w.chat ? "파일을 건드리지 않는 대화 전용 채팅" : w.dir}</p>}
@@ -373,13 +419,21 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
           </div>
         )}
         {setup && <SetupCard key={setup.ask?.id} setup={setup} onRetry={() => s.retrySetup(chatId)} onAnswer={(id, allow) => s.answerSetup(id, allow, chatId)} />}
-        <RewindContext value={rewindContext}>
-          <MessageList messages={messages} />
-        </RewindContext>
+        {view ? (
+          <>
+            <MessageList key={viewKey} messages={shown} />
+            {!viewLog && <p role="status" className="text-xs text-muted-foreground">단계 대화를 읽는 중…</p>}
+            {viewLog?.notice && <div className={`notice ${viewLog.notice.kind}`}><pre>{viewLog.notice.message}</pre></div>}
+          </>
+        ) : (
+          <RewindContext value={rewindContext}>
+            <MessageList messages={messages} />
+          </RewindContext>
+        )}
         {pendingPermissions.map((p) => {
           const questions = p.tool === "AskUserQuestion" ? parseQuestions(p.input) : null;
           return questions ? (
-            <QuestionCard key={p.id} questions={questions} onAnswer={(a) => answerPermission(p.id, a !== null, a ?? undefined)} />
+            <QuestionCard key={p.id} questions={questions} stage={p.stage} onAnswer={(a) => answerPermission(p.id, a !== null, a ?? undefined)} />
           ) : (
             <PermissionCard key={p.id} p={p} onAnswer={(allow) => answerPermission(p.id, allow)} />
           );
@@ -406,8 +460,8 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
       {away && (
         // 높이 0인 자리에 띄워 목록과 입력창의 배치를 밀지 않는다.
         <div className="relative z-10 h-0">
-          <Button variant="outline" size="sm" className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-background shadow-panel" onClick={toBottom}>
-            <ArrowDown />맨 아래로
+          <Button variant="outline" size="sm" className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-background shadow-panel" onClick={unseenRequests ? toRequest : toBottom}>
+            <ArrowDown />{bottomLabel(unseenRequests)}
           </Button>
         </div>
       )}
@@ -415,7 +469,14 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         <ZoomFlash id={zoomed} />
       </div>
       {chatIcon === "bottom-right" && <div className="chat-icon bottom-right" style={chatIconStyle}><AppIcon size={chatIconSize} /></div>}
-      <div className={settings.permissionMode === "bypassPermissions" ? "composer bypass" : "composer"} data-zoom-chat={draftKey} style={scale}>
+      {view && viewRun && (
+        <div className="relay-viewbar">
+          <span>'{relayGoal!.relay!.stages[viewRun.stage]!.name}' 단계 {viewRun.round}회차 · 읽기 전용</span>
+          <Button size="sm" variant="outline" onClick={() => s.closeRelayRun(draftKey)}>원래 채팅으로 <kbd>Esc</kbd></Button>
+        </div>
+      )}
+      {/* 쓰던 글과 첨부를 잃지 않게 숨기기만 한다. */}
+      <div className={settings.permissionMode === "bypassPermissions" ? "composer bypass" : "composer"} data-zoom-chat={draftKey} style={view ? { display: "none" } : scale}>
         {todos && (
           <ol className="todos" aria-label="할 일">
             {todos.map((t, i) => (
@@ -451,6 +512,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             text={goalDraft}
             busy={streaming}
             keepKey={draftKey}
+            relay={harness === "claude" ? { modes, models: options?.models ?? [], permissionMode: settings.permissionMode ?? "default" } : undefined}
             onCancel={() => setGoalDraft(null)}
             onStart={(start) => {
               s.startGoal(start, chatId);
@@ -501,6 +563,13 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
                 return;
               }
             }
+            const dir = effortKey({ key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, isComposing: e.nativeEvent.isComposing }, e.currentTarget.value);
+            if (dir) {
+              e.preventDefault();
+              const effort = stepEffort(currentModel(options?.models ?? [], settings).model, settings.effort, dir);
+              if (effort) configureChat({ ...settings, effort }, chatId);
+              return;
+            }
             // 커서가 첫 줄이면 ↑, 고르는 중이고 마지막 줄이면 ↓로 보낸 프롬프트를 오간다.
             if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.nativeEvent.isComposing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
               const el = e.currentTarget;
@@ -534,7 +603,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
               <Target />
             </Button>
           )}
-          {options && <SessionControls options={options} settings={settings} onChange={(v) => configureChat(v, chatId)} />}
+          {options && <SessionControls options={options} settings={settings} modes={modes} onChange={(v) => configureChat(v, chatId)} />}
           <span className="spacer" />
           {harness === "claude" && sessionId && !streaming && (
             <Button variant="ghost" size="icon-sm" aria-label="여기서 갈라지기" tooltip="여기서 갈라지기: 지금까지의 대화를 이어받은 새 탭 (원래 채팅은 그대로)" onClick={() => s.forkChat(chatId)}>

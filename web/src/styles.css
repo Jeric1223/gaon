@@ -700,6 +700,14 @@ aside.side[hidden] { display: none; }
 .squad-approve .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .goal-ask p { margin: 0; white-space: pre-wrap; }
 .goal-ask form, .goal-add { display: flex; gap: 8px; }
+.goal-keep { display: flex; align-items: center; gap: 6px; font-size: var(--text-caption); color: var(--muted-foreground); }
+.goal-ask .goal-keep input { flex: none; }
+.goal-ask textarea { border: 1px solid var(--input); border-radius: var(--r-sm); background: var(--card); color: inherit; padding: 4px 8px; font: inherit; resize: vertical; }
+.goal-offer { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding-top: 8px; border-top: 1px solid var(--border); font-size: var(--text-body); }
+.goal-offer p { margin: 0; }
+.goal-offer code { max-height: 8em; max-width: 100%; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: var(--text-caption); }
+.goal-offer > span { display: flex; gap: 6px; }
+.goal-rule-error { margin: 0; font-size: var(--text-caption); color: var(--destructive); word-break: break-all; }
 /* 목표 카드(GoalBar). .goal-bar의 나머지 규칙은 분업 띠(SquadBar)와 함께 쓴다. */
 .goal-card { margin: 8px 16px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); gap: 6px; }
 .goal-card.running, .goal-card.deciding { border-color: color-mix(in oklab, var(--gaon) 45%, var(--border)); }
@@ -817,3 +825,40 @@ aside.side .chief-link { display: flex; align-items: center; gap: 8px; margin-bo
 .chief-report { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; border: 1px solid var(--chief-edge); border-radius: 20px; background: var(--chief-soft); }
 .chief-report button { border-radius: var(--r-full); background: var(--background); }
 .chief-report p { margin: 0; white-space: pre-wrap; }
+
+/* 이어달리기 단계 지도. 좁으면 목표 카드 아래 가로 한 줄, 넓으면 대화 오른쪽에 세로로 둔다. 대화 폭은 줄이지 않는다. */
+.chat.relay { container: relay / size; }
+.relay-anchor { position: relative; z-index: 10; flex: none; }
+.relay-map { display: flex; gap: 0; list-style: none; margin: 0 auto; padding: 8px 16px 0; width: 100%; max-width: var(--chat-max); overflow-x: auto; }
+.relay-map li { display: flex; flex: none; align-items: stretch; }
+.relay-link { position: relative; display: flex; align-items: center; justify-content: center; width: 36px; }
+.relay-link::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--border); }
+.relay-baton { height: auto; position: relative; padding: 0 4px; border: 1px solid var(--border); border-radius: var(--r-xs); background: var(--card); font-size: var(--text-caption); color: var(--muted-foreground); cursor: pointer; }
+.relay-card { display: flex; flex-direction: column; width: 172px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); font-size: var(--text-caption); }
+.relay-card.running, .relay-card.asking { border-color: var(--foreground); }
+.relay-card.asking { border-style: dashed; }
+.relay-open { height: auto; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; min-width: 0; padding: 8px 10px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.relay-open:disabled { cursor: default; color: var(--muted-foreground); }
+.relay-open[aria-pressed="true"] { background: var(--accent); }
+.relay-open:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.relay-name { font-weight: 600; font-size: var(--text-body); }
+.relay-state { display: inline-flex; align-items: center; gap: 4px; }
+.relay-state svg { width: 12px; height: 12px; }
+.relay-model, .relay-meta { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.relay-line { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.relay-rounds { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 6px 6px; }
+.relay-baton-text { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: var(--text-body); }
+.relay-viewbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: calc(100% - 32px); max-width: var(--chat-max); margin: 0 auto 12px; font-size: var(--text-caption); color: var(--muted-foreground); }
+.q-stage { margin: 0; font-size: var(--text-caption); color: var(--muted-foreground); }
+.relay-stages { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+/* 대화(46rem = 736px) 옆에 지도 232px이 들어가는 폭부터. 남는 폭이 있으면 대화는 가운데 그대로다. */
+@container relay (min-width: 968px) {
+  .relay-anchor { height: 0; }
+  .relay-map { position: absolute; top: 8px; right: 12px; flex-direction: column; width: 216px; max-height: 60cqh; padding: 0; margin: 0; overflow: auto; }
+  .relay-map li { flex-direction: column; }
+  .relay-link { width: auto; height: 24px; }
+  .relay-link::before { left: 50%; right: auto; top: 0; bottom: 0; border-top: 0; border-left: 1px solid var(--border); }
+  .relay-card { width: 100%; }
+  .chat.relay .messages { width: min(var(--chat-max), calc(100% - 232px)); margin-right: max(232px, calc((100% - var(--chat-max)) / 2)); }
+  .chat.relay .composer, .chat.relay .relay-viewbar { width: min(var(--chat-max), calc(100% - 248px)); margin-right: max(232px, calc((100% - var(--chat-max)) / 2)); }
+}

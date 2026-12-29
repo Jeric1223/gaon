@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { currentModel } from "../effort";
 import type { ChatSettings, ModelOption, PermissionMode } from "../../../shared/protocol";
+import { applyMode, currentMode, modeBlock, type WorkMode } from "../workModes";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
@@ -9,26 +11,27 @@ export const PERMISSION_LABEL: Record<PermissionMode, string> = {
   plan: "계획 모드",
   bypassPermissions: "전체 허용",
 };
-const EFFORT_LABEL: Record<string, string> = { low: "낮음", medium: "보통", high: "높음", xhigh: "매우 높음", max: "최대" };
+export const EFFORT_LABEL: Record<string, string> = { low: "낮음", medium: "보통", high: "높음", xhigh: "매우 높음", max: "최대" };
 
 /** 컴포저 아래 모델·추론 강도·권한 모드 선택. 바꾼 값은 다음 턴부터 적용된다. */
-export function SessionControls({ options, settings, onChange, forDefault }: {
+export function SessionControls({ options, settings, onChange, forDefault, modes = [] }: {
   options: { models: ModelOption[]; permissionModes: PermissionMode[] };
   settings: ChatSettings;
   onChange: (s: ChatSettings) => void;
   /** 설정 화면에서 새 채팅의 기본값을 고를 때. */
   forDefault?: boolean;
+  /** 이 에이전트의 작업 모드. 비면 선택칸을 숨긴다. */
+  modes?: WorkMode[];
 }) {
   const { models, permissionModes } = options;
   // "전체 허용"은 도구를 하나도 묻지 않고 실행하므로 고를 때 한 번 확인한다.
   const [confirmBypass, setConfirmBypass] = useState(false);
   const bypass = settings.permissionMode === "bypassPermissions";
   const setPermission = (p: PermissionMode) => (p === "bypassPermissions" ? setConfirmBypass(true) : onChange({ ...settings, permissionMode: p }));
-  // Claude는 "default" 모델을 목록에 싣는다. 없으면(Codex) 빈 값이 하네스 기본 모델.
   const hasDefault = models.some((m) => m.id === "default");
-  const modelId = settings.model ?? (hasDefault ? "default" : "");
-  const model = models.find((m) => m.id === modelId);
+  const { id: modelId, model } = currentModel(models, settings);
   const efforts = model?.efforts ?? [];
+  const mode = currentMode(modes, modelId, settings.effort);
   const setModel = (id: string) => {
     const next = models.find((m) => m.id === id);
     // 새 모델이 지원하지 않는 강도는 버리고 그 모델의 기본값으로 돌아간다.
@@ -37,6 +40,18 @@ export function SessionControls({ options, settings, onChange, forDefault }: {
   };
   return (
     <div className="session-controls">
+      {modes.length > 0 && models.length > 0 && (
+        <select aria-label="작업 모드" value={mode?.name ?? ""} onChange={(e) => {
+          const next = modes.find((m) => m.name === e.target.value);
+          if (next) onChange(applyMode(settings, next));
+        }}>
+          {!mode && <option value="" disabled>직접 설정</option>}
+          {modes.map((m) => {
+            const why = modeBlock(m, models);
+            return <option key={m.name} value={m.name} disabled={!!why}>{why ? `${m.name} (${why})` : m.name}</option>;
+          })}
+        </select>
+      )}
       {models.length > 0 && (
         <select aria-label="모델" value={modelId} onChange={(e) => setModel(e.target.value)}>
           {!hasDefault && <option value="">기본 모델</option>}

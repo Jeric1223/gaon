@@ -1,6 +1,6 @@
 import { Check, ChevronRight, LoaderCircle, X } from "lucide-react";
 import { type ChatMessage, activeWorkspaceView, chatKey, useStore } from "../store";
-import { diffExtras, lineDiff, toolDiff, toolLabel, toolSummary, workspacePath, type ToolDiff } from "../tools";
+import { diffExtras, lineDiff, toolDiff, toolLabel, chipSummary, workspacePath, type ToolDiff } from "../tools";
 
 /** 워크스페이스(worktree 채팅이면 그 worktree) 안의 파일이면 눌러서 편집 탭으로 연다. */
 function DiffPath({ path }: { path: string }) {
@@ -61,11 +61,11 @@ export function ToolChip({ m }: { m: ChatMessage }) {
     <>
       <ToolStatus status={m.status ?? "done"} />
       <span className="tool-name">{toolLabel(m.text)}</span>
-      <span className="tool-summary">{toolSummary(m.text, m.input)}</span>
+      <span className="tool-summary">{chipSummary(m.text, m.input)}</span>
       {m.input !== undefined && <ChevronRight className="tool-chev" aria-hidden />}
       {m.sub && (
         <div className="tool-sub">
-          ↳ 도구 {m.sub.count}개 · {toolLabel(m.sub.last.name)} {toolSummary(m.sub.last.name, m.sub.last.input)}
+          ↳ 도구 {m.sub.count}개 · {toolLabel(m.sub.last.name)} {chipSummary(m.sub.last.name, m.sub.last.input)}
         </div>
       )}
     </>

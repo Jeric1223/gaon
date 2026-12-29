@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { nextPinned } from "./stickToBottom";
+import { bottomLabel, nextPinned } from "./stickToBottom";
 
 const at = (top: number, height = 2000, client = 500) => ({ top, height, client });
 
@@ -23,4 +23,9 @@ test("글이 늘어 아래가 멀어진 것만으로는 끄지 않는다", () =>
 
 test("글이 줄어 위치가 당겨진 것은 올린 것으로 보지 않는다", () => {
   expect(nextPinned(true, 1500, at(1000, 1500))).toBe(true);
+});
+
+test("화면 밖에 답을 기다리는 요청이 있으면 버튼이 그 수를 알린다", () => {
+  expect(bottomLabel(2)).toBe("답을 기다리는 요청 2개");
+  expect(bottomLabel(0)).toBe("맨 아래로");
 });

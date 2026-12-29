@@ -8,11 +8,11 @@ import { ToolInput } from "./ToolChip";
 export function PermissionCard({ p, onAnswer }: { p: Permission; onAnswer: (allow: boolean) => void }) {
   const summary = toolSummary(p.tool, p.input);
   return (
-    <div className="perm-card" role="alertdialog" aria-label="권한 요청">
+    <div className="perm-card" data-request role="alertdialog" aria-label="권한 요청">
       <div className="perm-title">
         <ShieldAlert aria-hidden />
         <div>
-          에이전트가 <b>{p.tool}</b>
+          {p.stage ? `'${p.stage}' 단계의 에이전트가` : "에이전트가"} <b>{p.tool}</b>
           {p.server ? ` (${p.server})` : ""} 실행을 요청했습니다
           {summary && <code className="perm-summary">{summary}</code>}
         </div>

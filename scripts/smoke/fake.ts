@@ -105,12 +105,24 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
             if (text.includes("[[ship]]")) fakeRepo(o.cwd);
             items.push({ type: "user", text, ...(uuid ? { uuid } : {}) });
             if (uuid) yield { type: "checkpoint", uuid };
-            // 접힌 도구 줄: 펼쳐야 보이는 입력(description)을 남긴다.
+            // 접힌 도구 줄: 설명이 칩에 보이므로 명령은 펼쳐야 보인다을 남긴다.
             if (text.includes("[[tool]]")) {
-              const input = { command: "ls", description: "숨은낱말" };
+              const input = { command: "ls 숨은낱말", description: "목록 보기" };
               items.push({ type: "tool", name: "Bash", status: "completed", input });
               yield { type: "tool", id: "t1", name: "Bash", status: "started", input };
               yield { type: "tool", id: "t1", name: "Bash", status: "completed" };
+            }
+            // 규칙 점검: 같은 명령의 허가를 3번 잇따라 묻는다.
+            if (text.includes("[[repeat]]")) {
+              for (let i = 0; i < 3; i++) await o.askPermission({ tool: "Bash", input: { command: "bun test" } });
+            }
+            // 답을 기다리는 요청: 화면을 올려 둘 틈을 두고 권한과 질문을 함께 묻는다.
+            if (text.includes("[[ask]]")) {
+              await sleep(1500);
+              await Promise.all([
+                o.askPermission({ tool: "Bash", input: { command: "rm -rf build", description: "빌드 폴더 지우기" } }),
+                o.askPermission({ tool: "AskUserQuestion", input: { questions: [{ question: "어느 쪽으로 할까요?", options: [{ label: "첫째" }, { label: "둘째" }] }] } }),
+              ]);
             }
             for await (const chunk of answer(text, reply)) {
               items.push({ type: "text", text: chunk });
@@ -135,7 +147,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
                   return { ...REWIND, ...(dryRun ? {} : { skippedLinks: found.left?.length ?? 0 }), filesChanged: files.map((name) => `${o.cwd}/${name}`) };
                 },
               }),
-          ...(opts.options ? { options: async () => ({ models: [{ id: "default", label: "기본", efforts: [] }, { id: "opus", label: "Opus", efforts: ["high"] }], permissionModes: ["default" as const, "acceptEdits" as const, "plan" as const, "bypassPermissions" as const] }), configure: () => {} } : {}),
+          ...(opts.options ? { options: async () => ({ models: [{ id: "default", label: "기본", efforts: [] }, { id: "opus", label: "Opus", efforts: ["low", "medium", "high"] }, { id: "sonnet", label: "Sonnet", efforts: ["low", "medium", "high"] }], permissionModes: ["default" as const, "acceptEdits" as const, "plan" as const, "bypassPermissions" as const] }), configure: () => {} } : {}),
           interrupt: async () => {},
           close: async () => {},
         };

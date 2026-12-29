@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { GoalStart } from "../../../shared/protocol";
+import type { GoalStart, ModelOption, PermissionMode } from "../../../shared/protocol";
+import type { WorkMode } from "../workModes";
+import { DEFAULT_STAGES, RelayStageEditor, stagesOf, type StageRow } from "./RelayStageEditor";
 import { activeWorkspaceView, useStore } from "../store";
 import { issueGoal } from "../slash";
 import { budgetBlock } from "../budget";
@@ -18,6 +20,8 @@ interface Props {
   onCancel(): void;
   /** 설정 화면에 다녀와도 적던 것을 잇는 자리. */
   keepKey: string;
+  /** Claude 채팅에서만 준다. 없으면 이어달리기를 보이지 않는다. */
+  relay?: { modes: WorkMode[]; models: ModelOption[]; permissionMode: PermissionMode };
 }
 
 /** "HH:MM"의 다음 시각. 비었으면 undefined(바로 시작). */
@@ -31,8 +35,8 @@ function nextTime(at: string): number | undefined {
 }
 
 /** 목표 버튼이나 /goal 뒤에 뜨는 설정 상자. 시작을 눌러야 비서가 돈다. */
-export function GoalStartBox({ text, busy, onStart, onSquad, onCancel, keepKey }: Props) {
-  const [was] = useState(() => peek<{ autonomy: "ask-user" | "auto"; maxSteps: string; model: string; maxUsd: string; verify: string; at: string; daily: boolean; split: boolean; edited: string | null }>(`box:${keepKey}`));
+export function GoalStartBox({ text, busy, onStart, onSquad, onCancel, keepKey, relay }: Props) {
+  const [was] = useState(() => peek<{ autonomy: "ask-user" | "auto"; maxSteps: string; model: string; maxUsd: string; verify: string; at: string; daily: boolean; split: boolean; edited: string | null; relayOn: boolean; rows: StageRow[] }>(`box:${keepKey}`));
   useEffect(() => forget(`box:${keepKey}`), [keepKey]);
   const [autonomy, setAutonomy] = useState<"ask-user" | "auto">(was?.autonomy ?? "ask-user");
   const [maxSteps, setMaxSteps] = useState(was?.maxSteps ?? "30");
@@ -42,6 +46,10 @@ export function GoalStartBox({ text, busy, onStart, onSquad, onCancel, keepKey }
   const [at, setAt] = useState(was?.at ?? "");
   const [daily, setDaily] = useState(was?.daily ?? false);
   const [split, setSplit] = useState(was?.split ?? false);
+  const [relayOn, setRelayOn] = useState(was?.relayOn ?? false);
+  const [rows, setRows] = useState(was?.rows ?? DEFAULT_STAGES);
+  const relaying = !!relay && relayOn && !split;
+  const stages = relaying ? stagesOf(rows, relay.modes, relay.models) : null;
   // "/goal #12"면 이슈를 읽어 채운다. 남이 쓴 글일 수 있어 고쳐 본 뒤에만 시작한다.
   const number = Number(/^#(\d+)$/.exec(text)?.[1] ?? 0);
   const loadGitIssue = useStore((s) => s.loadGitIssue);
@@ -78,7 +86,7 @@ export function GoalStartBox({ text, busy, onStart, onSquad, onCancel, keepKey }
   const block = !split && at ? undefined : budgetBlock(left, Number(maxUsd) > 0 ? Number(maxUsd) : undefined);
   const budget = <BudgetNote left={left} block={block} onLower={(n) => setMaxUsd(String(n))} onLeave={() => {
     keep(`goal:${keepKey}`, text);
-    keep(`box:${keepKey}`, { autonomy, maxSteps, model, maxUsd, verify, at, daily, split, edited });
+    keep(`box:${keepKey}`, { autonomy, maxSteps, model, maxUsd, verify, at, daily, split, edited, relayOn, rows });
   }} />;
   return (
     <div className="goal-start" role="group" aria-label="목표 시작">
@@ -105,8 +113,14 @@ export function GoalStartBox({ text, busy, onStart, onSquad, onCancel, keepKey }
         <p>{answer ? `이슈 #${number}를 읽지 못했습니다. gh 설치·로그인과 번호를 확인하세요.` : `이슈 #${number} 읽는 중…`}</p>
       )}
       <label>
-        <input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} /> 분업: 하위 작업으로 나눠 worktree별로 동시에(최대 3개) 돌리기
+        <input type="checkbox" checked={split} disabled={relaying} onChange={(e) => setSplit(e.target.checked)} /> 분업: 하위 작업으로 나눠 worktree별로 동시에(최대 3개) 돌리기
       </label>
+      {relay && (
+        <label>
+          <input type="checkbox" checked={relaying} disabled={split} onChange={(e) => setRelayOn(e.target.checked)} /> 이어달리기: 단계마다 새 채팅이 이어받기
+        </label>
+      )}
+      {relaying && <RelayStageEditor rows={rows} onChange={setRows} modes={relay.modes} models={relay.models} permissionMode={relay.permissionMode} />}
       {split ? (
         <>
           <div className="row">
@@ -166,7 +180,7 @@ export function GoalStartBox({ text, busy, onStart, onSquad, onCancel, keepKey }
       </div>
       {budget}
       <div className="row">
-        <Button size="xs" disabled={busy || !!asked || !goalText.trim() || !!block} onClick={() => onStart({ text: goalText, autonomy, model, maxSteps: Number(maxSteps) || 30, maxUsd: Number(maxUsd) || undefined, verify: verify.trim() || undefined, startAt: nextTime(at), repeat: at && daily ? "daily" : undefined })}>{at ? "예약" : "시작"}</Button>
+        <Button size="xs" disabled={busy || !!asked || !goalText.trim() || !!block || (relaying && !stages)} onClick={() => onStart({ text: goalText, autonomy, model, maxSteps: Number(maxSteps) || 30, maxUsd: Number(maxUsd) || undefined, verify: verify.trim() || undefined, startAt: nextTime(at), repeat: at && daily ? "daily" : undefined, ...(stages ? { relay: { stages } } : {}) })}>{at ? "예약" : "시작"}</Button>
         <Button size="xs" variant="ghost" onClick={onCancel}>취소</Button>
         {busy && <span className="warn">응답이 끝난 뒤 시작할 수 있습니다</span>}
       </div>

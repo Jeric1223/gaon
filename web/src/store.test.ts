@@ -912,6 +912,8 @@ test("폰에서 답한 권한 요청(permission.done)은 맥의 카드도 치운
 test("goal.refine 결과는 워크스페이스별로 둔다", () => {
   const s = apply([{ type: "goal.refine", workspaceId: "/w", id: "1", text: "다듬음" }]);
   expect(s.goalRefined["/w"]).toEqual({ id: "1", text: "다듬음", error: undefined });
+  const hinted = apply([{ type: "goal.refine", workspaceId: "/w", id: "2", text: "다듬음", relayHint: { relay: true, reason: "길다" } }]);
+  expect(hinted.goalRefined["/w"]!.relayHint).toEqual({ relay: true, reason: "길다" });
 });
 
 test("이어달리기: 단계 대화는 탭을 만들지 않고 따로 쌓이며, 읽기 전에 온 항목은 버린다", () => {

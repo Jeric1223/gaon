@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { GoalStart, ModelOption, PermissionMode } from "../../../shared/protocol";
+import type { GoalStart, ModelOption, PermissionMode, RelayHint } from "../../../shared/protocol";
 import type { WorkMode } from "../workModes";
 import { DEFAULT_STAGES, RelayStageEditor, stagesOf, type StageRow } from "./RelayStageEditor";
 import { activeWorkspaceView, useStore } from "../store";
@@ -68,17 +68,20 @@ export function GoalStartBox({ text, busy, onStart, onSquad, onCancel, keepKey, 
   const [asked, setAsked] = useState<{ id: string; before: string } | null>(null);
   const [before, setBefore] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [hint, setHint] = useState<RelayHint | null>(null);
   useEffect(() => {
     if (!asked || refined?.id !== asked.id) return;
     setAsked(null);
     if (!refined.text) return setFailed(refined.error ?? "다듬지 못했습니다");
     setBefore(asked.before);
     setEdited(refined.text);
+    setHint(refined.relayHint ?? null);
   }, [asked, refined]);
   const refine = () => {
     const id = crypto.randomUUID();
     setAsked({ id, before: goalText });
     setFailed(null);
+    setHint(null);
     useStore.getState().refineGoal(id, goalText);
   };
   const left = useLeftUsd();
@@ -120,6 +123,7 @@ export function GoalStartBox({ text, busy, onStart, onSquad, onCancel, keepKey, 
           <input type="checkbox" checked={relaying} disabled={split} onChange={(e) => setRelayOn(e.target.checked)} /> 이어달리기: 단계마다 새 채팅이 이어받기
         </label>
       )}
+      {relay && !split && hint && <p className="goal-hint">추천: {hint.relay ? "이어달리기" : "채팅 하나"} · {hint.reason}</p>}
       {relaying && <RelayStageEditor rows={rows} onChange={setRows} modes={relay.modes} models={relay.models} permissionMode={relay.permissionMode} />}
       {split ? (
         <>

@@ -5,6 +5,7 @@ import { listBrowseDir } from "./fs/browse";
 import { MAKER_INSTRUCTION, packInstruction } from "./maker/instruction";
 import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
+import { splitRefined } from "./goal/refine";
 import { ranWithoutCost } from "./goal/cost";
 import type { ChiefService } from "./chief/service";
 import type { ChiefHost, Screen } from "./chief/host";
@@ -51,7 +52,7 @@ import { readSshConfig, sshCommand, sshHosts } from "./terminal/ssh";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack, PackManifest } from "../shared/pack";
-import type { GoalStart, Goal, PhoneAgent, PhoneChat, ChatImage, ChatSettings, ModelOption, ClientMsg, HarnessInfo, PhoneWorkspace, ServerMsg, SetupAsk, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView, PermissionMode } from "../shared/protocol";
+import type { GoalStart, Goal, PhoneAgent, PhoneChat, ChatImage, ChatSettings, ModelOption, ClientMsg, HarnessInfo, PhoneWorkspace, RelayHint, ServerMsg, SetupAsk, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView, PermissionMode } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
@@ -1096,7 +1097,7 @@ export class Connection {
         const w = this.requireWorkspace(msg.workspaceId);
         if (typeof msg.id !== "string" || typeof msg.text !== "string" || !msg.text.trim()) throw new Error("다듬을 목표가 올바르지 않습니다");
         // 폰이 부탁한 답은 hub로만 간다. 맥 화면의 결과를 덮지 않는다.
-        const answer = (reply: { text: string } | { error: string }) => {
+        const answer = (reply: { text: string; relayHint?: RelayHint } | { error: string }) => {
           const m: ServerMsg = { type: "goal.refine", workspaceId: w.id, id: msg.id, ...reply };
           if (origin === "phone") this.observe(m);
           else this.send(m);
@@ -1105,7 +1106,13 @@ export class Connection {
         if (!refine) return answer({ error: "AI 다듬기를 쓸 수 없습니다" });
         if (msg.text.length > MAX_REFINE_CHARS) return answer({ error: `${MAX_REFINE_CHARS}자까지 다듬을 수 있습니다` });
         // 답이 오래 걸린다. 기다리면 같은 연결의 다음 메시지(중단)가 밀린다.
-        void refine(msg.text).then((text) => answer({ text }), (e: Error) => answer({ error: e.message }));
+        void refine(msg.text).then(
+          (raw) => {
+            const { text, hint } = splitRefined(raw);
+            answer({ text, ...(hint ? { relayHint: hint } : {}) });
+          },
+          (e: Error) => answer({ error: e.message }),
+        );
         return;
       }
       case "goal.list": {

@@ -648,8 +648,8 @@ export type ServerMsg =
   | { type: "chief.draft.confirm"; draftId: string; token: string; content: GoalDraftContent; project: { name: string; path: string } }
   | { type: "projects"; list: Project[] }
   | { type: "goal.list"; workspaceId: string; goals: Goal[] }
-  /** goal.refine 결과: text나 error 중 하나. */
-  | { type: "goal.refine"; workspaceId: string; id: string; text?: string; error?: string }
+  /** goal.refine 결과: text나 error 중 하나. relayHint는 이어달리기를 권하는지와 이유. */
+  | { type: "goal.refine"; workspaceId: string; id: string; text?: string; error?: string; relayHint?: RelayHint }
   | { type: "squad.compare"; workspaceId: string; squadId: string; taskId: string; view?: SquadCompare; error?: string; notice?: string }
   | { type: "squad.update"; squad: Squad }
   | { type: "squad.list"; workspaceId: string; squads: Squad[] }
@@ -737,6 +737,11 @@ export interface Project {
 }
 
 export type GoalStatus = "scheduled" | "running" | "deciding" | "waiting-user" | "paused" | "done" | "stopped" | "failed";
+
+export interface RelayHint {
+  relay: boolean;
+  reason: string;
+}
 
 /** 이어달리기의 한 단계. 시작할 때의 작업 모드 값을 복사해 둔다. */
 export interface RelayStage {

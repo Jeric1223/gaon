@@ -5,7 +5,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs, savedChat } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView } from "../../shared/protocol";
+import type { TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { chiefNotification, lastReport, newReports } from "./chiefNotice";
 import { goalAlert, goalMoving } from "../../shared/goalNotice";
@@ -190,7 +190,7 @@ export interface State {
   /** 워크스페이스별 이슈 칸반 목록(git.issues 응답). null이면 못 읽었다. */
   gitIssues: Record<string, IssueCard[] | null>;
   /** 워크스페이스별 마지막 목표 다듬기 결과. */
-  goalRefined: Record<string, { id: string; text?: string; error?: string }>;
+  goalRefined: Record<string, { id: string; text?: string; error?: string; relayHint?: RelayHint }>;
   /** 원격 터미널을 열 수 있는 ~/.ssh/config Host. 받기 전에는 null. */
   sshHosts: string[] | null;
   /** 봇 연결 상태(bots 응답). 받기 전에는 null. */
@@ -1155,7 +1155,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "git.issues":
       return { ...s, gitIssues: { ...s.gitIssues, [m.workspaceId]: m.issues } };
     case "goal.refine":
-      return { ...s, goalRefined: { ...s.goalRefined, [m.workspaceId]: { id: m.id, text: m.text, error: m.error } } };
+      return { ...s, goalRefined: { ...s.goalRefined, [m.workspaceId]: { id: m.id, text: m.text, error: m.error, relayHint: m.relayHint } } };
     case "git.issue":
       return { ...s, gitIssue: { ...s.gitIssue, [m.workspaceId]: { number: m.number, issue: m.issue } } };
     case "local.setup.open":

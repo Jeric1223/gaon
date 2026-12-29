@@ -226,7 +226,7 @@ async function treeHash(entries: Entry[], base: string): Promise<string> {
 }
 
 /** 설치된 스킬 폴더의 지금 지문. 진짜 폴더가 아니면 null. */
-async function folderHash(dir: string): Promise<string | null> {
+export async function folderHash(dir: string): Promise<string | null> {
   if (!(await lstatOrNull(dir))?.isDirectory()) return null;
   const list = async (rel: string): Promise<Entry[]> => {
     const from = path.join(dir, rel);

@@ -365,6 +365,24 @@ export interface ChiefState {
   projects: { id: string; name: string; path: string }[];
 }
 
+export interface BundleItem {
+  id: string;
+  kind: "screen" | "skill" | "script" | "doc";
+  name: string;
+  /** 지금 붙어 있는 팩의 이름 */
+  pack: string;
+}
+
+export interface BundlePreview {
+  network?: "any" | string[];
+  /** 실행될 MCP 명령줄 */
+  commands: string[];
+  commitTools: string[];
+  scripts: string[];
+  notices: string[];
+  fingerprint: string;
+}
+
 export type ClientMsg =
   | { type: "ping" }
   /** 폰 연결용 일회용 링크를 만든다(서버가 폰 접속 포트를 연다). terminal이면 이 링크로 붙는 폰이 셸을 쓸 수 있다. 응답은 phone.pair. */
@@ -411,6 +429,12 @@ export type ClientMsg =
   | { type: "tool.place"; workspaceId: string; draftId: string; packId: string }
   /** 이 워크스페이스에서 승인된 팩을 내 팩으로 저장한다. 저장 뒤 다른 폴더의 "팩 붙이기" 목록에 나온다. */
   | { type: "pack.share"; workspaceId: string; packId?: string }
+  /** 붙은 팩들에서 골라 묶을 수 있는 것. bundle.items로 답한다. */
+  | { type: "bundle.list"; workspaceId: string }
+  /** 저장하기 전에 보일 것. bundle.preview로 답한다. */
+  | { type: "bundle.preview"; workspaceId: string; name: string; items: string[] }
+  /** 미리 본 그대로(fingerprint)이고 commit 도구와 명령을 모두 확인했을 때만 새 내 팩으로 저장한다. */
+  | { type: "bundle.save"; workspaceId: string; name: string; items: string[]; confirmed: PackConfirmation; fingerprint: string }
   /** 보류 중인 팩 변경(pack.confirm)을 승인해 반영한다. 그 워크스페이스의 열린 채팅은 닫힌다. */
   /** fingerprint: 사용자가 확인 창에서 본 변경(pack.confirm)의 지문. 그 뒤에 또 바뀌었으면 거부한다. */
   | { type: "pack.trust"; workspaceId: string; packId?: string; fingerprint: string }
@@ -613,6 +637,10 @@ export type ServerMsg =
   /** 만든 도구를 팩에 넣었다(tabId: 옆 칸에 열 탭). skills: 열린 채팅이 아직 모르는 새 스킬(codex면 Codex 채팅이 열려 있음). */
   | { type: "tool.added"; workspaceId: string; packId: string; tabId?: string; skills?: string[]; codex?: true }
   /** 직접 만든 팩이 둘 이상이라 도구를 넣을 곳을 묻는다. tool.place로 답한다. */
+  | { type: "bundle.items"; workspaceId: string; items: BundleItem[] }
+  /** 묶을 수 없으면 error에 이유가 온다. */
+  | { type: "bundle.preview"; workspaceId: string; preview?: BundlePreview; error?: string }
+  | { type: "bundle.saved"; workspaceId: string; name: string }
   | { type: "tool.choose"; workspaceId: string; draftId: string; title: string; packs: { id: string; name: string }[] }
   /** 팩을 고르지 않아 남아 있는 도구 전체. */
   | { type: "tool.pending"; workspaceId: string; items: { id: string; title: string }[] }

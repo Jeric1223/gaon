@@ -958,3 +958,18 @@ test("tool.pending은 워크스페이스별 남은 도구 전체를 갈아 끼�
   s = reduce(s, { type: "tool.pending", workspaceId: "/a", items: [] });
   expect(s.pendingTools["/a"]).toEqual([]);
 });
+
+test("묶어서 저장 창: 닫았거나 다른 폴더의 창에 온 답은 버리고, 뒤로 가면 미리 보기를 지운다", () => {
+  const items = [{ id: "screen:p:a", kind: "screen" as const, name: "a", pack: "p" }];
+  const preview = { commands: [], commitTools: [], scripts: [], notices: [], fingerprint: "f" };
+  const closed = reduce(initialState(), { type: "bundle.items", workspaceId: "w", items });
+  expect(closed.bundle).toBeNull();
+  let s = reduce(initialState(), { type: "local.bundle.open", workspaceId: "w" });
+  s = reduce(s, { type: "bundle.items", workspaceId: "w", items });
+  expect(reduce(s, { type: "bundle.preview", workspaceId: "other", preview }).bundle!.preview).toBeUndefined();
+  s = reduce(s, { type: "bundle.preview", workspaceId: "w", preview });
+  s = reduce(s, { type: "bundle.preview", workspaceId: "w", error: "바뀌었습니다" });
+  expect(s.bundle).toMatchObject({ preview, error: "바뀌었습니다" });
+  expect(reduce(s, { type: "local.bundle.back" }).bundle).toEqual({ workspaceId: "w", items });
+  expect(reduce(s, { type: "bundle.saved", workspaceId: "w", name: "묶음" }).bundle!.saved).toBe("묶음");
+});

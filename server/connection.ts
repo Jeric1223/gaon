@@ -60,6 +60,7 @@ import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
 import type { startGateway } from "./gateway/gateway";
 import { getGuard, type CommitRequest, type Read } from "./guards";
+import { buildBundle, listItems, writeBundle } from "./packs/bundle";
 import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
 import { phoneChanges, phoneDiff } from "./phone/changes";
@@ -73,6 +74,8 @@ import { attachPack, createBlankPack, createWorkspace, detachPack, exportPack, i
 import type { AccountStore } from "./accounts";
 import { LimitError, type GoalLimits } from "./chief/limits";
 import type { ProjectStore } from "./chief/projects";
+
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string");
 
 export interface ConnectionDeps {
   /** Claude 계정 전환. 없으면 account.*를 무시한다. */
@@ -548,6 +551,11 @@ export class Connection {
     return { id: w.id, packId: found[0], pack: found[1].pack!, slot: found[1] };
   }
 
+  /** 붙어 있고 승인된 내용의 팩들. 승인을 기다리는 변경은 들어 있지 않다. */
+  private approvedPacks(workspaceId: string): LoadedPack[] {
+    return [...this.requireWorkspace(workspaceId).packs].sort(([a], [b]) => a.localeCompare(b)).flatMap(([, s]) => (s.pack ? [s.pack] : []));
+  }
+
   /** 열려 있는 워크스페이스. 사본이 아니라 원본을 돌려준다(팩 상태를 바꾸려면 원본이 필요하다). */
   private requireWorkspace(id?: string): { id: string } & OpenWorkspace {
     const key = id ?? this.active;
@@ -874,6 +882,43 @@ export class Connection {
         this.deps.packs.push(await loadPack(dir));
         this.send({ type: "pack.written", id: pack.manifest.id });
         this.start();
+        return;
+      }
+      case "bundle.list":
+      case "bundle.preview":
+      case "bundle.save": {
+        const { ws } = this.requireWorkspace(msg.workspaceId);
+        try {
+          if (msg.type === "bundle.list") {
+            this.send({ type: "bundle.items", workspaceId: msg.workspaceId, items: await listItems(ws, this.approvedPacks(msg.workspaceId)) });
+            return;
+          }
+          const name = typeof msg.name === "string" ? msg.name.trim() : "";
+          if (!name || name.length > 80) throw new Error("이름은 1~80자로 입력하세요");
+          if (!isStrings(msg.items)) throw new Error("고른 목록이 올바르지 않습니다");
+          const picks = [...new Set(msg.items)];
+          const sources = this.approvedPacks(msg.workspaceId);
+          if (msg.type === "bundle.preview") {
+            const { preview } = await buildBundle(ws, sources, picks, "my-preview", name);
+            this.send({ type: "bundle.preview", workspaceId: msg.workspaceId, preview });
+            return;
+          }
+          const root = this.deps.userPacksDir;
+          if (!root) throw new Error("팩을 저장할 폴더가 설정돼 있지 않습니다");
+          const { commitTools, commands } = msg.confirmed ?? {};
+          await this.oneByOne(async () => {
+            const bundle = await buildBundle(ws, sources, picks, await this.newPackId(ws), name);
+            const { preview } = bundle;
+            if (msg.fingerprint !== preview.fingerprint) throw new Error("미리 본 뒤에 내용이 바뀌었습니다. 다시 확인하세요");
+            const same = (a: unknown, b: string[]) => isStrings(a) && a.length === b.length && b.every((x) => a.includes(x));
+            if (!same(commitTools, preview.commitTools) || !same(commands, preview.commands)) throw new Error("commit 도구와 실행될 명령을 하나씩 확인해야 저장됩니다");
+            this.deps.packs.push(await loadPack(await writeBundle(root, bundle)));
+          });
+          this.send({ type: "bundle.saved", workspaceId: msg.workspaceId, name });
+          this.start();
+        } catch (e) {
+          this.send({ type: "bundle.preview", workspaceId: msg.workspaceId, error: e instanceof Error ? e.message : String(e) });
+        }
         return;
       }
       case "pack.trust": {

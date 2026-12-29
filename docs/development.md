@@ -82,6 +82,16 @@ Electron 바이너리 설치가 막혀 있으면 `node node_modules/electron/ins
 - 새 팩과 `mcp`·`secrets`·`network`·`records`·위젯 도구 변경은 승인 창을 거친다. 스킬은 팩이 승인된 뒤에 `.claude/skills/`에 넣는다.
 - MCP가 없는 팩은 만들고 붙이고 떼도 채팅을 닫지 않는다. 열린 채팅은 새 스킬을 모르므로 새 채팅부터 쓸 수 있다(Claude CLI에서 확인). Codex는 `.claude/skills/`를 읽지 않는다(codex-cli 0.179.0에서 확인).
 
+### 도구 묶어서 저장
+
+`server/packs/bundle.ts`가 붙어 있는 팩의 승인본에서 고른 것만 새 id의 내 팩(`user-packs/<id>`, 설치 앱은 사용자 데이터 폴더)으로 만든다. 원본은 읽기만 한다.
+
+- 화면은 위젯 파일, 그 파일이나 스킬이 `.gaon/packs/<옛 id>/`로 가리키는 팩 파일을 함께 담고 새 id로 바꾼다. 프로젝트에서 고친 설치 스킬은 고친 내용을 담는다.
+- `mcp`·`secrets`·`network`·`records`·`guard`는 고른 화면에 필요한 것만 담는다. 승인 화면(approvals)은 그 팩의 MCP를 모두 담는다. 스킬만 고르면 MCP는 담지 않고 알린다. `summary`·`theme`·`templates`는 담지 않는다.
+- 이름이 같은데 내용이 다른 MCP·파일·기록, 두 MCP의 같은 도구 이름, commit 도구를 가져오는 팩의 서로 다른 `guard`는 합치지 않고 이유를 보인다. 링크와 SKILL.md 검사에 걸리는 것도 거부한다.
+- 저장은 미리 본 내용의 지문이 같고 commit 도구와 명령줄을 모두 확인했을 때만 한다. `pack.json`을 맨 끝에 써서 실패하거나 중간에 멈춘 팩은 목록에 들지 않는다.
+- 저장한 팩을 붙이는 것은 다른 저장된 팩과 같다(팩 메뉴에서 고르는 것이 승인이다).
+
 ## 이름
 
 플랫폼 이름은 가온(Gaon)이다. 앱 이름은 `shared/brand.ts` 한 곳에서 바꾼다(패키징 이름 `electron-builder.yml`의 `productName`은 따로 맞춰야 한다).

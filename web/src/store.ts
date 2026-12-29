@@ -5,7 +5,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs, savedChat } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView } from "../../shared/protocol";
+import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { chiefNotification, lastReport, newReports } from "./chiefNotice";
 import { goalAlert, goalMoving } from "../../shared/goalNotice";
@@ -168,6 +168,8 @@ export interface State {
   toolChoice: { workspaceId: string; draftId: string; title: string; packs: { id: string; name: string }[] } | null;
   /** 팩을 고르지 않아 남은 도구. 팩 메뉴에서 다시 고른다. */
   pendingTools: Record<string, { id: string; title: string }[]>;
+  /** 열려 있는 '묶어서 저장' 창. preview가 있으면 확인 단계, saved가 있으면 끝. */
+  bundle: { workspaceId: string; items?: BundleItem[]; preview?: BundlePreview; error?: string; saved?: string; busy?: boolean } | null;
   approvals: ApprovalView[];
   /** 열린 승인 대화상자. nonce는 열 때마다 서버가 새로 발급한다. */
   dialog: { id: string; nonce: string; weekSpentKrw: number } | null;
@@ -418,6 +420,10 @@ export type LocalMsg =
   | { type: "local.tool.opened" }
   | { type: "local.tool.skills.dismiss" }
   | { type: "local.tool.choice.done" }
+  | { type: "local.bundle.open"; workspaceId: string }
+  | { type: "local.bundle.wait" }
+  | { type: "local.bundle.back" }
+  | { type: "local.bundle.close" }
   | { type: "local.browse.clear" }
   | { type: "local.phonePair.clear" }
   | { type: "local.comment.add"; workspaceId: string; comment: DiffComment }
@@ -563,6 +569,7 @@ export const initialState = (): State => ({
   toolSkills: null,
   toolChoice: null,
   pendingTools: {},
+  bundle: null,
 });
 
 /** 채팅 상태를 갱신한다. 없으면 만들고, 워크스페이스가 있으면 탭 목록에도 등록한다. */
@@ -1004,6 +1011,21 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, toolSkills: null };
     case "local.tool.choice.done":
       return { ...s, toolChoice: null };
+    case "local.bundle.open":
+      return { ...s, bundle: { workspaceId: m.workspaceId } };
+    case "local.bundle.wait":
+      return s.bundle ? { ...s, bundle: { ...s.bundle, busy: true, error: undefined } } : s;
+    case "local.bundle.back":
+      return s.bundle ? { ...s, bundle: { workspaceId: s.bundle.workspaceId, items: s.bundle.items } } : s;
+    case "local.bundle.close":
+      return { ...s, bundle: null };
+    // 닫았거나 다른 폴더의 창에 온 답은 버린다.
+    case "bundle.items":
+      return s.bundle?.workspaceId === m.workspaceId ? { ...s, bundle: { ...s.bundle, items: m.items } } : s;
+    case "bundle.preview":
+      return s.bundle?.workspaceId === m.workspaceId ? { ...s, bundle: { ...s.bundle, busy: false, preview: m.preview ?? s.bundle.preview, error: m.error } } : s;
+    case "bundle.saved":
+      return s.bundle?.workspaceId === m.workspaceId ? { ...s, bundle: { ...s.bundle, busy: false, saved: m.name } } : s;
     case "local.packSkipped.dismiss":
       return { ...s, packSkipped: null };
     case "local.suggestion.dismiss":
@@ -1296,6 +1318,11 @@ interface Actions {
   placeTool(packId: string): void;
   openToolChoice(draftId: string): void;
   dismissToolChoice(): void;
+  openBundle(): void;
+  previewBundle(name: string, items: string[]): void;
+  saveBundle(name: string, items: string[], confirmed: PackConfirmation): void;
+  backBundle(): void;
+  closeBundle(): void;
   dismissToolSkills(): void;
   /** 이 워크스페이스에서 팩을 뗀다(그 폴더의 사본을 지운다). */
   detachPack(packId: string): void;
@@ -1704,6 +1731,26 @@ export const useStore = create<State & Actions>((set, get) => {
       if (workspaceId) socket?.send({ type: "tool.choose.open", workspaceId, draftId });
     },
     dismissToolChoice: () => dispatch({ type: "local.tool.choice.done" }),
+    openBundle() {
+      const workspaceId = get().activeWorkspace;
+      if (!workspaceId) return;
+      dispatch({ type: "local.bundle.open", workspaceId });
+      socket?.send({ type: "bundle.list", workspaceId });
+    },
+    previewBundle(name, items) {
+      const b = get().bundle;
+      if (!b) return;
+      dispatch({ type: "local.bundle.wait" });
+      socket?.send({ type: "bundle.preview", workspaceId: b.workspaceId, name, items });
+    },
+    saveBundle(name, items, confirmed) {
+      const b = get().bundle;
+      if (!b?.preview) return;
+      dispatch({ type: "local.bundle.wait" });
+      socket?.send({ type: "bundle.save", workspaceId: b.workspaceId, name, items, confirmed, fingerprint: b.preview.fingerprint });
+    },
+    backBundle: () => dispatch({ type: "local.bundle.back" }),
+    closeBundle: () => dispatch({ type: "local.bundle.close" }),
     dismissToolSkills: () => dispatch({ type: "local.tool.skills.dismiss" }),
     detachPack(packId) {
       const workspaceId = get().activeWorkspace;

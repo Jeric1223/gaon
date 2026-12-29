@@ -8,6 +8,7 @@ import { PaneArea } from "./components/panes/PaneArea";
 import { WebApps } from "./components/WebApps";
 import { PackConfirmDialog } from "./components/PackConfirmDialog";
 import { PackSkippedDialog } from "./components/PackSkippedDialog";
+import { BundleDialog } from "./components/BundleDialog";
 import { ToolDialogs } from "./components/ToolDialogs";
 import { SuggestionCard } from "./components/SuggestionCard";
 import { Layout } from "./Layout";
@@ -154,6 +155,7 @@ function App() {
       <PackConfirmDialog />
       <PackSkippedDialog />
       <ToolDialogs />
+      <BundleDialog />
     </Layout>
   );
 

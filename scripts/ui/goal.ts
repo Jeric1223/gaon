@@ -32,6 +32,7 @@ export async function goalCheck(run: Run): Promise<void> {
   await page.click(`document.querySelector('[aria-label="진행 상황"]')`, "펼치기");
   await page.waitFor(`document.querySelectorAll('.goal-timeline li').length === 3`, "타임라인");
   expect(await page.eval<boolean>(`[...document.querySelectorAll('.goal-timeline .goal-step')].map((s) => s.textContent).join() === '완료 판단,지시,지시'`), "최근 것부터 한글 라벨로 보임");
+  expect(await page.eval<boolean>(`[...document.querySelectorAll('.goal-detail h3')].map((h) => h.firstChild.textContent.trim()).join() === '진행,목표'`), "진행이 목표 원문보다 위에 있음");
   await shot(page, "goal-done");
 
   // 목표 버튼: 쓰던 글을 상자로 가져가고, 다듬은 뒤 되돌릴 수 있다. 시작은 누르지 않는다.

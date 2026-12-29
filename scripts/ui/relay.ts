@@ -1,4 +1,4 @@
-// 이어달리기: 시작 상자의 단계 구성, 단계 지도, 단계 대화 읽기 전용 보기, 넓은·좁은 배치. 모델은 부르지 않는다.
+// 이어달리기: 시작 상자의 단계 구성, 단계 지도, 단계 대화 읽기 전용 보기, 넓은·좁은 배치, 단계의 권한·질문 카드. 모델은 부르지 않는다.
 import { writeFileSync } from "node:fs";
 import { openApp } from "../smoke/app";
 import type { Page } from "../smoke/chrome";
@@ -102,5 +102,23 @@ export async function relayCheck(run: Run): Promise<void> {
   await shot(page, "relay-narrow");
   const narrow = await layout(page);
   expect(narrow.ys === 1 && narrow.xs === 3 && !narrow.covers, `좁으면 가로 한 줄 ${JSON.stringify(narrow)}`);
+
+  // 단계의 권한·질문 요청은 원래 채팅에 단계 이름과 함께 그려진다.
+  await width(page, 1600);
+  await page.click(`${viewbar}.querySelector('button')`, "원래 채팅으로");
+  await page.waitFor(`!${viewbar}`, "원래 채팅");
+  await page.click(input, "입력창");
+  await page.type("/goal [[ask]] 요청 확인");
+  await page.enter();
+  await page.waitFor(box("이어달리기"), "둘째 목표의 시작 상자");
+  if (!(await page.eval<boolean>(`${box("이어달리기")}.checked`))) await page.click(box("이어달리기"), "이어달리기 켜기");
+  await page.click(`[...document.querySelectorAll('.goal-start button')].find((b) => b.textContent.trim() === '시작')`, "시작");
+  await page.waitFor(`${messages}?.querySelector('.perm-card:not(.question-card)')?.textContent.includes("'계획' 단계의 에이전트가") && ${messages}.querySelector('.q-stage')?.textContent.includes("'계획' 단계의 질문")`, "단계 이름이 붙은 권한·질문 카드", 10_000);
+  await page.waitFor(`${state("계획")} === 'asking'`, "답 대기 카드");
+  expect(await page.eval<boolean>(`!${viewbar} && !!${input}?.offsetParent && ${card("계획")}.textContent.includes('답 대기')`), "단계의 권한·질문 요청이 원래 채팅에 단계 이름과 함께 뜸");
+  await shot(page, "relay-ask");
+  await page.click(`document.querySelector('.goal-card [aria-label="중단"]')`, "중단");
+  await page.waitFor(`!document.querySelector('.perm-card') && !document.querySelector('.q-stage') && ${state("계획")} === 'failed'`, "중단하면 요청이 사라짐");
+  expect(true, "중단하면 단계의 요청도 거둠");
   expect(page.errors.length === 0, `페이지 예외 없음 ${page.errors.join()}`);
 }

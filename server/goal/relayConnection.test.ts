@@ -8,6 +8,7 @@ import type { ChatEvent, ChatSettings, Goal, GoalStart, RelayStage, ServerMsg, T
 import { Connection, type ConnectionDeps } from "../connection";
 import type { OpenSessionOptions } from "../harness/manager";
 import type { Decision, JudgeInput } from "./judge";
+import type { Clock } from "./limitResume";
 import { GoalStore } from "./store";
 
 let tmp: string;
@@ -46,7 +47,7 @@ const quit = async (c: Connection) => {
   await Bun.sleep(50);
 };
 
-function setup(decisions: Decision[], o: { goals?: GoalStore; records?: Map<string, TranscriptItem[]>; hold?: (text: string) => boolean; ask?: (text: string) => boolean; worktreeRoot?: string } = {}) {
+function setup(decisions: Decision[], o: { goals?: GoalStore; records?: Map<string, TranscriptItem[]>; hold?: (text: string) => boolean; ask?: (text: string) => boolean; worktreeRoot?: string; limit?: (text: string) => boolean; extra?: Partial<ConnectionDeps> } = {}) {
   const sent: ServerMsg[] = [];
   const sessions: Session[] = [];
   const inputs: JudgeInput[] = [];
@@ -71,6 +72,10 @@ function setup(decisions: Decision[], o: { goals?: GoalStore; records?: Map<stri
             if (o.hold?.(text)) await new Promise<void>((r) => releases.push((release = r)));
             order.push(`end ${s.id}`);
             records.set(s.id, [...(records.get(s.id) ?? []), { type: "user", text }, { type: "text", text: `${s.id}의 답` }]);
+            if (o.limit?.(text)) {
+              yield { type: "error", kind: "limit", message: "한도", sessionId: s.id };
+              return;
+            }
             yield { type: "text", text: `${s.id}의 답` };
             yield { type: "done", sessionId: s.id, costUsd: 0.5 };
           },
@@ -94,6 +99,7 @@ function setup(decisions: Decision[], o: { goals?: GoalStore; records?: Map<stri
     },
     chatDir: path.join(tmp, "chats"),
     ...(o.worktreeRoot ? { worktreeRoot: o.worktreeRoot } : {}),
+    ...o.extra,
   };
   const c = new Connection((m) => sent.push(m), deps);
   const goal = (): Goal => sent.flatMap((m) => (m.type === "goal.update" ? [m.goal] : [])).at(-1)!;
@@ -390,4 +396,34 @@ test("단계를 여는 사이에 중단해도 세션이 남지 않는다", async
   finish();
   await b.status("stopped");
   await until(() => b.stageSessions().length === 1 && b.stageSessions()[0]!.closed);
+});
+
+test("단계 턴이 사용량 한도에 걸리면 리셋 뒤에 같은 단계 세션으로 이어 간다", async () => {
+  let now = 1_000_000_000;
+  let timers: { at: number; fn: () => void }[] = [];
+  const clock: Clock = {
+    now: () => now,
+    after: (ms, fn) => {
+      const timer = { at: now + ms, fn };
+      timers.push(timer);
+      return () => void (timers = timers.filter((x) => x !== timer));
+    },
+  };
+  const reset = now + 3600_000;
+  let limited = false;
+  const t = setup([go("이어서"), next(), next(), done], {
+    limit: () => !limited && (limited = true),
+    extra: { clock, usage: async () => ({ fiveHour: 100, resets: { fiveHour: reset } }) },
+  });
+  await t.open();
+  await t.start();
+  await until(() => t.goal()?.resumeAt !== undefined);
+  expect([t.goal().status, t.goal().pauseReason, t.goal().resumeAt]).toEqual(["paused", "사용량 한도", reset + 60_000]);
+  now = reset + 120_000;
+  for (const timer of timers.splice(0)) timer.fn();
+  await t.status("done");
+  const stages = t.stageSessions();
+  expect(stages).toHaveLength(3);
+  expect(stages[0]!.texts).toEqual([expect.stringContaining('지금은 "계획" 단계'), "이어서"]);
+  expect(t.sessions[0]!.texts).toEqual([]);
 });

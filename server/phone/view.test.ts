@@ -44,3 +44,22 @@ test("도구 상세: 입력과 결과를 주되 팩 도구의 결과는 숨기�
   expect(toolDetail(items, "gone")).toBeNull();
   expect(toolDetail(items, "없음")).toBeNull();
 });
+
+test("폰의 목표에는 단계 구성·바통·세션 id를 싣지 않는다", () => {
+  const goal = { id: "g", text: "t", log: [], relay: { stages: [{ name: "계획", model: "opus" }], permissionMode: "default", current: 0, backs: 0, runs: [{ stage: 0, round: 1, status: "running", baton: "비밀 바통", sessionId: "s1", steps: 0, costUsd: 0 }] } } as unknown as Goal;
+  for (const m of [{ type: "goal.update", goal }, { type: "goal.list", workspaceId: "/w", goals: [goal] }] as ServerMsg[]) {
+    const out = JSON.stringify(forPhone(m));
+    expect(out).toContain('"id":"g"');
+    for (const hidden of ["relay", "비밀 바통", "s1"]) expect(out).not.toContain(`${hidden}"`);
+  }
+  expect(goal.relay).toBeDefined();
+});
+
+test("맥 화면으로 가는 단계 대화에도 도구 결과를 싣지 않는다", () => {
+  const item = { type: "tool" as const, id: "a", name: "Bash", status: "completed" as const, output: "비밀" };
+  const head = { workspaceId: "/w", goalId: "g", run: 0 };
+  expect(forMac({ type: "relay.item", chatId: "main", ...head, item })).toEqual({ type: "relay.item", chatId: "main", ...head, item: { type: "tool", id: "a", name: "Bash", status: "completed" } });
+  const log = forMac({ type: "relay.log", ...head, items: [item, { type: "text", text: "답" }] });
+  expect(log).toEqual({ type: "relay.log", ...head, items: [{ type: "tool", id: "a", name: "Bash", status: "completed" }, { type: "text", text: "답" }] });
+  expect(forMac({ type: "relay.log", ...head, error: "없음" })).toEqual({ type: "relay.log", ...head, error: "없음" });
+});

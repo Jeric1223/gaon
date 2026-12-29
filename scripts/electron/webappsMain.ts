@@ -163,6 +163,43 @@ async function check(): Promise<void> {
   expect(true, "죽은 페이지를 다시 시도로 되살림");
 
   await handoffCheck();
+  await menuCheck();
+
+  async function menuCheck(): Promise<void> {
+    await run(chat, `void (location.href = "https://chat.google.com/")`);
+    await until("챗 주소", () => chat.getURL() === "https://chat.google.com/" && !chat.isLoading());
+    expect((await run<string>(chat, `Notification.requestPermission()`)) === "granted", "구글 챗의 알림은 허용");
+
+    const menu = `document.querySelector('.app-menu')`;
+    const openMenu = async () => {
+      if (!(await js(`!!${menu}`))) await rail("앱 모음");
+      await until("앱 모음", () => js(`!!${menu}`));
+    };
+    const press = (text: string) => js(`[...${menu}.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(text)}).click()`);
+    const type = (label: string, value: string) =>
+      js(`(() => {
+        const input = ${menu}.querySelector('[aria-label="${label}"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(value)});
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+    await openMenu();
+    await press("앱 추가");
+    await type("앱 이름", "동담");
+    await type("앱 주소", "aws.example");
+    await press("저장");
+    await until("레일에 추가", () => js(`!!document.querySelector('.rail [aria-label="동담"]')`));
+    await click('.app-menu .app-row[data-row^="u-"] .app-row-name');
+    await loaded("aws.example");
+    await until("모음 닫힘", () => js(`!${menu}`));
+    expect(true, "추가한 앱이 레일과 모음에 생기고 열림");
+
+    await openMenu();
+    await click('.app-menu [aria-label="동담 고정"]');
+    await until("레일에서 빠짐", () => js(`!document.querySelector('.rail [aria-label="동담"]')`));
+    await click('.app-menu [aria-label="동담 숨기기"]');
+    await until("숨김", async () => (await js(`!!${menu}.querySelector('[aria-label="동담 다시 보이기"]')`)) && !(await js(`!!document.querySelector('.web-app[data-app^="u-"]')`)));
+    expect(true, "고정을 풀면 레일에서 빠지고, 숨기면 화면도 닫힘");
+  }
 
   async function handoffCheck(): Promise<void> {
     const jiraApp = `.web-app[data-app="jira"]`;

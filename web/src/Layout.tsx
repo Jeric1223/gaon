@@ -21,7 +21,8 @@ import { NewItemDialogs } from "./components/NewItemDialogs";
 import { QuickCommandDialog } from "./components/terminal/QuickCommands";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
-import { WebAppsRail, WebAppsSlot } from "./components/WebApps";
+import { AppRail } from "./components/AppRail";
+import { WebAppsSlot } from "./components/WebApps";
 import { Chief } from "./screens/Chief";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
 import { fileRootOf, useStore } from "./store";
@@ -152,7 +153,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
             <FolderTree size={16} />
           </Button>
         )}
-        <WebAppsRail pressedClass={RAIL_PRESSED} />
+        <AppRail pressedClass={RAIL_PRESSED} />
         <Button variant="muted-field-icon" size="icon-sm" className={cn("mt-auto mb-2", RAIL_PRESSED)} tooltip={sidebarHidden ? "사이드바 펴기 (⌘B)" : "사이드바 접기 (⌘B)"} aria-label="사이드바" aria-pressed={!sidebarHidden} onClick={toggleSidebar}>
           <PanelLeft size={16} />
         </Button>

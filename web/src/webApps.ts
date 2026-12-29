@@ -1,9 +1,10 @@
-// 업무 앱 화면의 상태. 주소와 배치만 저장하고, 페이지에서 온 것은 저장하지 않는다.
+// 업무 앱 화면의 상태. 주소와 배치만 저장하고, 페이지의 내용은 저장하지 않는다(아이콘 주소는 appList.ts).
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { isHttps } from "../../shared/webApps";
 
-export type AppId = "jira" | "bitbucket" | "confluence" | "chat" | "music" | "web";
+/** 정해진 앱은 jira·bitbucket·confluence·chat·music·web, 추가한 앱은 u-로 시작한다. */
+export type AppId = string;
 export interface AppDef {
   id: AppId;
   name: string;

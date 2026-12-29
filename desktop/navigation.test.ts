@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { APPS_PARTITION } from "../shared/webApps";
-import { LOCAL_PARTITION, WEBVIEW_PARTITIONS, WIDGET_PARTITION, blocksFrameNavigation, canAttachWebview, denyAllPermissions } from "./navigation";
+import { LOCAL_PARTITION, WEBVIEW_PARTITIONS, WIDGET_PARTITION, allowAppNotifications, blocksFrameNavigation, canAttachWebview, denyAllPermissions } from "./navigation";
 import { isLocalDevUrl } from "../shared/localUrl";
 
 test("위젯 iframe이 외부 주소로 이동하는 것은 막는다", () => {
@@ -51,4 +51,21 @@ test("업무 앱·브라우저 칸·위젯의 세션 이름은 서로 다르고,
   expect(APPS_PARTITION.startsWith("persist:")).toBe(true);
   expect(canAttachWebview("https://jira.example/", APPS_PARTITION)).toBe(true);
   for (const url of ["http://jira.example/", "http://localhost:3000/", "file:///etc/passwd", "data:text/html,x", "javascript:1", "https://", ""]) expect(canAttachWebview(url, APPS_PARTITION)).toBe(false);
+});
+
+test("업무 앱은 구글 챗 주소의 알림만 허용한다", () => {
+  let request!: (wc: unknown, permission: string, cb: (ok: boolean) => void, details: { requestingUrl: string }) => void;
+  let check!: (wc: unknown, permission: string, origin: string) => boolean;
+  allowAppNotifications({ setPermissionRequestHandler: (h: typeof request) => (request = h), setPermissionCheckHandler: (h: typeof check) => (check = h) } as unknown as Parameters<typeof allowAppNotifications>[0]);
+  const asked = (permission: string, url: string) => {
+    let got = false;
+    request(null, permission, (ok) => (got = ok), { requestingUrl: url });
+    return got;
+  };
+  expect(asked("notifications", "https://chat.google.com/room/1")).toBe(true);
+  expect(check(null, "notifications", "https://chat.google.com/")).toBe(true);
+  for (const [permission, url] of [["media", "https://chat.google.com/"], ["notifications", "https://jira.example/"], ["notifications", "https://chat.google.com.evil.example/"], ["notifications", "http://chat.google.com/"], ["notifications", ""]] as const) {
+    expect(asked(permission, url)).toBe(false);
+    expect(check(null, permission, url)).toBe(false);
+  }
 });

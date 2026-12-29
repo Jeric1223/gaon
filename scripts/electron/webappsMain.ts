@@ -150,6 +150,7 @@ async function check(): Promise<void> {
     jira.setZoomLevel(0);
     win.webContents.sendInputEvent({ type: "mouseMove", x: 5, y: 5 });
     await sleep(200);
+    await js(`document.querySelector('.web-app[data-app="chat"] webview').focus()`);
     await zoom();
     await until("초점 화면 확대", () => chat.getZoomLevel() === 0.5);
     expect(jira.getZoomLevel() === 0, "마우스가 앱 밖이면 초점이 있는 화면을 확대함");
@@ -157,6 +158,17 @@ async function check(): Promise<void> {
   }
   await click('[aria-label="지라 닫기"]');
   await until("탭 닫힘", async () => (await shownAs("jira")) === "hidden" && !(await js(`!!${tab("지라")}`)));
+  // 닫은 탭의 화면에 초점이 남았다고 나와도 앱 화면을 확대한다.
+  {
+    win.webContents.sendInputEvent({ type: "mouseMove", x: 5, y: 5 });
+    await sleep(200);
+    const before = win.webContents.getZoomLevel();
+    await zoomPointed("in", win.webContents, (id) => webContents.fromId(id), () => jira);
+    await until("앱 화면 확대", () => win.webContents.getZoomLevel() === before + 0.5);
+    expect(true, "닫은 탭의 화면 대신 앱 화면을 확대함");
+    win.webContents.setZoomLevel(before);
+    jira.setZoomLevel(0);
+  }
   await rail("지라");
   await until("다시 열림", async () => (await shownAs("jira")) === "visible");
   expect(await kept(), "탭을 닫았다 열어도 페이지는 그대로");

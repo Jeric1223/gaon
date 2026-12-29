@@ -28,11 +28,21 @@ export function interceptZoomKeys(host: { on(event: "before-input-event", listen
   });
 }
 
-/** 마우스를 올린 앱·브라우저 화면(webview)의 webContents id. 막대 위도 그 화면으로 친다. */
-const HOVERED = `(document.querySelector(".web-app:hover webview") ?? document.querySelector("webview:hover"))?.getWebContentsId() ?? null`;
+/**
+ * hover: 마우스를 올린 앱·브라우저 화면(webview)의 webContents id. 막대 위도 그 화면으로 친다.
+ * stale: 초점이 있다고 나와도 믿지 않을 화면. 탭을 닫아 숨겼거나 앱 화면의 다른 곳을 눌러도 Electron은 초점이 남았다고 답한다.
+ */
+const SCREEN = `(() => {
+  const hovered = document.querySelector(".web-app:hover webview") ?? document.querySelector("webview:hover");
+  const stale = [...document.querySelectorAll("webview")].filter((v) => v !== document.activeElement || getComputedStyle(v).visibility === "hidden");
+  return { hover: hovered?.getWebContentsId() ?? null, stale: stale.map((v) => v.getWebContentsId()) };
+})()`;
 
 /** 확대·축소 한 번. 마우스를 올린 화면이 먼저고, 없으면 초점이 있는 곳이다(초점은 보고 있는 화면과 다른 칸에 남을 수 있다). */
 export async function zoomPointed<T extends Contents>(dir: ZoomDir, host: T & { executeJavaScript(code: string): Promise<unknown> }, fromId: (id: number) => T | undefined, focused: () => T | null): Promise<void> {
-  const id = await host.executeJavaScript(HOVERED).catch(() => null);
-  applyZoom(dir, host, (typeof id === "number" ? fromId(id) : undefined) ?? focused());
+  const screen = (await host.executeJavaScript(SCREEN).catch(() => null)) as { hover: number | null; stale: number[] } | null;
+  const hovered = typeof screen?.hover === "number" ? fromId(screen.hover) : undefined;
+  if (hovered) return applyZoom(dir, host, hovered);
+  const target = focused();
+  applyZoom(dir, host, target && screen?.stale.some((id) => fromId(id) === target) ? null : target);
 }

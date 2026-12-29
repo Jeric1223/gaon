@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { isHttps } from "../../shared/webApps";
+import { usePanes } from "./panes/store";
 import { APPS, useWebApps, type AppDef, type AppId } from "./webApps";
 
 export interface CustomApp {
@@ -41,8 +42,10 @@ const without = <T>(map: Record<string, T>, key: string) => Object.fromEntries(O
 const noStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 
 /** 숨기거나 지운 앱의 화면은 닫고 만든 페이지도 버린다. */
-const drop = (id: AppId) =>
-  useWebApps.setState((s) => ({ active: s.active === id ? null : s.active, opened: s.opened.filter((x) => x !== id), nav: without(s.nav, id) }));
+const drop = (id: AppId) => {
+  usePanes.getState().closeApp(id);
+  useWebApps.setState((s) => ({ request: s.request === id ? null : s.request, opened: s.opened.filter((x) => x !== id), nav: without(s.nav, id) }));
+};
 
 export const useAppList = create<AppList>()(
   persist(

@@ -589,7 +589,7 @@ aside.side[hidden] { display: none; }
 
 .pane-area { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; }
 .pane-slot { position: absolute; display: flex; min-width: 0; min-height: 0; }
-.pane-divider { position: absolute; background: var(--border); z-index: 1; }
+.pane-divider { position: absolute; background: var(--border); z-index: 4; }
 .pane-divider::after { content: ""; position: absolute; inset: -3px; }
 .pane-divider-col { width: 1px; cursor: col-resize; }
 .pane-divider-row { height: 1px; cursor: row-resize; }
@@ -779,18 +779,15 @@ aside.side[hidden] { display: none; }
 main { position: relative; }
 /* 업무 앱 화면: 작업 칸에는 빈 자리만 두고, webview는 문서의 고정 자리에서 그 위에 겹친다(옮기면 페이지를 다시 읽는다). */
 .main-work { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-main.with-app { flex-direction: row; }
-.app-divider { flex: 0 0 6px; cursor: col-resize; border-inline: 1px solid var(--border); }
-.app-slot.beside { flex-grow: 0; flex-shrink: 0; min-width: 0; }
-.app-slot.full { position: absolute; inset: 0; }
+.app-slot { flex: 1; min-height: 0; }
 .app-menu { max-height: 70vh; overflow-y: auto; }
 .app-row { display: flex; align-items: center; gap: 2px; border-radius: var(--radius-sm); }
 .app-row:hover { background: var(--accent); }
 .app-row-name { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 4px 6px; border: 0; background: none; text-align: left; font-size: var(--text-caption); }
 button.app-row-name { color: inherit; }
 .app-menu-head { margin: 8px 6px 2px; font-size: var(--text-caption); color: var(--muted-foreground); }
-.web-apps { position: fixed; z-index: 3; overflow: hidden; background: var(--background); }
-.web-app { position: absolute; inset: 0; display: flex; flex-direction: column; }
+/* 앱 화면은 탭 자리 위에 겹친다. 칸 경계선(4)보다 아래여야 경계를 잡을 수 있다. */
+.web-app { position: fixed; z-index: 3; overflow: hidden; display: flex; flex-direction: column; background: var(--background); }
 .app-address { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); font-size: var(--text-caption); }
 .app-stage { position: relative; flex: 1; min-height: 0; display: flex; }
 .app-stage webview { flex: 1; min-height: 0; background: white; }

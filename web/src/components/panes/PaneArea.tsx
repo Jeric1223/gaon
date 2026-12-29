@@ -22,6 +22,10 @@ import { ErrorBoundary } from "../ErrorBoundary";
 import { FileTab } from "../FileTab";
 import { AllDiffs } from "../AllDiffs";
 import { WebPane } from "../WebPane";
+import { AppSlot } from "../WebApps";
+import { WebAppIcon } from "../AppRail";
+import { allApps, useAppList } from "../../appList";
+import { useWebApps } from "../../webApps";
 import { IssueBoard } from "../IssueBoard";
 import { packAccent } from "../../packAccent";
 import { harnessBadge } from "../../harness";
@@ -29,6 +33,8 @@ import { AddMenu } from "./AddMenu";
 
 /** 끌고 있는 탭. 패널 안의 iframe·webview가 drag 이벤트를 삼키므로 끄는 동안에는 패널 위에 덮개를 씌운다. */
 const useDrag = create<{ d: { from: string; tab: PaneTab } | null }>(() => ({ d: null }));
+// 업무 앱 화면은 칸 위에 겹쳐 있다. 끄는 동안에는 마우스를 지나치게 한다.
+useDrag.subscribe((s) => useWebApps.getState().setDragging(!!s.d));
 
 /** 팩 대표색 점. 같은 이름의 탭이 여러 팩에 있어도 구분된다. */
 const Dot = ({ color }: { color: string }) => <span className="size-2 shrink-0 rounded-full" style={{ background: color }} />;
@@ -38,15 +44,20 @@ function drag(e: PointerEvent, move: (ev: globalThis.PointerEvent) => void) {
   const target = e.currentTarget as HTMLElement;
   target.setPointerCapture(e.pointerId);
   const up = () => {
+    useWebApps.getState().setDragging(false);
     target.removeEventListener("pointermove", move);
     target.removeEventListener("pointerup", up);
   };
+  useWebApps.getState().setDragging(true);
   target.addEventListener("pointermove", move);
   target.addEventListener("pointerup", up);
 }
 
 type Actions = { onSkill: () => void; onPack: () => void; onNewPack: () => void };
 type Ctx = Actions & { workspaceId: string; layout: PaneLayout; chatIds: string[]; packs: ReturnType<typeof activePacks>; tabs: { pack: ReturnType<typeof activePacks>[number]; tab: ReturnType<typeof activePacks>[number]["manifest"]["tabs"][number] }[] };
+
+/** 마지막으로 채팅을 앞으로 가져온 때의 상태. 설정에 다녀와 다시 뜬 것만으로는 보던 탭을 바꾸지 않는다. */
+let revealedChat = "";
 
 /** 채팅·팩 탭을 칸마다 자기 탭 줄로 나눠 보여 준다(VS Code 편집기 그룹과 같은 방식). */
 export function PaneArea(actions: Actions) {
@@ -68,8 +79,20 @@ export function PaneArea(actions: Actions) {
   // 알림 등 다른 곳에서 활성 채팅이 바뀌면 그 채팅이 있는 칸으로 포커스를 옮긴다.
   // revealed는 활성 채팅이 그대로여도 앞에 있는 파일 탭 등을 넘기고 채팅을 보이게 한다.
   useEffect(() => {
-    if (w && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "chat", chatId: w.activeChat });
+    if (!w || !layout) return;
+    const key = `${w.id}\n${w.activeChat}\n${revealed}`;
+    if (key === revealedChat) return;
+    revealedChat = key;
+    usePanes.getState().reveal(w.id, layout.focused, { kind: "chat", chatId: w.activeChat });
   }, [w?.id, w?.activeChat, revealed]);
+
+  // 레일·앱 모음에서 고른 업무 앱을 지금 칸에 탭으로 연다. 이미 열려 있으면 거기로 간다.
+  const request = useWebApps((s) => s.request);
+  useEffect(() => {
+    if (!request || !w || !layout) return;
+    usePanes.getState().reveal(w.id, layout.focused, { kind: "app", appId: request });
+    useWebApps.getState().served();
+  }, [request, w?.id, !!layout]);
 
   // 지금 보는 탭이 바뀔 때마다 최근 순서에 올린다(⌃Tab 목록).
   const focusedPane = layout?.panes[layout.focused];
@@ -163,11 +186,12 @@ function tabLabel(t: PaneTab, ctx: Ctx, chats: ReturnType<typeof useStore.getSta
   if (t.kind === "diff") return "모든 변경";
   if (t.kind === "web") return new URL(t.url).host;
   if (t.kind === "issues") return "이슈";
+  if (t.kind === "app") return allApps(useAppList.getState()).find((a) => a.id === t.appId)?.name ?? "앱";
   const hit = ctx.tabs.find((x) => x.pack.id === t.packId && x.tab.id === t.tabId);
   return hit ? `${hit.pack.manifest.name} · ${hit.tab.title}` : t.tabId;
 }
 
-const TAB_ICON = { chat: MessageSquare, term: SquareTerminal, file: FileText, diff: FileDiff, web: Globe, issues: KanbanSquare, pack: LayoutPanelTop } as const;
+const TAB_ICON = { chat: MessageSquare, term: SquareTerminal, file: FileText, diff: FileDiff, web: Globe, app: Globe, issues: KanbanSquare, pack: LayoutPanelTop } as const;
 
 /**
  * ⌃Tab 최근 탭 전환. ⌃를 누른 채 Tab(⇧Tab은 거꾸로)으로 고르고, ⌃를 떼면 그 탭으로 간다. Esc는 취소.
@@ -442,7 +466,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                     <SquareTerminal className="size-3.5 shrink-0" />
                     <StatusDot status={termActivity[t.kind === "term" ? t.termId : (c?.term?.id ?? "")] ?? "idle"} />
                   </>
-                ) : t.kind === "file" ? <FileText className="size-3.5 shrink-0" /> : t.kind === "diff" ? <FileDiff className="size-3.5 shrink-0" /> : t.kind === "web" ? <Globe className="size-3.5 shrink-0" /> : t.kind === "issues" ? <KanbanSquare className="size-3.5 shrink-0" /> : accent && <Dot color={accent} />}
+                ) : t.kind === "file" ? <FileText className="size-3.5 shrink-0" /> : t.kind === "diff" ? <FileDiff className="size-3.5 shrink-0" /> : t.kind === "web" ? <Globe className="size-3.5 shrink-0" /> : t.kind === "issues" ? <KanbanSquare className="size-3.5 shrink-0" /> : t.kind === "app" ? <AppTabIcon appId={t.appId} /> : accent && <Dot color={accent} />}
                 <span className="truncate" title={t.kind === "file" ? (t.worktree ? `${t.worktree}: ${t.path}` : t.path) : undefined}>{labelOf(t)}</span>
                 {t.kind === "chat" && harnessBadge(c?.harness) && <span className="shrink-0 rounded bg-muted px-1 text-xs text-muted-foreground">{harnessBadge(c?.harness)}</span>}
                 {(t.kind === "term" ? t.settings : c?.settings)?.permissionMode === "bypassPermissions" && <ShieldOff className="size-3.5 shrink-0 text-destructive" role="img" aria-label="전체 허용: 도구를 묻지 않고 실행" />}
@@ -509,6 +533,8 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
           <AllDiffs workspaceId={workspaceId} />
         ) : current.kind === "web" ? (
           <WebPane key={current.url} url={current.url} />
+        ) : current.kind === "app" ? (
+          <AppSlot key={current.appId} appId={current.appId} />
         ) : current.kind === "issues" ? (
           <IssueBoard workspaceId={workspaceId} />
         ) : current.kind === "term" ? (
@@ -540,6 +566,12 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
       </div>
     </div>
   );
+}
+
+function AppTabIcon({ appId }: { appId: string }) {
+  const list = useAppList();
+  const app = allApps(list).find((a) => a.id === appId);
+  return app ? <WebAppIcon app={app} /> : <Globe className="size-3.5 shrink-0" />;
 }
 
 /** 채팅 탭의 본문. 터미널로 보기로 했으면 같은 세션의 Claude 터미널을 그린다. */

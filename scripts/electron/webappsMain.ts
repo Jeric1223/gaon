@@ -61,6 +61,7 @@ async function check(): Promise<void> {
       input.form.requestSubmit();
     })()`);
   const style = (selector: string) => js<string>(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).visibility`);
+  const shownAs = (id: string) => style(`.web-app[data-app="${id}"]`);
   const run = <T>(guest: WebContents, code: string) => guest.executeJavaScript(code, true) as Promise<T>;
   const at = (host: string) => guests.find((g) => !g.isDestroyed() && URL.parse(g.getURL())?.host === host);
   const loaded = async (host: string) => {
@@ -101,27 +102,63 @@ async function check(): Promise<void> {
   await rail("지라");
   await click(".chief-link");
   await until("비서", () => js(`!!document.querySelector('.chief')`));
-  await until("앱 화면 숨김", async () => (await style(".web-apps")) === "hidden");
+  await until("앱 화면 숨김", async () => (await shownAs("jira")) === "hidden");
   await rail("지라");
-  await until("다시 지라", async () => (await style(".web-apps")) === "visible");
+  await until("다시 지라", async () => (await shownAs("jira")) === "visible");
   await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true }))`);
   await until("설정", () => js(`!document.querySelector('.rail')`));
-  await until("설정에서는 숨김", async () => (await style(".web-apps")) === "hidden");
+  await until("설정에서는 숨김", async () => (await shownAs("jira")) === "hidden");
   await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true }))`);
-  await until("설정에서 돌아옴", async () => (await js(`!!document.querySelector('.rail')`)) && (await style(".web-apps")) === "visible");
+  await until("설정에서 돌아옴", async () => (await js(`!!document.querySelector('.rail')`)) && (await shownAs("jira")) === "visible");
   expect(await kept(), "앱·비서·설정을 다녀와도 페이지를 다시 읽지 않음");
-  expect(await js<boolean>(`document.querySelector('.main-work').inert`), "넓게 볼 때 아래 화면에는 키보드가 닿지 않음");
-  await click('.web-app[data-app="jira"] [aria-label="채팅과 나란히"]');
-  await until("나란히", () => js(`(() => {
-    const apps = document.querySelector('.web-apps').getBoundingClientRect();
-    const box = document.querySelector('textarea:not([disabled])').getBoundingClientRect();
-    return !document.querySelector('.main-work').inert && box.width > 0 && box.right <= apps.left;
-  })()`));
-  expect(await kept(), "채팅과 나란히 놓고 볼 수 있고 페이지는 그대로");
-  await click('.web-app[data-app="jira"] [aria-label="앱 화면 닫기"]');
-  await until("닫힘", async () => (await style(".web-apps")) === "hidden");
+
+  // 채팅 탭처럼: 칸을 나누고 탭을 끌어 옮긴다.
+  const tab = (name: string) => `[...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent.trim() === ${JSON.stringify(name)})`;
+  await click('.pane-leaf.on [aria-label="오른쪽으로 나누기"]');
+  await until("두 칸", () => js(`document.querySelectorAll('.pane-leaf').length === 2`));
+  const fire = (target: string, type: string) =>
+    js(`(() => {
+      const el = ${target};
+      const r = el.getBoundingClientRect();
+      window.__drag ??= new DataTransfer();
+      el.dispatchEvent(new DragEvent(${JSON.stringify(type)}, { bubbles: true, cancelable: true, dataTransfer: window.__drag, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 }));
+    })()`);
+  const drop = `document.querySelectorAll('.pane-drop')[1]`;
+  await fire(`${tab("구글 챗")}.parentElement`, "dragstart");
+  await until("놓을 자리", () => js(`!!${drop}`));
+  expect(await js<boolean>(`[...document.querySelectorAll('.web-app')].every((a) => a.style.pointerEvents === 'none')`), "탭을 끄는 동안 앱 화면은 마우스를 지나치게 함");
+  await fire(drop, "dragover");
+  await until("놓을 곳 표시", () => js(`!!document.querySelector('.pane-drop-hint.center')`));
+  await fire(drop, "drop");
+  const sideBySide = () => js<boolean>(`(() => {
+    const [a, b] = ['jira', 'chat'].map((id) => document.querySelector('.web-app[data-app="' + id + '"]'));
+    const [l, r] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
+    return a.style.visibility === 'visible' && b.style.visibility === 'visible' && l.width > 0 && r.width > 0 && l.right <= r.left + 1;
+  })()`);
+  await until("앱 둘을 나란히", sideBySide);
+  expect(await kept(), "탭을 끌어 앱 둘을 나란히 놓고, 페이지는 다시 읽지 않음");
+  await click('[aria-label="지라 닫기"]');
+  await until("탭 닫힘", async () => (await shownAs("jira")) === "hidden" && !(await js(`!!${tab("지라")}`)));
   await rail("지라");
-  expect(await kept(), "닫았다 열어도 페이지는 그대로");
+  await until("다시 열림", async () => (await shownAs("jira")) === "visible");
+  expect(await kept(), "탭을 닫았다 열어도 페이지는 그대로");
+
+  const order = () => js<string>(`[...document.querySelectorAll('.rail [draggable="true"]')].map((b) => b.getAttribute('aria-label')).join()`);
+  const railButton = (name: string) => `document.querySelector('.rail [aria-label="${name}"]')`;
+  await js(`delete window.__drag`);
+  await fire(railButton("유튜브 뮤직"), "dragstart");
+  await fire(railButton("지라"), "dragover");
+  await fire(railButton("지라"), "drop");
+  await until("순서 바뀜", async () => (await order()).startsWith("유튜브 뮤직,지라,"));
+  expect(await js<boolean>(`JSON.parse(localStorage.getItem('gaon.applist')).state.order[0] === 'music'`), "레일의 앱을 끌어 순서를 바꾸고 기억함");
+
+  // 뒤의 맡기기 확인은 칸 하나에서 시작한다.
+  await click('[aria-label="구글 챗 닫기"]');
+  await click('[aria-label="지라 닫기"]');
+  await until("칸 하나", () => js(`document.querySelectorAll('.pane-leaf').length === 1`));
+  await rail("지라");
+  await until("지라 탭", async () => (await shownAs("jira")) === "visible");
+  expect(await kept(), "칸을 접어도 페이지는 그대로");
 
   await run(jira, `void window.open("http://blocked.invalid/a"); void window.open("file:///etc/hosts", "x", "width=200,height=200")`);
   await sleep(300);
@@ -161,6 +198,11 @@ async function check(): Promise<void> {
   await until("되살아남", async () => !jira.isCrashed() && !jira.isLoading() && (await run(jira, "document.body.textContent.includes('jira.example')")));
   await until("실패 화면 사라짐", () => js(`!${dead}`));
   expect(true, "죽은 페이지를 다시 시도로 되살림");
+  // 되살린 페이지는 다른 앱에 갔다 와야 입력을 받는다(탭 전환 전부터 있던 동작).
+  await rail("구글 챗");
+  await until("구글 챗 탭", async () => (await shownAs("chat")) === "visible");
+  await rail("지라");
+  await until("지라로", async () => (await shownAs("jira")) === "visible");
 
   await handoffCheck();
   await menuCheck();
@@ -230,7 +272,7 @@ async function check(): Promise<void> {
     };
     const startPick = async () => {
       await rail("지라");
-      if ((await style(".web-apps")) === "hidden") await rail("지라");
+      await until("지라 탭", async () => (await shownAs("jira")) === "visible");
       await until("맡기기 단추", () => js(`!document.querySelector('${button}').disabled`));
       await click(button);
       await until("고르는 중", () => jira.debugger.isAttached());
@@ -371,7 +413,7 @@ async function check(): Promise<void> {
       ["목표로 맡기기", `!!document.querySelector('.goal-start textarea')?.value.includes(${dragged})`],
     ] as const) {
       await until("상자 닫힘", async () => !(await js(`!!${dialog}`)));
-      if ((await style(".web-apps")) === "hidden") await rail("지라");
+      await until("지라 탭", async () => (await shownAs("jira")) === "visible");
       await dragAsk(jira, "#msg", "#msg");
       await until("드래그 글 상자", () => js(`${body} === '회의는 3시입니다'`));
       await press(label);

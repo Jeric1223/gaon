@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "bun:test";
 import { APPS, appUrl, openInWeb, PROJECTS_MAX, useWebApps } from "./webApps";
 
-beforeEach(() => useWebApps.setState({ urls: {}, projects: {}, active: null, opened: [], nav: {} }));
+beforeEach(() => useWebApps.setState({ urls: {}, projects: {}, request: null, opened: [], nav: {}, slots: {} }));
 
 test("주소는 https만 받고, 앞이 없으면 붙인다", () => {
   expect(appUrl("jira.example.com")).toBe("https://jira.example.com/");
@@ -16,13 +16,15 @@ test("구글 챗과 유튜브 뮤직만 시작 주소가 있고, 지라·빗버�
   expect(APPS.filter((a) => a.home).every((a) => a.home!.startsWith("https://"))).toBe(true);
 });
 
-test("처음 연 앱만 만들고, 닫아도 만든 것은 남는다", () => {
+test("처음 연 앱만 만들고, 자리가 없어져도 만든 것은 남는다", () => {
   const s = useWebApps.getState();
   s.open("chat");
   s.open("music");
   s.open("chat");
-  s.close();
-  expect(useWebApps.getState()).toMatchObject({ active: null, opened: ["chat", "music"] });
+  s.served();
+  s.setSlot("jira", {} as HTMLElement);
+  s.setSlot("jira", null);
+  expect(useWebApps.getState()).toMatchObject({ request: null, opened: ["chat", "music", "jira"], slots: {} });
 });
 
 test("묻는 앱의 주소만 기억하고, 웹 화면의 주소와 연 화면은 저장하지 않는다", () => {
@@ -32,8 +34,8 @@ test("묻는 앱의 주소만 기억하고, 웹 화면의 주소와 연 화면�
   openInWeb("http://docs.example/b");
   const s = useWebApps.getState();
   expect(s.nav.web).toEqual({ url: "https://docs.example/a", n: 2 });
-  expect(s.active).toBe("web");
-  expect(useWebApps.persist.getOptions().partialize!(s)).toEqual({ urls: { jira: "https://jira.example/" }, layout: "full", ratio: 0.55, projects: {} });
+  expect(s.request).toBe("web");
+  expect(useWebApps.persist.getOptions().partialize!(s)).toEqual({ urls: { jira: "https://jira.example/" }, projects: {} });
 });
 
 test("페이지와 프로젝트의 짝만 저장하고, 많으면 오래된 것부터 버린다", () => {

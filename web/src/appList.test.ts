@@ -1,10 +1,11 @@
 import { beforeEach, expect, test } from "bun:test";
 import { allApps, openPreloads, useAppList } from "./appList";
+import { usePanes } from "./panes/store";
 import { useWebApps } from "./webApps";
 
 beforeEach(() => {
   useAppList.setState({ custom: [], names: {}, unpinned: [], hidden: [], icons: {}, preload: [], order: [] });
-  useWebApps.setState({ urls: {}, active: null, opened: [], nav: {} });
+  useWebApps.setState({ urls: {}, request: null, opened: [], nav: {} });
 });
 const names = () => allApps(useAppList.getState()).map((a) => a.name);
 
@@ -19,7 +20,7 @@ test("추가한 앱은 고정된 채 목록 끝에 오고, 이름·주소를 고
   expect(useWebApps.getState().nav[id]?.url).toBe("https://aws2.example/");
   useAppList.getState().remove(id);
   expect(names()).not.toContain("AWS");
-  expect(useWebApps.getState()).toMatchObject({ active: null, opened: [] });
+  expect(useWebApps.getState()).toMatchObject({ request: null, opened: [] });
 });
 
 test("정해진 앱은 이름을 바꾸고 숨길 뿐 지우지 않고, 빈 이름은 원래 이름이다", () => {
@@ -30,7 +31,7 @@ test("정해진 앱은 이름을 바꾸고 숨길 뿐 지우지 않고, 빈 이�
   expect(names()[0]).toBe("지라");
   useWebApps.getState().open("jira");
   setHidden("jira", true);
-  expect(useWebApps.getState()).toMatchObject({ active: null, opened: [] });
+  expect(useWebApps.getState()).toMatchObject({ request: null, opened: [] });
   remove("jira");
   expect(names()).toContain("지라");
 });
@@ -49,7 +50,7 @@ test("미리 열기로 한 앱은 보이지 않게 만들고, 숨긴 앱은 만�
   togglePreload("music");
   setHidden("music", true);
   openPreloads();
-  expect(useWebApps.getState()).toMatchObject({ active: null, opened: ["chat"] });
+  expect(useWebApps.getState()).toMatchObject({ request: null, opened: ["chat"] });
 });
 
 test("끌어 옮긴 순서를 기억하고, 새 앱은 끝에 온다", () => {
@@ -62,4 +63,15 @@ test("끌어 옮긴 순서를 기억하고, 새 앱은 끝에 온다", () => {
   move("music", "없는 앱");
   add("동담", "https://aws.example/");
   expect(names().slice(3)).toEqual(["유튜브 뮤직", "구글 챗", "웹", "동담"]);
+});
+
+test("앱을 숨기면 모든 워크스페이스에서 그 앱의 탭이 빠진다", () => {
+  usePanes.setState({ layouts: {} });
+  const panes = usePanes.getState();
+  for (const w of ["/a", "/b"]) {
+    panes.sync(w, ["main"], [], "main");
+    panes.reveal(w, "p1", { kind: "app", appId: "jira" });
+  }
+  useAppList.getState().setHidden("jira", true);
+  for (const w of ["/a", "/b"]) expect(usePanes.getState().layouts[w]!.panes.p1!.tabs).toEqual([{ kind: "chat", chatId: "main" }]);
 });

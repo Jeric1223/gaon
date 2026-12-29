@@ -8,6 +8,7 @@ import { composeHandoff, projectChoices, useHandoff } from "./handoff";
 import { savedChat } from "./layoutSave";
 import { useOutsideSessions } from "./outsideSessions";
 import { activeWorkspaceView, chatKey, initialState, reduce, useStore, type LocalMsg } from "./store";
+import { usePanes } from "./panes/store";
 import { useWebApps } from "./webApps";
 
 const before = (globalThis as { window?: unknown }).window;
@@ -28,7 +29,9 @@ beforeEach(() => {
   apply({ type: "workspace.ready", dir: "/p", workspaceId: "/p" });
   useStore.setState({ connected: true, harness: "claude" });
   useChatDefaults.setState({ byHarness: { claude: { permissionMode: "bypassPermissions", model: "opus" } } });
-  useWebApps.setState({ projects: {}, layout: "full" });
+  useWebApps.setState({ projects: {} });
+  usePanes.setState({ layouts: {} });
+  usePanes.getState().sync("/p", ["main"], [], "main");
   useHandoff.setState({ box: null, busy: false, error: "" });
   useOutsideSessions.setState({ ids: [] });
 });
@@ -61,7 +64,9 @@ test("프로젝트에서 시작: 채팅이 열린 뒤 입력창에 채우고, �
   expect(state().chats[key]).toMatchObject({ outside: true, withheld: true, settings: { model: "opus" }, messages: [] });
   expect(state().chats[key]!.settings.permissionMode).toBeUndefined();
   expect(useHandoff.getState().box).toBeNull();
-  expect(useWebApps.getState().layout).toBe("beside");
+  // 맡긴 앱 탭은 왼쪽 칸에, 새 채팅은 옆 칸에 놓인다.
+  const shown = Object.values(usePanes.getState().layouts["/p"]!.panes).map((x) => x.tabs[x.active]);
+  expect(shown).toEqual([{ kind: "app", appId: "chat" }, { kind: "chat", chatId }]);
   expect(useWebApps.getState().projects).toEqual({ "chat:page1": "/p" });
 });
 

@@ -20,13 +20,15 @@ export type PaneTab =
   | { kind: "diff" }
   /** 로컬 개발 서버를 보는 브라우저 칸(localUrl로 거른 주소). */
   | { kind: "web"; url: string }
+  /** 업무 앱 화면. 페이지는 탭 밖(WebApps)에 있어 탭을 옮기거나 닫아도 남는다. */
+  | { kind: "app"; appId: string }
   /** GitHub 이슈 칸반. */
   | { kind: "issues" };
 export type Pane = { tabs: PaneTab[]; active: number };
 export type PaneLayout = { root: PaneNode; focused: string; panes: Record<string, Pane> };
 
 export const tabKey = (t: PaneTab) =>
-  t.kind === "chat" ? `c:${t.chatId}` : t.kind === "term" ? `t:${t.termId}` : t.kind === "file" ? `f:${t.worktree ?? ""}:${t.path}` : t.kind === "diff" ? "d" : t.kind === "web" ? `w:${t.url}` : t.kind === "issues" ? "i" : `p:${t.packId}/${t.tabId}`;
+  t.kind === "chat" ? `c:${t.chatId}` : t.kind === "term" ? `t:${t.termId}` : t.kind === "file" ? `f:${t.worktree ?? ""}:${t.path}` : t.kind === "diff" ? "d" : t.kind === "web" ? `w:${t.url}` : t.kind === "app" ? `a:${t.appId}` : t.kind === "issues" ? "i" : `p:${t.packId}/${t.tabId}`;
 
 export const sameTab = (a: PaneTab, b: PaneTab) => tabKey(a) === tabKey(b);
 
@@ -100,7 +102,7 @@ export function moveTab(l: PaneLayout, from: string, to: string, tab: PaneTab, i
  * 비게 된 패널은 접는다. 바뀐 게 없으면 같은 객체를 돌려준다(상태 갱신이 렌더를 되먹이지 않도록).
  */
 export function reconcile(l: PaneLayout, chatIds: string[], packTabs: PaneTab[]): PaneLayout {
-  const valid = (t: PaneTab) => (t.kind === "chat" ? chatIds.includes(t.chatId) : t.kind === "term" || t.kind === "file" || t.kind === "diff" || t.kind === "web" || t.kind === "issues" || packTabs.some((p) => sameTab(p, t)));
+  const valid = (t: PaneTab) => (t.kind === "chat" ? chatIds.includes(t.chatId) : t.kind === "term" || t.kind === "file" || t.kind === "diff" || t.kind === "web" || t.kind === "app" || t.kind === "issues" || packTabs.some((p) => sameTab(p, t)));
   let changed = false;
   const panes: Record<string, Pane> = {};
   for (const [id, pane] of Object.entries(l.panes)) {

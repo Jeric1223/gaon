@@ -926,3 +926,50 @@ test("이어달리기: 단계 대화는 탭을 만들지 않고 따로 쌓이며
   expect(s.workspaces[0]!.chats).toEqual([]);
   expect(s.chats).toEqual({});
 });
+
+test("pack.skipped는 닫기 전까지 남고, chat.ready가 지우지 않는다", () => {
+  let s = apply([open("/a"), { type: "pack.skipped", workspaceId: "/a", packId: "p", files: ["goals.md"] }, { type: "chat.ready", workspaceId: "/a", chatId: "main" }]);
+  expect(s.packSkipped).toEqual({ workspaceId: "/a", packId: "p", files: ["goals.md"] });
+  s = reduce(s, { type: "local.packSkipped.dismiss" });
+  expect(s.packSkipped).toBeNull();
+});
+
+test("keepChats인 팩 반영·제거는 채팅을 비우지 않는다(MCP 없는 팩)", () => {
+  let s = apply([open("/a"), { type: "chat.ready", workspaceId: "/a", chatId: "main" }, { type: "pack", workspaceId: "/a", manifest: PM, keepChats: true }]);
+  expect(s.chats["/a\nmain"]).toBeDefined();
+  s = reduce(s, { type: "pack.detached", workspaceId: "/a", packId: "p", keepChats: true });
+  expect(s.chats["/a\nmain"]).toBeDefined();
+  expect(activePacks(s)).toEqual([]);
+});
+
+test("tool.added는 열 탭과 새 스킬을, tool.choose는 고를 팩을, workspace.loaded는 다 받았다는 것을 적는다", () => {
+  let s = apply([open("/a"), { type: "tool.added", workspaceId: "/a", packId: "p", tabId: "t" }, { type: "tool.added", workspaceId: "/a", packId: "p", skills: ["hex"], codex: true }]);
+  expect(s.openTool).toEqual({ workspaceId: "/a", packId: "p", tabId: "t" });
+  expect(s.toolSkills).toEqual({ skills: ["hex"], codex: true });
+  expect(s.packsLoaded["/a"]).toBeUndefined();
+  s = reduce(reduce(s, { type: "workspace.loaded", workspaceId: "/a" }), { type: "tool.choose", workspaceId: "/a", draftId: "d1", title: "x", packs: [{ id: "my-1", name: "하나" }] });
+  expect(s.packsLoaded["/a"]).toBe(true);
+  expect(s.toolChoice?.packs).toHaveLength(1);
+});
+
+test("tool.pending은 워크스페이스별 남은 도구 전체를 갈아 끼운다", () => {
+  let s = apply([open("/a"), { type: "tool.pending", workspaceId: "/a", items: [{ id: "d1", title: "x" }] }]);
+  expect(s.pendingTools["/a"]).toEqual([{ id: "d1", title: "x" }]);
+  s = reduce(s, { type: "tool.pending", workspaceId: "/a", items: [] });
+  expect(s.pendingTools["/a"]).toEqual([]);
+});
+
+test("묶어서 저장 창: 닫았거나 다른 폴더의 창에 온 답은 버리고, 뒤로 가면 미리 보기를 지운다", () => {
+  const items = [{ id: "screen:p:a", kind: "screen" as const, name: "a", pack: "p" }];
+  const preview = { commands: [], commitTools: [], scripts: [], notices: [], fingerprint: "f" };
+  const closed = reduce(initialState(), { type: "bundle.items", workspaceId: "w", items });
+  expect(closed.bundle).toBeNull();
+  let s = reduce(initialState(), { type: "local.bundle.open", workspaceId: "w" });
+  s = reduce(s, { type: "bundle.items", workspaceId: "w", items });
+  expect(reduce(s, { type: "bundle.preview", workspaceId: "other", preview }).bundle!.preview).toBeUndefined();
+  s = reduce(s, { type: "bundle.preview", workspaceId: "w", preview });
+  s = reduce(s, { type: "bundle.preview", workspaceId: "w", error: "바뀌었습니다" });
+  expect(s.bundle).toMatchObject({ preview, error: "바뀌었습니다" });
+  expect(reduce(s, { type: "local.bundle.back" }).bundle).toEqual({ workspaceId: "w", items });
+  expect(reduce(s, { type: "bundle.saved", workspaceId: "w", name: "묶음" }).bundle!.saved).toBe("묶음");
+});

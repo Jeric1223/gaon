@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { loadPack } from "../../server/packs/loader";
 import { listSkills } from "../../server/skills/store";
-import { createWorkspace } from "../../server/workspace/workspace";
+import { attachPack, createWorkspace, openWorkspace } from "../../server/workspace/workspace";
 
 const DIR = path.join(import.meta.dir);
 let tmp: string;
@@ -89,4 +89,19 @@ test("새 워크스페이스에 템플릿과 스킬 2개가 복사되고 가드�
   expect(g.max_order_krw).toBe(0);
   expect(g.max_week_krw).toBe(0);
   expect(g.halt_if).toContain("토스 조회 실패");
+});
+
+test("기존 폴더에 붙여도 템플릿의 스킬 2개와 automation/rules.json이 들어온다", async () => {
+  const dir = path.join(tmp, "existing");
+  await mkdir(dir);
+  const ws = await openWorkspace(dir);
+  await attachPack(ws, await loadPack(DIR));
+  expect((await listSkills(ws)).map((s) => s.name)).toEqual(["interview", "weekly-check"]);
+  expect(await readFile(path.join(dir, "automation/rules.json"), "utf8")).toBe(await readFile(path.join(DIR, "templates/automation/rules.json"), "utf8"));
+});
+
+test("새 워크스페이스를 만든 뒤 붙이면 건너뛴 것 없이 열린다", async () => {
+  const pack = await loadPack(DIR);
+  const ws = await createWorkspace(path.join(tmp, "created"), pack);
+  expect(await attachPack(ws, pack)).toEqual({ skipped: [] });
 });

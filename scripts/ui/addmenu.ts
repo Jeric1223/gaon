@@ -67,7 +67,7 @@ export async function addmenuCheck(run: Run): Promise<void> {
 
   await openMenu(page);
   expect(true, "열면 검색칸에 초점");
-  for (const text of ["Claude", "새 채팅", "새 채팅 (worktree)", "가지 골라 새 채팅 (worktree)", "원격 터미널 (SSH)", "지난 세션을 터미널로", "내 팩 만들기", "스킬 만들기", "에이전트 설정"]) await page.waitFor(option(text), text);
+  for (const text of ["Claude", "새 채팅", "새 채팅 (worktree)", "가지 골라 새 채팅 (worktree)", "원격 터미널 (SSH)", "지난 세션을 터미널로", "도구 만들기", "스킬 만들기", "에이전트 설정"]) await page.waitFor(option(text), text);
   await page.waitFor(`${menu}.textContent.includes('지난 세션') && ${options}.length > 9`, "지난 세션 목록");
   for (const label of ["새 터미널", "새 브라우저 탭", "새 Markdown"]) await page.waitFor(icon(label), label);
   await key(page, "ArrowRight", 39);

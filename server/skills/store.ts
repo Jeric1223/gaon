@@ -17,7 +17,7 @@ function skillsDir(ws: Workspace): string {
   return path.join(ws.dir, ".claude", "skills");
 }
 
-function parse(text: string): Skill | null {
+export function parseSkill(text: string): Skill | null {
   const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!m) return null;
   const fm: Record<string, string> = {};
@@ -35,7 +35,7 @@ export async function listSkills(ws: Workspace): Promise<Skill[]> {
   for (const e of entries) {
     if (!e.isDirectory()) continue;
     const text = await readFile(path.join(skillsDir(ws), e.name, "SKILL.md"), "utf8").catch(() => null);
-    const skill = text && parse(text);
+    const skill = text && parseSkill(text);
     if (skill) out.push(skill);
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));

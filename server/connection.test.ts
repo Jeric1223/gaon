@@ -901,6 +901,26 @@ test("옛 .gaon/pack 폴더는 열 때 .gaon/packs/<id>로 옮겨 붙는다", as
   await c.close();
 });
 
+test("pack.attach는 건너뛴 파일을 알리고, 팩이 넣은 예약 스킬은 승인 전에는 돌지 않으며, pack.detach는 그 스킬을 지운다", async () => {
+  const packDir = path.join(tmp, "src-pack");
+  await mkdir(path.join(packDir, "skills", "daily"), { recursive: true });
+  await mkdir(path.join(packDir, "templates"), { recursive: true });
+  await writeFile(path.join(packDir, "skills", "daily", "SKILL.md"), "---\nname: daily\ndescription: d\nschedule: 30 9 * * *\n---\n\n팩 본문");
+  await writeFile(path.join(packDir, "templates", "a.md"), "팩의 것");
+  const { c, sent } = setup({ packs: [{ ...plain, dir: packDir }] });
+  const dir = await ws();
+  await writeFile(path.join(dir, "a.md"), "내 것");
+  await open(c, "p", dir);
+  expect(last(sent, "pack.skipped")).toEqual({ type: "pack.skipped", workspaceId: dir, packId: "p", files: ["a.md"] });
+  await c.scheduleTick(new Date(2026, 10, 30, 9, 30));
+  expect(readyChats(sent)).toHaveLength(0);
+  expect((last(sent, "error") as { message: string }).message).toContain("승인");
+  await c.handle({ type: "pack.detach", workspaceId: dir, packId: "p" });
+  expect(await stat(path.join(dir, ".claude", "skills", "daily")).catch(() => null)).toBeNull();
+  expect(await readFile(path.join(dir, "a.md"), "utf8")).toBe("내 것");
+  await c.close();
+});
+
 const writeSkill = (dir: string, name: string, schedule: string, body = `${name} 본문`) =>
   mkdir(path.join(dir, ".claude", "skills", name), { recursive: true }).then(() =>
     writeFile(path.join(dir, ".claude", "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: d\n${schedule ? `schedule: ${schedule}\n` : ""}---\n\n${body}`));

@@ -132,6 +132,7 @@ async function main() {
   const shared: ConnectionDeps = {
     ...fake,
     packs: [],
+    userPacksDir: path.join(homedir(), BRAND.settingsDir, "user-packs"),
     secrets: { get: async (k) => secrets.get(k), set: async (k, v) => void secrets.set(k, v) },
     startGateway: async () => {
       throw new Error("점검에서는 게이트웨이를 쓰지 않습니다");

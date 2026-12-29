@@ -9,6 +9,7 @@ import type { SpawnPty } from "../../server/terminal/terminals";
 import { TrustStore } from "../../server/packs/trust";
 import { GoalStore, SquadStore } from "../../server/goal/store";
 import { SetupStore } from "../../server/worktreeSetup";
+import { RuleStore } from "../../server/goal/rules";
 import { GoalLimits } from "../../server/chief/limits";
 import { ProjectStore } from "../../server/chief/projects";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -141,6 +142,7 @@ async function main() {
     spawnPty: fakePty,
     // 분업 점검용 가짜 비서: 바로 완료라고 답한다. 모델은 부르지 않는다.
     goals,
+    rules: new RuleStore(path.join(homedir(), BRAND.settingsDir, "goal-rules.json")),
     goalRefiner: async (t) => `## 목표\n${t} (다듬음)`,
     squads,
     limits,
@@ -156,6 +158,8 @@ async function main() {
             if (i.goal.text.includes("[[back]]") && !relay.backs) return { decision: { action: "back" as const, baton: baton("검증에서 찾은 문제를 고친다"), note }, costUsd: 0.01 };
             return { decision: { action: "done" as const, evidence: "가짜", note }, costUsd: 0.01 };
           }
+          // "[[repeat]]" 목표는 작업 채팅에 한 번 시킨다.
+          if (i.goal.text.includes("[[repeat]]") && i.goal.step < 1) return { decision: { action: "instruct" as const, text: "[[repeat]]", note: "가짜" }, costUsd: 0 };
           // "[[ask]]" 목표는 답을 받을 때까지 묻는다.
           if (i.goal.text.includes("[[ask]]") && !i.userNotes.length) return { decision: { action: "ask_user" as const, question: "카드 결제도 넣을까요?", note: "가짜" }, costUsd: 0 };
           return { decision: i.goal.text.includes("[[more]]") && i.goal.step < 2 ? { action: "instruct" as const, text: "이어서 해", note: "가짜" } : { action: "done" as const, evidence: "가짜", note: "가짜" }, costUsd: 0 };

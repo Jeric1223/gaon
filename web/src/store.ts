@@ -5,7 +5,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs, savedChat } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { TranscriptItem, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView } from "../../shared/protocol";
+import type { TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { chiefNotification, lastReport, newReports } from "./chiefNotice";
 import { goalAlert, goalMoving } from "../../shared/goalNotice";
@@ -147,6 +147,8 @@ export interface State {
   relayLogs: Record<string, ChatState>;
   /** 채팅 자리에 보고 있는 단계(키는 chatKey). */
   relayView: Record<string, { goalId: string; run: number }>;
+  /** 설정 > 비서에서 보는 규칙. 열기 전에는 null. */
+  goalRules: { rules: GoalRule[]; error?: string } | null;
   /** 에이전트가 낸 스킬·팩 제안. 사용자가 수락하거나 버릴 때까지 보관한다. */
   suggestion: { skill?: SkillDraft; pack?: PackManifest } | null;
   /** 마지막 저장 결과 안내 문구 */
@@ -458,6 +460,7 @@ export const initialState = (): State => ({
   rewind: null,
   relayLogs: {},
   relayView: {},
+  goalRules: null,
   goals: {},
   goalHistory: {},
   squads: {},
@@ -1174,6 +1177,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return withChat(s, m.workspaceId, m.chatId, (c) => m.items.reduce(replay, { ...c, messages: [] }));
     case "local.relay.view":
       return { ...s, relayView: m.view ? { ...s.relayView, [m.key]: m.view } : omit(s.relayView, m.key) };
+    case "rules":
+      return { ...s, goalRules: { rules: m.rules, ...(m.error ? { error: m.error } : {}) } };
     case "relay.log": {
       const log = m.items ? m.items.reduce(replay, EMPTY_CHAT) : { ...EMPTY_CHAT, notice: { kind: "failed" as const, message: m.error ?? "" } };
       return { ...s, relayLogs: { ...s.relayLogs, [relayKey(m.goalId, m.run)]: log } };
@@ -1340,7 +1345,7 @@ interface Actions {
   startGoal(start: GoalStart, chatId?: string): void;
   account(msg: Extract<ClientMsg, { type: `account.${string}` }>): void;
   goalAction(goalId: string, action: "pause" | "resume" | "stop"): void;
-  replyGoal(goalId: string, text: string): void;
+  replyGoal(goalId: string, text: string, rule?: string): void;
   addToGoal(goalId: string, text: string): void;
   /** 활성 워크스페이스의 목표를 하위 작업으로 나눈다(플래너 모델 1회). */
   planSquad(text: string, maxUsd?: number): void;
@@ -1390,6 +1395,10 @@ interface Actions {
   openRewind(workspaceId: string, chatId: string, uuid: string, blocked?: string): void;
   /** 그 단계 대화를 채팅 자리에 읽기 전용으로 연다. */
   openRelayRun(key: string, workspaceId: string, goalId: string, run: number): void;
+  answerRuleOffer(goalId: string, offerId: string, accept: boolean): void;
+  loadRules(): void;
+  setRule(id: string, enabled: boolean): void;
+  deleteRule(id: string): void;
   closeRelayRun(key: string): void;
   applyRewind(): void;
   closeRewind(): void;
@@ -2024,7 +2033,11 @@ export const useStore = create<State & Actions>((set, get) => {
       socket?.send({ type: "goal.start", ...start, workspaceId: w.id, chatId: chatId ?? w.activeChat });
     },
     goalAction: (goalId, action) => socket?.send({ type: `goal.${action}`, goalId }),
-    replyGoal: (goalId, text) => socket?.send({ type: "goal.reply", goalId, text }),
+    replyGoal: (goalId, text, rule) => socket?.send({ type: "goal.reply", goalId, text, ...(rule !== undefined ? { rule } : {}) }),
+    answerRuleOffer: (goalId, offerId, accept) => socket?.send({ type: "goal.rule", goalId, offerId, accept }),
+    loadRules: () => socket?.send({ type: "rules.list" }),
+    setRule: (id, enabled) => socket?.send({ type: "rules.set", id, enabled }),
+    deleteRule: (id) => socket?.send({ type: "rules.delete", id }),
     addToGoal: (goalId, text) => socket?.send({ type: "goal.add", goalId, text }),
     planSquad(text, maxUsd) {
       const w = activeWorkspaceView(get());

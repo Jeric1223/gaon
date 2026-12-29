@@ -24,6 +24,7 @@ import { gitDiff, gitDiffAll, gitImageDiff, gitStatus, root as gitRoot } from ".
 import { changeSummary } from "./goal/changes";
 import type { Judge } from "./goal/judge";
 import { checkStages, currentRun } from "./goal/relay";
+import { RuleStore } from "./goal/rules";
 import { Stages, type StageOrigin } from "./goal/stages";
 import { byChief, GoalRunner, type TurnResult } from "./goal/runner";
 import type { Clock } from "./goal/limitResume";
@@ -134,6 +135,8 @@ export interface ConnectionDeps {
   worktreeRoot?: string;
   /** 목표 저장소. 없으면 메모리에만 둔다. */
   goals?: GoalStore;
+  /** 목표의 규칙. 연결끼리 같이 써야 한다. 없으면 메모리에만 둔다. */
+  rules?: RuleStore;
   /** 목표 비서. 없으면 goal.start를 거부한다. */
   judge?: Judge;
   /** 동시 목표 수·하루 비용 상한. 모든 연결이 하나를 같이 쓴다. 없으면 상한이 없다(테스트). */
@@ -256,6 +259,7 @@ export class Connection {
   /** PR을 만드는 중인 워크스페이스(두 번 누르기). */
   private creatingPr = new Set<string>();
   private permissions = new Map<string, PendingPermission>();
+  private rules: RuleStore;
   private setups: SetupStore;
   /** 준비 중인 채팅(tkey → 취소). 채팅·폴더를 닫으면 명령을 끝낸다. */
   private opening = new Map<string, AbortController>();
@@ -300,6 +304,7 @@ export class Connection {
     }
     this.trust = deps.trust ?? new TrustStore();
     this.setups = deps.setups ?? new SetupStore();
+    this.rules = deps.rules ?? new RuleStore();
     this.stages = new Stages({
       open: (o) => deps.harness.open(o),
       has: deps.history?.has,
@@ -335,13 +340,15 @@ export class Connection {
           return (await this.deps.usage?.()) ?? null;
         },
         resume: (goalId) => this.resumeAfterLimit(goalId),
+        // 채팅이 없으면 믿을 수 있는지 알 수 없다.
+        untrusted: (goal) => this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId)?.options.untrusted ?? !this.workspaces.get(goal.workspaceId)?.chats.has(goal.chatId),
         changed: (goal) => {
           this.send({ type: "goal.update", goal });
           // 끝난 목표의 세션은 닫는다. 기록은 세션 id로 읽는다.
           if (goal.relay && (goal.status === "done" || goal.status === "stopped" || goal.status === "failed")) void this.stages.close(goal.id).catch((e) => console.error("단계 채팅을 닫지 못했습니다:", e));
           void this.squads?.goalChanged(goal).catch((e) => console.error("분업 갱신 실패:", e));
         },
-      }, deps.clock?.now, deps.limits, deps.clock);
+      }, deps.clock?.now, deps.limits, deps.clock, this.rules);
       if (deps.planner && deps.synth) this.squads = new SquadRunner(deps.squads ?? new SquadStore(), deps.planner, deps.synth, this.squadHost(), deps.clock?.now, deps.clock);
     }
     // 30초마다 보고 분 단위로 중복을 거른다(타이머가 밀려도 분을 건너뛰지 않게).
@@ -1060,8 +1067,28 @@ export class Connection {
       case "goal.resume":
         return this.controlGoal(msg.goalId, "resume");
       case "goal.reply":
-        await this.goals?.reply(msg.goalId, msg.text);
+        if (msg.rule !== undefined && typeof msg.rule !== "string") throw new Error("규칙 글이 올바르지 않습니다");
+        await this.goals?.reply(msg.goalId, msg.text, msg.rule);
         return;
+      case "goal.rule":
+        if (typeof msg.offerId !== "string" || typeof msg.accept !== "boolean") throw new Error("제안의 답이 올바르지 않습니다");
+        await this.goals?.answerOffer(msg.goalId, msg.offerId, msg.accept);
+        return;
+      case "rules.list":
+      case "rules.set":
+      case "rules.delete": {
+        // 규칙은 이 컴퓨터에서만 고친다.
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        if (msg.type !== "rules.list" && typeof msg.id !== "string") throw new Error("규칙이 올바르지 않습니다");
+        if (msg.type === "rules.set") {
+          if (typeof msg.enabled !== "boolean") throw new Error("규칙이 올바르지 않습니다");
+          await this.rules.setEnabled(msg.id, msg.enabled);
+        }
+        if (msg.type === "rules.delete") await this.rules.remove(msg.id);
+        const { rules, error } = await this.rules.load();
+        this.send({ type: "rules", rules, ...(error ? { error } : {}) });
+        return;
+      }
       case "goal.add":
         await this.goals?.add(msg.goalId, msg.text);
         return;
@@ -1183,7 +1210,7 @@ export class Connection {
         }
         const pending = this.permissions.get(msg.id);
         this.settle(msg.id, answers ? { allow: msg.allow, answers } : { allow: msg.allow });
-        if (pending) await this.goals?.answered(pending.workspaceId, pending.chatId);
+        if (pending) await this.goals?.answered(pending.workspaceId, pending.chatId, pending.req, msg.allow === true);
         return;
       }
       case "term.open": {

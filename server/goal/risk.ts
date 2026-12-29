@@ -26,7 +26,7 @@ const GUARDED = new Set([".git", ".claude"]);
  * 링크를 풀어 실제 경로로 바꾼다. 아직 없는 파일이면 있는 가장 가까운 상위 폴더까지 푼다.
  * 가리키는 곳이 없는 링크는 어디에 써질지 글자만으로 알 수 없어(대상 안의 ..는 앞 링크를 따라간 뒤 적용된다) throw한다.
  */
-function real(p: string): string {
+export function real(p: string): string {
   try {
     return realpathSync.native(p);
   } catch {}

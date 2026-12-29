@@ -382,7 +382,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
       }}
     >
       {squad && <SquadBar key={`${squad.id}-${squad.status === "awaiting-approval"}`} squad={squad} goals={s.goalHistory[squad.workspaceId] ?? []} onApprove={s.approveSquad} onAction={s.squadAction} />}
-      {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} onAdd={s.addToGoal} history={s.goalHistory[goal.workspaceId]} squad={squadOfGoal(s.squads[goal.workspaceId], goal.id)} />}
+      {goal && <GoalBar key={goal.id} goal={goal} onAction={s.goalAction} onReply={s.replyGoal} onRule={s.answerRuleOffer} onAdd={s.addToGoal} history={s.goalHistory[goal.workspaceId]} squad={squadOfGoal(s.squads[goal.workspaceId], goal.id)} />}
       {relayGoal && <RelayMap key={`relay-${relayGoal.id}`} goal={relayGoal} models={options?.models ?? []} viewing={view?.run} onView={(run) => s.openRelayRun(draftKey, relayGoal.workspaceId, relayGoal.id, run)} />}
       {find > 0 && (
         <div className="relative z-20 h-0">

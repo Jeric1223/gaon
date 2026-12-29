@@ -112,6 +112,10 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
               yield { type: "tool", id: "t1", name: "Bash", status: "started", input };
               yield { type: "tool", id: "t1", name: "Bash", status: "completed" };
             }
+            // 규칙 점검: 같은 명령의 허가를 3번 잇따라 묻는다.
+            if (text.includes("[[repeat]]")) {
+              for (let i = 0; i < 3; i++) await o.askPermission({ tool: "Bash", input: { command: "bun test" } });
+            }
             // 답을 기다리는 요청: 화면을 올려 둘 틈을 두고 권한과 질문을 함께 묻는다.
             if (text.includes("[[ask]]")) {
               await sleep(1500);

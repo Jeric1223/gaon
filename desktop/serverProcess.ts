@@ -24,6 +24,7 @@ import { AccountStore } from "../server/accounts";
 import { createPlanner, createSynth } from "../server/goal/squadJudge";
 import { GoalStore, SquadStore } from "../server/goal/store";
 import { TrustStore } from "../server/packs/trust";
+import { RuleStore } from "../server/goal/rules";
 import { GoalLimits } from "../server/chief/limits";
 import { ChiefHost } from "../server/chief/host";
 import { ChiefService } from "../server/chief/service";
@@ -43,6 +44,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   const goals = new GoalStore(path.join(settingsDir, "goals.json"));
   // 창이 열지 않은 프로젝트의 목표도 있으므로 창이 아니라 저장소에서 센다.
   goals.watchMoving(opts.onGoals);
+  const rules = new RuleStore(path.join(settingsDir, "goal-rules.json"));
   const squads = new SquadStore(path.join(settingsDir, "squads.json"));
   const accounts = new AccountStore(settingsDir);
   const limits = new GoalLimits(path.join(settingsDir, "chief"));
@@ -70,6 +72,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     prWriter: suggestPr,
     history: claudeHistory,
     goals,
+    rules,
     limits,
     projects,
     accounts,

@@ -700,6 +700,14 @@ aside.side[hidden] { display: none; }
 .squad-approve .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .goal-ask p { margin: 0; white-space: pre-wrap; }
 .goal-ask form, .goal-add { display: flex; gap: 8px; }
+.goal-keep { display: flex; align-items: center; gap: 6px; font-size: var(--text-caption); color: var(--muted-foreground); }
+.goal-ask .goal-keep input { flex: none; }
+.goal-ask textarea { border: 1px solid var(--input); border-radius: var(--r-sm); background: var(--card); color: inherit; padding: 4px 8px; font: inherit; resize: vertical; }
+.goal-offer { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding-top: 8px; border-top: 1px solid var(--border); font-size: var(--text-body); }
+.goal-offer p { margin: 0; }
+.goal-offer code { max-height: 8em; max-width: 100%; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: var(--text-caption); }
+.goal-offer > span { display: flex; gap: 6px; }
+.goal-rule-error { margin: 0; font-size: var(--text-caption); color: var(--destructive); word-break: break-all; }
 /* 목표 카드(GoalBar). .goal-bar의 나머지 규칙은 분업 띠(SquadBar)와 함께 쓴다. */
 .goal-card { margin: 8px 16px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); gap: 6px; }
 .goal-card.running, .goal-card.deciding { border-color: color-mix(in oklab, var(--gaon) 45%, var(--border)); }

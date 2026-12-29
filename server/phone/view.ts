@@ -27,7 +27,7 @@ function event<T extends ChatEvent | TranscriptItem>(e: T): T {
 }
 
 // 폰은 단계 지도를 그리지 않는다(바통·단계 기록은 싣지 않는다).
-export const phoneGoal = ({ relay: _, ...g }: Goal): Goal => ({ ...g, text: cut(g.text, 4000), log: (g.log ?? []).slice(-GOAL_LOG).map((l) => ({ ...l, note: cut(l.note, 500) })) });
+export const phoneGoal = ({ relay: _, offers: _o, ruleError: _r, ...g }: Goal): Goal => ({ ...g, text: cut(g.text, 4000), log: (g.log ?? []).slice(-GOAL_LOG).map((l) => ({ ...l, note: cut(l.note, 500) })) });
 
 /** 폰으로 보내기 전에 줄인다: 도구 결과와 사진은 빼고, 도구 입력은 짧게 자른다. */
 export function forPhone(m: ServerMsg): ServerMsg {

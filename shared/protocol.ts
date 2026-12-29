@@ -487,7 +487,12 @@ export type ClientMsg =
   | { type: "goal.pause"; goalId: string }
   | { type: "goal.resume"; goalId: string }
   | { type: "goal.stop"; goalId: string }
-  | { type: "goal.reply"; goalId: string; text: string }
+  /** rule: "다음에도 이렇게"를 골라 고친 규칙 글. 맥 화면만 보낸다. */
+  | { type: "goal.reply"; goalId: string; text: string; rule?: string }
+  | { type: "goal.rule"; goalId: string; offerId: string; accept: boolean }
+  | { type: "rules.list" }
+  | { type: "rules.set"; id: string; enabled: boolean }
+  | { type: "rules.delete"; id: string }
   /** 끝나지 않은 목표에 일을 덧붙인다. 멈추지 않는다. */
   | { type: "goal.add"; goalId: string; text: string }
   | { type: "goal.list"; workspaceId: string }
@@ -636,6 +641,7 @@ export type ServerMsg =
   | { type: "relay.item"; workspaceId: string; chatId: string; goalId: string; run: number; item: TranscriptItem }
   | { type: "relay.log"; workspaceId: string; goalId: string; run: number; items?: TranscriptItem[]; error?: string }
   | ({ type: "limits"; spentUsd?: number; /** 도는 목표가 잡아 둔 금액을 뺀 오늘의 남은 금액. */ leftUsd?: number; error?: string } & GoalLimitSettings)
+  | { type: "rules"; rules: GoalRule[]; error?: string }
   | ({ type: "chief.state" } & ChiefState)
   | { type: "chief.compare"; goalId: string; view?: SquadCompare; error?: string; notice?: string }
   | { type: "chief.chat"; workspaceId: string; chatId: string }
@@ -765,6 +771,22 @@ export interface RelayState {
   runs: RelayRun[];
 }
 
+/** 규칙을 거는 요청의 종류. Bash면 command, 파일 수정 도구면 dir(프로젝트 안의 폴더, 맨 위는 "."). */
+export interface RuleSubject {
+  tool: string;
+  command?: string;
+  dir?: string;
+}
+
+/** 사용자가 확인해 저장한 규칙. project = 워크스페이스의 실제 경로. */
+export type GoalRule = { id: string; project: string; enabled: boolean; createdAt: number } & (
+  | ({ type: "permission"; allow: boolean } & RuleSubject)
+  | { type: "answer"; text: string }
+);
+
+/** 같은 답이 이어져 "늘 허용(거부)할까요?"를 묻는 제안. */
+export type RuleOffer = RuleSubject & { id: string; allow: boolean };
+
 export interface Goal {
   id: string;
   workspaceId: string;
@@ -798,6 +820,12 @@ export interface Goal {
   pauseReason?: string;
   /** 비서가 ask_user로 물은 질문. */
   question?: string;
+  /** 작업 채팅이 믿지 않는 worktree에서 돈다. 규칙을 만들지도 쓰지도 않는다. */
+  untrusted?: true;
+  /** 아직 답하지 않은 규칙 제안. */
+  offers?: RuleOffer[];
+  /** 규칙 파일을 읽지 못했다. 이 동안은 규칙 없이 사람에게 묻는다. */
+  ruleError?: string;
   /** 있으면 이어달리기 목표다. */
   relay?: RelayState;
   log: { at: number; step: number; action: string; note: string }[];

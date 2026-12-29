@@ -10,6 +10,7 @@ import type { BotPlatform, BotStatus, PermissionMode, PhoneDevice } from "../../
 import { safeHttpsUrl } from "../safeUrl";
 import { type ThemePref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
+import { ruleTarget } from "../rules";
 import { CHAT_ICON_OPACITY, CHAT_ICON_SIZE, type ChatIcon, useShellUi } from "../shellUi";
 import { useChatDefaults } from "../chatDefaults";
 import { WorkModeSettings } from "../components/WorkModeSettings";
@@ -368,6 +369,7 @@ function ChiefSection() {
         <Row label="하루 비용($)" description={limits?.error ?? `이 컴퓨터의 날짜 기준. 오늘 $${(limits?.spentUsd ?? 0).toFixed(2)} 썼습니다. 넘으면 도는 목표는 턴이 끝난 뒤 일시정지합니다. 금액을 알려 주지 않는 실행(Codex 등)은 그 목표의 비용 상한(없으면 하루 상한 ÷ 동시 목표 수)을 그날 쓴 것으로 칩니다.`} control={number("하루 비용 상한", "dailyUsd")} />
         <Row label="" control={<Button size="sm" disabled={!draft} onClick={() => draft && setLimits({ maxConcurrent: Number(draft.maxConcurrent), dailyUsd: Number(draft.dailyUsd) })}>상한 저장</Button>} />
       </Group>
+      <RuleGroup />
       <Group title="프로젝트">
         {projects?.length === 0 && <Row label="아직 연 폴더가 없습니다" />}
         {projects?.map((p) => (
@@ -395,6 +397,40 @@ function ChiefSection() {
       </Group>
       {notice && notice !== before && <p role="alert" className="px-1 text-sm text-destructive">{notice.message}</p>}
     </Section>
+  );
+}
+
+/** 목표에서 확인해 저장한 규칙. 프로젝트별로 보이고 끄거나 지운다. */
+function RuleGroup() {
+  const { goalRules, loadRules, setRule, deleteRule } = useStore();
+  useEffect(() => loadRules(), [loadRules]);
+  const projects = [...new Set(goalRules?.rules.map((r) => r.project))];
+  return (
+    <Group title="나를 배우는 비서">
+      {goalRules?.error && <p role="alert" className="px-4 py-3 text-sm text-destructive">{goalRules.error}. 고치거나 지우기 전까지 규칙 없이 사람에게 묻습니다.</p>}
+      {goalRules && !goalRules.error && !projects.length && <Row label="저장한 규칙이 없습니다" description="목표가 도는 동안 같은 답이 3번 이어지거나, 비서의 질문에 “다음에도 이렇게”를 고르면 생깁니다." />}
+      {projects.map((project) => (
+        <div key={project} data-rules={project}>
+          <p className="px-4 pt-3 text-xs text-muted-foreground">{project}</p>
+          {goalRules!.rules.filter((r) => r.project === project).map((r) => {
+            const what = r.type === "answer" ? r.text : ruleTarget(r);
+            return (
+              <Row
+                key={r.id}
+                label={r.type === "answer" ? "답변 규칙" : `늘 ${r.allow ? "허용" : "거부"}${r.command !== undefined ? " · Bash" : ""}`}
+                description={<span className="whitespace-pre-wrap break-all">{what}</span>}
+                control={
+                  <span className="flex items-center gap-3">
+                    <label className="flex items-center gap-1 text-sm"><input type="checkbox" aria-label={`${what} 켜기`} checked={r.enabled} onChange={(e) => setRule(r.id, e.target.checked)} /> 켜기</label>
+                    <Button size="sm" variant="ghost" aria-label={`${what} 지우기`} onClick={() => deleteRule(r.id)}>지우기</Button>
+                  </span>
+                }
+              />
+            );
+          })}
+        </div>
+      ))}
+    </Group>
   );
 }
 

@@ -1,10 +1,12 @@
 // 업무 앱에서 가져온 글로 여는 채팅: 전체 허용을 켜지 않고, 실패하면 상자가 남고, 자동으로 보내지 않는다.
 import { afterAll, beforeEach, expect, test } from "bun:test";
+import { createJSONStorage } from "zustand/middleware";
 import type { Handoff } from "../../shared/handoff";
 import type { ServerMsg } from "../../shared/protocol";
 import { useChatDefaults } from "./chatDefaults";
 import { composeHandoff, projectChoices, useHandoff } from "./handoff";
 import { savedChat } from "./layoutSave";
+import { useOutsideSessions } from "./outsideSessions";
 import { activeWorkspaceView, chatKey, initialState, reduce, useStore, type LocalMsg } from "./store";
 import { useWebApps } from "./webApps";
 
@@ -28,6 +30,7 @@ beforeEach(() => {
   useChatDefaults.setState({ byHarness: { claude: { permissionMode: "bypassPermissions", model: "opus" } } });
   useWebApps.setState({ projects: {}, layout: "full" });
   useHandoff.setState({ box: null, busy: false, error: "" });
+  useOutsideSessions.setState({ ids: [] });
 });
 
 /** 상자를 열고 맡긴 뒤, 새로 생긴 채팅 id를 돌려준다. */
@@ -84,6 +87,41 @@ test("다시 켠 뒤에도 전체 허용을 넣지 않는다", async () => {
   useStore.setState({ harness: "claude" });
   apply({ type: "local.chats.restore", workspaceId: "/p", list: [saved], active: chatId }, ready("/p", chatId));
   expect(state().chats[chatKey("/p", chatId)]).toMatchObject({ outside: true, settings: {} });
+});
+
+test("지난 세션으로 다시 열어도(갈래 포함) 전체 허용을 넣지 않는다", async () => {
+  const { chatId, done } = await deliver("project");
+  apply(ready("/p", chatId));
+  await done;
+  const turn = (id: string, sessionId: string): ServerMsg => ({ type: "chat.event", workspaceId: "/p", chatId: id, event: { type: "done", sessionId } });
+  apply(turn(chatId, "s-outside"));
+  state().forkChat(chatId);
+  const fork = activeWorkspaceView(state())!.activeChat;
+  apply(ready("/p", fork), turn(fork, "s-fork"));
+  state().closeChat(fork);
+  state().closeChat(chatId);
+  // 앱을 다시 켠 것처럼: 저장한 것에서 id를 되읽는다. 저장하는 것은 id뿐이다.
+  const disk = new Map<string, string>();
+  useOutsideSessions.persist.setOptions({ storage: createJSONStorage(() => ({ getItem: (k) => disk.get(k) ?? null, setItem: (k, v) => void disk.set(k, v), removeItem: (k) => void disk.delete(k) })) });
+  useOutsideSessions.setState((s) => ({ ids: s.ids }));
+  const written = disk.get("gaon.outsideSessions")!;
+  expect(JSON.parse(written).state).toEqual({ ids: ["s-outside", "s-fork"] });
+  useOutsideSessions.setState({ ids: [] });
+  disk.set("gaon.outsideSessions", written);
+  await useOutsideSessions.persist.rehydrate();
+  const resumed = (sessionId: string) => {
+    state().resumeSession(sessionId);
+    const id = activeWorkspaceView(state())!.activeChat;
+    apply(ready("/p", id));
+    return state().chats[chatKey("/p", id)]!;
+  };
+  for (const sessionId of ["s-outside", "s-fork"]) {
+    const chat = resumed(sessionId);
+    expect(chat).toMatchObject({ outside: true, withheld: true, settings: { model: "opus" } });
+    expect(chat.settings.permissionMode).toBeUndefined();
+  }
+  // 업무 앱과 무관한 지난 세션은 하던 대로 기본값이다.
+  expect(resumed("s-plain").settings.permissionMode).toBe("bypassPermissions");
 });
 
 test("채팅을 여는 데 실패하면 빈 탭을 닫고 상자와 적은 글을 남긴다", async () => {

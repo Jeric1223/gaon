@@ -17,6 +17,7 @@ import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/stor
 import { bypassByDefault, defaultSettings } from "./chatDefaults";
 import { useDismissed } from "./dismissed";
 import { connectSocket } from "./ws";
+import { isOutsideSession, rememberOutside } from "./outsideSessions";
 import type { Attachment } from "./attach";
 
 export type NoticeKind = "needs-login" | "not-installed" | "limit" | "refused" | "failed";
@@ -1688,7 +1689,7 @@ export const useStore = create<State & Actions>((set, get) => {
       // 이름은 원래 채팅 이름(없으면 첫 질문 첫 줄)에 "갈래"를 붙인다.
       const c = get().chats[chatKey(w.id, src)];
       const base = c?.title ?? c?.messages.find((m) => m.role === "user")?.text.split("\n")[0]?.trim().slice(0, 30) ?? "대화";
-      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId: newId, harness: "claude", ...(c?.settings ? { settings: c.settings } : {}), ...(msg.worktree ? { worktree: msg.worktree } : {}) });
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId: newId, harness: "claude", ...(c?.settings ? { settings: c.settings } : {}), ...(c?.outside ? { outside: true } : {}), ...(msg.worktree ? { worktree: msg.worktree } : {}) });
       dispatch({ type: "local.chat.rename", workspaceId: w.id, chatId: newId, title: `${base} · 갈래` });
       socket?.send(msg);
     },
@@ -1958,7 +1959,8 @@ export const useStore = create<State & Actions>((set, get) => {
       const w = activeWorkspaceView(get());
       if (!harness || !w) return;
       const chatId = `c${++chatSeq}`;
-      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, sessionId, harness, settings: defaultSettings(harness), defaulted: true });
+      const outside = isOutsideSession(sessionId);
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, sessionId, harness, settings: defaultSettings(harness, { untrusted: outside }), defaulted: true, ...(outside ? { outside: true, ...(bypassByDefault(harness) ? { withheld: true } : {}) } : {}) });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, resume: sessionId });
     },
     renameChat(chatId, title) {
@@ -2208,4 +2210,10 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.permission.answered", id });
     },
   };
+});
+
+// 가져온 글이 든 세션은 id를 기억해, 지난 세션으로 다시 열어도 전체 허용을 넣지 않는다.
+useStore.subscribe((s, before) => {
+  if (s.chats === before.chats) return;
+  for (const c of Object.values(s.chats)) if (c.outside && c.sessionId) rememberOutside(c.sessionId);
 });

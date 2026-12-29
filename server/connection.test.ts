@@ -1089,6 +1089,14 @@ test("goal.refine: 다듬은 글을 돌려주고, 실패·길이 초과는 error
   expect((await refine("3", "가".repeat(8001))) as object).toMatchObject({ id: "3", error: "8000자까지 다듬을 수 있습니다" });
 });
 
+test("goal.refine: 추천 표시는 글에서 떼어 relayHint로 보낸다", async () => {
+  const { c, sent } = setup({ goalRefiner: async (t) => `${t}\n<<run:relay>> 단계가 많습니다` });
+  const id = await open(c);
+  await c.handle({ type: "goal.refine", workspaceId: id, id: "1", text: "할 일" });
+  await Bun.sleep(0);
+  expect(last(sent, "goal.refine")).toEqual({ type: "goal.refine", workspaceId: id, id: "1", text: "할 일", relayHint: { relay: true, reason: "단계가 많습니다" } });
+});
+
 test("goal.refine: 폰이 부탁한 답은 맥 화면에 보내지 않는다", async () => {
   const { c, sent } = setup({ goalRefiner: async (t) => t });
   const id = await open(c);

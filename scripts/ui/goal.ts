@@ -45,6 +45,7 @@ export async function goalCheck(run: Run): Promise<void> {
   await page.waitFor(`${box}?.value === '환불 흐름 확인' && ${input}.value === ''`, "쓰던 글이 상자로");
   await page.click(button("AI로 다듬기"), "다듬기");
   await page.waitFor(`${box}.value.endsWith('(다듬음)')`, "다듬은 글");
+  expect(await page.eval<boolean>(`(() => { const s = document.querySelector('.goal-start'); return s.textContent.includes('추천: 이어달리기 · 점검용 이유') && !s.querySelector('textarea').value.includes('<<run') && [...s.querySelectorAll('label')].find((l) => l.textContent.includes('이어달리기:')).querySelector('input').checked === false; })()`), "추천을 보이되 체크는 사람이 하고 글에는 표시가 없음");
   await shot(page, "goal-refined");
   expect(await page.eval<boolean>(`(() => { const b = document.querySelector('.goal-start'); b.scrollTop = b.scrollHeight; const s = ${button("시작")}.getBoundingClientRect(); return s.bottom <= innerHeight; })()`), "상자를 내리면 시작 단추가 창 안에 있음");
   await shot(page, "goal-scrolled");

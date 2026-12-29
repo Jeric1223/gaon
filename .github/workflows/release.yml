@@ -1,0 +1,39 @@
+# main에 push할 때마다 dmg를 만들어 GitHub Releases에 올린다. 버전은 package.json의 앞 두 자리 + 실행 번호.
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+# 릴리스는 한 번에 하나씩. 뒤에 온 push가 앞의 것을 끊지 않는다.
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: macos-15 # Apple Silicon
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run test:fast
+      - name: 버전 정하기
+        run: |
+          VERSION="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${{ github.run_number }}"
+          npm pkg set version="$VERSION"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - run: bun run build:app --publish never
+      - name: 릴리스 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$VERSION" "dist/Gaon-$VERSION-arm64.dmg" --target "$GITHUB_SHA" --title "가온 $VERSION" --generate-notes

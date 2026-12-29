@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { Briefcase, FolderTree, GitBranch, PanelLeft, Settings as SettingsIcon, SquareTerminal } from "lucide-react";
 import { BRAND } from "../../shared/brand";
 import { Button } from "@/components/ui/button";
@@ -21,12 +21,14 @@ import { NewItemDialogs } from "./components/NewItemDialogs";
 import { QuickCommandDialog } from "./components/terminal/QuickCommands";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
+import { WebAppsRail, WebAppsSlot } from "./components/WebApps";
 import { Chief } from "./screens/Chief";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
 import { fileRootOf, useStore } from "./store";
 import { Tip } from "./components/Tip";
 import { useTerminals } from "./terminal/store";
 import { SIDEBAR_WIDTH, useShellUi } from "./shellUi";
+import { useWebApps } from "./webApps";
 
 // 레일은 물든 틀 위라 accent 덧칠이 거의 안 보인다. 켜진 버튼은 패널과 같은 바탕으로 띄운다.
 const RAIL_PRESSED = "aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs";
@@ -44,6 +46,23 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   const openFile = useStore((s) => s.openFile);
   const terminalOpen = useTerminals((s) => s.open && !!activeWorkspace && !!s.layouts[activeWorkspace]);
   const toggleTerminal = useTerminals((s) => s.toggle);
+
+  const app = useWebApps((s) => s.active);
+  const appLayout = useWebApps((s) => s.layout);
+  const appOpen = !!app && !chiefOpen;
+  const appCovers = appOpen && appLayout === "full";
+  // 앱 화면이 작업 칸을 덮고 있을 때 아래 화면을 바꾸면(다른 워크스페이스·알림·터미널) 앱 화면을 닫는다. 페이지는 남는다.
+  const uncover = () => {
+    const s = useWebApps.getState();
+    if (s.layout === "full") s.close();
+  };
+  const revealed = useStore((s) => s.revealed);
+  const under = useRef({ activeWorkspace, revealed, terminalOpen });
+  useEffect(() => {
+    const before = under.current;
+    under.current = { activeWorkspace, revealed, terminalOpen };
+    if (before.activeWorkspace !== activeWorkspace || before.revealed !== revealed || (terminalOpen && !before.terminalOpen)) uncover();
+  }, [activeWorkspace, revealed, terminalOpen]);
 
   // 터미널을 열면 비서 화면 아래에 숨지 않게 비서를 닫는다.
   useEffect(() => {
@@ -133,11 +152,18 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
             <FolderTree size={16} />
           </Button>
         )}
+        <WebAppsRail pressedClass={RAIL_PRESSED} />
         <Button variant="muted-field-icon" size="icon-sm" className={cn("mt-auto mb-2", RAIL_PRESSED)} tooltip={sidebarHidden ? "사이드바 펴기 (⌘B)" : "사이드바 접기 (⌘B)"} aria-label="사이드바" aria-pressed={!sidebarHidden} onClick={toggleSidebar}>
           <PanelLeft size={16} />
         </Button>
       </nav>
-      <aside className="side" hidden={sidebarHidden}>
+      <aside
+        className="side"
+        hidden={sidebarHidden}
+        onClickCapture={(e) => {
+          if (!(e.target as Element).closest(".settings-link, .side-resize")) uncover();
+        }}
+      >
         <h1>{BRAND.name}</h1>
         <button className={cn("item chief-link", chiefOpen && "on")} aria-pressed={chiefOpen} onClick={() => showChief(true)}>
           <Briefcase size={14} aria-hidden />
@@ -178,9 +204,9 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
           }}
         />
       </aside>
-      <main>
-        {/* 비서를 보는 동안에도 아래 화면은 그대로 두되, 키보드가 닿지 않게 한다. */}
-        <div className="contents" inert={chiefOpen}>
+      <main className={appOpen && appLayout === "beside" ? "with-app" : undefined}>
+        {/* 비서·넓은 앱 화면을 보는 동안에도 아래 화면은 그대로 두되, 키보드가 닿지 않게 한다. */}
+        <div className="main-work" inert={chiefOpen || appCovers}>
           <ErrorBoundary key={activeWorkspace ?? ""} name="작업 화면" className="flex-1">
             {children}
           </ErrorBoundary>
@@ -188,6 +214,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
             <TerminalPanel />
           </ErrorBoundary>
         </div>
+        {appOpen && <WebAppsSlot />}
         {chiefOpen && (
           <ErrorBoundary name="비서" className="chief" onClose={() => showChief(false)}>
             <Chief />

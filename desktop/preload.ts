@@ -2,6 +2,7 @@ import type { TrayItem } from "../shared/tray";
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 import type { PickReply } from "../shared/inspect";
 import type { PageLog, PageLogCounts } from "../shared/pageLog";
+import { APP_OPEN } from "../shared/webApps";
 
 // 확대·축소: 화면이 초점이 있는 터미널·채팅을 바꿨다고 하지 않으면 앱 전체를 바꾼다. 화면이 아직 안 떴어도 된다.
 let onZoom: ((dir: "in" | "out" | "reset") => boolean) | undefined;
@@ -36,5 +37,11 @@ contextBridge.exposeInMainWorld("gaon", {
     return () => void ipcRenderer.removeListener("gaon:pagelog", on);
   },
   readPageLog: (id: number): Promise<PageLog | null> => ipcRenderer.invoke("gaon:pagelog:read", id),
+  /** 업무 앱 화면이 새 창으로 열려던 https 주소. 돌려주는 함수를 부르면 그만 듣는다. */
+  onAppOpen: (listener: (url: string) => void) => {
+    const on = (_e: unknown, url: string) => listener(url);
+    ipcRenderer.on(APP_OPEN, on);
+    return () => void ipcRenderer.removeListener(APP_OPEN, on);
+  },
   setStatus: (s: { badge: number; responding: number; goals: number; drafts: number }) => ipcRenderer.send("gaon:status", s),
 });

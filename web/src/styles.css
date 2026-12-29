@@ -777,6 +777,18 @@ aside.side[hidden] { display: none; }
 
 /* 총괄 비서: 작업 칸 위에 덮는다(아래 칸과 터미널은 그대로 남는다). */
 main { position: relative; }
+/* 업무 앱 화면: 작업 칸에는 빈 자리만 두고, webview는 문서의 고정 자리에서 그 위에 겹친다(옮기면 페이지를 다시 읽는다). */
+.main-work { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+main.with-app { flex-direction: row; }
+.app-divider { flex: 0 0 6px; cursor: col-resize; border-inline: 1px solid var(--border); }
+.app-slot.beside { flex-grow: 0; flex-shrink: 0; min-width: 0; }
+.app-slot.full { position: absolute; inset: 0; }
+.web-apps { position: fixed; z-index: 3; overflow: hidden; background: var(--background); }
+.web-app { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.app-address { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); font-size: var(--text-caption); }
+.app-stage { position: relative; flex: 1; min-height: 0; display: flex; }
+.app-stage webview { flex: 1; min-height: 0; background: white; }
+.app-failure { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; text-align: center; background: var(--background); }
 /* 총괄 비서: 둥글고 말랑한 대화 화면. 색은 가온 색과 중립색만 섞어 라이트·다크를 함께 따른다. */
 .chief { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; min-height: 0; background: color-mix(in oklab, var(--gaon) 3%, var(--background)); --chief-soft: color-mix(in oklab, var(--gaon) 9%, var(--background)); --chief-edge: color-mix(in oklab, var(--gaon) 22%, var(--border)); }
 .chief-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--chief-edge); background: var(--background); }

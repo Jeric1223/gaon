@@ -27,3 +27,12 @@ export function interceptZoomKeys(host: { on(event: "before-input-event", listen
     zoom(dir);
   });
 }
+
+/** 마우스를 올린 앱·브라우저 화면(webview)의 webContents id. 막대 위도 그 화면으로 친다. */
+const HOVERED = `(document.querySelector(".web-app:hover webview") ?? document.querySelector("webview:hover"))?.getWebContentsId() ?? null`;
+
+/** 확대·축소 한 번. 마우스를 올린 화면이 먼저고, 없으면 초점이 있는 곳이다(초점은 보고 있는 화면과 다른 칸에 남을 수 있다). */
+export async function zoomPointed<T extends Contents>(dir: ZoomDir, host: T & { executeJavaScript(code: string): Promise<unknown> }, fromId: (id: number) => T | undefined, focused: () => T | null): Promise<void> {
+  const id = await host.executeJavaScript(HOVERED).catch(() => null);
+  applyZoom(dir, host, (typeof id === "number" ? fromId(id) : undefined) ?? focused());
+}

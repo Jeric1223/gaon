@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "bun:test";
-import { APPS, appUrl, openInWeb, useWebApps } from "./webApps";
+import { APPS, appUrl, openInWeb, PROJECTS_MAX, useWebApps } from "./webApps";
 
-beforeEach(() => useWebApps.setState({ urls: {}, active: null, opened: [], nav: {} }));
+beforeEach(() => useWebApps.setState({ urls: {}, projects: {}, active: null, opened: [], nav: {} }));
 
 test("주소는 https만 받고, 앞이 없으면 붙인다", () => {
   expect(appUrl("jira.example.com")).toBe("https://jira.example.com/");
@@ -33,5 +33,16 @@ test("묻는 앱의 주소만 기억하고, 웹 화면의 주소와 연 화면�
   const s = useWebApps.getState();
   expect(s.nav.web).toEqual({ url: "https://docs.example/a", n: 2 });
   expect(s.active).toBe("web");
-  expect(useWebApps.persist.getOptions().partialize!(s)).toEqual({ urls: { jira: "https://jira.example/" }, layout: "full", ratio: 0.55 });
+  expect(useWebApps.persist.getOptions().partialize!(s)).toEqual({ urls: { jira: "https://jira.example/" }, layout: "full", ratio: 0.55, projects: {} });
+});
+
+test("페이지와 프로젝트의 짝만 저장하고, 많으면 오래된 것부터 버린다", () => {
+  const { rememberProject } = useWebApps.getState();
+  for (let i = 0; i < PROJECTS_MAX; i++) rememberProject(`chat:${i}`, "/p/a");
+  rememberProject("chat:0", "/p/b");
+  rememberProject("chat:new", "/p/c");
+  const { projects } = useWebApps.getState();
+  expect(Object.keys(projects)).toHaveLength(PROJECTS_MAX);
+  expect<(string | undefined)[]>([projects["chat:0"], projects["chat:1"], projects["chat:new"]]).toEqual(["/p/b", undefined, "/p/c"]);
+  expect(useWebApps.persist.getOptions().partialize!(useWebApps.getState())).toMatchObject({ projects });
 });

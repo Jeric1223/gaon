@@ -85,7 +85,7 @@ function findTarget(chat: HTMLElement, target: Element): boolean {
 export function Chat({ chatId }: { chatId?: string } = {}) {
   const s = useStore();
   const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
-  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost, setup, withheld } = selectChat(s, chatId);
+  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost, setup, withheld, outside } = selectChat(s, chatId);
   const [usageOpen, setUsageOpen] = useState(false);
   // 이미 열려 있으면 그대로 둔다(toggle은 닫아 버린다).
   const openTerminal = (workspaceId: string) => {
@@ -333,6 +333,13 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     setGoalDraft(peek<string>(`goal:${draftKey}`) ?? null);
     forget(`goal:${draftKey}`);
   }, [draftKey]);
+  // 업무 앱의 "목표로 맡기기": 이 채팅 앞으로 온 글을 목표 상자에 담는다. 시작은 사용자가 누른다.
+  const goalGiven = draftKey ? s.goalFor[draftKey] : undefined;
+  useEffect(() => {
+    if (!goalGiven) return;
+    setGoalDraft(goalGiven);
+    s.takeGoalFor(draftKey);
+  }, [goalGiven, draftKey]);
   // 분업은 워크스페이스 단위라 그 워크스페이스의 어느 채팅에서도 보인다.
   const openedSquad = useDismissed((d) => d.opened[w?.id ?? ""]);
   const closedSquads = useDismissed((d) => d.squads);
@@ -524,7 +531,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             }}
           />
         )}
-        {withheld && <p className="text-xs text-muted-foreground" role="note">직접 고른 가지라 기본 권한으로 시작했습니다</p>}
+        {withheld && <p className="text-xs text-muted-foreground" role="note">{outside ? "가져온 글이 있어" : "직접 고른 가지라"} 기본 권한으로 시작했습니다</p>}
         {attachError && <p className="attach-error" role="alert">{attachError}</p>}
         {menu.length > 0 && <SlashMenu items={menu} selected={Math.min(picked, menu.length - 1)} onPick={pick} />}
         {resume !== null && !menuClosed && <SessionMenu list={history && sessions} selected={Math.min(picked, sessions.length - 1)} onPick={pickSession} />}

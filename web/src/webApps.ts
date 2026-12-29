@@ -35,7 +35,13 @@ export function appUrl(input: string): string | null {
 
 export const RATIO = { min: 0.25, max: 0.75, default: 0.55 };
 
+/** 기억할 페이지-프로젝트 짝의 수. 넘으면 오래된 것부터 버린다. */
+export const PROJECTS_MAX = 200;
+
 interface WebApps {
+  /** "앱:pageKey" → 지난번에 고른 워크스페이스 폴더. 고른 글은 저장하지 않는다. */
+  projects: Record<string, string>;
+  rememberProject(key: string, dir: string): void;
   /** 주소를 묻는 앱의 주소. 다음 실행에도 유지한다. */
   urls: Partial<Record<AppId, string>>;
   /** full은 작업 칸을 덮고, beside는 채팅 오른쪽에 나란히 둔다. */
@@ -67,6 +73,12 @@ export const useWebApps = create<WebApps>()(
   persist(
     (set) => ({
       urls: {},
+      projects: {},
+      rememberProject: (key, dir) =>
+        set((s) => {
+          const { [key]: _, ...rest } = s.projects;
+          return { projects: Object.fromEntries([...Object.entries(rest), [key, dir]].slice(-PROJECTS_MAX)) };
+        }),
       layout: "full",
       ratio: RATIO.default,
       active: null,
@@ -89,7 +101,7 @@ export const useWebApps = create<WebApps>()(
     {
       name: "gaon.webapps",
       storage: createJSONStorage(() => (typeof localStorage === "undefined" ? noStorage : localStorage)),
-      partialize: (s) => ({ urls: s.urls, layout: s.layout, ratio: s.ratio }),
+      partialize: (s) => ({ urls: s.urls, layout: s.layout, ratio: s.ratio, projects: s.projects }),
     },
   ),
 );

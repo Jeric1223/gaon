@@ -1,6 +1,7 @@
 import type { TrayItem } from "../shared/tray";
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 import type { PickReply } from "../shared/inspect";
+import type { HandoffReply } from "../shared/handoff";
 import type { PageLog, PageLogCounts } from "../shared/pageLog";
 import { APP_OPEN } from "../shared/webApps";
 
@@ -42,6 +43,16 @@ contextBridge.exposeInMainWorld("gaon", {
     const on = (_e: unknown, url: string) => listener(url);
     ipcRenderer.on(APP_OPEN, on);
     return () => void ipcRenderer.removeListener(APP_OPEN, on);
+  },
+  /** 업무 앱 webview에서 맡길 요소를 고르게 한다. 어느 webview를 읽을 수 있는지는 메인이 정한다. */
+  handoffPick: (id: number): Promise<HandoffReply> => ipcRenderer.invoke("gaon:handoff:pick", id),
+  handoffWiden: (id: number): Promise<HandoffReply> => ipcRenderer.invoke("gaon:handoff:widen", id),
+  handoffCancel: (id: number) => ipcRenderer.send("gaon:handoff:cancel", id),
+  /** 드래그한 글을 오른쪽 클릭 메뉴에서 맡겼다. 돌려주는 함수를 부르면 그만 듣는다. */
+  onHandoffSelection: (listener: (id: number, reply: HandoffReply) => void) => {
+    const on = (_e: unknown, id: number, reply: HandoffReply) => listener(id, reply);
+    ipcRenderer.on("gaon:handoff:selection", on);
+    return () => void ipcRenderer.removeListener("gaon:handoff:selection", on);
   },
   setStatus: (s: { badge: number; responding: number; goals: number; drafts: number }) => ipcRenderer.send("gaon:status", s),
 });

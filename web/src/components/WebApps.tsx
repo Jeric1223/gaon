@@ -1,17 +1,19 @@
 // 업무 앱 화면. webview는 DOM에서 옮기면 페이지를 다시 읽으므로 Layout·설정 화면 밖에 한 번 두고,
 // 작업 칸의 빈 자리(WebAppsSlot)에 CSS로 겹쳐 놓는다. 숨길 때는 visibility만 바꿔 음악이 이어진다.
 import { createElement, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, Columns2, ExternalLink, GitPullRequest, Globe, Maximize2, MessageCircle, Music, Pencil, RotateCw, SquareKanban, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Columns2, ExternalLink, GitPullRequest, Globe, Maximize2, MessageCircle, Music, Pencil, RotateCw, SquareKanban, SquareMousePointer, X } from "lucide-react";
 import { APPS_PARTITION, isHttps } from "../../../shared/webApps";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { HandoffDialog } from "./HandoffDialog";
+import { useHandoff } from "../handoff";
 import { cn } from "@/lib/class-names";
 import { useStore } from "../store";
 import { APPS, appUrl, openInWeb, useWebApps, type AppDef, type AppId } from "../webApps";
 
 /** Electron webview 요소의 쓰는 부분만. */
-type WebviewEl = HTMLElement & { src: string; goBack(): void; goForward(): void; reload(): void; canGoBack(): boolean; canGoForward(): boolean; getURL(): string; loadURL(url: string): Promise<void> };
+type WebviewEl = HTMLElement & { src: string; goBack(): void; goForward(): void; reload(): void; canGoBack(): boolean; canGoForward(): boolean; getURL(): string; loadURL(url: string): Promise<void>; getWebContentsId(): number; focus(): void };
 
 const ICONS: Record<AppId, typeof Globe> = { jira: SquareKanban, bitbucket: GitPullRequest, confluence: BookOpen, chat: MessageCircle, music: Music, web: Globe };
 const desktop = () => typeof window.gaon?.webview === "boolean";
@@ -106,9 +108,22 @@ export function WebApps() {
     };
   }, [slot]);
   useEffect(() => window.gaon?.onAppOpen?.(openInWeb), []);
+  // 오른쪽 클릭 메뉴로 맡긴 드래그 글. 어느 앱의 webview인지는 여기서 찾는다.
+  useEffect(
+    () =>
+      window.gaon?.onHandoffSelection?.((guestId, reply) => {
+        const el = [...document.querySelectorAll<WebviewEl>(".web-app webview")].find((v) => v.getWebContentsId() === guestId);
+        const app = APPS.find((a) => a.id === el?.closest<HTMLElement>(".web-app")?.dataset.app);
+        const s = useHandoff.getState();
+        if (app && reply.ok && !s.box) s.open(app.id, app.name, guestId, reply.item);
+      }),
+    [],
+  );
   if (!opened.length) return null;
   const visible = !!slot && !!active && !chiefOpen;
   return (
+    <>
+    <HandoffDialog />
     <div className="web-apps" style={{ ...rect, visibility: visible ? "visible" : "hidden", pointerEvents: dragging ? "none" : undefined }}>
       {opened.map((id) => {
         const app = APPS.find((a) => a.id === id)!;
@@ -122,6 +137,7 @@ export function WebApps() {
         );
       })}
     </div>
+    </>
   );
 }
 
@@ -170,6 +186,38 @@ function AppView({ app, shown }: { app: AppDef; shown: boolean }) {
       view.current.src = request.url;
     }
   }, [request?.n]);
+
+  // 고르는 중인 webview id. 화면이 가려지거나 닫히면 취소한다.
+  const picking = useRef<number | null>(null);
+  const [isPicking, setPicking] = useState(false);
+  const [notice, setNotice] = useState("");
+  const cancelPick = () => {
+    if (picking.current !== null) window.gaon?.handoffCancel?.(picking.current);
+  };
+  useEffect(() => {
+    if (!shown) cancelPick();
+  }, [shown]);
+  // 초점이 앱 창에 있을 때의 Esc. webview 안의 Esc는 메인이 받는다.
+  useEffect(() => {
+    if (!isPicking) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && cancelPick();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isPicking]);
+  const pick = async () => {
+    if (picking.current !== null) return cancelPick();
+    if (!view.current || !window.gaon?.handoffPick) return;
+    const id = view.current.getWebContentsId();
+    picking.current = id;
+    setPicking(true);
+    setNotice("");
+    view.current.focus();
+    const reply = await window.gaon.handoffPick(id).catch(() => ({ ok: false as const, reason: "요소를 고르지 못했습니다" }));
+    picking.current = null;
+    setPicking(false);
+    if (!reply.ok) return setNotice("reason" in reply ? (reply.reason ?? "") : "");
+    useHandoff.getState().open(app.id, app.name, id, reply.item);
+  };
 
   const made = !!first;
   useEffect(() => {
@@ -262,8 +310,20 @@ function AppView({ app, shown }: { app: AppDef; shown: boolean }) {
           </Button>
         )}
         <Button variant="ghost" size="icon-sm" tooltip="기본 브라우저로 열기" aria-label="기본 브라우저로 열기" disabled={!isHttps(current)} onClick={() => window.open(current, "_blank", "noopener")}><ExternalLink size={14} /></Button>
+        <Button
+          variant={isPicking ? "secondary" : "ghost"}
+          size="sm"
+          aria-label="AI에게 맡기기"
+          aria-pressed={isPicking}
+          disabled={!first || !!failure || !window.gaon?.handoffPick}
+          onClick={() => void pick()}
+        >
+          <SquareMousePointer size={14} />
+          {isPicking ? "취소 (Esc)" : "AI에게 맡기기"}
+        </Button>
         <CloseButtons />
       </div>
+      {(isPicking || notice) && <p className="web-pane-note" role="status">{isPicking ? "페이지에서 맡길 요소를 누르세요. Esc로 취소합니다. 글은 드래그한 뒤 오른쪽 클릭으로도 맡길 수 있습니다." : notice}</p>}
       {asking && (
         <form
           className="app-address"

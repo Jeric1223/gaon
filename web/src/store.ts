@@ -103,6 +103,8 @@ export interface ChatState {
   talked?: true;
   /** 직접 고른 가지라 전체 허용 기본값을 넣지 않았다. */
   withheld?: true;
+  /** 업무 앱 화면에서 가져온 글로 연 채팅. 다시 켜도 전체 허용 기본값을 넣지 않는다. */
+  outside?: true;
   /** git worktree에서 도는 채팅. name은 재연결 때 같은 worktree로 다시 열려고 기억하고, branch는 chat.ready가 알려 준다. */
   worktree?: { name: string; branch?: string; cwd?: string };
 }
@@ -245,6 +247,8 @@ export interface State {
   composerFill: { text: string; n: number; key: string } | null;
   /** 대상 채팅(chatKey)이 정해진 입력창 채우기. 그 채팅의 컴포저만 가져간다. */
   composerFor: Record<string, string>;
+  /** 채팅별로 목표 상자를 열어 채울 글(업무 앱에서 "목표로 맡기기"). 시작은 사용자가 누른다. */
+  goalFor: Record<string, string>;
   /** 대상 채팅의 컴포저에 붙일 이미지(고른 요소의 화면). */
   composerImages: Record<string, Attachment[]>;
   files: Record<string, { names: string[]; error?: string }>;
@@ -378,7 +382,7 @@ export type LocalMsg =
   | { type: "local.git.draft"; workspaceId: string; draft: string }
   | { type: "local.git.busy"; workspaceId: string; busy: "commit" | "suggest" }
   | { type: "local.workspace.select"; id: string }
-  | { type: "local.chat.new"; workspaceId: string; chatId: string; worktree?: string; sessionId?: string; harness?: string; settings?: ChatSettings; defaulted?: true; withheld?: true }
+  | { type: "local.chat.new"; workspaceId: string; chatId: string; worktree?: string; sessionId?: string; harness?: string; settings?: ChatSettings; defaulted?: true; withheld?: true; outside?: true }
   /** 채팅을 터미널로 보거나(term) 채팅으로 되돌린다(null). 실제 전환은 term.open·chat.open이 한다. */
   | { type: "local.chat.term"; workspaceId: string; chatId: string; term: { id: string; session: string } | null }
   /** 지난 실행에서 열어 두었던 채팅 탭을 되살린다. */
@@ -406,6 +410,8 @@ export type LocalMsg =
   | { type: "local.composerFill.taken" }
   | { type: "local.composerFor"; key: string; text: string }
   | { type: "local.composerFor.taken"; key: string }
+  | { type: "local.goalFor"; key: string; text: string }
+  | { type: "local.goalFor.taken"; key: string }
   | { type: "local.composerImage"; key: string; image: Attachment }
   | { type: "local.composerImages.taken"; key: string }
   | { type: "local.setup.open"; workspaceId: string }
@@ -522,6 +528,7 @@ export const initialState = (): State => ({
   fileRoot: {},
   composerFill: null,
   composerFor: {},
+  goalFor: {},
   composerImages: {},
   data: {},
   files: {},
@@ -553,7 +560,7 @@ const blankChat = (c: SavedChat) => !c.settings && !c.sessionId && !c.talked && 
  * 직접 고른 가지의 worktree(서버가 알려 주거나, worktree인데 알 수 없는 경우)에는 기본값의 전체 허용을 켜지 않는다.
  */
 function openedSettings(c: ChatState, m: Extract<ServerMsg, { type: "chat.ready" }>, harness: string | null): Partial<ChatState> {
-  const untrusted = !!m.untrusted || (!!c.worktree && !m.worktree);
+  const untrusted = !!m.untrusted || !!c.outside || (!!c.worktree && !m.worktree);
   if (c.blank) {
     if (m.hosted || m.hasGoal || c.messages.length || !harness) return {};
     const settings = defaultSettings(harness, { untrusted });
@@ -754,6 +761,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const { [m.key]: _, ...composerImages } = s.composerImages;
       return { ...s, composerImages };
     }
+    case "local.goalFor":
+      return { ...s, goalFor: { ...s.goalFor, [m.key]: m.text } };
+    case "local.goalFor.taken":
+      return { ...s, goalFor: omit(s.goalFor, m.key) };
     case "local.composerFor.taken": {
       const { [m.key]: _, ...composerFor } = s.composerFor;
       return { ...s, composerFor };
@@ -809,13 +820,13 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "local.packTab":
       return { ...s, packTab: m.tab === null ? omit(s.packTab, m.workspaceId) : { ...s.packTab, [m.workspaceId]: m.tab } };
     case "local.chat.new": {
-      const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true, ...(m.worktree ? { worktree: { name: m.worktree } } : {}), ...(m.sessionId ? { sessionId: m.sessionId } : {}), ...(m.harness ? { harness: m.harness } : {}), ...(m.settings ? { settings: m.settings, ...(m.defaulted ? { defaulted: true as const } : {}) } : {}), ...(m.withheld ? { withheld: true as const } : {}) }));
+      const s2 = withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, requested: true, ...(m.worktree ? { worktree: { name: m.worktree } } : {}), ...(m.sessionId ? { sessionId: m.sessionId } : {}), ...(m.harness ? { harness: m.harness } : {}), ...(m.settings ? { settings: m.settings, ...(m.defaulted ? { defaulted: true as const } : {}) } : {}), ...(m.withheld ? { withheld: true as const } : {}), ...(m.outside ? { outside: true as const } : {}) }));
       return { ...s2, fileRoot: omit(s.fileRoot, m.workspaceId), packTab: omit(s.packTab, m.workspaceId), workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId ? { ...w, activeChat: m.chatId } : w)) };
     }
     case "local.chats.restore": {
       // 끊겼다 붙은 채팅과 같은 모양(requested·stale)으로 두면 reopenChats가 sessionId로 이어 열고 서버가 지난 대화를 보낸다.
       const s2 = m.list.reduce(
-        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}), ...(c.settings ? { settings: c.settings, chosen: true as const } : {}), ...(c.talked ? { talked: true as const } : {}), ...(c.withheld ? { withheld: true as const } : {}), ...(blankChat(c) ? { blank: true as const } : {}), ...(c.title ? { title: c.title } : {}), ...(c.harness ? { harness: c.harness } : {}), ...(c.term && c.sessionId ? { term: { id: c.term } } : {}) })),
+        (acc, c) => withChat(acc, m.workspaceId, c.id, (x) => ({ ...x, requested: true, stale: true as const, ...(c.sessionId ? { sessionId: c.sessionId } : {}), ...(c.worktree ? { worktree: { name: c.worktree } } : {}), ...(c.settings ? { settings: c.settings, chosen: true as const } : {}), ...(c.talked ? { talked: true as const } : {}), ...(c.withheld ? { withheld: true as const } : {}), ...(c.outside ? { outside: true as const } : {}), ...(blankChat(c) ? { blank: true as const } : {}), ...(c.title ? { title: c.title } : {}), ...(c.harness ? { harness: c.harness } : {}), ...(c.term && c.sessionId ? { term: { id: c.term } } : {}) })),
         s,
       );
       return { ...s2, workspaces: s2.workspaces.map((w) => (w.id === m.workspaceId && w.chats.includes(m.active) ? { ...w, activeChat: m.active } : w)) };
@@ -1249,7 +1260,8 @@ interface Actions {
   /** worktree: 저장소의 새 git worktree(가지 gaon/<이름>)에서 연다. */
   /** worktree: true면 새 이름으로, 문자열이면 그 이름의 worktree를 다시 써서 연다. */
   /** branch: worktree를 새 가지 대신 이 가지로 만든다(worktree 이름과 같이). */
-  newChat(opts?: { worktree?: boolean | string; harness?: string; branch?: string; base?: string; label?: string; untrusted?: boolean }): void;
+  /** 연 채팅 id를 돌려준다(못 열면 undefined). outside: 업무 앱에서 가져온 글을 넣을 채팅. */
+  newChat(opts?: { worktree?: boolean | string; harness?: string; branch?: string; base?: string; label?: string; untrusted?: boolean; outside?: boolean }): string | undefined;
   /** 이 채팅(기본은 활성 채팅)의 대화를 갈라 새 탭으로 연다. Claude 채팅만. */
   forkChat(chatId?: string): void;
   /** 채팅 탭을 같은 세션의 Claude 터미널로 본다. Claude 채팅만. */
@@ -1410,6 +1422,8 @@ interface Actions {
   fillChat(workspaceId: string, chatId: string, text: string, image?: Attachment): string | undefined;
   takeComposerImages(key: string): void;
   takeComposerFor(key: string): void;
+  fillGoal(workspaceId: string, chatId: string, text: string): void;
+  takeGoalFor(key: string): void;
   /** 파일·diff에서 고른 코드를 활성 채팅 입력창에 붙이고 그 채팅 탭을 보여 준다(⌘L). */
   quoteToChat(text: string): void;
   getData(source: string): void;
@@ -1659,9 +1673,10 @@ export const useStore = create<State & Actions>((set, get) => {
       const chatId = `c${++chatSeq}`;
       // chatId는 실행마다 c1부터 다시 세므로, 지난 실행의 worktree를 엉뚱하게 이어 쓰지 않게 이름은 따로 무작위로 만든다.
       const worktree = typeof opts?.worktree === "string" ? opts.worktree : opts?.worktree ? crypto.randomUUID().slice(0, 8) : undefined;
-      const untrusted = !!(opts?.branch || opts?.base || opts?.untrusted);
-      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, harness, settings: defaultSettings(harness, { untrusted }), defaulted: true, ...(untrusted && bypassByDefault(harness) ? { withheld: true } : {}), ...(worktree ? { worktree } : {}) });
+      const untrusted = !!(opts?.branch || opts?.base || opts?.untrusted || opts?.outside);
+      dispatch({ type: "local.chat.new", workspaceId: w.id, chatId, harness, settings: defaultSettings(harness, { untrusted }), defaulted: true, ...(untrusted && bypassByDefault(harness) ? { withheld: true } : {}), ...(opts?.outside ? { outside: true } : {}), ...(worktree ? { worktree } : {}) });
       socket?.send({ type: "chat.open", harness, workspaceId: w.id, chatId, ...(worktree ? { worktree, ...(opts?.branch ? { branch: opts.branch } : {}), ...(opts?.base ? { base: opts.base } : {}), ...(opts?.label ? { label: opts.label } : {}) } : {}) });
+      return chatId;
     },
     forkChat(chatId) {
       const w = activeWorkspaceView(get());
@@ -2112,6 +2127,8 @@ export const useStore = create<State & Actions>((set, get) => {
     },
     takeComposerImages: (key) => dispatch({ type: "local.composerImages.taken", key }),
     takeComposerFor: (key) => dispatch({ type: "local.composerFor.taken", key }),
+    fillGoal: (workspaceId, chatId, text) => dispatch({ type: "local.goalFor", key: chatKey(workspaceId, chatId), text }),
+    takeGoalFor: (key) => dispatch({ type: "local.goalFor.taken", key }),
     quoteToChat(text) {
       const w = activeWorkspaceView(get());
       if (!w) return;

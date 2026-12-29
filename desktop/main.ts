@@ -8,6 +8,8 @@ import { closeHandler, closeWarning, quitAfter, type Unfinished } from "./closeG
 import { menuTemplate } from "./menu";
 import { applyZoom, interceptZoomKeys, type ZoomDir } from "./zoom";
 import { registerInspect } from "./inspect";
+import { registerHandoff } from "./handoff";
+import { APPS_PARTITION } from "../shared/webApps";
 import { registerPageLog } from "./pageLog";
 import { fitPng } from "./capture";
 import { registerDockIcon } from "./dockIcon";
@@ -116,6 +118,15 @@ async function createWindow() {
   guardWebviews({ app, win, session, openExternal: (url) => shell.openExternal(url) });
   // 브라우저 칸의 "요소 고르기". 이 창의 브라우저 칸 webview만 읽는다.
   registerInspect(ipcMain, { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id), fit: fitPng(nativeImage), files: createPickFiles(path.join(app.getPath("home"), BRAND.settingsDir, "tmp", "inspect")) });
+  // 업무 앱 화면의 "AI에게 맡기기". 사용자가 고른 요소·글만 이 창에 보낸다. guardWebviews 뒤에 건다(web-contents-created).
+  registerHandoff(ipcMain, {
+    app,
+    host: () => win.webContents,
+    appsSession: () => session.fromPartition(APPS_PARTITION),
+    fromId: (id) => webContents.fromId(id),
+    popup: (items) => Menu.buildFromTemplate(items).popup({ window: win }),
+    send: (channel, id, reply) => !win.isDestroyed() && win.webContents.send(channel, id, reply),
+  });
   // 브라우저 칸의 콘솔 오류·실패한 요청. 화면에는 수를 알리고, 내용은 누를 때 고르기와 같은 검사를 거쳐 준다.
   registerPageLog(ipcMain, win.webContents, session.fromPartition(LOCAL_PARTITION), { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id), send: (id, counts) => !win.isDestroyed() && win.webContents.send("gaon:pagelog", id, counts) });
   await win.loadFile(path.join(root, "dist/web/index.html"), { hash: `port=${server.port}&token=${server.token}` });

@@ -7,7 +7,8 @@ import { ranWithoutCost } from "./cost";
 import { LIMIT_REASON } from "./limitResume";
 import { currentRun, isLastStage, MAX_BATON } from "./relay";
 
-export type Decision = { note: string } & (
+/** workdir: 작업이 이뤄진 다른 worktree의 절대 경로. */
+export type Decision = { note: string; workdir?: string } & (
   | { action: "instruct"; text: string }
   | { action: "done"; evidence: string }
   | { action: "ask_user"; question: string }
@@ -95,7 +96,9 @@ export function judgePrompt({ goal, lastReply, diffStat, pending, userNotes, rul
     `\n## 작업 채팅의 마지막 답\n${data(tail(lastReply) || "(없음)")}`,
     diffStat ? `\n## 작업 폴더의 변경(git)\n${data(diffStat)}` : "",
     pending ? `\n## 대기 중인 요청\n${pending.tool}\n${data(inputText(pending.input).slice(0, MAX_INPUT_CHARS))}` : "",
+    goal.workDir ? `\n## 완료 검사를 돌릴 폴더\n${defang(goal.workDir)}` : "",
     `\n${ask}`,
+    pending ? "" : "작업 채팅이 작업 폴더가 아닌 다른 git worktree에서 고쳤다고 하면 next·back·done의 workdir에 그 절대 경로를 적으세요. 완료 검사를 거기서 돌립니다.",
   ].join("\n");
 }
 
@@ -107,6 +110,7 @@ const shape = {
   question: z.string().optional(),
   answers: z.record(z.string(), z.string()).optional(),
   allow: z.boolean().optional(),
+  workdir: z.string().optional(),
   note: z.string(),
 };
 
@@ -114,13 +118,15 @@ export function parseDecision(args: unknown): Decision | undefined {
   const r = z.object(shape).safeParse(args);
   if (!r.success || !r.data.note.trim()) return undefined;
   const { action, note, text, evidence, question, answers, allow, baton } = r.data;
+  const workdir = r.data.workdir?.trim();
+  const at = workdir ? { workdir } : {};
   if (action === "next" || action === "back") {
     if (!baton) return undefined;
     const written = [["정한 것", baton.decided], ["바꾼 파일", baton.files], ["남은 일", baton.remaining], ["하지 말 것", baton.avoid]].map(([title, body]) => `### ${title}\n${body!.trim() || "(없음)"}`).join("\n\n");
-    return written.length <= MAX_BATON ? { action, baton: written, note } : undefined;
+    return written.length <= MAX_BATON ? { action, baton: written, note, ...at } : undefined;
   }
   if (action === "instruct") return text?.trim() ? { action, text, note } : undefined;
-  if (action === "done") return evidence?.trim() ? { action, evidence, note } : undefined;
+  if (action === "done") return evidence?.trim() ? { action, evidence, note, ...at } : undefined;
   if (action === "ask_user") return question?.trim() ? { action, question, note } : undefined;
   if (action === "answer") return answers && Object.keys(answers).length ? { action, answers, note } : undefined;
   return allow === undefined ? undefined : { action, allow, note };

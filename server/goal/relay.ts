@@ -45,8 +45,9 @@ export function stageBrief(goal: Goal): string {
     "이 목표는 여러 단계를 새 대화가 이어받아 진행합니다. 앞 단계의 대화는 볼 수 없으니 아래 글과 작업 폴더를 보고 이어 가세요.",
     `\n## 목표\n${goal.text}`,
     goal.added?.length ? `\n## 덧붙인 목표(위 목표와 함께 모두 이뤄야 합니다)\n${goal.added.map((a) => `- ${a}`).join("\n")}` : "",
+    goal.workDir ? `\n## 작업하는 폴더\n${goal.workDir} (git worktree). 파일 수정과 검사는 이 폴더에서 합니다.` : "",
     run.baton ? `\n## 앞 단계가 넘긴 바통\n${run.baton}` : "",
-    `\n## 이번에 할 일\n단계 구성: ${names}\n지금은 "${relay.stages[relay.current]!.name}" 단계${run.round > 1 ? `(${run.round}회차)` : ""}입니다. 이 단계의 일만 하고, 끝나면 무엇을 했고 무엇이 남았는지 알려 주세요.`,
+    `\n## 이번에 할 일\n단계 구성: ${names}\n지금은 "${relay.stages[relay.current]!.name}" 단계${run.round > 1 ? `(${run.round}회차)` : ""}입니다. 이 단계의 일만 하고, 끝나면 무엇을 했고 무엇이 남았는지 알려 주세요. 다른 git worktree에서 고쳤으면 그 절대 경로도 알려 주세요.`,
   ]
     .filter(Boolean)
     .join("\n");

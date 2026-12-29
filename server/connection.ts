@@ -23,6 +23,7 @@ import { createMarkdown } from "./files/create";
 import { appStats } from "./stats";
 import { gitDiff, gitDiffAll, gitImageDiff, gitStatus, root as gitRoot } from "./git/status";
 import { changeSummary } from "./goal/changes";
+import { worktreeOf } from "./goal/workDir";
 import type { Judge } from "./goal/judge";
 import { checkStages, currentRun } from "./goal/relay";
 import { RuleStore } from "./goal/rules";
@@ -334,6 +335,7 @@ export class Connection {
           return opened;
         },
         diffStat: changeSummary,
+        workDir: worktreeOf,
         verify: (cwd, command, signal) => runCheck(cwd, command, undefined, undefined, signal),
         // 리셋 시각은 Claude만 안다. 비서 판단은 늘 Claude지만 작업 턴은 채팅의 에이전트를 본다.
         usage: async (goal, from) => {

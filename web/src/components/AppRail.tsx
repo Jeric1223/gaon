@@ -10,6 +10,8 @@ import { appUrl, useWebApps, type AppDef, type AppId } from "../webApps";
 
 const ICONS: Record<string, typeof Globe> = { jira: SquareKanban, bitbucket: GitPullRequest, confluence: BookOpen, chat: MessageCircle, music: Music, web: Globe };
 const CLOSE_MS = 250;
+/** 레일의 앱 아이콘을 끌어 순서를 바꾼다. */
+const APP_DRAG_TYPE = "application/x-gaon-app";
 
 /** 사이트 아이콘. 아직 모르거나 읽지 못하면 정해진 그림, 추가한 앱은 이름 첫 글자. */
 function AppIcon({ app }: { app: AppDef }) {
@@ -39,7 +41,21 @@ export function AppRail({ pressedClass }: { pressedClass: string }) {
   return (
     <>
       {apps.filter((a) => !list.unpinned.includes(a.id)).map((a) => (
-        <Button key={a.id} variant="muted-field-icon" size="icon-sm" className={pressedClass} tooltip={a.name} aria-label={a.name} aria-pressed={active === a.id && !chiefOpen} onClick={() => toggle(a.id)}>
+        <Button
+          key={a.id}
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.setData(APP_DRAG_TYPE, a.id);
+            e.dataTransfer.effectAllowed = "move";
+          }}
+          onDragOver={(e) => e.dataTransfer.types.includes(APP_DRAG_TYPE) && e.preventDefault()}
+          onDrop={(e) => {
+            const id = e.dataTransfer.getData(APP_DRAG_TYPE);
+            if (!id) return;
+            e.preventDefault();
+            list.move(id, a.id);
+          }}
+          variant="muted-field-icon" size="icon-sm" className={pressedClass} tooltip={a.name} aria-label={a.name} aria-pressed={active === a.id && !chiefOpen} onClick={() => toggle(a.id)}>
           <AppIcon app={a} />
         </Button>
       ))}

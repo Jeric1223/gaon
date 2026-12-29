@@ -3,7 +3,7 @@ import { allApps, openPreloads, useAppList } from "./appList";
 import { useWebApps } from "./webApps";
 
 beforeEach(() => {
-  useAppList.setState({ custom: [], names: {}, unpinned: [], hidden: [], icons: {}, preload: [] });
+  useAppList.setState({ custom: [], names: {}, unpinned: [], hidden: [], icons: {}, preload: [], order: [] });
   useWebApps.setState({ urls: {}, active: null, opened: [], nav: {} });
 });
 const names = () => allApps(useAppList.getState()).map((a) => a.name);
@@ -50,4 +50,16 @@ test("미리 열기로 한 앱은 보이지 않게 만들고, 숨긴 앱은 만�
   setHidden("music", true);
   openPreloads();
   expect(useWebApps.getState()).toMatchObject({ active: null, opened: ["chat"] });
+});
+
+test("끌어 옮긴 순서를 기억하고, 새 앱은 끝에 온다", () => {
+  const { move, add } = useAppList.getState();
+  move("music", "jira");
+  expect(names()).toEqual(["유튜브 뮤직", "지라", "빗버킷", "컨플루언스", "구글 챗", "웹"]);
+  move("music", "confluence");
+  expect(names()).toEqual(["지라", "빗버킷", "컨플루언스", "유튜브 뮤직", "구글 챗", "웹"]);
+  move("music", "music");
+  move("music", "없는 앱");
+  add("동담", "https://aws.example/");
+  expect(names().slice(3)).toEqual(["유튜브 뮤직", "구글 챗", "웹", "동담"]);
 });

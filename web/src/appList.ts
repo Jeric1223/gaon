@@ -21,6 +21,10 @@ interface AppList {
   icons: Record<AppId, string>;
   /** 가온을 켤 때 뒤에서 미리 열어 알림을 받는 앱. */
   preload: AppId[];
+  /** 사용자가 바꾼 순서. 여기 없는 앱은 원래 순서대로 뒤에 온다. */
+  order: AppId[];
+  /** id를 target 자리로 옮긴다. 아래로 옮기면 target 뒤, 위로 옮기면 target 앞에 놓인다. */
+  move(id: AppId, target: AppId): void;
   add(name: string, url: string): AppId;
   edit(id: AppId, name: string, url?: string): void;
   remove(id: AppId): void;
@@ -49,6 +53,16 @@ export const useAppList = create<AppList>()(
       hidden: [],
       icons: {},
       preload: [],
+      order: [],
+      move: (id, target) => {
+        const ids = allApps(get()).map((a) => a.id);
+        const from = ids.indexOf(id);
+        const to = ids.indexOf(target);
+        if (from === -1 || to === -1 || from === to) return;
+        ids.splice(from, 1);
+        ids.splice(to, 0, id);
+        set({ order: ids });
+      },
       add: (name, url) => {
         const id = `u-${crypto.randomUUID().slice(0, 8)}`;
         set((s) => ({ custom: [...s.custom, { id, name: name.trim().slice(0, NAME_MAX), url }] }));
@@ -87,9 +101,10 @@ export const useAppList = create<AppList>()(
   ),
 );
 
-/** 정해진 앱(바꾼 이름)과 추가한 앱. 숨긴 것도 든다. */
-export function allApps({ custom, names }: Pick<AppList, "custom" | "names">): AppDef[] {
-  return [...APPS.map((a) => (names[a.id] ? { ...a, name: names[a.id]! } : a)), ...custom.map((c) => ({ id: c.id, name: c.name, home: c.url }))];
+/** 정해진 앱(바꾼 이름)과 추가한 앱을 사용자가 정한 순서로. 숨긴 것도 든다. */
+export function allApps({ custom, names, order }: Pick<AppList, "custom" | "names" | "order">): AppDef[] {
+  const at = (a: AppDef) => (order.includes(a.id) ? order.indexOf(a.id) : order.length);
+  return [...APPS.map((a) => (names[a.id] ? { ...a, name: names[a.id]! } : a)), ...custom.map((c) => ({ id: c.id, name: c.name, home: c.url }))].sort((a, b) => at(a) - at(b));
 }
 
 /** 미리 열기로 한 앱의 화면을 만든다. 보여 주지는 않는다. */

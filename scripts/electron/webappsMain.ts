@@ -183,6 +183,8 @@ async function check(): Promise<void> {
         input.dispatchEvent(new Event("input", { bubbles: true }));
       })()`);
     await openMenu();
+    // 전역 버튼 스타일의 글자색(진한 배경용)이 이름에 남으면 안 보인다.
+    expect(await js<boolean>(`getComputedStyle(${menu}.querySelector('.app-row-name')).color === getComputedStyle(${menu}).color`), "앱 모음의 이름은 메뉴의 글자색");
     await press("앱 추가");
     await type("앱 이름", "동담");
     await type("앱 주소", "aws.example");

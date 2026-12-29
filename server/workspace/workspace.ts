@@ -6,6 +6,7 @@ import path from "node:path";
 import { BRAND } from "../../shared/brand";
 import type { LoadedPack, PackManifest } from "../../shared/pack";
 import { loadPack } from "../packs/loader";
+import { skillRisk } from "../packs/skillGuard";
 import { listSkills, parseSkill } from "../skills/store";
 
 export interface Workspace {
@@ -134,12 +135,13 @@ async function walk(root: string, rel: string, links: string[]): Promise<Entry[]
   return out;
 }
 
-/** 템플릿이 넣으면 승인 없이 명령이 돌거나 권한이 늘어나는 곳(.claude 설정·훅, MCP 설정, git, 가온 설정). .claude는 skills만 받는다. */
+/** 팩이 넣으면 승인 없이 명령이 돌거나 권한이 늘어나는 곳(.claude 설정·훅, 플러그인, MCP 설정, git, 가온 설정). .claude는 skills만 받는다. */
 function isGuardedPath(rel: string): boolean {
   const segs = rel.toLowerCase().split("/");
   return (
     segs[0] === BRAND.settingsDir ||
-    segs.some((s, i) => s === ".git" || s === ".codex" || s === ".mcp.json" || (s === ".claude" && i + 1 < segs.length && segs[i + 1] !== "skills"))
+    segs.at(-2) === "agents" && segs.at(-1) === "openai.yaml" ||
+    segs.some((s, i) => [".git", ".codex", ".mcp.json", ".claude-plugin"].includes(s) || (s === ".claude" && i + 1 < segs.length && segs[i + 1] !== "skills"))
   );
 }
 
@@ -157,8 +159,15 @@ async function scanPack(pack: LoadedPack): Promise<{ parts: Entry[]; templates: 
     }
   }
   if (links.length) throw new Error(`팩에 링크가 있어 복사할 수 없습니다: ${[...new Set(links)].join(", ")}`);
-  const guarded = templates.filter((e) => isGuardedPath(e.to));
-  if (guarded.length) throw new Error(`팩 템플릿이 설정 파일을 넣으려 해서 복사할 수 없습니다: ${guarded.map((e) => e.to).join(", ")}`);
+  // skills/는 .claude/skills/에 들어가므로 템플릿과 같이 본다.
+  const installed = [...templates, ...parts.filter((e) => e.to.startsWith("skills/"))];
+  const guarded = installed.filter((e) => isGuardedPath(e.to));
+  if (guarded.length) throw new Error(`팩이 설정 파일을 넣으려 해서 복사할 수 없습니다: ${guarded.map((e) => e.to).join(", ")}`);
+  for (const e of installed) {
+    if (e.dir || path.posix.basename(e.to).toLowerCase() !== "skill.md") continue;
+    const risk = skillRisk(await readFile(e.from, "utf8"));
+    if (risk) throw new Error(`승인 없이 권한이나 명령이 생길 수 있는 스킬이라 복사할 수 없습니다: ${e.to} (${risk})`);
+  }
   return { parts, templates };
 }
 

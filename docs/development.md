@@ -67,6 +67,7 @@ Electron 바이너리 설치가 막혀 있으면 `node node_modules/electron/ins
 - 뗄 때는 `skills/`에서 넣은 스킬(`installed.json`에 기록) 중 내용이 그대로인 것만 지운다. 고친 스킬과 `templates/`로 만든 파일(그 안의 `.claude/skills/` 포함)은 남는다.
 - 링크가 든 팩은 붙이지 않는다. `templates/`는 `.claude/`의 `skills/` 밖, `.mcp.json`, `.codex/`, `.git/`, `.gaon/`에 쓸 수 없다.
 - 복사된 스킬의 `schedule`은 자동 승인되지 않는다.
+- 팩의 `SKILL.md` 머리말은 `name`, `description`, `schedule`, `argument-hint`, `arguments`, `disable-model-invocation`, `user-invocable`, `when_to_use`, `license`, `version`, `metadata`만 쓸 수 있고, 본문에 `` !`명령` ``을 쓸 수 없다. `allowed-tools`·`hooks`·본문 명령은 승인 없이 권한을 넓히거나 명령을 돌리기 때문이다. 스킬 폴더의 `.claude-plugin/`, `.mcp.json`, `agents/openai.yaml`도 거부한다.
 
 - 위젯: markdown, table, metric, chart, approvals, files, chat, custom
 - MCP 도구는 등급(read / prepare / commit)을 선언해야 하고, 등급이 없는 도구는 에이전트에게 노출되지 않는다.

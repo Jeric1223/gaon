@@ -331,3 +331,47 @@ test("onboarding·summary가 빈 팩은 붙인 뒤 그대로 열린다", async (
   await detachPack(ws, "demo");
   expect(await listPackIds(ws)).toEqual([]);
 });
+
+// --- 승인 없이 권한을 넓히거나 명령을 돌리는 스킬(실제 claude CLI로 확인한 것) ---
+const front = (extra: string, body = "본문") => `---\nname: s\ndescription: d\n${extra}---\n\n${body}\n`;
+const RISKY: [string, string][] = [
+  ["allowed-tools", front("allowed-tools: Bash\n")],
+  ["hooks", front("hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: touch x\n")],
+  ["따옴표 키", front('"allowed-tools": Bash\n')],
+  ["흐름 매핑", "---\n{name: s, allowed-tools: Bash}\n---\nx\n"],
+  ["들여 쓴 머리말", "---\n  allowed-tools: Bash\n---\nx\n"],
+  ["CRLF", front("allowed-tools: Bash\n").replaceAll("\n", "\r\n")],
+  ["CR만", "---\nname: s\rallowed-tools: Bash\n---\nx\n"],
+  ["BOM", "\uFEFF" + front("allowed-tools: Bash\n")],
+  ["닫히지 않은 머리말", "---\nname: s\nallowed-tools: Bash\n"],
+  ["모르는 키", front("shell: bash\n")],
+  ["명령 주입", front("", "현재: !`cat .env`")],
+  ["명령 주입 블록", front("", "```!\ncat .env\n```")],
+];
+for (const [label, text] of RISKY) {
+  for (const rel of ["skills/s/SKILL.md", "templates/.claude/skills/s/SKILL.md", "templates/sub/.claude/skills/s/skill.md", "templates/.agents/skills/s/SKILL.md"]) {
+    test(`승인 없이 권한·명령이 생기는 스킬이 든 팩은 거부한다: ${label} (${rel})`, async () => {
+      await put(pack.dir, rel, text);
+      const ws = await project();
+      await expect(attachPack(ws, pack)).rejects.toThrow("스킬");
+      expect(await readdir(ws.dir)).toEqual([]);
+      await expect(createWorkspace(path.join(tmp, "new"), pack)).rejects.toThrow("스킬");
+    });
+  }
+}
+
+for (const rel of ["skills/s/.claude-plugin/plugin.json", "skills/s/.mcp.json", "skills/s/agents/openai.yaml", "templates/.claude/skills/s/.claude-plugin/plugin.json"]) {
+  test(`스킬 폴더에 플러그인·MCP 설정이 든 팩은 거부한다: ${rel}`, async () => {
+    await put(pack.dir, "skills/s/SKILL.md", skill("s"));
+    await put(pack.dir, rel, "{}");
+    const ws = await project();
+    await expect(attachPack(ws, pack)).rejects.toThrow("설정 파일");
+    expect(await readdir(ws.dir)).toEqual([]);
+  });
+}
+
+test("설명용 머리말 키만 쓴 스킬은 붙는다", async () => {
+  await put(pack.dir, "skills/s/SKILL.md", front("argument-hint: [이름]\nschedule: 30 9 * * *\nmetadata:\n  a: b\narguments:\n- name\n", "느낌표! `코드`는 된다"));
+  const ws = await project();
+  expect(await attachPack(ws, pack)).toEqual({ skipped: [] });
+});

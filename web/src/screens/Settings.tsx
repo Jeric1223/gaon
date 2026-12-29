@@ -12,6 +12,7 @@ import { type ThemePref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
 import { CHAT_ICON_OPACITY, CHAT_ICON_SIZE, type ChatIcon, useShellUi } from "../shellUi";
 import { useChatDefaults } from "../chatDefaults";
+import { WorkModeSettings } from "../components/WorkModeSettings";
 import { chatHarnesses } from "../harness";
 import { PERMISSION_LABEL, SessionControls } from "../components/SessionControls";
 import { QrCode } from "../components/QrCode";
@@ -122,6 +123,9 @@ function AgentSection() {
       <Group title="새 채팅 기본값">
         {chatHarnesses(harnesses).filter((h) => h.installed).map((h) => <DefaultsRow key={h.id} id={h.id} label={h.label} />)}
       </Group>
+      <Group title="작업 모드">
+        {chatHarnesses(harnesses).filter((h) => h.installed).map((h) => <ModesRow key={h.id} id={h.id} label={h.label} />)}
+      </Group>
       <Group title="에이전트">
         {harnesses.map((h) => (
           <Row
@@ -153,11 +157,19 @@ const NO_SETTINGS = {};
 const CLAUDE_MODES = { models: [], permissionModes: Object.keys(PERMISSION_LABEL) as PermissionMode[] };
 const NO_OPTIONS = { models: [], permissionModes: [] };
 
+/** 모델 목록은 CLI가 주므로 이미 열린 그 하네스의 채팅에서 가져온다. */
+const useLiveOptions = (id: string) => useStore((s) => Object.values(s.chats).find((c) => (c.harness ?? s.harness) === id && c.options?.models.length)?.options);
+
+function ModesRow({ id, label }: { id: string; label: string }) {
+  const live = useLiveOptions(id);
+  return <WorkModeSettings harness={id} label={label} models={live?.models ?? NO_OPTIONS.models} />;
+}
+
 /** 하네스 하나의 새 채팅 기본값. 모델 목록은 CLI가 주므로 이미 열린 그 하네스의 채팅에서 가져온다. */
 function DefaultsRow({ id, label }: { id: string; label: string }) {
   const settings = useChatDefaults((s) => s.byHarness[id]) ?? NO_SETTINGS;
   const setDefaults = useChatDefaults((s) => s.setDefaults);
-  const live = useStore((s) => Object.values(s.chats).find((c) => (c.harness ?? s.harness) === id && c.options?.models.length)?.options);
+  const live = useLiveOptions(id);
   const options = live ?? (id === "claude" ? CLAUDE_MODES : NO_OPTIONS);
   return (
     <Row

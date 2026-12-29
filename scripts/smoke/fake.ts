@@ -143,7 +143,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
                   return { ...REWIND, ...(dryRun ? {} : { skippedLinks: found.left?.length ?? 0 }), filesChanged: files.map((name) => `${o.cwd}/${name}`) };
                 },
               }),
-          ...(opts.options ? { options: async () => ({ models: [{ id: "default", label: "기본", efforts: [] }, { id: "opus", label: "Opus", efforts: ["high"] }], permissionModes: ["default" as const, "acceptEdits" as const, "plan" as const, "bypassPermissions" as const] }), configure: () => {} } : {}),
+          ...(opts.options ? { options: async () => ({ models: [{ id: "default", label: "기본", efforts: [] }, { id: "opus", label: "Opus", efforts: ["low", "medium", "high"] }, { id: "sonnet", label: "Sonnet", efforts: ["low", "medium", "high"] }], permissionModes: ["default" as const, "acceptEdits" as const, "plan" as const, "bypassPermissions" as const] }), configure: () => {} } : {}),
           interrupt: async () => {},
           close: async () => {},
         };

@@ -26,6 +26,7 @@ import { FileMenu, SessionMenu, SlashMenu } from "../components/SlashMenu";
 import { latestTodos, parseQuestions } from "../tools";
 import { activeWorkspaceView, chatKey, selectChat, useStore } from "../store";
 import { currentModel, effortKey, stepEffort } from "../effort";
+import { modesOf, useWorkModes } from "../workModes";
 import { draftFor, recall, saveDraft } from "../promptHistory";
 import { activityLabel, elapsedLabel } from "../activity";
 import { usageView } from "../usage";
@@ -93,6 +94,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const notice = selectChat(s, chatId).notice ?? s.notice;
   // 탭마다 하네스가 다를 수 있다. 예전에 연 채팅은 기본 하네스.
   const harness = selectChat(s, chatId).harness ?? s.harness;
+  const modes = useWorkModes((st) => modesOf(st.byHarness, harness ?? ""));
   const w = activeWorkspaceView(s);
   const rewindChat = chatId ?? w?.activeChat ?? "";
   const rewindBlocked = w ? rewindBlock(s, w.id, rewindChat) : null;
@@ -562,7 +564,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
               <Target />
             </Button>
           )}
-          {options && <SessionControls options={options} settings={settings} onChange={(v) => configureChat(v, chatId)} />}
+          {options && <SessionControls options={options} settings={settings} modes={modes} onChange={(v) => configureChat(v, chatId)} />}
           <span className="spacer" />
           {harness === "claude" && sessionId && !streaming && (
             <Button variant="ghost" size="icon-sm" aria-label="여기서 갈라지기" tooltip="여기서 갈라지기: 지금까지의 대화를 이어받은 새 탭 (원래 채팅은 그대로)" onClick={() => s.forkChat(chatId)}>

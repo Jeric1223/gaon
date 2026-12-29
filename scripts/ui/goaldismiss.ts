@@ -74,6 +74,8 @@ async function split(page: Page, text: string): Promise<void> {
 /** /goal 상자의 지난 목표 기록을 펼쳐 닫은 것을 다시 연다. */
 async function fromHistory(page: Page, text: string): Promise<void> {
   if (!(await page.eval<boolean>(`!!${box}`))) await type(page, "/goal 기록 보기");
+  // 남은 금액은 서버의 답이 와야 나타나 기록을 밀어낸다. 그 전에 누르면 단추를 벗어난다.
+  await page.waitFor(`${box}?.textContent.includes('오늘 남은 금액')`, "남은 금액");
   const history = `document.querySelector('.composer details')`;
   await page.waitFor(history, "지난 목표 기록");
   if (!(await page.eval<boolean>(`${history}.open`))) await page.click(`${history}.querySelector('summary')`, "기록 펼치기");
@@ -165,7 +167,8 @@ export async function goaldismissCheck(run: Run): Promise<void> {
   await page.waitFor(`${squadBar}?.textContent.includes('셋째 분업')`, "분업 다시 열기");
   await cancelBox(page);
   await page.click(labelled(squadBar, "one 비교"), "one 비교");
-  await page.waitFor(`document.querySelector('.squad-compare')`, "비교 창", 20_000);
+  // 창이 열리며 움직이는 동안에는 누른 자리가 단추를 벗어난다.
+  await page.waitFor(`document.querySelector('.squad-compare') && document.querySelector('[role="dialog"]')?.getAnimations({ subtree: true }).every((a) => a.playState === 'finished')`, "비교 창", 20_000);
   expect(true, "기록에서 다시 연 분업은 비교·합치기를 할 수 있음");
   await page.click(button(`document.querySelector('.squad-compare')`, "닫기"), "비교 창 닫기");
   await page.waitFor(`!document.querySelector('.squad-compare') && !document.querySelector('[data-slot="dialog-overlay"]')`, "창 닫힘");

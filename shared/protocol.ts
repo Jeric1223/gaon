@@ -813,6 +813,10 @@ export interface Goal {
   maxUsd?: number;
   /** 비서가 done을 골라도 이 명령이 통과해야 끝난다. */
   verify?: string;
+  /** 작업이 cwd가 아닌 같은 저장소의 worktree에서 이뤄졌다. 완료 검사와 변경 요약은 여기서 본다. */
+  workDir?: string;
+  /** 직전 완료 검사에서 실패한 테스트 줄. 앞 단계를 다녀와도 같으면 멈춘다. */
+  lastFailed?: string;
   /** 예약 시작 시각(epoch ms). 그때까지 status는 scheduled. 앱이 꺼져 있으면 시작하지 않는다. */
   startAt?: number;
   /** 매일 같은 시각에 다시 예약한다. 완료했을 때만 이어진다. */

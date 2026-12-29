@@ -46,7 +46,7 @@ interface Props {
   squad?: Squad;
 }
 
-/** 채팅 위의 목표 카드: 상태·목표·지금 하는 일, 펼치면 목표 전문과 진행 타임라인. */
+/** 채팅 위의 목표 카드: 상태·목표·지금 하는 일, 펼치면 진행 타임라인과 목표 전문. */
 export function GoalBar({ goal, history = [], onAction, onReply, onRule, onAdd, squad }: Props) {
   // 믿지 않는 worktree의 답은 규칙으로 저장하지 않는다(서버도 거절한다).
   const learn = !goal.untrusted;
@@ -166,11 +166,6 @@ export function GoalBar({ goal, history = [], onAction, onReply, onRule, onAdd, 
       {open && (
         <div className="goal-detail">
           <section>
-            <h3>목표</h3>
-            <p>{goal.text}</p>
-            {goal.verify && <p className="goal-verify">완료 검사 <code>{goal.verify}</code></p>}
-          </section>
-          <section>
             <h3>진행 <small>최근 것부터</small></h3>
             {goal.log.length === 0 ? (
               <p className="goal-empty">비서가 첫 판단을 내리면 여기에 쌓입니다</p>
@@ -193,6 +188,11 @@ export function GoalBar({ goal, history = [], onAction, onReply, onRule, onAdd, 
                 }).reverse()}
               </ol>
             )}
+          </section>
+          <section>
+            <h3>목표</h3>
+            <p>{goal.text}</p>
+            {goal.verify && <p className="goal-verify">완료 검사 <code>{goal.verify}</code></p>}
           </section>
           <GoalHistory workspaceId={goal.workspaceId} goals={history} />
         </div>

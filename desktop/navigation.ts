@@ -26,6 +26,15 @@ export function canAttachWebview(src: string, partition?: string): boolean {
 
 type PermissionSession = Pick<Electron.Session, "setPermissionRequestHandler" | "setPermissionCheckHandler">;
 
+/** 알림을 허용하는 업무 앱 주소. 그 밖의 권한과 주소는 모두 거절한다. */
+const NOTIFY_ORIGINS: readonly string[] = ["https://chat.google.com"];
+
+export function allowAppNotifications(ses: PermissionSession): void {
+  const ok = (permission: unknown, url: unknown) => permission === "notifications" && typeof url === "string" && NOTIFY_ORIGINS.includes(URL.parse(url)?.origin ?? "");
+  ses.setPermissionRequestHandler((_wc, permission, cb, details) => cb(ok(permission, details?.requestingUrl)));
+  ses.setPermissionCheckHandler((_wc, permission, origin) => ok(permission, origin));
+}
+
 /** Electron은 권한(카메라·마이크·위치·알림 등)을 기본으로 허락한다. 브라우저 칸 세션은 모두 거절한다. */
 export function denyAllPermissions(ses: PermissionSession): void {
   ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));

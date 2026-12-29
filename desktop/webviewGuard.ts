@@ -2,7 +2,7 @@
 import type { App, BrowserWindow, Session, WebContents, WebPreferences } from "electron";
 import { isLocalDevUrl } from "../shared/localUrl";
 import { APP_OPEN, APPS_PARTITION, isHttps } from "../shared/webApps";
-import { LOCAL_PARTITION, WEBVIEW_PARTITIONS, blocksFrameNavigation, canAttachWebview, denyAllPermissions } from "./navigation";
+import { LOCAL_PARTITION, WEBVIEW_PARTITIONS, blocksFrameNavigation, canAttachWebview, allowAppNotifications, denyAllPermissions } from "./navigation";
 
 export const appWebPreferences = (preload: string): WebPreferences => ({
   contextIsolation: true,
@@ -58,7 +58,7 @@ export function guardWebviews({ app, win, session, openExternal }: GuardDeps): v
   // browser 위젯의 webview: https만 붙이고, 앱의 preload·Node 권한은 주지 않는다. 새 창은 기본 브라우저로 넘긴다.
   // 브라우저 칸(partition gaon-local)은 이 컴퓨터의 개발 서버만 붙이고, 위젯과 세션을 나눈다.
   denyAllPermissions(session.fromPartition(LOCAL_PARTITION));
-  denyAllPermissions(session.fromPartition(APPS_PARTITION));
+  allowAppNotifications(session.fromPartition(APPS_PARTITION));
   win.webContents.on("will-attach-webview", (e, webPreferences, params) => {
     // Electron은 여기서 바꾼 partition을 따르지 않으므로, 아는 이름이 아니면 붙이지 않는다.
     if (!WEBVIEW_PARTITIONS.includes(params.partition!) || !canAttachWebview(params.src!, params.partition)) return e.preventDefault();

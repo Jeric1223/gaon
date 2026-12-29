@@ -1,7 +1,7 @@
 // 업무 앱 화면. webview는 DOM에서 옮기면 페이지를 다시 읽으므로 Layout·설정 화면 밖에 한 번 두고,
 // 작업 칸의 빈 자리(WebAppsSlot)에 CSS로 겹쳐 놓는다. 숨길 때는 visibility만 바꿔 음악이 이어진다.
 import { createElement, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, Columns2, ExternalLink, GitPullRequest, Globe, Maximize2, MessageCircle, Music, Pencil, RotateCw, SquareKanban, SquareMousePointer, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Columns2, ExternalLink, Maximize2, Pencil, RotateCw, SquareMousePointer, X } from "lucide-react";
 import { APPS_PARTITION, isHttps } from "../../../shared/webApps";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -10,36 +10,13 @@ import { HandoffDialog } from "./HandoffDialog";
 import { useHandoff } from "../handoff";
 import { cn } from "@/lib/class-names";
 import { useStore } from "../store";
-import { APPS, appUrl, openInWeb, useWebApps, type AppDef, type AppId } from "../webApps";
+import { allApps, openPreloads, useAppList } from "../appList";
+import { appUrl, openInWeb, useWebApps, type AppDef } from "../webApps";
 
 /** Electron webview 요소의 쓰는 부분만. */
 type WebviewEl = HTMLElement & { src: string; goBack(): void; goForward(): void; reload(): void; canGoBack(): boolean; canGoForward(): boolean; getURL(): string; loadURL(url: string): Promise<void>; getWebContentsId(): number; focus(): void };
 
-const ICONS: Record<AppId, typeof Globe> = { jira: SquareKanban, bitbucket: GitPullRequest, confluence: BookOpen, chat: MessageCircle, music: Music, web: Globe };
 const desktop = () => typeof window.gaon?.webview === "boolean";
-
-export function WebAppsRail({ pressedClass }: { pressedClass: string }) {
-  const active = useWebApps((s) => s.active);
-  const chiefOpen = useStore((s) => s.chiefOpen);
-  const toggle = (id: AppId) => {
-    const s = useWebApps.getState();
-    if (s.active === id && !useStore.getState().chiefOpen) return s.close();
-    useStore.getState().showChief(false);
-    s.open(id);
-  };
-  return (
-    <>
-      {APPS.map((a) => {
-        const Icon = ICONS[a.id];
-        return (
-          <Button key={a.id} variant="muted-field-icon" size="icon-sm" className={pressedClass} tooltip={a.name} aria-label={a.name} aria-pressed={active === a.id && !chiefOpen} onClick={() => toggle(a.id)}>
-            <Icon size={16} />
-          </Button>
-        );
-      })}
-    </>
-  );
-}
 
 /** 작업 칸에서 앱 화면이 놓일 자리. 나란히 볼 때는 왼쪽 경계를 끌어 폭을 바꾼다. */
 export function WebAppsSlot() {
@@ -108,6 +85,11 @@ export function WebApps() {
     };
   }, [slot]);
   useEffect(() => window.gaon?.onAppOpen?.(openInWeb), []);
+  const list = useAppList();
+  const apps = allApps(list);
+  useEffect(() => {
+    if (desktop()) openPreloads();
+  }, []);
   if (!opened.length) return null;
   const visible = !!slot && !!active && !chiefOpen;
   return (
@@ -115,7 +97,8 @@ export function WebApps() {
     <HandoffDialog />
     <div className="web-apps" style={{ ...rect, visibility: visible ? "visible" : "hidden", pointerEvents: dragging ? "none" : undefined }}>
       {opened.map((id) => {
-        const app = APPS.find((a) => a.id === id)!;
+        const app = apps.find((a) => a.id === id);
+        if (!app) return null;
         return (
           // 안쪽에 visibility: visible을 적으면 바깥이 숨겨도 보인다. 고르지 않은 것만 숨긴다.
           <div key={id} className="web-app" data-app={id} style={id === active ? undefined : { visibility: "hidden" }}>
@@ -235,11 +218,15 @@ function AppView({ app, shown }: { app: AppDef; shown: boolean }) {
       if (isMainFrame && errorCode !== -3) setFailure({ reason: `페이지를 읽지 못했습니다 (${errorDescription || errorCode})`, url: validatedURL });
     };
     const gone = (e: Event) => setFailure({ reason: `페이지 프로세스가 끝났습니다 (${(e as Event & { details: { reason: string } }).details.reason})` });
+    const icon = (e: Event) => useAppList.getState().setIcon(app.id, (e as Event & { favicons: string[] }).favicons);
+    // "웹"은 보는 페이지마다 아이콘이 달라 기억하지 않는다.
+    if (app.id !== "web") el.addEventListener("page-favicon-updated", icon);
     el.addEventListener("did-navigate", sync);
     el.addEventListener("did-navigate-in-page", sync);
     el.addEventListener("did-fail-load", failed);
     el.addEventListener("render-process-gone", gone);
     return () => {
+      el.removeEventListener("page-favicon-updated", icon);
       el.removeEventListener("did-navigate", sync);
       el.removeEventListener("did-navigate-in-page", sync);
       el.removeEventListener("did-fail-load", failed);

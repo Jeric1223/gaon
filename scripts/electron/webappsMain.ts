@@ -313,6 +313,21 @@ async function check(): Promise<void> {
     await until("iframe 드래그 글 상자", () => js(`${body} === '틀 안의 글'`));
     expect(true, "다른 출처 iframe 안에서 드래그한 글도 맡김");
     await press("취소");
+
+    // 드래그한 글도 나머지 두 갈래로 채워진다.
+    const dragged = `'\\n회의는 3시입니다\\n'`;
+    for (const [label, filled] of [
+      ["그냥 묻기", `!document.querySelector('[aria-label="목표 모드"]') && ${composers}.some((v) => v.includes(${dragged}))`],
+      ["목표로 맡기기", `!!document.querySelector('.goal-start textarea')?.value.includes(${dragged})`],
+    ] as const) {
+      await until("상자 닫힘", async () => !(await js(`!!${dialog}`)));
+      if ((await style(".web-apps")) === "hidden") await rail("지라");
+      await dragAsk(jira, "#msg", "#msg");
+      await until("드래그 글 상자", () => js(`${body} === '회의는 3시입니다'`));
+      await press(label);
+      await until(`드래그 글 ${label}`, () => js(`!${dialog} && ${filled}`));
+      expect(await noSend(), `드래그한 글: ${label}로 채우고 보내지 않음`);
+    }
   }
   async function kept2(): Promise<boolean> {
     return (await run(chat, "window.__keep")) === 2;

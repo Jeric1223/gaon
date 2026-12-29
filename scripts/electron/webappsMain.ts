@@ -194,6 +194,19 @@ async function check(): Promise<void> {
     expect(true, "추가한 앱이 레일과 모음에 생기고 열림");
 
     await openMenu();
+    // 색을 정하지 않은 button은 채운 단추의 글자색을 받아 모음의 바탕에 묻힌다.
+    const themed = await js<boolean>(`(() => {
+      const root = document.documentElement;
+      const before = root.dataset.theme;
+      const same = ["light", "dark"].every((t) => {
+        root.dataset.theme = t;
+        const color = getComputedStyle(${menu}).color;
+        return [...${menu}.querySelectorAll("button.app-row-name")].every((b) => getComputedStyle(b).color === color);
+      });
+      root.dataset.theme = before;
+      return same;
+    })()`);
+    expect(themed, "앱 이름은 라이트·다크 모두 모음의 글자색으로 보임");
     await click('.app-menu [aria-label="동담 고정"]');
     await until("레일에서 빠짐", () => js(`!document.querySelector('.rail [aria-label="동담"]')`));
     await click('.app-menu [aria-label="동담 숨기기"]');

@@ -38,7 +38,7 @@ export function RelayMap({ goal, models, viewing, onView }: {
               <div className={`relay-card ${c.state}`} data-stage={c.stage.name} data-state={c.state}>
                 <button type="button" className="relay-open" disabled={!last} aria-pressed={c.runs.some((r) => r.index === viewing)} onClick={() => last && onView(last.index)}>
                   <span className="relay-name">{c.stage.name}{last && last.run.round > 1 && <small> {last.run.round}회차</small>}</span>
-                  <span className="relay-state"><Icon aria-hidden />{STAGE_STATE_LABEL[c.state]}</span>
+                  <span className="relay-state"><Icon aria-hidden className={c.state === "running" ? "animate-spin" : undefined} />{STAGE_STATE_LABEL[c.state]}</span>
                   <span className="relay-model">{model}{c.stage.effort && ` · ${EFFORT_LABEL[c.stage.effort] ?? c.stage.effort}`}</span>
                   {c.line && <span className="relay-line" title={c.line}>{c.line}</span>}
                   <span className="relay-meta">지시 {c.steps} · ${c.costUsd.toFixed(2)}</span>

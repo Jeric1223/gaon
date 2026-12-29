@@ -59,6 +59,7 @@ export async function relayCheck(run: Run): Promise<void> {
 
   await page.waitFor(`${state("계획")} === 'running'`, "첫 단계 진행 중", 10_000);
   expect(await page.eval<boolean>(`${state("구현")} === 'waiting' && ${card("계획")}.textContent.includes('진행 중') && ${open("구현")}.disabled`), "상태를 글로도 보이고 시작 전 단계는 누를 수 없음");
+  expect(await page.eval<boolean>(`getComputedStyle(${card("계획")}.querySelector('.relay-state svg')).animationName === 'spin' && getComputedStyle(${card("구현")}.querySelector('.relay-state svg')).animationName === 'none'`), "진행 중인 단계만 동그라미가 돈다");
   await page.click(open("계획"), "계획 카드");
   expect(await page.eval<boolean>(`document.querySelectorAll('.goal-card').length === 1`), "목표 카드는 하나");
   await page.waitFor(`${viewbar}?.textContent.includes('읽기 전용') && !${input}?.offsetParent`, "읽기 전용 보기");

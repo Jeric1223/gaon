@@ -6,7 +6,7 @@ import { registerOpenLogs } from "./logs";
 import { createActivity } from "./activity";
 import { closeHandler, closeWarning, quitAfter, type Unfinished } from "./closeGuard";
 import { menuTemplate } from "./menu";
-import { applyZoom, interceptZoomKeys, type ZoomDir } from "./zoom";
+import { interceptZoomKeys, zoomPointed, type ZoomDir } from "./zoom";
 import { registerInspect } from "./inspect";
 import { registerHandoff } from "./handoff";
 import { APPS_PARTITION } from "../shared/webApps";
@@ -73,7 +73,7 @@ async function createWindow() {
   const reload = async () => {
     if (await ask(closeWarning("reload", unfinished())!)) win.webContents.reload();
   };
-  const zoom = (dir: ZoomDir) => applyZoom(dir, win.webContents, webContents.getFocusedWebContents());
+  const zoom = (dir: ZoomDir) => void zoomPointed(dir, win.webContents, (id) => webContents.fromId(id), () => webContents.getFocusedWebContents());
   interceptZoomKeys(win.webContents, zoom);
   Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(() => void reload(), zoom)));
   // 목표가 돌고 있으면 창을 닫아도 앱은 계속 돈다. 독 아이콘을 누르면 다시 보인다.

@@ -3,6 +3,7 @@
 import { app, BrowserWindow, ipcMain, session, webContents, type WebContents } from "electron";
 import path from "node:path";
 import { registerHandoff } from "../../desktop/handoff";
+import { zoomPointed } from "../../desktop/zoom";
 import { appWebPreferences, guardWebviews } from "../../desktop/webviewGuard";
 import { APPS_PARTITION } from "../../shared/webApps";
 
@@ -137,6 +138,23 @@ async function check(): Promise<void> {
   })()`);
   await until("앱 둘을 나란히", sideBySide);
   expect(await kept(), "탭을 끌어 앱 둘을 나란히 놓고, 페이지는 다시 읽지 않음");
+  // 초점이 다른 칸의 앱에 남아 있어도 마우스를 올린 앱만 확대한다.
+  {
+    const center = (id: string) => js<{ x: number; y: number }>(`(() => { const r = document.querySelector('.web-app[data-app="${id}"] webview').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+    const zoom = () => zoomPointed("in", win.webContents, (id) => webContents.fromId(id), () => chat);
+    win.webContents.sendInputEvent({ type: "mouseMove", ...(await center("jira")) });
+    await sleep(200);
+    await zoom();
+    await until("올린 화면 확대", () => jira.getZoomLevel() === 0.5);
+    expect(chat.getZoomLevel() === 0, "초점이 다른 앱에 있어도 마우스를 올린 앱만 확대함");
+    jira.setZoomLevel(0);
+    win.webContents.sendInputEvent({ type: "mouseMove", x: 5, y: 5 });
+    await sleep(200);
+    await zoom();
+    await until("초점 화면 확대", () => chat.getZoomLevel() === 0.5);
+    expect(jira.getZoomLevel() === 0, "마우스가 앱 밖이면 초점이 있는 화면을 확대함");
+    chat.setZoomLevel(0);
+  }
   await click('[aria-label="지라 닫기"]');
   await until("탭 닫힘", async () => (await shownAs("jira")) === "hidden" && !(await js(`!!${tab("지라")}`)));
   await rail("지라");

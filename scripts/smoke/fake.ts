@@ -1,10 +1,11 @@
 // 모델을 부르지 않는 가짜 하네스와 세션 기록. 기록은 서버가 떠 있는 동안 메모리에만 둔다.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { ConnectionDeps } from "../../server/connection";
+import { stripIntro } from "../../server/history/claude";
 import type { TranscriptItem } from "../../shared/protocol";
 import { reply as perfReply } from "../perf/data";
 
@@ -42,6 +43,19 @@ function fakeRepo(cwd: string): void {
   git("remote", "add", "origin", bare);
   git("push", "-q", "origin", "main");
   git("commit", "-q", "--allow-empty", "-m", "local");
+}
+
+/** "[[make-tool]]": 첫 메시지의 안내문에 적힌 초안 폴더에 화면과 스킬이 있는 도구 하나를 쓴다. */
+function fakeTool(prompt: string): void {
+  const dir = /초안 폴더: (.+?)\/ \./.exec(prompt)?.[1];
+  if (!dir?.startsWith(homedir() + path.sep)) throw new Error("점검 폴더 밖에서는 파일을 만들지 않습니다");
+  const write = (rel: string, text: string) => {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), text);
+  };
+  write("widgets/hex.html", "<p style='color:var(--fg)'>16진수 계산기 화면</p>");
+  write("skills/hex/SKILL.md", "---\nname: hex\ndescription: 16진수를 바꾼다\n---\n\n16진수를 10진수로 바꾼다.\n");
+  write("tool.json", JSON.stringify({ title: "16진수 계산기", tabs: [{ id: "hex", title: "16진수 계산기", widgets: [{ type: "custom", entry: "widgets/hex.html", permissions: [] }] }] }));
 }
 
 export const REPLY = "결과는 다음과 같습니다.\n\n| 항목 | 값 |\n| --- | ---: |\n| 점검용행 | 42 |\n";
@@ -103,6 +117,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
                 ...(text.includes("[[rewind-fail]]") ? { fail: true as const } : {}),
               });
             if (text.includes("[[ship]]")) fakeRepo(o.cwd);
+            if (text.includes("[[make-tool]]")) fakeTool(text);
             items.push({ type: "user", text, ...(uuid ? { uuid } : {}) });
             if (uuid) yield { type: "checkpoint", uuid };
             // 접힌 도구 줄: 설명이 칩에 보이므로 명령은 펼쳐야 보인다을 남긴다.
@@ -159,7 +174,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
       // 실제 기록 읽기처럼 첫 메시지 앞의 가온 안내문(strip)을 뺀다.
       read: async (_cwd, id, strip) => {
         const items = sessions.get(id);
-        return items ? { items: items.map((it) => (it.type === "user" ? { ...it, text: it.text.replace(strip, "").trimStart() } : it)) } : null;
+        return items ? { items: items.map((it) => (it.type === "user" ? { ...it, text: stripIntro(it.text, strip).trimStart() } : it)) } : null;
       },
       has: async (_cwd, id) => sessions.has(id),
     },

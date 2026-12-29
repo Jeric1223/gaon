@@ -107,3 +107,8 @@ test("parseTranscript: 사용자가 보낸 글에만 uuid를 싣는다(도구 �
     { type: "user", text: "그림 설명", uuid: "u-2" },
   ]);
 });
+
+test("parseTranscript: 첫 메시지의 도구 안내와 팩 안내를 모두 걷어낸다", () => {
+  const first = line({ type: "user", message: { role: "user", content: "[안내]\n[도구 안내] a\n- b\n\n[팩 안내] c\n- d\n\n계산기 만들어 줘" } });
+  expect(parseTranscript(first, "[안내]\n").items).toEqual([{ type: "user", text: "계산기 만들어 줘" }]);
+});

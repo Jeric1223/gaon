@@ -64,6 +64,7 @@ export function PaneArea(actions: Actions) {
   const w = useStore(activeWorkspaceView);
   const revealed = useStore((s) => s.revealed);
   const packs = useStore(activePacks);
+  const packsLoaded = useStore((s) => (w ? !!s.packsLoaded[w.id] : false));
   const layout = usePanes((s) => (w ? s.layouts[w.id] : undefined));
   // 채팅 위젯만 있는 팩 탭은 채팅 탭과 겹치므로 목록에서 뺀다.
   const tabs = useMemo(() => packs.flatMap((pack) => pack.manifest.tabs.filter((t) => !t.widgets.every((x) => x.type === "chat")).map((tab) => ({ pack, tab }))), [packs]);
@@ -73,8 +74,11 @@ export function PaneArea(actions: Actions) {
 
   useEffect(() => {
     if (!w) return;
-    usePanes.getState().sync(w.id, chatIds, tabs.map((t): PaneTab => ({ kind: "pack", packId: t.pack.id, tabId: t.tab.id })), w.activeChat);
-  }, [w?.id, chatKeyList, packTabKeys]);
+    const known = tabs.map((t): PaneTab => ({ kind: "pack", packId: t.pack.id, tabId: t.tab.id }));
+    // 다시 켠 직후에는 팩이 아직 오지 않았다. 다 받기 전에는 저장해 둔 팩 탭을 지우지 않는다.
+    const kept = packsLoaded ? [] : Object.values(layout?.panes ?? {}).flatMap((p) => p.tabs.filter((t) => t.kind === "pack"));
+    usePanes.getState().sync(w.id, chatIds, [...known, ...kept], w.activeChat);
+  }, [w?.id, chatKeyList, packTabKeys, packsLoaded]);
 
   // 알림 등 다른 곳에서 활성 채팅이 바뀌면 그 채팅이 있는 칸으로 포커스를 옮긴다.
   // revealed는 활성 채팅이 그대로여도 앞에 있는 파일 탭 등을 넘기고 채팅을 보이게 한다.
@@ -646,7 +650,8 @@ function PackChips({ ctx, onPick }: { ctx: Ctx; onPick: (t: PaneTab) => void }) 
   const detachPack = useStore((s) => s.detachPack);
   const [removing, setRemoving] = useState<Ctx["packs"][number] | null>(null);
   const opened = (t: PaneTab) => Object.values(ctx.layout.panes).some((p) => p.tabs.some((x) => sameTab(x, t)));
-  const groups = ctx.packs.map((pack) => ({ pack, tabs: ctx.tabs.filter((x) => x.pack.id === pack.id) })).filter((g) => g.tabs.length > 0);
+  // 스킬·문서만 있는 팩도 보이고 뗄 수 있어야 한다.
+  const groups = ctx.packs.map((pack) => ({ pack, tabs: ctx.tabs.filter((x) => x.pack.id === pack.id) }));
   return (
     <>
       {groups.map(({ pack, tabs }) => (
@@ -663,6 +668,7 @@ function PackChips({ ctx, onPick }: { ctx: Ctx; onPick: (t: PaneTab) => void }) 
               const t: PaneTab = { kind: "pack", packId: pack.id, tabId: tab.id };
               return <DropdownMenuItem key={tab.id} onSelect={() => onPick(t)}>{tab.title}{opened(t) && <span className="ml-auto text-xs text-muted-foreground">열림</span>}</DropdownMenuItem>;
             })}
+            {tabs.length === 0 && <DropdownMenuItem disabled>열 화면이 없는 팩입니다</DropdownMenuItem>}
             <DropdownMenuSeparator />
             <DropdownMenuItem className="text-destructive" onSelect={() => setRemoving(pack)}>
               이 워크스페이스에서 제거
@@ -675,7 +681,7 @@ function PackChips({ ctx, onPick }: { ctx: Ctx; onPick: (t: PaneTab) => void }) 
           <DialogHeader>
             <DialogTitle>'{removing?.manifest.name}' 팩을 제거할까요?</DialogTitle>
             <DialogDescription>
-              이 워크스페이스의 <code>.gaon/packs/{removing?.id}/</code> 폴더가 지워지고 열린 팩 채팅이 닫힙니다.
+              이 워크스페이스의 <code>.gaon/packs/{removing?.id}/</code> 폴더가 지워집니다. 팩이 넣고 고치지 않은 스킬도 지워집니다.{removing?.manifest.mcp ? " 열린 채팅이 닫힙니다." : ""}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

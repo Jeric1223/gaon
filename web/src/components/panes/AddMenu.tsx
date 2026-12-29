@@ -122,7 +122,7 @@ export function AddMenu(props: Props) {
                 : sshHosts.map((h) => ({ id: `ssh:${h}`, label: h, mono: true, run: () => act(() => panes.openSsh(workspaceId, paneId, h)) })),
           },
           ...(sessions.length ? [{ id: "term-history", label: "지난 세션을 터미널로", icon: SquareTerminal, sub: sessions.map((x) => session(x, "term-session", () => panes.openTerm(workspaceId, paneId, x.id))) }] : []),
-          { id: "pack", label: "내 팩 만들기", icon: Package, run: () => act(props.onNewPack) },
+          { id: "pack", label: "도구 만들기", icon: Package, run: () => act(props.onNewPack) },
           { id: "skill", label: "스킬 만들기", icon: Wand2, run: () => act(props.onSkill) },
         ]),
   ];

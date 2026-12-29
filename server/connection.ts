@@ -2,7 +2,7 @@ import { listCommands } from "./commands/list";
 import { listDir, readSource } from "./data/source";
 import { listAllFiles, listTree, saveFile, viewFile } from "./files/view";
 import { listBrowseDir } from "./fs/browse";
-import { MAKER_INSTRUCTION, packInstruction } from "./maker/instruction";
+import { MAKER_INSTRUCTION, packInstruction, toolInstruction } from "./maker/instruction";
 import { parseMarkers } from "./maker/markers";
 import { writePack } from "./maker/packWriter";
 import { splitRefined } from "./goal/refine";
@@ -43,6 +43,7 @@ import { loadPack } from "./packs/loader";
 import { createPackReader, type Connect, type PackReader } from "./packs/reader";
 import { startRecords, type RecordClock } from "./packs/records";
 import { mcpFingerprint, packDiff, trustFingerprint, TrustStore } from "./packs/trust";
+import { discardDraft, draftDir, placeTool, readDraft, type ToolDraft } from "./packs/toolDraft";
 import { watchPack } from "./packs/watch";
 import { cronMatches } from "./skills/cron";
 import { listSkills, saveSkill, skillFingerprint, skillPrompt } from "./skills/store";
@@ -67,7 +68,7 @@ import type { Hub } from "./phone/hub";
 import type { PhoneService } from "./phone/service";
 import type { BotService } from "./bots/service";
 import { agentCommand, type Command, type SpawnPty, Terminals } from "./terminal/terminals";
-import { attachPack, createBlankPack, createWorkspace, detachPack, exportPack, listPackIds, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
+import { attachPack, createBlankPack, createWorkspace, detachPack, exportPack, installSkills, listPackIds, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
 
 import type { AccountStore } from "./accounts";
 import { LimitError, type GoalLimits } from "./chief/limits";
@@ -201,6 +202,8 @@ interface Chat {
   spend?: SpendLedger;
   busy: boolean;
   instructed: boolean;
+  /** 이번 응답을 사용자가 멈췄다. */
+  interrupted?: boolean;
   harness: string;
   /** 마지막으로 정한 설정. 폰이 모델만 바꿀 때 권한 모드를 그대로 두려고 기억한다. */
   settings: ChatSettings;
@@ -507,6 +510,8 @@ export class Connection {
   }
 
   /** 승인 기록의 키. 옛 기록(워크스페이스 키)은 읽기만 한다: 지문에 팩 id가 들어 있어 다른 팩에는 맞지 않는다. */
+  /** tool.choose를 보내고 답을 기다리는 초안(채팅별). */
+  private drafts = new Map<string, { cwd: string }>();
   private trustKey = (workspaceId: string, packId: string) => `${workspaceId}::${packId}`;
   /** 예약 스킬 승인 키. 팩 키와 겹치지 않게 접두사를 두고, 열 때마다 달라지는 workspaceId 대신 폴더 경로를 쓴다. */
   private skillKey = (wsDir: string, name: string) => `skill::${wsDir}::${name}`;
@@ -557,8 +562,8 @@ export class Connection {
   private async afterAttach(id: string, packId: string, manifest: PackManifest): Promise<void> {
     await this.trust.set(this.trustKey(id, packId), trustFingerprint(manifest));
     const open = this.workspaces.get(id)!;
-    // 게이트웨이·MCP가 바뀌므로 이 워크스페이스의 세션만 다시 열게 한다.
-    for (const chatId of [...open.chats.keys()]) await this.closeChat(id, chatId);
+    // MCP가 있으면 게이트웨이가 바뀌므로 이 워크스페이스의 세션만 다시 열게 한다.
+    if (manifest.mcp) for (const chatId of [...open.chats.keys()]) await this.closeChat(id, chatId);
     await this.reloadPack(id, open, packId);
     return this.watch(id, open, packId);
   }
@@ -594,7 +599,10 @@ export class Connection {
     let loaded = () => {};
     if (!known) w.loading = new Promise((r) => (loaded = r));
     this.send({ type: "workspace.ready", dir: ws.dir, workspaceId: ws.dir, ...(ws.dir === this.chatDir() ? { chat: true as const } : {}) });
-    if (known) return this.sendPack(ws.dir, w);
+    if (known) {
+      await this.sendPack(ws.dir, w);
+      return this.send({ type: "workspace.loaded", workspaceId: ws.dir });
+    }
     // 호스트의 연결은 팩을 붙이지 않는다.
     if (this.deps.headless) {
       w.loading = undefined;
@@ -608,6 +616,8 @@ export class Connection {
         await this.reloadPack(ws.dir, w, packId);
         await this.watch(ws.dir, w, packId);
       }
+      // 이 뒤로 목록에 없는 팩의 탭은 화면이 지워도 된다.
+      this.send({ type: "workspace.loaded", workspaceId: ws.dir });
     } finally {
       w.loading = undefined;
       loaded();
@@ -649,9 +659,11 @@ export class Connection {
       return;
     }
     const fingerprint = trustFingerprint(next.manifest);
-    if (fingerprint !== (await this.trusted(id, packId))) {
+    const approved = await this.trusted(id, packId);
+    if (fingerprint !== approved) {
       slot.pending = next;
-      this.send({ type: "pack.confirm", workspaceId: id, packId, fingerprint, diff: packDiff(slot.pack?.manifest, next.manifest) });
+      const fresh = !slot.pack && approved === undefined ? { fresh: next.manifest.name } : {};
+      this.send({ type: "pack.confirm", workspaceId: id, packId, fingerprint, diff: packDiff(slot.pack?.manifest, next.manifest), ...fresh });
       return;
     }
     const reset = !!slot.pack && mcpFingerprint(slot.pack.manifest) !== mcpFingerprint(next.manifest);
@@ -666,9 +678,12 @@ export class Connection {
     slot.pack = pack;
     if (!prev || mcpFingerprint(prev.manifest) !== mcpFingerprint(pack.manifest)) await this.dropReader(slot);
     this.restartRecords(id, w, slot);
-    // 처음 반영되는 팩도 채팅의 도구 구성이 바뀌므로 닫는다(다른 팩이 이미 붙은 채팅에 새 팩이 끼어든다).
-    if (reset || !prev) for (const chatId of [...w.chats.keys()]) await this.closeChat(id, chatId);
-    this.send({ type: "pack", workspaceId: id, packId, manifest: pack.manifest, ...(reset ? { reset: true as const } : {}), ...(w.loading ? { opened: true as const } : {}) });
+    // MCP가 있는 팩이 새로 반영되거나 바뀌면 채팅의 도구 구성이 달라지므로 닫는다. MCP가 없으면 그대로 둔다.
+    const mcp = !!(prev?.manifest.mcp || pack.manifest.mcp);
+    const closes = mcp && (reset || !prev);
+    if (closes) for (const chatId of [...w.chats.keys()]) await this.closeChat(id, chatId);
+    this.send({ type: "pack", workspaceId: id, packId, manifest: pack.manifest, ...(reset && mcp ? { reset: true as const } : {}), ...(closes ? {} : { keepChats: true as const }), ...(w.loading ? { opened: true as const } : {}) });
+    await this.addSkills(id, w, packId);
     return this.sendSecrets(id, pack);
   }
 
@@ -804,8 +819,11 @@ export class Connection {
       case "pack.attach": {
         const w = this.requireWorkspace(msg.workspaceId);
         const pack = this.findPack(msg.packId);
+        const had = new Set((await listSkills(w.ws)).map((s) => s.name));
         const { skipped } = await attachPack(w.ws, pack);
         await this.afterAttach(w.id, pack.manifest.id, pack.manifest);
+        const added = (await listSkills(w.ws)).map((s) => s.name).filter((n) => !had.has(n));
+        this.tellSkills(w.id, this.workspaces.get(w.id)!, pack.manifest.id, added);
         return this.sendSkipped(w.id, pack.manifest.id, skipped);
       }
       case "pack.detach": {
@@ -813,27 +831,36 @@ export class Connection {
         const slot = w.packs.get(msg.packId);
         if (!slot) throw new Error(`이 워크스페이스에 붙지 않은 팩: ${msg.packId}`);
         // 도구 구성이 바뀌므로 채팅을 닫고, 감시·조회기·records를 멈춘 뒤 폴더와 팩이 넣은 스킬을 지운다.
-        for (const chatId of [...w.chats.keys()]) await this.closeChat(w.id, chatId);
+        const mcp = !!(slot.pack?.manifest.mcp || slot.pending?.manifest.mcp);
+        if (mcp) for (const chatId of [...w.chats.keys()]) await this.closeChat(w.id, chatId);
         slot.unwatch?.();
         slot.stopRecords?.();
         await this.dropReader(slot);
         w.packs.delete(msg.packId);
         await detachPack(w.ws, msg.packId);
-        this.send({ type: "pack.detached", workspaceId: w.id, packId: msg.packId });
+        this.send({ type: "pack.detached", workspaceId: w.id, packId: msg.packId, ...(mcp ? {} : { keepChats: true as const }) });
         return;
       }
       case "pack.create": {
         const w = this.requireWorkspace(msg.workspaceId);
         const name = msg.name.trim();
         if (!name) throw new Error("팩 이름을 입력하세요");
-        // id는 비밀값 네임스페이스라 다른 팩과 겹치지 않게 시각으로 만든다.
-        // 같은 밀리초에 두 번 만들어도 id가 겹치지 않게 한다.
-        const taken = new Set(await listPackIds(w.ws));
-        const stamp = Date.now();
-        let n = 0;
-        while (taken.has(`my-${(stamp + n).toString(36)}`)) n++;
-        const manifest = await createBlankPack(w.ws, `my-${(stamp + n).toString(36)}`, name);
+        const manifest = await createBlankPack(w.ws, await this.newPackId(w.ws), name);
         return this.afterAttach(w.id, manifest.id, manifest);
+      }
+      case "tool.place": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        if (typeof msg.chatId !== "string" || typeof msg.packId !== "string") throw new Error("도구를 넣을 팩이 올바르지 않습니다");
+        const key = this.tkey(w.id, msg.chatId);
+        return this.oneByOne(async () => {
+          const waiting = this.drafts.get(key);
+          if (!waiting) throw new Error("넣기를 기다리는 도구가 없습니다");
+          if (!(await this.ownPackIds(w.ws)).includes(msg.packId)) throw new Error("직접 만든 팩만 고를 수 있습니다");
+          const draft = await readDraft(waiting.cwd, msg.chatId);
+          this.drafts.delete(key);
+          if (!draft) throw new Error("도구 초안이 없어졌습니다. 다시 만들어 주세요");
+          await this.addTool(w.id, draft, msg.packId);
+        });
       }
       case "pack.share": {
         const { pack } = this.requireWorkspacePack(msg.workspaceId, msg.packId);
@@ -1167,7 +1194,9 @@ export class Connection {
         const goal = await this.goals?.active(w.id, msg.chatId ?? DEFAULT_CHAT);
         await this.goals?.halt(w.id, msg.chatId ?? DEFAULT_CHAT, USER_PAUSE.interrupt);
         if (goal?.relay) await this.stopStage(goal);
-        await w.chats.get(msg.chatId ?? DEFAULT_CHAT)?.session.interrupt();
+        const stopped = w.chats.get(msg.chatId ?? DEFAULT_CHAT);
+        if (stopped) stopped.interrupted = true;
+        await stopped?.session.interrupt();
         return;
       }
       case "chat.rewind": {
@@ -1819,11 +1848,16 @@ export class Connection {
     }
     chat.busy = true;
     chat.rewindPreview = undefined;
+    chat.interrupted = false;
+    // 파일 시각이 조금 이르게 찍히는 것까지 이번 턴으로 본다.
+    const startedAt = Date.now() - 1000;
     const turn = { cwd: chat.cwd };
     activeTurns.add(turn);
     try {
       const packIds = [...w.packs].filter(([, s]) => s.pack).map(([k]) => k);
-      const text = chat.instructed ? userText : MAKER_INSTRUCTION + (packIds.length ? packInstruction(packIds) : "") + userText;
+      // 일반 채팅(대화 전용)은 파일을 쓰지 못한다.
+      const tools = this.deps.headless || w.ws.dir === this.chatDir() ? "" : toolInstruction(draftDir(chat.cwd, chatId), w.ws.settingsDir);
+      const text = chat.instructed ? userText : MAKER_INSTRUCTION + tools + (packIds.length ? packInstruction(packIds, chat.cwd === w.ws.dir ? "" : w.ws.dir) : "") + userText;
       chat.instructed = true;
       // 맥에서 보낸 글은 화면이 이미 그렸으니 hub(폰)에만 알리고, 폰에서 온 글·예약 실행은 맥 화면에도 알린다.
       const user = { type: "chat.user", workspaceId: w.id, chatId, text: userText } as const;
@@ -1842,11 +1876,74 @@ export class Connection {
       result.reply = reply;
       if (ranWithoutCost(result.costUsd, result.error)) result.costUnknown = true;
       if (origin !== "goal") await this.goals?.observed(w.id, chatId, reply);
+      // 실패하거나 멈춘 응답의 초안은 넣지 않는다.
+      if (!this.deps.headless && w.ws.dir !== this.chatDir() && !result.error && !chat.interrupted) await this.oneByOne(() => this.collectTool(w.id, chatId, chat.cwd, startedAt));
       return result;
     } finally {
       chat.busy = false;
       activeTurns.delete(turn);
     }
+  }
+
+  /** 두 응답이 함께 끝나도 같은 pack.json을 서로 덮어쓰지 않게 도구는 하나씩 넣는다. */
+  private placing: Promise<unknown> = Promise.resolve();
+  private oneByOne<T>(job: () => Promise<T>): Promise<T> {
+    const run = this.placing.then(job);
+    this.placing = run.catch(() => {});
+    return run;
+  }
+
+  /** 이번 응답에서 만든 도구 초안이 있으면 직접 만든 팩에 넣는다. 둘 이상이면 사용자에게 고르게 한다. */
+  private async collectTool(workspaceId: string, chatId: string, cwd: string, since: number): Promise<void> {
+    try {
+      const draft = await readDraft(cwd, chatId, since);
+      if (!draft) return;
+      const { ws } = this.requireWorkspace(workspaceId);
+      const mine = await this.ownPackIds(ws);
+      if (mine.length < 2) return await this.addTool(workspaceId, draft, mine[0]);
+      this.drafts.set(this.tkey(workspaceId, chatId), { cwd });
+      const packs = await Promise.all(mine.map(async (id) => ({ id, name: (await readWorkspacePack(ws, id).catch(() => null))?.manifest.name ?? id })));
+      this.send({ type: "tool.choose", workspaceId, chatId, title: draft.tool.title, packs });
+    } catch (e) {
+      await discardDraft(cwd, chatId);
+      this.send({ type: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** 사용자가 직접 만든 팩(id가 my-로 시작). */
+  private async ownPackIds(ws: Workspace): Promise<string[]> {
+    return (await listPackIds(ws)).filter((id) => id.startsWith("my-"));
+  }
+
+  /** packId가 없으면 "<폴더 이름> 도구" 팩을 새로 만든다. 새 팩은 신뢰 기록이 없어 reloadPack이 승인을 묻는다. */
+  private async addTool(workspaceId: string, draft: ToolDraft, packId?: string): Promise<void> {
+    const w = this.workspaces.get(workspaceId)!;
+    const placed = await placeTool(w.ws, draft, packId ?? (await this.newPackId(w.ws)), `${path.basename(w.ws.dir)} 도구`);
+    this.send({ type: "tool.added", workspaceId, packId: placed.packId, ...(placed.tabId ? { tabId: placed.tabId } : {}) });
+    await this.reloadPack(workspaceId, w, placed.packId);
+    await this.watch(workspaceId, w, placed.packId);
+  }
+
+  /** id는 비밀값 네임스페이스라 다른 팩과 겹치지 않게 시각으로 만든다. 같은 밀리초에 두 번 만들어도 겹치지 않는다. */
+  private async newPackId(ws: Workspace): Promise<string> {
+    const taken = new Set([...(await listPackIds(ws)), ...this.deps.packs.map((p) => p.manifest.id)]);
+    let n = Date.now();
+    while (taken.has(`my-${n.toString(36)}`)) n++;
+    return `my-${n.toString(36)}`;
+  }
+
+  /** 승인된 팩의 새 스킬을 넣고, 이미 열린 채팅이 있으면 알린다. 감시와 겹쳐 불려도 한 번씩 돈다. */
+  private installing: Promise<unknown> = Promise.resolve();
+  private async addSkills(workspaceId: string, w: OpenWorkspace, packId: string): Promise<void> {
+    const run = this.installing.then(async () => this.tellSkills(workspaceId, w, packId, await installSkills(w.ws, packId)));
+    this.installing = run.catch(() => {});
+    await run;
+  }
+
+  private tellSkills(workspaceId: string, w: OpenWorkspace, packId: string, skills: string[]): void {
+    if (!skills.length || !w.chats.size) return;
+    const codex = [...w.chats.values()].some((c) => c.harness === "codex");
+    this.send({ type: "tool.added", workspaceId, packId, skills, ...(codex ? { codex: true as const } : {}) });
   }
 
   /** 파일 되돌리기. 하는 동안 이 채팅과 같은 폴더의 전송을 막는다. 거절 사유는 던진다. */

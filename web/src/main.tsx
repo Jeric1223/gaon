@@ -8,6 +8,7 @@ import { PaneArea } from "./components/panes/PaneArea";
 import { WebApps } from "./components/WebApps";
 import { PackConfirmDialog } from "./components/PackConfirmDialog";
 import { PackSkippedDialog } from "./components/PackSkippedDialog";
+import { ToolDialogs } from "./components/ToolDialogs";
 import { SuggestionCard } from "./components/SuggestionCard";
 import { Layout } from "./Layout";
 import { TooltipProvider } from "./components/ui/tooltip";
@@ -46,27 +47,25 @@ function App() {
   const requested = selectChat(s).requested;
   const ready = !!s.harness && !!s.workspaceDir && s.connected;
   const [wizard, setWizard] = useState<{ kind: "skill"; draft?: SkillDraft } | { kind: "pack"; draft: PackManifest } | null>(null);
-  // 팩을 막 만들었을 때는 채팅 옆에 새 칸을 열어 첫 탭을 보여 준다.
-  const [justCreated, setJustCreated] = useState(false);
-  // 팩 만들기 화면은 + 메뉴의 "내 팩 만들기"로만 연다. 저장소를 열면 바로 채팅이다(개발 작업대가 기본).
+  // 도구 만들기 화면은 + 메뉴의 "도구 만들기"로만 연다. 저장소를 열면 바로 채팅이다(개발 작업대가 기본).
   const [starting, setStarting] = useState(false);
   const chatSpace = s.workspaces.find((w) => w.id === s.activeWorkspace)?.chat;
   const showPackStart = !chatSpace && starting;
+  // 만든 도구의 탭은 팩이 반영되는 대로 채팅 옆 칸에 연다. 옆 칸이 이미 있으면 거기에 더한다.
   useEffect(() => {
-    const newest = packs[packs.length - 1];
-    const ws = s.activeWorkspace;
-    const layout = ws ? usePanes.getState().layouts[ws] : undefined;
-    if (justCreated && ws && layout && newest?.manifest.tabs[0]) {
-      const panes = usePanes.getState();
-      const tab: PaneTab = { kind: "pack", packId: newest.id, tabId: newest.manifest.tabs[0].id };
-      panes.reveal(ws, layout.focused, tab);
-      const held = usePanes.getState().layouts[ws]!;
-      const from = Object.keys(held.panes).find((id) => held.panes[id]!.tabs.some((t) => sameTab(t, tab)))!;
-      panes.split(ws, from, "vertical");
-      panes.move(ws, from, usePanes.getState().layouts[ws]!.focused, tab);
-      setJustCreated(false);
-    }
-  }, [justCreated, packs]);
+    const tool = s.openTool;
+    const w = s.workspaces.find((x) => x.id === s.activeWorkspace);
+    const layout = w ? usePanes.getState().layouts[w.id] : undefined;
+    if (!tool || !w || !layout || tool.workspaceId !== w.id) return;
+    if (!packs.some((p) => p.id === tool.packId && p.manifest.tabs.some((t) => t.id === tool.tabId))) return;
+    const chat: PaneTab = { kind: "chat", chatId: w.activeChat };
+    const tab: PaneTab = { kind: "pack", packId: tool.packId, tabId: tool.tabId };
+    const holds = (id: string) => layout.panes[id]!.tabs.some((t) => sameTab(t, chat));
+    const side = Object.keys(layout.panes).find((id) => !holds(id));
+    if (side) usePanes.getState().reveal(w.id, side, tab);
+    else usePanes.getState().showBeside(w.id, chat, tab);
+    s.toolOpened();
+  }, [s.openTool, packs, s.activeWorkspace]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // 앱 안의 단추가 설정의 한 자리를 열어 달라고 했다.
   const [section, setSection] = useState<"chief" | "agent">();
@@ -141,10 +140,7 @@ function App() {
         <PackWizard draft={wizard.draft} onClose={() => setWizard(null)} />
       ) : showPackStart ? (
         <PackStart
-          onCreated={() => {
-            setStarting(false);
-            setJustCreated(true);
-          }}
+          onCreated={() => setStarting(false)}
           onSkip={() => setStarting(false)}
         />
       ) : (
@@ -157,6 +153,7 @@ function App() {
       <ApprovalDialog />
       <PackConfirmDialog />
       <PackSkippedDialog />
+      <ToolDialogs />
     </Layout>
   );
 

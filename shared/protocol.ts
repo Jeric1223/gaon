@@ -405,6 +405,8 @@ export type ClientMsg =
   | { type: "pack.create"; workspaceId: string; name: string }
   /** 팩을 이 워크스페이스에서 뗀다(.gaon/packs/<id>/ 삭제). 내 팩 목록에 저장한 사본은 그대로라 다시 붙일 수 있다. 그 워크스페이스의 열린 채팅은 닫힌다. */
   | { type: "pack.detach"; workspaceId: string; packId: string }
+  /** tool.choose에 답해 도구를 넣을 팩을 고른다. */
+  | { type: "tool.place"; workspaceId: string; chatId: string; packId: string }
   /** 이 워크스페이스에서 승인된 팩을 내 팩으로 저장한다. 저장 뒤 다른 폴더의 "팩 붙이기" 목록에 나온다. */
   | { type: "pack.share"; workspaceId: string; packId?: string }
   /** 보류 중인 팩 변경(pack.confirm)을 승인해 반영한다. 그 워크스페이스의 열린 채팅은 닫힌다. */
@@ -601,13 +603,19 @@ export type ServerMsg =
    * error = pack.json을 읽지 못함(manifest는 이전 정상본). reset = 서버가 그 워크스페이스의 채팅을 닫았음.
    * opened = 폴더를 여는 중에 처음 읽은 팩(채팅은 이 뒤에 열린다).
    */
-  | { type: "pack"; workspaceId: string; packId?: string; manifest: PackManifest | null; error?: string; reset?: true; opened?: true }
+  | { type: "pack"; workspaceId: string; packId?: string; manifest: PackManifest | null; error?: string; reset?: true; opened?: true; /** 서버가 채팅을 닫지 않았다 */ keepChats?: true }
   /** pack.detach로 팩을 뗐다. 서버가 그 워크스페이스의 채팅을 닫았다. */
-  | { type: "pack.detached"; workspaceId: string; packId: string }
+  | { type: "pack.detached"; workspaceId: string; packId: string; keepChats?: true }
+  /** 폴더를 열며 붙은 팩을 모두 보냈다. */
+  | { type: "workspace.loaded"; workspaceId: string }
+  /** 만든 도구를 팩에 넣었다(tabId: 옆 칸에 열 탭). skills: 열린 채팅이 아직 모르는 새 스킬(codex면 Codex 채팅이 열려 있음). */
+  | { type: "tool.added"; workspaceId: string; packId: string; tabId?: string; skills?: string[]; codex?: true }
+  /** 직접 만든 팩이 둘 이상이라 도구를 넣을 곳을 묻는다. tool.place로 답한다. */
+  | { type: "tool.choose"; workspaceId: string; chatId: string; title: string; packs: { id: string; name: string }[] }
   /** 팩을 붙일 때 이미 있어 덮어쓰지 않은 파일과 스킬 폴더(프로젝트 폴더 기준). */
   | { type: "pack.skipped"; workspaceId: string; packId: string; files: string[] }
   /** 승인이 필요한 팩 변경을 보류했다. diff = 이전 승인본과 다른 부분. */
-  | { type: "pack.confirm"; workspaceId: string; packId?: string; fingerprint: string; diff: PackDiff }
+  | { type: "pack.confirm"; workspaceId: string; packId?: string; fingerprint: string; diff: PackDiff; /** 처음 더하는 팩이면 그 이름 */ fresh?: string }
   /** workspaceId는 서버가 정한 식별자(열린 폴더의 실경로). 이후 메시지가 이 값을 돌려준다. */
   | { type: "workspace.ready"; dir: string; workspaceId: string; chat?: true }
   | { type: "workspace.closed"; workspaceId: string }

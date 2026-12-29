@@ -21,7 +21,7 @@ export function PackConfirmDialog() {
   const confirm = useStore(useShallow(activeConfirm));
   const { trustPack, dismissPackConfirm } = useStore();
   if (!confirm) return null;
-  const { diff, packId } = confirm;
+  const { diff, packId, fresh } = confirm;
   const click = (fn: () => void) => (e: React.MouseEvent) => {
     if (!e.nativeEvent.isTrusted) return;
     fn();
@@ -32,10 +32,14 @@ export function PackConfirmDialog() {
     <Dialog open onOpenChange={(o) => !o && dismissPackConfirm(packId)}>
       <DialogContent initialFocus="cancel" showCloseButton={false} scrollable className="sm:max-w-[720px]">
         <DialogHeader>
-          <DialogTitle>팩 변경 확인</DialogTitle>
-          <DialogDescription>이 워크스페이스의 팩 {packId && <b>{packId}</b>}의 파일에서 다음이 바뀌었습니다. 승인하기 전에는 이전 설정을 계속 씁니다.</DialogDescription>
+          <DialogTitle>{fresh ? "새 팩 추가 확인" : "팩 변경 확인"}</DialogTitle>
+          <DialogDescription>
+            {fresh
+              ? <>이 워크스페이스에 팩 <b>{fresh}</b>을 더합니다. 승인하기 전에는 화면과 스킬이 반영되지 않습니다.</>
+              : <>이 워크스페이스의 팩 {packId && <b>{packId}</b>}의 파일에서 다음이 바뀌었습니다. 승인하기 전에는 이전 설정을 계속 씁니다.</>}
+          </DialogDescription>
         </DialogHeader>
-        {(Object.keys(diff) as (keyof PackDiff)[]).map((k) => (
+        {(Object.keys(diff) as (keyof PackDiff)[]).filter((k) => !(fresh && k === "id")).map((k) => (
           <section key={k} className="pack-diff">
             <h3>{LABELS[k]}</h3>
             <div className="pack-diff-cols">
@@ -44,7 +48,7 @@ export function PackConfirmDialog() {
             </div>
           </section>
         ))}
-        <p>승인하면 이 워크스페이스의 열린 채팅이 닫히고 새 설정으로 다시 열립니다.</p>
+        {diff.mcp && <p>승인하면 이 워크스페이스의 열린 채팅이 닫히고 새 설정으로 다시 열립니다.</p>}
         <DialogFooter>
           <Button variant="outline" data-dialog-cancel onClick={click(() => dismissPackConfirm(packId))}>지금은 안 함</Button>
           <Button onClick={click(trustPack)}>승인하고 적용</Button>

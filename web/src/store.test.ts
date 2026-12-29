@@ -933,3 +933,21 @@ test("pack.skipped는 닫기 전까지 남고, chat.ready가 지우지 않는다
   s = reduce(s, { type: "local.packSkipped.dismiss" });
   expect(s.packSkipped).toBeNull();
 });
+
+test("keepChats인 팩 반영·제거는 채팅을 비우지 않는다(MCP 없는 팩)", () => {
+  let s = apply([open("/a"), { type: "chat.ready", workspaceId: "/a", chatId: "main" }, { type: "pack", workspaceId: "/a", manifest: PM, keepChats: true }]);
+  expect(s.chats["/a\nmain"]).toBeDefined();
+  s = reduce(s, { type: "pack.detached", workspaceId: "/a", packId: "p", keepChats: true });
+  expect(s.chats["/a\nmain"]).toBeDefined();
+  expect(activePacks(s)).toEqual([]);
+});
+
+test("tool.added는 열 탭과 새 스킬을, tool.choose는 고를 팩을, workspace.loaded는 다 받았다는 것을 적는다", () => {
+  let s = apply([open("/a"), { type: "tool.added", workspaceId: "/a", packId: "p", tabId: "t" }, { type: "tool.added", workspaceId: "/a", packId: "p", skills: ["hex"], codex: true }]);
+  expect(s.openTool).toEqual({ workspaceId: "/a", packId: "p", tabId: "t" });
+  expect(s.toolSkills).toEqual({ skills: ["hex"], codex: true });
+  expect(s.packsLoaded["/a"]).toBeUndefined();
+  s = reduce(reduce(s, { type: "workspace.loaded", workspaceId: "/a" }), { type: "tool.choose", workspaceId: "/a", chatId: "main", title: "x", packs: [{ id: "my-1", name: "하나" }] });
+  expect(s.packsLoaded["/a"]).toBe(true);
+  expect(s.toolChoice?.packs).toHaveLength(1);
+});

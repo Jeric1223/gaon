@@ -28,6 +28,12 @@ const userText = (content: unknown) =>
       ? content.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text as string).join("\n")
       : "";
 
+/** 첫 메시지에서 가온의 안내문(strip)과 그 뒤에 붙는 도구·팩 안내(빈 줄로 끝나는 덩어리)를 걷어낸다. */
+export function stripIntro(text: string, strip: string): string {
+  if (!strip || !text.startsWith(strip)) return text;
+  return text.slice(strip.length).replace(/^(\[(팩|도구) 안내\][\s\S]*?\n\n)+/, "");
+}
+
 /** strip: 첫 메시지 앞에 가온이 붙인 안내문(사용자가 쓴 글이 아니다). */
 export function parseTranscript(text: string, strip = ""): { title: string; items: TranscriptItem[] } {
   const items: TranscriptItem[] = [];
@@ -45,8 +51,7 @@ export function parseTranscript(text: string, strip = ""): { title: string; item
     if (l.isMeta || l.isSidechain || (l.type !== "user" && l.type !== "assistant")) continue;
     if (l.type === "user") {
       let t = userText(l.message?.content);
-      // 팩 워크스페이스는 안내문 뒤에 팩 안내(빈 줄로 끝나는 한 덩어리)가 더 붙는다.
-      if (strip && t.startsWith(strip)) t = t.slice(strip.length).replace(/^\[팩 안내\][\s\S]*?\n\n/, "");
+      t = stripIntro(t, strip);
       // 되돌리기 기준이 되는 uuid는 사용자가 보낸 글에만 싣는다.
       const uuid = l.uuid && !l.isCompactSummary && isPrompt(l.message?.content) ? l.uuid : undefined;
       if (t.trim()) items.push({ type: "user", text: t, ...(uuid ? { uuid } : {}) });

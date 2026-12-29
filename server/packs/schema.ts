@@ -51,10 +51,10 @@ export const packSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
     name: z.string().min(1),
-    description: z.string(),
+    description: z.string().default(""),
     // 웹이 인라인 스타일에 그대로 넣는다. url() 등으로 외부 요청을 못 하게 #rrggbb만 받는다.
     theme: z.object({ accent: z.string().regex(/^#[0-9a-f]{6}$/i) }).optional(),
-    onboarding: z.array(z.enum(["harness", "workspace", "secrets"])),
+    onboarding: z.array(z.enum(["harness", "workspace", "secrets"])).default([]),
     secrets: z.array(z.string()).optional(),
     secretHelp: z
       .record(z.string(), z.object({ label: z.string(), hint: z.string().optional(), url: z.string().regex(/^https:\/\//).optional() }))
@@ -62,8 +62,8 @@ export const packSchema = z
     // 출처만 허용한다(경로·공백·세미콜론 불가). CSP 문자열에 그대로 들어가므로 지시문을 끼워 넣지 못하게 막는다.
     network: z.union([z.literal("any"), z.array(z.string().regex(/^https:\/\/(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/i))]).optional(),
     templates: z.array(relPath).optional(),
-    tabs: z.array(z.object({ id: z.string().min(1), title: z.string(), columns: z.number().int().min(1).max(4).optional(), widgets: z.array(widget) })),
-    summary: z.array(z.object({ label: z.string(), source: relPath, key: z.string() })),
+    tabs: z.array(z.object({ id: z.string().min(1), title: z.string(), columns: z.number().int().min(1).max(4).optional(), widgets: z.array(widget) })).default([]),
+    summary: z.array(z.object({ label: z.string(), source: relPath, key: z.string() })).default([]),
     mcp: z
       .record(
         z.string(),

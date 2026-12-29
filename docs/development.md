@@ -55,7 +55,7 @@ Electron 바이너리 설치가 막혀 있으면 `node node_modules/electron/ins
 
 ## 팩 만들기
 
-팩은 `pack.json`(zod 스키마 `server/packs/schema.ts`로 검증)이 있는 폴더다. 아래 폴더는 모두 선택이고, 붙이거나 "내 팩으로 저장"할 때 있는 것이 함께 복사된다.
+팩은 `pack.json`(zod 스키마 `server/packs/schema.ts`로 검증, `id`와 `name`만 필수)이 있는 폴더다. 아래 폴더는 모두 선택이고, 붙이거나 "내 팩으로 저장"할 때 있는 것이 함께 복사된다.
 
 | 폴더 | 붙일 때 |
 | --- | --- |
@@ -73,6 +73,14 @@ Electron 바이너리 설치가 막혀 있으면 `node node_modules/electron/ins
 - MCP 도구는 등급(read / prepare / commit)을 선언해야 하고, 등급이 없는 도구는 에이전트에게 노출되지 않는다.
 - 앱 안에서 에이전트와 대화하며 스킬·팩 초안을 만들 수 있다. 저장할 때 commit 도구와 실행 명령 목록을 사용자가 직접 확인해야 하며, 결과는 `user-packs/`(개발) 또는 앱 데이터 폴더(패키징)에 저장된다.
 - 예시: `packs/finance/`
+
+### 말로 만드는 도구
+
+"도구"는 화면(팩 탭과 위젯 파일), 스킬, 스크립트, 문서, 링크(browser 위젯), MCP 중 하나다. 에이전트는 작업 폴더(worktree면 그 worktree)의 `.gaon/drafts/<채팅 id>/`에 `tool.json`과 `widgets/`·`skills/`·`scripts/`·`docs/`를 쓰고, 응답이 성공해서 끝나면 `server/packs/toolDraft.ts`가 워크스페이스의 `my-` 팩에 넣는다. 실패하거나 멈춘 응답의 초안은 넣지 않는다.
+
+- `my-` 팩이 없으면 "<폴더 이름> 도구"를 만들고(승인해야 반영), 하나면 거기에 더하고, 둘 이상이면 화면에서 고른다. 겹치는 탭·파일·스킬·기록 이름은 `-2`를 붙인다. 내용이 다른 같은 이름의 MCP는 넣지 않는다.
+- 새 팩과 `mcp`·`secrets`·`network`·`records`·위젯 도구 변경은 승인 창을 거친다. 스킬은 팩이 승인된 뒤에 `.claude/skills/`에 넣는다.
+- MCP가 없는 팩은 만들고 붙이고 떼도 채팅을 닫지 않는다. 열린 채팅은 새 스킬을 모르므로 새 채팅부터 쓸 수 있다(Claude CLI에서 확인). Codex는 `.claude/skills/`를 읽지 않는다(codex-cli 0.179.0에서 확인).
 
 ## 이름
 

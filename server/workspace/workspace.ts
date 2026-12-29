@@ -104,7 +104,7 @@ const packParts = (m: PackManifest) => [...new Set([...PACK_PARTS, ...templateRo
 const lstatOrNull = (p: string) => lstat(p).catch(() => null);
 
 /** rel을 따라가는 길에 링크가 있는지. */
-async function throughLink(root: string, rel: string): Promise<boolean> {
+export async function throughLink(root: string, rel: string): Promise<boolean> {
   let at = root;
   for (const seg of rel.split("/")) {
     at = path.join(at, seg);
@@ -113,7 +113,7 @@ async function throughLink(root: string, rel: string): Promise<boolean> {
   return false;
 }
 
-interface Entry {
+export interface Entry {
   from: string;
   /** 대상 폴더 기준 경로(`/` 구분) */
   to: string;
@@ -121,7 +121,7 @@ interface Entry {
 }
 
 /** root/rel 아래의 폴더와 파일. 링크는 따라가지 않고 links에 모은다. 없으면 빈 목록. */
-async function walk(root: string, rel: string, links: string[]): Promise<Entry[]> {
+export async function walk(root: string, rel: string, links: string[]): Promise<Entry[]> {
   if (await throughLink(root, rel)) {
     links.push(rel);
     return [];
@@ -136,7 +136,7 @@ async function walk(root: string, rel: string, links: string[]): Promise<Entry[]
 }
 
 /** 팩이 넣으면 승인 없이 명령이 돌거나 권한이 늘어나는 곳(.claude 설정·훅, 플러그인, MCP 설정, git, 가온 설정). .claude는 skills만 받는다. */
-function isGuardedPath(rel: string): boolean {
+export function isGuardedPath(rel: string): boolean {
   const segs = rel.toLowerCase().split("/");
   return (
     segs[0] === BRAND.settingsDir ||
@@ -172,7 +172,7 @@ async function scanPack(pack: LoadedPack): Promise<{ parts: Entry[]; templates: 
 }
 
 /** 새로 만든 것만 기억하며 쓰고, 중간에 실패하면 그것만 지운다. 있는 파일은 덮어쓰지 않는다. */
-async function allOrNothing(run: (out: { mkdirs(abs: string): Promise<void>; copy(from: string, to: string): Promise<void>; write(to: string, text: string): Promise<void> }) => Promise<void>): Promise<void> {
+export async function allOrNothing(run: (out: { mkdirs(abs: string): Promise<void>; copy(from: string, to: string): Promise<void>; write(to: string, text: string): Promise<void> }) => Promise<void>): Promise<void> {
   const made: { path: string; dir: boolean }[] = [];
   async function mkdirs(abs: string): Promise<void> {
     const missing: string[] = [];
@@ -203,7 +203,7 @@ async function allOrNothing(run: (out: { mkdirs(abs: string): Promise<void>; cop
 }
 
 /** 워크스페이스의 rel에 쓰거나 지워도 안인지 본다. 거쳐 가는 링크가 밖을 가리키거나 끊겨 있으면 throw. */
-async function assertInside(ws: Workspace, rel: string): Promise<void> {
+export async function assertInside(ws: Workspace, rel: string): Promise<void> {
   const root = await realpath(ws.dir);
   let at = ws.dir;
   for (const seg of rel.split("/")) {
@@ -241,21 +241,62 @@ async function folderHash(dir: string): Promise<string | null> {
 
 const skillDir = (name: string) => `.claude/skills/${name}`;
 
-async function readInstalled(ws: Workspace, id: string): Promise<Record<string, string>> {
+/** skills: 팩이 넣은 스킬과 그때의 지문. pending: 팩이 승인되면 넣을 스킬(pack 사본의 skills/ 아래 이름). */
+export interface Installed {
+  skills: Record<string, string>;
+  pending: string[];
+}
+
+const skillName = (name: unknown): name is string => typeof name === "string" && !["", ".", ".."].includes(name) && !/[/\\]/.test(name);
+
+export async function readInstalled(ws: Workspace, id: string): Promise<Installed> {
   try {
-    const { skills } = JSON.parse(await readFile(path.join(packDir(ws, id), INSTALLED), "utf8")) as { skills?: Record<string, unknown> };
-    return Object.fromEntries(
-      Object.entries(skills ?? {}).filter((e): e is [string, string] => typeof e[1] === "string" && !["", ".", ".."].includes(e[0]) && !/[/\\]/.test(e[0])),
-    );
+    const { skills, pending } = JSON.parse(await readFile(path.join(packDir(ws, id), INSTALLED), "utf8")) as { skills?: Record<string, unknown>; pending?: unknown };
+    return {
+      skills: Object.fromEntries(Object.entries(skills ?? {}).filter((e): e is [string, string] => typeof e[1] === "string" && skillName(e[0]))),
+      pending: Array.isArray(pending) ? pending.filter(skillName) : [],
+    };
   } catch {
-    return {};
+    return { skills: {}, pending: [] };
   }
+}
+
+export async function writeInstalled(ws: Workspace, id: string, change: (now: Installed) => Installed): Promise<void> {
+  const next = change(await readInstalled(ws, id));
+  const file = path.join(packDir(ws, id), INSTALLED);
+  await assertInside(ws, path.relative(ws.dir, file).split(path.sep).join("/"));
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(next, null, 2) + "\n");
+}
+
+/** 승인된 팩의 기다리던 스킬을 .claude/skills/에 넣는다. 같은 이름이 있거나 안전하지 않으면 넣지 않는다. 넣은 이름을 돌려준다. */
+export async function installSkills(ws: Workspace, id: string): Promise<string[]> {
+  const { pending } = await readInstalled(ws, id);
+  if (!pending.length) return [];
+  const done: Record<string, string> = {};
+  for (const name of pending) {
+    const links: string[] = [];
+    const base = `skills/${name}`;
+    const entries = await walk(packDir(ws, id), base, links);
+    const md = entries.filter((e) => !e.dir && path.posix.basename(e.to).toLowerCase() === "skill.md");
+    const risky = await Promise.all(md.map(async (e) => skillRisk(await readFile(e.from, "utf8"))));
+    if (links.length || !md.length || risky.some(Boolean) || entries.some((e) => isGuardedPath(`.claude/${e.to}`))) continue;
+    const targets = entries.map((e) => ({ ...e, rel: path.posix.join(skillDir(name), path.posix.relative(base, e.to)) }));
+    for (const t of targets) await assertInside(ws, t.rel);
+    if (await lstatOrNull(path.join(ws.dir, skillDir(name)))) continue;
+    await allOrNothing(async (out) => {
+      for (const t of targets) await (t.dir ? out.mkdirs(path.join(ws.dir, t.rel)) : out.copy(t.from, path.join(ws.dir, t.rel)));
+    });
+    done[name] = await treeHash(entries, base);
+  }
+  await writeInstalled(ws, id, (now) => ({ skills: { ...now.skills, ...done }, pending: now.pending.filter((n) => !pending.includes(n)) }));
+  return Object.keys(done);
 }
 
 /** 팩이 여러 개일 때 다른 팩도 같은 스킬을 넣었다고 적었는지. */
 async function installedByOthers(ws: Workspace, id: string): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
-  for (const other of await listPackIds(ws)) if (other !== id) Object.assign(out, await readInstalled(ws, other));
+  for (const other of await listPackIds(ws)) if (other !== id) Object.assign(out, (await readInstalled(ws, other)).skills);
   return out;
 }
 
@@ -354,7 +395,7 @@ export async function attachPack(ws: Workspace, pack: LoadedPack): Promise<{ ski
 /** 팩을 뗀다. 팩이 넣었고 내용이 그대로인 스킬만 지운다. 고친 스킬·원래 있던 스킬·템플릿으로 만든 파일은 남는다. */
 export async function detachPack(ws: Workspace, id: string): Promise<void> {
   const others = await installedByOthers(ws, id);
-  for (const [name, hash] of Object.entries(await readInstalled(ws, id))) {
+  for (const [name, hash] of Object.entries((await readInstalled(ws, id)).skills)) {
     if (name in others) continue;
     // 링크를 거쳐 밖에 있게 됐으면 건드리지 않는다.
     if (await assertInside(ws, skillDir(name)).then(() => false, () => true)) continue;

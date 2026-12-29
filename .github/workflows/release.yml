@@ -1,4 +1,4 @@
-# main에 push할 때마다 dmg를 만들어 GitHub Releases에 올린다. 버전은 package.json의 앞 두 자리 + 실행 번호.
+# main의 package.json 버전에 해당하는 릴리스가 없을 때만 dmg를 만들어 GitHub Releases에 올린다.
 name: release
 
 on:
@@ -13,7 +13,29 @@ concurrency:
   group: release
 
 jobs:
+  # 맥 배정은 오래 걸릴 수 있어, 올릴 것이 있는지는 먼저 리눅스에서 본다.
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          # 초안(Draft)도 있는 것으로 본다.
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION 릴리스가 있어 건너뜁니다"
+          else
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          fi
   release:
+    needs: check
+    if: needs.check.outputs.version != ''
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     runs-on: macos-15 # Apple Silicon
     timeout-minutes: 30
     steps:
@@ -27,11 +49,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run test:fast
-      - name: 버전 정하기
-        run: |
-          VERSION="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${{ github.run_number }}"
-          npm pkg set version="$VERSION"
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - run: bun run build:app --publish never
       - name: 릴리스 올리기
         env:

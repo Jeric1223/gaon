@@ -28,7 +28,7 @@ bun run perf        # 긴 채팅의 입력·스트리밍 시간 측정(Chrome �
 ```
 
 - **앱 설치·업데이트**: `bun run build:app` 뒤 실행 중인 가온을 끄고 `dist/Gaon-<버전>-arm64.dmg`를 열어 Applications로 끌어 넣는다(또는 `dist/mac-arm64/Gaon.app`을 `/Applications`에 덮어쓴다). 내려받은 앱이 처음에 막히면 README의 [설치](../README.md#설치)를 따른다. SDK에 딸려 오는 Claude Code 실행 파일은 앱에 넣지 않는다(사용자가 설치한 `claude`를 쓴다, `electron-builder.yml`).
-- **자동 릴리스**: `main`에 push하면 `.github/workflows/release.yml`이 타입 검사·테스트·빌드를 하고 dmg를 GitHub Releases에 올린다. 버전은 `package.json`의 앞 두 자리에 실행 번호를 붙인다(`0.1.7`). 앞 두 자리를 올리려면 `package.json`을 고친다.
+- **자동 릴리스**: `package.json`의 `version`을 올려 `main`에 push하면 `.github/workflows/release.yml`이 타입 검사·테스트·빌드를 하고 `v<버전>` 릴리스에 dmg를 올린다. 그 버전의 릴리스(초안 포함)가 이미 있으면 건너뛴다.
 - **node-pty**: `bun install` 뒤 `postinstall`이 prebuild의 `spawn-helper`에 실행 권한을 붙인다(1.1.0 prebuild에 빠져 있어 `posix_spawnp failed`가 난다). bun에서는 node-pty가 동작하지 않으므로 서버는 node(tsx)·Electron에서만 돌리고, `bun test`의 터미널 테스트는 파이프로 도는 `server/terminal/pipePty.ts`를 쓴다.
 - **아이콘**: `build/icon.png`(1024px 원본)와 `build/icon.icns`. 시안은 Claude Design 캔버스에서 골랐다(A안 · ㄱㅇ 모노그램).
 

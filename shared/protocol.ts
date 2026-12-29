@@ -491,6 +491,8 @@ export type ClientMsg =
   /** 끝나지 않은 목표에 일을 덧붙인다. 멈추지 않는다. */
   | { type: "goal.add"; goalId: string; text: string }
   | { type: "goal.list"; workspaceId: string }
+  /** 이어달리기의 한 회차(runs의 위치) 대화를 읽는다. 응답은 relay.log. */
+  | { type: "relay.read"; workspaceId: string; goalId: string; run: number }
   /** 목표 글을 AI가 다듬는다(시작하지는 않는다). id는 늦게 온 답을 가르는 표시. */
   | { type: "goal.refine"; workspaceId: string; id: string; text: string }
   /** 목표를 하위 작업으로 나눈다(플래너 모델 1회). 승인 전에는 아무것도 실행하지 않는다. */
@@ -630,6 +632,9 @@ export type ServerMsg =
   /** chat.ready 뒤에 보낸다. permissionModes가 비면 권한 모드를 고를 수 없는 하네스. */
   | { type: "chat.options"; workspaceId: string; chatId: string; models: ModelOption[]; permissionModes: PermissionMode[] }
   | { type: "goal.update"; goal: Goal }
+  /** 단계 채팅의 새 항목. 탭이 생기지 않게 chat.event와 따로 보낸다. chatId는 원래 채팅. */
+  | { type: "relay.item"; workspaceId: string; chatId: string; goalId: string; run: number; item: TranscriptItem }
+  | { type: "relay.log"; workspaceId: string; goalId: string; run: number; items?: TranscriptItem[]; error?: string }
   | ({ type: "limits"; spentUsd?: number; /** 도는 목표가 잡아 둔 금액을 뺀 오늘의 남은 금액. */ leftUsd?: number; error?: string } & GoalLimitSettings)
   | ({ type: "chief.state" } & ChiefState)
   | { type: "chief.compare"; goalId: string; view?: SquadCompare; error?: string; notice?: string }
@@ -643,7 +648,8 @@ export type ServerMsg =
   | { type: "squad.update"; squad: Squad }
   | { type: "squad.list"; workspaceId: string; squads: Squad[] }
   | ({ type: "accounts" } & Accounts)
-  | { type: "permission.request"; workspaceId: string; chatId: string; id: string; tool: string; server?: string; input?: unknown }
+  /** stage: 이어달리기 단계가 물었으면 그 단계 이름. */
+  | { type: "permission.request"; workspaceId: string; chatId: string; id: string; tool: string; server?: string; input?: unknown; stage?: string }
   /** 권한 요청이 끝났다(맥이나 폰에서 답했거나, 채팅이 닫혔거나, 목표가 멈췄다). 다른 화면에 남은 카드를 치운다. */
   | { type: "permission.done"; workspaceId: string; chatId: string; id: string }
   /** 폰에만 알린다: 채팅 이름이 바뀌었다 / 채팅이 닫혔다. */
@@ -726,6 +732,39 @@ export interface Project {
 
 export type GoalStatus = "scheduled" | "running" | "deciding" | "waiting-user" | "paused" | "done" | "stopped" | "failed";
 
+/** 이어달리기의 한 단계. 시작할 때의 작업 모드 값을 복사해 둔다. */
+export interface RelayStage {
+  name: string;
+  model: string;
+  effort?: string;
+}
+/** 단계를 한 번 돌린 것(새 세션 하나). */
+export interface RelayRun {
+  /** stages의 위치. */
+  stage: number;
+  /** 그 단계의 몇 번째 회차인지(1부터). */
+  round: number;
+  /** running은 지금 회차다. 목표가 멈췄는지는 목표의 status를 본다. */
+  status: "running" | "done" | "failed";
+  /** 받은 바통. 첫 단계에는 없다. */
+  baton?: string;
+  sessionId?: string;
+  steps: number;
+  costUsd: number;
+  /** 지금 하는 일 한 줄. */
+  line?: string;
+}
+export interface RelayState {
+  stages: RelayStage[];
+  /** 모든 단계의 권한 모드(시작할 때 원래 채팅의 값). */
+  permissionMode: PermissionMode;
+  /** 지금 단계의 stages 위치. */
+  current: number;
+  /** 앞 단계로 되돌아간 횟수. */
+  backs: number;
+  runs: RelayRun[];
+}
+
 export interface Goal {
   id: string;
   workspaceId: string;
@@ -759,6 +798,8 @@ export interface Goal {
   pauseReason?: string;
   /** 비서가 ask_user로 물은 질문. */
   question?: string;
+  /** 있으면 이어달리기 목표다. */
+  relay?: RelayState;
   log: { at: number; step: number; action: string; note: string }[];
   createdAt: number;
   updatedAt: number;
@@ -842,6 +883,8 @@ export interface Squad extends SquadOptions {
 }
 
 export interface GoalStart {
+  /** 단계마다 새 채팅이 이어받는다. permissionMode는 서버가 원래 채팅의 값으로 정한다. */
+  relay?: { stages: RelayStage[]; permissionMode?: PermissionMode };
   text: string;
   autonomy?: Goal["autonomy"];
   maxSteps?: number;

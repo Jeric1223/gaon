@@ -26,7 +26,8 @@ function event<T extends ChatEvent | TranscriptItem>(e: T): T {
   return e;
 }
 
-export const phoneGoal = (g: Goal): Goal => ({ ...g, text: cut(g.text, 4000), log: (g.log ?? []).slice(-GOAL_LOG).map((l) => ({ ...l, note: cut(l.note, 500) })) });
+// 폰은 단계 지도를 그리지 않는다(바통·단계 기록은 싣지 않는다).
+export const phoneGoal = ({ relay: _, ...g }: Goal): Goal => ({ ...g, text: cut(g.text, 4000), log: (g.log ?? []).slice(-GOAL_LOG).map((l) => ({ ...l, note: cut(l.note, 500) })) });
 
 /** 폰으로 보내기 전에 줄인다: 도구 결과와 사진은 빼고, 도구 입력은 짧게 자른다. */
 export function forPhone(m: ServerMsg): ServerMsg {
@@ -52,6 +53,8 @@ export function forMac(m: ServerMsg): ServerMsg {
   };
   if (m.type === "chat.event") return { ...m, event: strip(m.event) };
   if (m.type === "chat.transcript") return { ...m, items: m.items.map(strip) };
+  if (m.type === "relay.item") return { ...m, item: strip(m.item) };
+  if (m.type === "relay.log" && m.items) return { ...m, items: m.items.map(strip) };
   return m;
 }
 

@@ -23,6 +23,8 @@ import { appStats } from "./stats";
 import { gitDiff, gitDiffAll, gitImageDiff, gitStatus, root as gitRoot } from "./git/status";
 import { changeSummary } from "./goal/changes";
 import type { Judge } from "./goal/judge";
+import { checkStages, currentRun } from "./goal/relay";
+import { Stages, type StageOrigin } from "./goal/stages";
 import { byChief, GoalRunner, type TurnResult } from "./goal/runner";
 import type { Clock } from "./goal/limitResume";
 import { type Planner, SetupFailed, SquadRunner, type Synth } from "./goal/squad";
@@ -185,6 +187,8 @@ interface Pool {
 /** 채팅 하나: 세션과 붙은 팩마다의 게이트웨이·승인 대기열. */
 interface Chat {
   session: ChatSession;
+  /** 이 채팅을 연 값. 이어달리기의 단계 세션이 폴더·게이트웨이·신뢰 여부를 그대로 물려받는다. */
+  options: Omit<OpenSessionOptions, "resume" | "fork" | "askPermission">;
   /** 세션이 도는 폴더(worktree 채팅이면 그 경로). */
   cwd: string;
   pools: Pool[];
@@ -223,7 +227,7 @@ interface PendingPermission {
   resolve: (reply: PermissionReply) => void;
   workspaceId: string;
   chatId: string;
-  req: { tool: string; server?: string; input?: unknown };
+  req: { tool: string; server?: string; input?: unknown; stage?: string };
 }
 
 /** 화면의 답. allow면 id가 지금 내용과 같을 때만 실행한다. */
@@ -296,22 +300,45 @@ export class Connection {
     }
     this.trust = deps.trust ?? new TrustStore();
     this.setups = deps.setups ?? new SetupStore();
+    this.stages = new Stages({
+      open: (o) => deps.harness.open(o),
+      has: deps.history?.has,
+      read: deps.history && ((cwd, id) => deps.history!.read(cwd, id, MAKER_INSTRUCTION)),
+      send: (m) => this.send(m),
+    });
     if (deps.judge) {
       this.goals = new GoalRunner(deps.goals ?? new GoalStore(), deps.judge, {
         instruct: async (goal, text) => {
           const w = this.requireWorkspace(goal.workspaceId);
-          return this.sendChat(w, goal.chatId, text, undefined, "goal");
+          if (!goal.relay) return this.sendChat(w, goal.chatId, text, undefined, "goal");
+          // 원래 채팅처럼 파일을 고치는 턴으로 센다(되돌리기와 겹치지 않게).
+          if (overlaps(activeRewinds, goal.cwd)) return { reply: "", error: "failed" };
+          const turn = { cwd: goal.cwd };
+          activeTurns.add(turn);
+          try {
+            return await this.stages.send(goal, text);
+          } finally {
+            activeTurns.delete(turn);
+          }
+        },
+        openStage: async (goal) => {
+          const opened = await this.stages.open(goal, this.stageOrigin(goal));
+          // 여는 사이에 끝났으면 changed가 닫을 때는 세션이 아직 없었다.
+          if (goal.status === "done" || goal.status === "stopped" || goal.status === "failed") await this.stages.close(goal.id);
+          return opened;
         },
         diffStat: changeSummary,
         verify: (cwd, command, signal) => runCheck(cwd, command, undefined, undefined, signal),
         // 리셋 시각은 Claude만 안다. 비서 판단은 늘 Claude지만 작업 턴은 채팅의 에이전트를 본다.
         usage: async (goal, from) => {
-          if (from === "turn" && this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId)?.harness !== "claude") return null;
+          if (from === "turn" && !goal.relay && this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId)?.harness !== "claude") return null;
           return (await this.deps.usage?.()) ?? null;
         },
         resume: (goalId) => this.resumeAfterLimit(goalId),
         changed: (goal) => {
           this.send({ type: "goal.update", goal });
+          // 끝난 목표의 세션은 닫는다. 기록은 세션 id로 읽는다.
+          if (goal.relay && (goal.status === "done" || goal.status === "stopped" || goal.status === "failed")) void this.stages.close(goal.id).catch((e) => console.error("단계 채팅을 닫지 못했습니다:", e));
           void this.squads?.goalChanged(goal).catch((e) => console.error("분업 갱신 실패:", e));
         },
       }, deps.clock?.now, deps.limits, deps.clock);
@@ -348,6 +375,7 @@ export class Connection {
   private goals?: GoalRunner;
   /** 분업. goals와 planner·synth가 있을 때만 있다. */
   private squads?: SquadRunner;
+  private stages: Stages;
   private tkey = (workspaceId: string, chatId: string) => `${workspaceId}\0${chatId}`;
 
   /** 보낸 메시지를 채팅 기록에 쌓고 hub(폰)에도 알린다. */
@@ -979,7 +1007,12 @@ export class Connection {
         // 에이전트가 던지면 채팅이 "응답 중"으로 보이다 만다. 보내기 전에 거절한다.
         if (origin === "phone" && msg.images?.length && (w.chats.get(chatId)?.harness ?? "claude") !== "claude") throw new PhoneRefusal("사진은 Claude 채팅에만 보낼 수 있습니다");
         // 응답 중이면 어차피 보내지 못하므로 목표를 멈추지 않는다.
-        if (w.chats.get(chatId)?.busy === false) await this.goals?.intervene(w.id, chatId, msg.text);
+        if (w.chats.get(chatId)?.busy === false) {
+          const relay = await this.goals?.active(w.id, chatId);
+          await this.goals?.intervene(w.id, chatId, msg.text);
+          // 두 에이전트가 같은 파일을 고치지 않게 단계의 턴을 끝낸 뒤에 보낸다.
+          if (relay?.relay) await this.stopStage(relay);
+        }
         await this.sendChat(w, chatId, msg.text, msg.images, origin, origin === "phone" ? msg.sendId : undefined);
         return;
       }
@@ -990,7 +1023,10 @@ export class Connection {
         const chat = w.chats.get(msg.chatId);
         if (!chat) throw new Error("채팅이 열려 있지 않습니다");
         if (chat.busy) throw new Error("응답이 끝난 뒤에 목표를 시작해 주세요");
-        const { type: _, workspaceId: __, ...start } = msg;
+        const { type: _, workspaceId: __, relay, ...start } = msg;
+        if (relay !== undefined) {
+          Object.assign(start, { relay: this.checkRelay(chat, relay) });
+        }
         await this.goals.start({ ...start, workspaceId: w.id, cwd: chat.cwd, lastReply: this.lastReply(w.id, msg.chatId) });
         return;
       }
@@ -1007,6 +1043,14 @@ export class Connection {
         if (msg.type === "project.describe") await projects.describe(msg.id, msg.description);
         if (msg.type === "project.remove") await projects.remove(msg.id);
         this.send({ type: "projects", list: await projects.list() });
+        return;
+      }
+      case "relay.read": {
+        const w = this.requireWorkspace(msg.workspaceId);
+        const goal = typeof msg.goalId === "string" ? await this.goals?.find(msg.goalId).catch(() => undefined) : undefined;
+        if (!goal?.relay || goal.workspaceId !== w.id || !Number.isInteger(msg.run) || !goal.relay.runs[msg.run]) throw new Error("없는 단계입니다");
+        const items = await this.stages.log(goal, msg.run);
+        this.send({ type: "relay.log", workspaceId: w.id, goalId: goal.id, run: msg.run, ...(items ? { items } : { error: "이 단계의 대화 기록이 없습니다" }) });
         return;
       }
       case "goal.pause":
@@ -1077,7 +1121,9 @@ export class Connection {
       }
       case "chat.interrupt": {
         const w = this.requireWorkspace(msg.workspaceId);
+        const goal = await this.goals?.active(w.id, msg.chatId ?? DEFAULT_CHAT);
         await this.goals?.halt(w.id, msg.chatId ?? DEFAULT_CHAT, USER_PAUSE.interrupt);
+        if (goal?.relay) await this.stopStage(goal);
         await w.chats.get(msg.chatId ?? DEFAULT_CHAT)?.session.interrupt();
         return;
       }
@@ -1553,22 +1599,25 @@ export class Connection {
 
     // 첫 게이트웨이는 옛 이름("gateway")을, 나머지는 팩 id를 붙인 이름을 쓴다.
     const access = pools.map((p, n) => ({ name: n === 0 ? "gateway" : `gateway-${p.packId}`, url: p.gateway.url, headers: p.gateway.headers, allowedTools: p.gateway.allowedTools }));
-    const session = this.deps.harness.open({
+    const options = {
       harness,
       cwd,
       mcp: mergeMcp(packs),
       gateway: access[0] && { url: access[0].url, headers: access[0].headers, allowedTools: access[0].allowedTools },
       ...(access.length > 1 ? { gateways: access.slice(1) } : {}),
-      askPermission: (req) => this.askPermission(w.id, chatId, req),
-      ...(resume ? { resume } : {}),
-      ...(fork ? { fork } : {}),
       ...(chatOnly ? { chatOnly } : {}),
       // 고른 가지로 만든 worktree는 남의 가지일 수 있어 그 안의 .claude 훅·설정을 읽지 않는다. 만들 때 남긴 표시로 정하므로 다시 열 때도 같다.
       ...(wt && !wt.trusted ? { untrusted: true as const } : {}),
       ...(this.deps.limits ? { costs: this.deps.limits.sessions } : {}),
+    };
+    const session = this.deps.harness.open({
+      ...options,
+      askPermission: (req) => this.askPermission(w.id, chatId, req),
+      ...(resume ? { resume } : {}),
+      ...(fork ? { fork } : {}),
     });
     // 이어 연 세션은 처음 열 때 이미 안내문을 받았다.
-    const opened: Chat = { session, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly, harness, settings: {} };
+    const opened: Chat = { session, options, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly, harness, settings: {} };
     w.chats.set(chatId, opened);
     if (resume) {
       const past = await this.deps.history?.read(cwd, resume, MAKER_INSTRUCTION);
@@ -1578,10 +1627,10 @@ export class Connection {
     this.send({ type: "chat.ready", workspaceId: w.id, chatId, ...(wt ? { worktree: wt } : {}), ...(wt && !wt.trusted ? { untrusted: true as const } : {}), ...(hasGoal ? { hasGoal: true as const } : {}), ...(lostSession ? { fresh: true as const } : {}) });
     // 폰이 연 채팅의 에이전트와 모델을 맥 화면은 모른다.
     if (phone) this.phoneSettings(w.id, chatId, opened, phone);
-    const options = await session.options?.();
-    if (options?.models.length) this.models.set(harness, options.models);
-    if (options) this.permissionModes.set(harness, options.permissionModes);
-    if (options) this.send({ type: "chat.options", workspaceId: w.id, chatId, ...options });
+    const offered = await session.options?.();
+    if (offered?.models.length) this.models.set(harness, offered.models);
+    if (offered) this.permissionModes.set(harness, offered.permissionModes);
+    if (offered) this.send({ type: "chat.options", workspaceId: w.id, chatId, ...offered });
   }
 
   /** 폰이 정한 설정을 적용한다. 권한 모드를 보내지 않으면 지금 것을 둔다(보낼 수 있는지는 command.ts가 정한다). */
@@ -1978,7 +2027,7 @@ export class Connection {
     if (action === "resume") {
       const open = chat();
       if (!open) throw new Error("목표의 채팅을 먼저 열어 주세요");
-      if (open.busy) throw new Error("응답이 끝난 뒤에 재개해 주세요");
+      if (open.busy || this.stages.busy(goal.id)) throw new Error("응답이 끝난 뒤에 재개해 주세요");
       return this.goals.resume(goal.id, this.lastReply(goal.workspaceId, goal.chatId));
     }
     // 일시정지한 뒤에도 이 목표가 시킨 턴은 돌고 있을 수 있다.
@@ -1990,7 +2039,8 @@ export class Connection {
       if (p.workspaceId !== goal.workspaceId || p.chatId !== goal.chatId) continue;
       this.settle(id, { allow: false });
     }
-    await chat()?.session.interrupt();
+    if (goal.relay) await this.stages.close(goal.id);
+    else await chat()?.session.interrupt();
   }
 
   /** 호스트: 폴더의 새 Claude 채팅을 열고 목표를 시작한다. worktree를 주면 그 이름의 새 worktree에서 한다. 막히면 채팅도 worktree도 남기지 않고 던진다. */
@@ -2087,7 +2137,41 @@ export class Connection {
     return items.slice(from).map((i) => (i.type === "text" ? i.text : "")).join("");
   }
 
-  private async askPermission(workspaceId: string, chatId: string, req: { tool: string; server?: string; input?: unknown }): Promise<PermissionReply> {
+  /** 이어달리기를 시작해도 되는지 보고, 단계와 원래 채팅의 권한 모드를 돌려준다. */
+  private checkRelay(chat: Chat, relay: GoalStart["relay"]): NonNullable<GoalStart["relay"]> {
+    if (chat.harness !== "claude") throw new Error("이어달리기는 Claude 채팅에서만 됩니다");
+    const stages = checkStages(relay?.stages);
+    const models = this.models.get("claude") ?? [];
+    if (!models.length) throw new Error("모델 목록을 아직 받지 못해 이어달리기를 시작하지 않았습니다");
+    for (const stage of stages) {
+      const model = models.find((m) => m.id === stage.model);
+      if (!model) throw new Error(`'${stage.name}' 단계의 모델 ${stage.model}은(는) 고를 수 없습니다`);
+      if (stage.effort && !model.efforts.includes(stage.effort)) throw new Error(`'${stage.name}' 단계의 추론 강도 ${stage.effort}은(는) ${model.label}에서 쓸 수 없습니다`);
+    }
+    return { stages, permissionMode: chat.settings.permissionMode ?? "default" };
+  }
+
+  /** 단계 세션이 원래 채팅에서 물려받는 것. 원래 채팅이 열려 있어야 한다. */
+  private stageOrigin(goal: Goal): StageOrigin {
+    const w = this.requireWorkspace(goal.workspaceId);
+    const chat = w.chats.get(goal.chatId);
+    if (!chat) throw new Error("단계를 열지 못했습니다: 목표의 채팅이 열려 있지 않습니다");
+    const packIds = [...w.packs].filter(([, s]) => s.pack).map(([k]) => k);
+    const stage = goal.relay!.stages[goal.relay!.current]!.name;
+    return {
+      options: { ...chat.options, askPermission: (req) => this.askPermission(goal.workspaceId, goal.chatId, { ...req, stage }) },
+      intro: MAKER_INSTRUCTION + (packIds.length ? packInstruction(packIds) : ""),
+    };
+  }
+
+  /** 단계의 턴을 멈춘다. 답을 기다리던 권한은 거절해야 턴이 끝난다. */
+  private async stopStage(goal: Goal): Promise<void> {
+    if (!this.stages.busy(goal.id)) return;
+    for (const [id, p] of this.permissions) if (p.workspaceId === goal.workspaceId && p.chatId === goal.chatId && p.req.stage) this.settle(id, { allow: false });
+    await this.stages.interrupt(goal.id);
+  }
+
+  private async askPermission(workspaceId: string, chatId: string, req: { tool: string; server?: string; input?: unknown; stage?: string }): Promise<PermissionReply> {
     if (this.goals) {
       const answer = await this.goals.permission(workspaceId, chatId, req);
       if (answer) return answer;
@@ -2110,6 +2194,7 @@ export class Connection {
     const chat = w?.chats.get(chatId);
     if (!w || !chat) return;
     await this.goals?.halt(workspaceId, chatId, APP_PAUSE.reopen);
+    await this.stages.closeChat(workspaceId, chatId);
     w.chats.delete(chatId);
     this.transcripts.delete(this.tkey(workspaceId, chatId));
     for (const [id, p] of this.permissions) {

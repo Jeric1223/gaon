@@ -913,3 +913,14 @@ test("goal.refine 결과는 워크스페이스별로 둔다", () => {
   const s = apply([{ type: "goal.refine", workspaceId: "/w", id: "1", text: "다듬음" }]);
   expect(s.goalRefined["/w"]).toEqual({ id: "1", text: "다듬음", error: undefined });
 });
+
+test("이어달리기: 단계 대화는 탭을 만들지 않고 따로 쌓이며, 읽기 전에 온 항목은 버린다", () => {
+  let s = reduce(initialState(), { type: "workspace.ready", workspaceId: "/r", dir: "/r" });
+  const item = { type: "relay.item", workspaceId: "/r", chatId: "main", goalId: "g", run: 0, item: { type: "text", text: "이어" } } as const;
+  expect(reduce(s, item).relayLogs).toEqual({});
+  s = reduce(s, { type: "relay.log", workspaceId: "/r", goalId: "g", run: 0, items: [{ type: "user", text: "첫 지시" }] });
+  s = reduce(s, item);
+  expect(s.relayLogs["g:0"]!.messages.map((m) => m.text)).toEqual(["첫 지시", "이어"]);
+  expect(s.workspaces[0]!.chats).toEqual([]);
+  expect(s.chats).toEqual({});
+});

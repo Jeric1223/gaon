@@ -147,6 +147,15 @@ async function main() {
     projects,
     // "[[more]]" 목표는 한 번 더 시킨다(비용 상한에 걸려 멈추는 것을 볼 때).
     judge: async (i) => {
+          // 이어달리기 점검용: 마지막 단계까지 바통을 넘긴다. "[[back]]" 목표는 마지막 단계에서 한 번 되돌린다.
+          const relay = i.goal.relay;
+          if (relay) {
+            const note = "가짜";
+            const baton = (what: string) => `### 정한 것\n${what}\n\n### 바꾼 파일\n없음`;
+            if (relay.current < relay.stages.length - 1) return { decision: { action: "next" as const, baton: baton(`${relay.stages[relay.current]!.name} 단계가 끝남`), note }, costUsd: 0.01 };
+            if (i.goal.text.includes("[[back]]") && !relay.backs) return { decision: { action: "back" as const, baton: baton("검증에서 찾은 문제를 고친다"), note }, costUsd: 0.01 };
+            return { decision: { action: "done" as const, evidence: "가짜", note }, costUsd: 0.01 };
+          }
           // "[[ask]]" 목표는 답을 받을 때까지 묻는다.
           if (i.goal.text.includes("[[ask]]") && !i.userNotes.length) return { decision: { action: "ask_user" as const, question: "카드 결제도 넣을까요?", note: "가짜" }, costUsd: 0 };
           return { decision: i.goal.text.includes("[[more]]") && i.goal.step < 2 ? { action: "instruct" as const, text: "이어서 해", note: "가짜" } : { action: "done" as const, evidence: "가짜", note: "가짜" }, costUsd: 0 };

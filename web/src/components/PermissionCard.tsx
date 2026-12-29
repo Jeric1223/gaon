@@ -12,7 +12,7 @@ export function PermissionCard({ p, onAnswer }: { p: Permission; onAnswer: (allo
       <div className="perm-title">
         <ShieldAlert aria-hidden />
         <div>
-          에이전트가 <b>{p.tool}</b>
+          {p.stage ? `'${p.stage}' 단계의 에이전트가` : "에이전트가"} <b>{p.tool}</b>
           {p.server ? ` (${p.server})` : ""} 실행을 요청했습니다
           {summary && <code className="perm-summary">{summary}</code>}
         </div>

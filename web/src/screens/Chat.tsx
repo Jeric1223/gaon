@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SetupCard } from "../components/SetupCard";
-import { nextPinned } from "../stickToBottom";
+import { bottomLabel, nextPinned } from "../stickToBottom";
 import { useZoom, zoomKey } from "../zoom";
 import { AppIcon } from "../components/AppIcon";
 import { useShellUi } from "../shellUi";
@@ -218,6 +218,26 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     lastTop.current = el.scrollTop;
     setAway(!pinned.current);
   };
+  // 답을 기다리는 첫 질문·권한 카드가 화면 안에 있는지. 읽던 위치는 옮기지 않고 아래 버튼의 글만 바꾼다.
+  const [requestSeen, setRequestSeen] = useState(true);
+  const firstRequest = pendingPermissions[0]?.id;
+  useEffect(() => {
+    const root = list.current;
+    const card = root?.querySelector("[data-request]");
+    if (!root || !card) return setRequestSeen(true);
+    const observer = new IntersectionObserver((entries) => setRequestSeen(entries.at(-1)!.isIntersecting), { root });
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [firstRequest]);
+  const unseenRequests = requestSeen ? 0 : pendingPermissions.length;
+  const toRequest = () => {
+    const el = list.current;
+    const card = el?.querySelector("[data-request]");
+    if (!el || !card) return;
+    const box = el.getBoundingClientRect();
+    // 확대한 채팅은 화면 좌표와 스크롤 좌표의 배율이 다르다. 8px는 카드 위에 남기는 틈.
+    el.scrollTop += (card.getBoundingClientRect().top - box.top) / (box.height / el.offsetHeight || 1) - 8;
+  };
   // ⌘F: 이 채팅에서 찾기. 0이면 닫힘, 다시 누를 때마다 커져 입력칸에 초점을 준다.
   const [find, setFind] = useState(0);
   const section = useRef<HTMLElement>(null);
@@ -406,8 +426,8 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
       {away && (
         // 높이 0인 자리에 띄워 목록과 입력창의 배치를 밀지 않는다.
         <div className="relative z-10 h-0">
-          <Button variant="outline" size="sm" className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-background shadow-panel" onClick={toBottom}>
-            <ArrowDown />맨 아래로
+          <Button variant="outline" size="sm" className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-background shadow-panel" onClick={unseenRequests ? toRequest : toBottom}>
+            <ArrowDown />{bottomLabel(unseenRequests)}
           </Button>
         </div>
       )}

@@ -9,7 +9,7 @@ export function QuestionCard({ questions, onAnswer }: { questions: Question[]; o
   const toggle = (i: number, label: string, multi?: boolean) =>
     setPicked((p) => p.map((xs, j) => (j !== i ? xs : multi ? (xs.includes(label) ? xs.filter((x) => x !== label) : [...xs, label]) : [label])));
   return (
-    <div className="perm-card question-card" role="group" aria-label="에이전트 질문">
+    <div className="perm-card question-card" data-request role="group" aria-label="에이전트 질문">
       {questions.map((q, i) => (
         <fieldset key={i}>
           <legend>

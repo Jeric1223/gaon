@@ -19,3 +19,8 @@ export function nextPinned(prev: boolean, lastTop: number, p: ScrollPos): boolea
   if (below <= NEAR) return true;
   return prev;
 }
+
+/** 위로 올려 읽는 중에 띄우는 버튼의 글. unseen은 첫 카드가 화면 밖일 때의 답 대기 요청 수(보이면 0). */
+export function bottomLabel(unseen: number): string {
+  return unseen ? `답을 기다리는 요청 ${unseen}개` : "맨 아래로";
+}

@@ -112,6 +112,14 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
               yield { type: "tool", id: "t1", name: "Bash", status: "started", input };
               yield { type: "tool", id: "t1", name: "Bash", status: "completed" };
             }
+            // 답을 기다리는 요청: 화면을 올려 둘 틈을 두고 권한과 질문을 함께 묻는다.
+            if (text.includes("[[ask]]")) {
+              await sleep(1500);
+              await Promise.all([
+                o.askPermission({ tool: "Bash", input: { command: "rm -rf build", description: "빌드 폴더 지우기" } }),
+                o.askPermission({ tool: "AskUserQuestion", input: { questions: [{ question: "어느 쪽으로 할까요?", options: [{ label: "첫째" }, { label: "둘째" }] }] } }),
+              ]);
+            }
             for await (const chunk of answer(text, reply)) {
               items.push({ type: "text", text: chunk });
               yield { type: "text", text: chunk };

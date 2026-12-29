@@ -604,6 +604,8 @@ export type ServerMsg =
   | { type: "pack"; workspaceId: string; packId?: string; manifest: PackManifest | null; error?: string; reset?: true; opened?: true }
   /** pack.detach로 팩을 뗐다. 서버가 그 워크스페이스의 채팅을 닫았다. */
   | { type: "pack.detached"; workspaceId: string; packId: string }
+  /** 팩을 붙일 때 이미 있어 덮어쓰지 않은 파일과 스킬 폴더(프로젝트 폴더 기준). */
+  | { type: "pack.skipped"; workspaceId: string; packId: string; files: string[] }
   /** 승인이 필요한 팩 변경을 보류했다. diff = 이전 승인본과 다른 부분. */
   | { type: "pack.confirm"; workspaceId: string; packId?: string; fingerprint: string; diff: PackDiff }
   /** workspaceId는 서버가 정한 식별자(열린 폴더의 실경로). 이후 메시지가 이 값을 돌려준다. */

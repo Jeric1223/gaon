@@ -156,6 +156,8 @@ export interface State {
   suggestion: { skill?: SkillDraft; pack?: PackManifest } | null;
   /** 마지막 저장 결과 안내 문구 */
   saved: string | null;
+  /** 팩을 붙일 때 이미 있어 덮어쓰지 않은 것. 닫기 전까지 보인다. */
+  packSkipped: { workspaceId: string; packId: string; files: string[] } | null;
   approvals: ApprovalView[];
   /** 열린 승인 대화상자. nonce는 열 때마다 서버가 새로 발급한다. */
   dialog: { id: string; nonce: string; weekSpentKrw: number } | null;
@@ -402,6 +404,7 @@ export type LocalMsg =
   | { type: "local.queue.send"; workspaceId: string; chatId: string }
   | { type: "local.approval.close" }
   | { type: "local.suggestion.dismiss" }
+  | { type: "local.packSkipped.dismiss" }
   | { type: "local.browse.clear" }
   | { type: "local.phonePair.clear" }
   | { type: "local.comment.add"; workspaceId: string; comment: DiffComment }
@@ -541,6 +544,7 @@ export const initialState = (): State => ({
   phones: null,
   suggestion: null,
   saved: null,
+  packSkipped: null,
 });
 
 /** 채팅 상태를 갱신한다. 없으면 만들고, 워크스페이스가 있으면 탭 목록에도 등록한다. */
@@ -956,6 +960,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, suggestion: s.suggestion?.skill?.name === m.name ? null : s.suggestion, saved: `스킬 '${m.name}'을 저장했습니다` };
     case "pack.written":
       return { ...s, suggestion: null, saved: `팩 '${m.id}'을 저장했습니다` };
+    case "pack.skipped":
+      return { ...s, packSkipped: { workspaceId: m.workspaceId, packId: m.packId, files: m.files } };
+    case "local.packSkipped.dismiss":
+      return { ...s, packSkipped: null };
     case "local.suggestion.dismiss":
       return { ...s, suggestion: null };
     case "local.approval.close":
@@ -1400,6 +1408,7 @@ interface Actions {
   saveSkill(draft: SkillDraft): void;
   writePack(draft: PackManifest, confirmed: PackConfirmation): void;
   dismissSuggestion(): void;
+  dismissPackSkipped(): void;
   /** 활성 워크스페이스의 diff 코멘트. */
   addComment(comment: Omit<DiffComment, "id">): void;
   removeComment(id: string): void;
@@ -2088,6 +2097,7 @@ export const useStore = create<State & Actions>((set, get) => {
     saveSkill: (draft) => socket?.send({ type: "skill.save", draft, workspaceId: get().activeWorkspace ?? undefined }),
     writePack: (draft, confirmed) => socket?.send({ type: "pack.write", draft, confirmed }),
     dismissSuggestion: () => dispatch({ type: "local.suggestion.dismiss" }),
+    dismissPackSkipped: () => dispatch({ type: "local.packSkipped.dismiss" }),
     addComment(comment) {
       const id = get().activeWorkspace;
       if (id) dispatch({ type: "local.comment.add", workspaceId: id, comment: { ...comment, id: `k${++commentSeq}` } });

@@ -926,3 +926,10 @@ test("이어달리기: 단계 대화는 탭을 만들지 않고 따로 쌓이며
   expect(s.workspaces[0]!.chats).toEqual([]);
   expect(s.chats).toEqual({});
 });
+
+test("pack.skipped는 닫기 전까지 남고, chat.ready가 지우지 않는다", () => {
+  let s = apply([open("/a"), { type: "pack.skipped", workspaceId: "/a", packId: "p", files: ["goals.md"] }, { type: "chat.ready", workspaceId: "/a", chatId: "main" }]);
+  expect(s.packSkipped).toEqual({ workspaceId: "/a", packId: "p", files: ["goals.md"] });
+  s = reduce(s, { type: "local.packSkipped.dismiss" });
+  expect(s.packSkipped).toBeNull();
+});

@@ -55,7 +55,18 @@ Electron 바이너리 설치가 막혀 있으면 `node node_modules/electron/ins
 
 ## 팩 만들기
 
-팩은 `pack.json`(zod 스키마 `server/packs/schema.ts`로 검증)과 `templates/`(새 워크스페이스에 복사되는 시작 파일·스킬)로 이루어진 폴더다.
+팩은 `pack.json`(zod 스키마 `server/packs/schema.ts`로 검증)이 있는 폴더다. 아래 폴더는 모두 선택이고, 붙이거나 "내 팩으로 저장"할 때 있는 것이 함께 복사된다.
+
+| 폴더 | 붙일 때 |
+| --- | --- |
+| `widgets/`, `scripts/`, `docs/` | 팩 사본(`.gaon/packs/<id>/`)에만 둔다. 앱은 스크립트를 실행하지 않는다 |
+| `skills/<이름>/SKILL.md` | 팩 사본과 프로젝트의 `.claude/skills/<이름>/` |
+| `templates/` | 팩 사본과 프로젝트 폴더(새 워크스페이스와 기존 폴더 모두) |
+
+- 있는 파일은 덮어쓰지 않고 화면에 알린다. 같은 이름의 스킬이 있으면 그 스킬은 폴더째 건너뛴다. 붙이다 실패하면 이번에 만든 것만 지운다.
+- 뗄 때는 `skills/`에서 넣은 스킬(`installed.json`에 기록) 중 내용이 그대로인 것만 지운다. 고친 스킬과 `templates/`로 만든 파일(그 안의 `.claude/skills/` 포함)은 남는다.
+- 링크가 든 팩은 붙이지 않는다. `templates/`는 `.claude/`의 `skills/` 밖, `.mcp.json`, `.codex/`, `.git/`, `.gaon/`에 쓸 수 없다.
+- 복사된 스킬의 `schedule`은 자동 승인되지 않는다.
 
 - 위젯: markdown, table, metric, chart, approvals, files, chat, custom
 - MCP 도구는 등급(read / prepare / commit)을 선언해야 하고, 등급이 없는 도구는 에이전트에게 노출되지 않는다.

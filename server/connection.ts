@@ -47,7 +47,7 @@ import { watchPack } from "./packs/watch";
 import { cronMatches } from "./skills/cron";
 import { listSkills, saveSkill, skillFingerprint, skillPrompt } from "./skills/store";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, stat, realpath } from "node:fs/promises";
+import { mkdir, readFile, stat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { readSshConfig, sshCommand, sshHosts } from "./terminal/ssh";
 import path from "node:path";
@@ -67,7 +67,7 @@ import type { Hub } from "./phone/hub";
 import type { PhoneService } from "./phone/service";
 import type { BotService } from "./bots/service";
 import { agentCommand, type Command, type SpawnPty, Terminals } from "./terminal/terminals";
-import { attachPack, createBlankPack, createWorkspace, exportPack, listPackIds, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
+import { attachPack, createBlankPack, createWorkspace, detachPack, exportPack, listPackIds, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
 
 import type { AccountStore } from "./accounts";
 import { LimitError, type GoalLimits } from "./chief/limits";
@@ -563,6 +563,11 @@ export class Connection {
     return this.watch(id, open, packId);
   }
 
+  /** 이미 있어 덮어쓰지 않은 파일을 알린다. */
+  private sendSkipped(workspaceId: string, packId: string, files: string[]): void {
+    if (files.length) this.send({ type: "pack.skipped", workspaceId, packId, files });
+  }
+
   private async defaultDir(): Promise<string> {
     const dir = this.deps.defaultWorkspaceDir ?? path.join(homedir(), BRAND.settingsDir.slice(1));
     await mkdir(dir, { recursive: true });
@@ -799,20 +804,21 @@ export class Connection {
       case "pack.attach": {
         const w = this.requireWorkspace(msg.workspaceId);
         const pack = this.findPack(msg.packId);
-        await attachPack(w.ws, pack);
-        return this.afterAttach(w.id, pack.manifest.id, pack.manifest);
+        const { skipped } = await attachPack(w.ws, pack);
+        await this.afterAttach(w.id, pack.manifest.id, pack.manifest);
+        return this.sendSkipped(w.id, pack.manifest.id, skipped);
       }
       case "pack.detach": {
         const w = this.requireWorkspace(msg.workspaceId);
         const slot = w.packs.get(msg.packId);
         if (!slot) throw new Error(`이 워크스페이스에 붙지 않은 팩: ${msg.packId}`);
-        // 도구 구성이 바뀌므로 채팅을 닫고, 감시·조회기·records를 멈춘 뒤 폴더를 지운다.
+        // 도구 구성이 바뀌므로 채팅을 닫고, 감시·조회기·records를 멈춘 뒤 폴더와 팩이 넣은 스킬을 지운다.
         for (const chatId of [...w.chats.keys()]) await this.closeChat(w.id, chatId);
         slot.unwatch?.();
         slot.stopRecords?.();
         await this.dropReader(slot);
         w.packs.delete(msg.packId);
-        await rm(packDir(w.ws, msg.packId), { recursive: true, force: true });
+        await detachPack(w.ws, msg.packId);
         this.send({ type: "pack.detached", workspaceId: w.id, packId: msg.packId });
         return;
       }
@@ -864,9 +870,10 @@ export class Connection {
       case "workspace.create": {
         const pack = this.findPack(msg.packId);
         const ws = await createWorkspace(msg.dir, pack);
-        await attachPack(ws, pack);
+        const { skipped } = await attachPack(ws, pack);
         await this.trust.set(this.trustKey(ws.dir, pack.manifest.id), trustFingerprint(pack.manifest));
-        return this.addWorkspace(ws);
+        await this.addWorkspace(ws);
+        return this.sendSkipped(ws.dir, pack.manifest.id, skipped);
       }
       case "workspace.close": {
         const w = this.workspaces.get(msg.workspaceId);

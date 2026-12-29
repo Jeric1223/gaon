@@ -7,6 +7,7 @@ import { ApprovalDialog } from "./components/ApprovalDialog";
 import { PaneArea } from "./components/panes/PaneArea";
 import { WebApps } from "./components/WebApps";
 import { PackConfirmDialog } from "./components/PackConfirmDialog";
+import { PackSkippedDialog } from "./components/PackSkippedDialog";
 import { SuggestionCard } from "./components/SuggestionCard";
 import { Layout } from "./Layout";
 import { TooltipProvider } from "./components/ui/tooltip";
@@ -155,6 +156,7 @@ function App() {
       )}
       <ApprovalDialog />
       <PackConfirmDialog />
+      <PackSkippedDialog />
     </Layout>
   );
 

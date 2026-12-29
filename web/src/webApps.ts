@@ -34,8 +34,6 @@ export function appUrl(input: string): string | null {
   return url.username || url.password ? null : url.href;
 }
 
-export const RATIO = { min: 0.25, max: 0.75, default: 0.55 };
-
 /** 기억할 페이지-프로젝트 짝의 수. 넘으면 오래된 것부터 버린다. */
 export const PROJECTS_MAX = 200;
 
@@ -45,27 +43,24 @@ interface WebApps {
   rememberProject(key: string, dir: string): void;
   /** 주소를 묻는 앱의 주소. 다음 실행에도 유지한다. */
   urls: Partial<Record<AppId, string>>;
-  /** full은 작업 칸을 덮고, beside는 채팅 오른쪽에 나란히 둔다. */
-  layout: "full" | "beside";
-  /** 나란히 볼 때 앱 화면의 폭 비율. */
-  ratio: number;
-  /** 지금 보는 앱. 저장하지 않는다. */
-  active: AppId | null;
-  /** 한 번이라도 연 앱. 이 앱들만 화면을 만들어 두고, 닫아도 남긴다. */
+  /** 탭으로 열어 달라고 한 앱. 작업 칸이 뜨면 가져가 지금 칸에 연다(PaneArea). */
+  request: AppId | null;
+  /** 한 번이라도 연 앱. 이 앱들만 화면을 만들어 두고, 탭을 닫아도 남긴다. */
   opened: AppId[];
   /** 앱 화면에 가라고 한 주소. n은 같은 주소를 다시 청해도 가게 하는 번호. */
   nav: Partial<Record<AppId, { url: string; n: number }>>;
-  /** 작업 칸의 앱 화면 자리. 없으면(설정 화면 등) 숨긴다. */
-  slot: HTMLElement | null;
+  /** 지금 보이는 앱 탭의 자리. 자리가 없는 앱은 화면을 숨긴다. */
+  slots: Partial<Record<AppId, HTMLElement>>;
+  /** 탭이나 칸 경계를 끄는 중. */
   dragging: boolean;
   open(id: AppId): void;
-  close(): void;
+  served(): void;
   go(id: AppId, url: string): void;
-  setLayout(layout: "full" | "beside"): void;
-  setRatio(ratio: number): void;
-  setSlot(slot: HTMLElement | null): void;
+  setSlot(id: AppId, slot: HTMLElement | null): void;
   setDragging(dragging: boolean): void;
 }
+
+const add = (opened: AppId[], id: AppId) => (opened.includes(id) ? opened : [...opened, id]);
 
 // 테스트(bun)에는 localStorage가 없다. 없으면 저장하지 않는다.
 const noStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -80,29 +75,30 @@ export const useWebApps = create<WebApps>()(
           const { [key]: _, ...rest } = s.projects;
           return { projects: Object.fromEntries([...Object.entries(rest), [key, dir]].slice(-PROJECTS_MAX)) };
         }),
-      layout: "full",
-      ratio: RATIO.default,
-      active: null,
+      request: null,
       opened: [],
       nav: {},
-      slot: null,
+      slots: {},
       dragging: false,
-      open: (id) => set((s) => ({ active: id, opened: s.opened.includes(id) ? s.opened : [...s.opened, id] })),
-      close: () => set({ active: null }),
+      open: (id) => set((s) => ({ request: id, opened: add(s.opened, id) })),
+      served: () => set({ request: null }),
       go: (id, url) =>
         set((s) => ({
           nav: { ...s.nav, [id]: { url, n: (s.nav[id]?.n ?? 0) + 1 } },
           ...(APPS.find((a) => a.id === id)?.ask ? { urls: { ...s.urls, [id]: url } } : {}),
         })),
-      setLayout: (layout) => set({ layout }),
-      setRatio: (ratio) => set({ ratio: Math.min(RATIO.max, Math.max(RATIO.min, ratio)) }),
-      setSlot: (slot) => set({ slot }),
+      // 저장해 둔 앱 탭이 되살아난 경우에도 자리가 생기면 화면을 만든다.
+      setSlot: (id, slot) =>
+        set((s) => {
+          const { [id]: _, ...rest } = s.slots;
+          return slot ? { slots: { ...rest, [id]: slot }, opened: add(s.opened, id) } : { slots: rest };
+        }),
       setDragging: (dragging) => set({ dragging }),
     }),
     {
       name: "gaon.webapps",
       storage: createJSONStorage(() => (typeof localStorage === "undefined" ? noStorage : localStorage)),
-      partialize: (s) => ({ urls: s.urls, layout: s.layout, ratio: s.ratio, projects: s.projects }),
+      partialize: (s) => ({ urls: s.urls, projects: s.projects }),
     },
   ),
 );

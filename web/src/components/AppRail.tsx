@@ -5,14 +5,17 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "./ui/popover";
 import { allApps, NAME_MAX, useAppList } from "../appList";
-import { useStore } from "../store";
+import { usePanes } from "../panes/store";
+import { activeWorkspaceView, useStore } from "../store";
 import { appUrl, useWebApps, type AppDef, type AppId } from "../webApps";
 
 const ICONS: Record<string, typeof Globe> = { jira: SquareKanban, bitbucket: GitPullRequest, confluence: BookOpen, chat: MessageCircle, music: Music, web: Globe };
 const CLOSE_MS = 250;
+/** 레일의 앱 아이콘을 끌어 순서를 바꾼다. */
+const APP_DRAG_TYPE = "application/x-gaon-app";
 
 /** 사이트 아이콘. 아직 모르거나 읽지 못하면 정해진 그림, 추가한 앱은 이름 첫 글자. */
-function AppIcon({ app }: { app: AppDef }) {
+export function WebAppIcon({ app }: { app: AppDef }) {
   const src = useAppList((s) => s.icons[app.id]);
   const [broken, setBroken] = useState("");
   if (src && src !== broken) return <img src={src} alt="" referrerPolicy="no-referrer" className="size-4 rounded-sm" onError={() => setBroken(src)} />;
@@ -27,20 +30,32 @@ const show = (id: AppId) => {
 };
 
 export function AppRail({ pressedClass }: { pressedClass: string }) {
-  const active = useWebApps((s) => s.active);
+  const workspaceId = useStore((s) => activeWorkspaceView(s)?.id);
+  const layout = usePanes((s) => (workspaceId ? s.layouts[workspaceId] : undefined));
+  // 지금 어느 칸에 보이는 앱.
+  const shown = Object.values(layout?.panes ?? {}).map((p) => p.tabs[p.active]).flatMap((t) => (t?.kind === "app" ? [t.appId] : []));
   const chiefOpen = useStore((s) => s.chiefOpen);
   const list = useAppList();
   const apps = allApps(list).filter((a) => !list.hidden.includes(a.id));
-  const toggle = (id: AppId) => {
-    const s = useWebApps.getState();
-    if (s.active === id && !useStore.getState().chiefOpen) return s.close();
-    show(id);
-  };
   return (
     <>
       {apps.filter((a) => !list.unpinned.includes(a.id)).map((a) => (
-        <Button key={a.id} variant="muted-field-icon" size="icon-sm" className={pressedClass} tooltip={a.name} aria-label={a.name} aria-pressed={active === a.id && !chiefOpen} onClick={() => toggle(a.id)}>
-          <AppIcon app={a} />
+        <Button
+          key={a.id}
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.setData(APP_DRAG_TYPE, a.id);
+            e.dataTransfer.effectAllowed = "move";
+          }}
+          onDragOver={(e) => e.dataTransfer.types.includes(APP_DRAG_TYPE) && e.preventDefault()}
+          onDrop={(e) => {
+            const id = e.dataTransfer.getData(APP_DRAG_TYPE);
+            if (!id) return;
+            e.preventDefault();
+            list.move(id, a.id);
+          }}
+          variant="muted-field-icon" size="icon-sm" className={pressedClass} tooltip={a.name} aria-label={a.name} aria-pressed={shown.includes(a.id) && !chiefOpen} onClick={() => show(a.id)}>
+          <WebAppIcon app={a} />
         </Button>
       ))}
       <AppMenu className={pressedClass} />
@@ -111,7 +126,7 @@ function AppMenu({ className }: { className: string }) {
                       close();
                     }}
                   >
-                    <AppIcon app={a} />
+                    <WebAppIcon app={a} />
                     <span className="truncate">{a.name}</span>
                   </button>
                   {a.id === "chat" && (
@@ -135,7 +150,7 @@ function AppMenu({ className }: { className: string }) {
             {hidden.map((a) => (
               <div key={a.id} className="app-row" data-row={a.id}>
                 <span className="app-row-name text-muted-foreground">
-                  <AppIcon app={a} />
+                  <WebAppIcon app={a} />
                   <span className="truncate">{a.name}</span>
                 </span>
                 <Button variant="ghost" size="sm" aria-label={`${a.name} 다시 보이기`} onClick={() => list.setHidden(a.id, false)}>다시 보이기</Button>

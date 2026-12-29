@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { isHttps } from "../../shared/webApps";
+import { usePanes } from "./panes/store";
 import { APPS, useWebApps, type AppDef, type AppId } from "./webApps";
 
 export interface CustomApp {
@@ -21,6 +22,10 @@ interface AppList {
   icons: Record<AppId, string>;
   /** 가온을 켤 때 뒤에서 미리 열어 알림을 받는 앱. */
   preload: AppId[];
+  /** 사용자가 바꾼 순서. 여기 없는 앱은 원래 순서대로 뒤에 온다. */
+  order: AppId[];
+  /** id를 target 자리로 옮긴다. 아래로 옮기면 target 뒤, 위로 옮기면 target 앞에 놓인다. */
+  move(id: AppId, target: AppId): void;
   add(name: string, url: string): AppId;
   edit(id: AppId, name: string, url?: string): void;
   remove(id: AppId): void;
@@ -37,8 +42,10 @@ const without = <T>(map: Record<string, T>, key: string) => Object.fromEntries(O
 const noStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 
 /** 숨기거나 지운 앱의 화면은 닫고 만든 페이지도 버린다. */
-const drop = (id: AppId) =>
-  useWebApps.setState((s) => ({ active: s.active === id ? null : s.active, opened: s.opened.filter((x) => x !== id), nav: without(s.nav, id) }));
+const drop = (id: AppId) => {
+  usePanes.getState().closeApp(id);
+  useWebApps.setState((s) => ({ request: s.request === id ? null : s.request, opened: s.opened.filter((x) => x !== id), nav: without(s.nav, id) }));
+};
 
 export const useAppList = create<AppList>()(
   persist(
@@ -49,6 +56,16 @@ export const useAppList = create<AppList>()(
       hidden: [],
       icons: {},
       preload: [],
+      order: [],
+      move: (id, target) => {
+        const ids = allApps(get()).map((a) => a.id);
+        const from = ids.indexOf(id);
+        const to = ids.indexOf(target);
+        if (from === -1 || to === -1 || from === to) return;
+        ids.splice(from, 1);
+        ids.splice(to, 0, id);
+        set({ order: ids });
+      },
       add: (name, url) => {
         const id = `u-${crypto.randomUUID().slice(0, 8)}`;
         set((s) => ({ custom: [...s.custom, { id, name: name.trim().slice(0, NAME_MAX), url }] }));
@@ -87,9 +104,10 @@ export const useAppList = create<AppList>()(
   ),
 );
 
-/** 정해진 앱(바꾼 이름)과 추가한 앱. 숨긴 것도 든다. */
-export function allApps({ custom, names }: Pick<AppList, "custom" | "names">): AppDef[] {
-  return [...APPS.map((a) => (names[a.id] ? { ...a, name: names[a.id]! } : a)), ...custom.map((c) => ({ id: c.id, name: c.name, home: c.url }))];
+/** 정해진 앱(바꾼 이름)과 추가한 앱을 사용자가 정한 순서로. 숨긴 것도 든다. */
+export function allApps({ custom, names, order }: Pick<AppList, "custom" | "names" | "order">): AppDef[] {
+  const at = (a: AppDef) => (order.includes(a.id) ? order.indexOf(a.id) : order.length);
+  return [...APPS.map((a) => (names[a.id] ? { ...a, name: names[a.id]! } : a)), ...custom.map((c) => ({ id: c.id, name: c.name, home: c.url }))].sort((a, b) => at(a) - at(b));
 }
 
 /** 미리 열기로 한 앱의 화면을 만든다. 보여 주지는 않는다. */

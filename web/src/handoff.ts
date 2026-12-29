@@ -3,6 +3,7 @@ import { create } from "zustand";
 import type { Handoff, HandoffReply } from "../../shared/handoff";
 import { useStore, chatKey, type State } from "./store";
 import { wrapUntrusted } from "./untrusted";
+import { usePanes } from "./panes/store";
 import { useWebApps, type AppId } from "./webApps";
 
 export interface HandoffBox {
@@ -75,11 +76,9 @@ function waitFor<T>(ready: (s: State) => T | undefined, failed: (s: State) => st
   });
 }
 
-async function openChat(target: Target): Promise<{ workspaceId: string; chatId: string; dir: string }> {
+async function openChat(target: Target, appId: AppId): Promise<{ workspaceId: string; chatId: string; dir: string }> {
   const s = useStore.getState();
   if (!s.connected) throw new Error("서버와 연결이 끊겼습니다");
-  // 앱 화면이 덮고 있으면 채팅이 안 보인다. 워크스페이스를 바꾸기 전에 나란히 놓는다.
-  useWebApps.getState().setLayout("beside");
   let workspace = s.workspaces.find((w) => (target.mode === "ask" ? w.chat : w.id === target.workspaceId && !w.chat));
   if (!workspace) {
     if (target.mode !== "ask") throw new Error("고른 워크스페이스가 닫혔습니다. 다시 골라 주세요");
@@ -103,6 +102,14 @@ async function openChat(target: Target): Promise<{ workspaceId: string; chatId: 
       useStore.getState().closeChat(chatId);
     }
     throw e;
+  }
+  // 맡긴 페이지를 보며 쓸 수 있게 앱 탭을 왼쪽에, 새 채팅을 옆에 둔다.
+  const panes = usePanes.getState();
+  const layout = panes.layouts[workspaceId];
+  if (layout) {
+    const app = { kind: "app", appId } as const;
+    panes.reveal(workspaceId, layout.focused, app);
+    panes.showBeside(workspaceId, app, { kind: "chat", chatId });
   }
   return { workspaceId, chatId, dir };
 }
@@ -134,7 +141,7 @@ export const useHandoff = create<HandoffState>()((set, get) => ({
     if (!box || get().busy) return;
     set({ busy: true, error: "" });
     try {
-      const { workspaceId, chatId, dir } = await openChat(target);
+      const { workspaceId, chatId, dir } = await openChat(target, box.appId);
       // 여는 동안 사용자가 고친 글을 쓴다.
       const latest = get().box ?? box;
       const text = composeHandoff(latest);

@@ -1,15 +1,15 @@
 // 업무 앱 화면. webview는 DOM에서 옮기면 페이지를 다시 읽으므로 Layout·설정 화면 밖에 한 번 두고,
-// 작업 칸의 빈 자리(WebAppsSlot)에 CSS로 겹쳐 놓는다. 숨길 때는 visibility만 바꿔 음악이 이어진다.
-import { createElement, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { ArrowLeft, ArrowRight, Columns2, ExternalLink, Maximize2, Pencil, RotateCw, SquareMousePointer, X } from "lucide-react";
+// 앱 탭의 빈 자리(AppSlot)에 CSS로 겹쳐 놓는다. 숨길 때는 visibility만 바꿔 음악이 이어진다.
+import { createElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, ExternalLink, Pencil, RotateCw, SquareMousePointer } from "lucide-react";
 import { APPS_PARTITION, isHttps } from "../../../shared/webApps";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { HandoffDialog } from "./HandoffDialog";
 import { useHandoff } from "../handoff";
-import { cn } from "@/lib/class-names";
-import { useStore } from "../store";
+import { usePanes } from "../panes/store";
+import { activeWorkspaceView, useStore } from "../store";
 import { allApps, openPreloads, useAppList } from "../appList";
 import { appUrl, openInWeb, useWebApps, type AppDef } from "../webApps";
 
@@ -18,55 +18,26 @@ type WebviewEl = HTMLElement & { src: string; goBack(): void; goForward(): void;
 
 const desktop = () => typeof window.gaon?.webview === "boolean";
 
-/** 작업 칸에서 앱 화면이 놓일 자리. 나란히 볼 때는 왼쪽 경계를 끌어 폭을 바꾼다. */
-export function WebAppsSlot() {
-  const { layout, ratio, setSlot, setRatio, setDragging } = useWebApps();
-  const onResize = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const handle = e.currentTarget;
-    const main = handle.parentElement!.getBoundingClientRect();
-    const move = (ev: globalThis.PointerEvent) => setRatio((main.right - ev.clientX) / main.width);
-    // webview 위에서는 이 창이 마우스를 받지 못한다. 끄는 동안 앱 화면이 마우스를 지나치게 한다.
-    setDragging(true);
-    handle.setPointerCapture(e.pointerId);
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener(
-      "lostpointercapture",
-      () => {
-        handle.removeEventListener("pointermove", move);
-        setDragging(false);
-      },
-      { once: true },
-    );
-  };
-  return (
-    <>
-      {layout === "beside" && (
-        <div
-          className="app-divider"
-          role="separator"
-          aria-label="앱 화면 폭"
-          aria-orientation="vertical"
-          aria-valuenow={Math.round(ratio * 100)}
-          tabIndex={0}
-          onPointerDown={onResize}
-          onKeyDown={(e) => {
-            const step = e.key === "ArrowLeft" ? 0.05 : e.key === "ArrowRight" ? -0.05 : 0;
-            if (!step) return;
-            e.preventDefault();
-            setRatio(ratio + step);
-          }}
-        />
-      )}
-      <div ref={setSlot} className={cn("app-slot", layout)} style={layout === "beside" ? { flexBasis: `${ratio * 100}%` } : undefined} />
-    </>
-  );
+/** 앱 탭의 본문. 화면은 WebApps가 이 자리 위에 겹쳐 놓는다. */
+export function AppSlot({ appId }: { appId: string }) {
+  const ref = useCallback((el: HTMLDivElement | null) => useWebApps.getState().setSlot(appId, el), [appId]);
+  return <div ref={ref} className="app-slot" data-app-slot={appId} />;
 }
 
-export function WebApps() {
-  const { active, opened, slot, dragging } = useWebApps();
+/** 앱 화면을 누르거나 페이지에 초점이 가면 그 탭이 있는 칸을 고른다(⌘W·새 탭이 그 칸에 간다). */
+function focusAppPane(appId: string) {
+  const w = activeWorkspaceView(useStore.getState());
+  const layout = w && usePanes.getState().layouts[w.id];
+  const paneId = layout && Object.entries(layout.panes).find(([, p]) => { const t = p.tabs[p.active]; return t?.kind === "app" && t.appId === appId; })?.[0];
+  if (w && paneId) usePanes.getState().focus(w.id, paneId);
+}
+
+function AppFrame({ app }: { app: AppDef }) {
+  const slot = useWebApps((s) => s.slots[app.id]);
+  const dragging = useWebApps((s) => s.dragging);
   const chiefOpen = useStore((s) => s.chiefOpen);
+  // 칸을 나누거나 옮기면 크기는 그대로인 채 자리만 바뀔 수 있다.
+  const layouts = usePanes((s) => s.layouts);
   const [rect, setRect] = useState({ left: 0, top: 0, width: 0, height: 0 });
   useLayoutEffect(() => {
     if (!slot) return;
@@ -83,7 +54,19 @@ export function WebApps() {
       observer.disconnect();
       window.removeEventListener("resize", read);
     };
-  }, [slot]);
+  }, [slot, layouts]);
+  const visible = !!slot && !chiefOpen;
+  return (
+    <div className="web-app" data-app={app.id} style={{ ...rect, visibility: visible ? "visible" : "hidden", pointerEvents: dragging ? "none" : undefined }} onPointerDownCapture={() => focusAppPane(app.id)}>
+      <ErrorBoundary name={app.name} className="h-full">
+        {desktop() ? <AppView app={app} shown={visible} /> : <DesktopOnly app={app} />}
+      </ErrorBoundary>
+    </div>
+  );
+}
+
+export function WebApps() {
+  const opened = useWebApps((s) => s.opened);
   useEffect(() => window.gaon?.onAppOpen?.(openInWeb), []);
   const list = useAppList();
   const apps = allApps(list);
@@ -91,36 +74,15 @@ export function WebApps() {
     if (desktop()) openPreloads();
   }, []);
   if (!opened.length) return null;
-  const visible = !!slot && !!active && !chiefOpen;
   return (
     <>
-    <HandoffDialog />
-    <div className="web-apps" style={{ ...rect, visibility: visible ? "visible" : "hidden", pointerEvents: dragging ? "none" : undefined }}>
-      {opened.map((id) => {
-        const app = apps.find((a) => a.id === id);
-        if (!app) return null;
-        return (
-          // 안쪽에 visibility: visible을 적으면 바깥이 숨겨도 보인다. 고르지 않은 것만 숨긴다.
-          <div key={id} className="web-app" data-app={id} style={id === active ? undefined : { visibility: "hidden" }}>
-            <ErrorBoundary name={app.name} className="h-full">
-              {desktop() ? <AppView app={app} shown={visible && id === active} /> : <DesktopOnly app={app} />}
-            </ErrorBoundary>
-          </div>
-        );
-      })}
-    </div>
-    </>
-  );
-}
-
-function CloseButtons() {
-  const { layout, setLayout, close } = useWebApps();
-  return (
-    <>
-      <Button variant="ghost" size="icon-sm" tooltip={layout === "full" ? "채팅과 나란히" : "넓게 보기"} aria-label="채팅과 나란히" aria-pressed={layout === "beside"} onClick={() => setLayout(layout === "full" ? "beside" : "full")}>
-        {layout === "full" ? <Columns2 size={14} /> : <Maximize2 size={14} />}
-      </Button>
-      <Button variant="ghost" size="icon-sm" tooltip="닫기 (페이지는 남습니다)" aria-label="앱 화면 닫기" onClick={close}><X size={14} /></Button>
+      <HandoffDialog />
+      <div className="web-apps">
+        {opened.map((id) => {
+          const app = apps.find((a) => a.id === id);
+          return app && <AppFrame key={id} app={app} />;
+        })}
+      </div>
     </>
   );
 }
@@ -130,7 +92,6 @@ function DesktopOnly({ app }: { app: AppDef }) {
     <>
       <div className="w-browser-bar">
         <b className="min-w-0 flex-1 truncate text-xs">{app.name}</b>
-        <CloseButtons />
       </div>
       <p className="web-pane-note">업무 앱 화면은 데스크톱 앱에서만 됩니다.</p>
     </>
@@ -221,12 +182,15 @@ function AppView({ app, shown }: { app: AppDef; shown: boolean }) {
     const icon = (e: Event) => useAppList.getState().setIcon(app.id, (e as Event & { favicons: string[] }).favicons);
     // "웹"은 보는 페이지마다 아이콘이 달라 기억하지 않는다.
     if (app.id !== "web") el.addEventListener("page-favicon-updated", icon);
+    const focused = () => focusAppPane(app.id);
+    el.addEventListener("focus", focused);
     el.addEventListener("did-navigate", sync);
     el.addEventListener("did-navigate-in-page", sync);
     el.addEventListener("did-fail-load", failed);
     el.addEventListener("render-process-gone", gone);
     return () => {
       el.removeEventListener("page-favicon-updated", icon);
+      el.removeEventListener("focus", focused);
       el.removeEventListener("did-navigate", sync);
       el.removeEventListener("did-navigate-in-page", sync);
       el.removeEventListener("did-fail-load", failed);
@@ -309,7 +273,6 @@ function AppView({ app, shown }: { app: AppDef; shown: boolean }) {
           <SquareMousePointer size={14} />
           {isPicking ? "취소 (Esc)" : "AI에게 맡기기"}
         </Button>
-        <CloseButtons />
       </div>
       {(isPicking || notice) && <p className="web-pane-note" role="status">{isPicking ? "페이지에서 맡길 요소를 누르세요. Esc로 취소합니다. 글은 드래그한 뒤 오른쪽 클릭으로도 맡길 수 있습니다." : notice}</p>}
       {asking && (

@@ -16,6 +16,8 @@ type PanesState = {
   /** anchor 탭을 둔 채 tab을 옆에 보이게 한다. */
   showBeside(workspaceId: string, anchor: PaneTab, tab: PaneTab): void;
   close(workspaceId: string, paneId: string, tab: PaneTab): void;
+  /** 숨기거나 지운 업무 앱의 탭을 모든 워크스페이스에서 뺀다. */
+  closeApp(appId: string): void;
   split(workspaceId: string, paneId: string, direction: "vertical" | "horizontal"): void;
   /** index: to 패널에서 끼울 자리(없으면 맨 끝). */
   move(workspaceId: string, from: string, to: string, tab: PaneTab, index?: number): void;
@@ -61,6 +63,12 @@ export const usePanes = create<PanesState>()(persist((set) => {
       if (tab.kind === "term") useZoom.getState().drop(zoomKey("term", tab.termId));
       update(w, (l) => closeTab(l, paneId, tab));
     },
+    closeApp: (appId) =>
+      set((s) => ({
+        layouts: Object.fromEntries(
+          Object.entries(s.layouts).map(([w, l]) => [w, Object.keys(l.panes).reduce((next, paneId) => closeTab(next, paneId, { kind: "app", appId }), l)]),
+        ),
+      })),
     split: (w, paneId, direction) => update(w, (l) => splitPane(l, paneId, direction, newId("p"), newId("s"))),
     move: (w, from, to, tab, index) => update(w, (l) => moveTab(l, from, to, tab, index)),
     moveToEdge: (w, from, target, edge, tab) => update(w, (l) => splitToEdge(l, from, target, edge, newId("p"), newId("s"), tab)),

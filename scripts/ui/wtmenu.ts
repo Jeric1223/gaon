@@ -57,6 +57,9 @@ export async function wtmenuCheck(run: Run): Promise<void> {
   await writeFile(path.join(work, ".gitignore"), ".env\n");
   git("add", ".gitignore");
   git("commit", "-qm", "init");
+  // 앱은 화면을 열 때 가지 이름을 읽는다. 저장소를 만들기 전에 읽었을 수 있어 다시 연다.
+  await page.reload();
+  await page.waitFor(`${row("main")} && ${composer(0)}`, "가지 이름", 20_000);
   const root = path.join(home, ".gaon", "worktrees", "gaon");
   const folders = async () => (await readdir(root).catch(() => [] as string[])).sort();
   const exists = (p: string) => access(p).then(() => true, () => false);

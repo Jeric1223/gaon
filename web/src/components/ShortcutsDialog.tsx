@@ -48,6 +48,7 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
     rows: [
       ["Enter · ⇧Enter", "보내기 · 줄바꿈"],
       ["↑ · ↓", "보낸 프롬프트 다시 (첫 줄·끝 줄에서)"],
+      ["⇧↑ · ⇧↓", "추론 강도 올리기·내리기 (빈 입력창에서)"],
       ["/", "명령·스킬 목록"],
       ["/goal", "목표 모드 (/goal #12는 이슈로 시작)"],
       ["/resume", "지난 세션 이어하기"],

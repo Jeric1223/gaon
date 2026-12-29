@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { currentModel } from "../effort";
 import type { ChatSettings, ModelOption, PermissionMode } from "../../../shared/protocol";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -24,10 +25,8 @@ export function SessionControls({ options, settings, onChange, forDefault }: {
   const [confirmBypass, setConfirmBypass] = useState(false);
   const bypass = settings.permissionMode === "bypassPermissions";
   const setPermission = (p: PermissionMode) => (p === "bypassPermissions" ? setConfirmBypass(true) : onChange({ ...settings, permissionMode: p }));
-  // Claude는 "default" 모델을 목록에 싣는다. 없으면(Codex) 빈 값이 하네스 기본 모델.
   const hasDefault = models.some((m) => m.id === "default");
-  const modelId = settings.model ?? (hasDefault ? "default" : "");
-  const model = models.find((m) => m.id === modelId);
+  const { id: modelId, model } = currentModel(models, settings);
   const efforts = model?.efforts ?? [];
   const setModel = (id: string) => {
     const next = models.find((m) => m.id === id);

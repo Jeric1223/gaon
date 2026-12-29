@@ -25,6 +25,7 @@ import { GoalHistory } from "../components/GoalHistory";
 import { FileMenu, SessionMenu, SlashMenu } from "../components/SlashMenu";
 import { latestTodos, parseQuestions } from "../tools";
 import { activeWorkspaceView, chatKey, selectChat, useStore } from "../store";
+import { currentModel, effortKey, stepEffort } from "../effort";
 import { draftFor, recall, saveDraft } from "../promptHistory";
 import { activityLabel, elapsedLabel } from "../activity";
 import { usageView } from "../usage";
@@ -520,6 +521,13 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
                 setMenuClosed(true);
                 return;
               }
+            }
+            const dir = effortKey({ key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, isComposing: e.nativeEvent.isComposing }, e.currentTarget.value);
+            if (dir) {
+              e.preventDefault();
+              const effort = stepEffort(currentModel(options?.models ?? [], settings).model, settings.effort, dir);
+              if (effort) configureChat({ ...settings, effort }, chatId);
+              return;
             }
             // 커서가 첫 줄이면 ↑, 고르는 중이고 마지막 줄이면 ↓로 보낸 프롬프트를 오간다.
             if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.nativeEvent.isComposing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {

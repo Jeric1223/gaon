@@ -11,7 +11,7 @@ export function ToolDialogs() {
         <DialogContent showCloseButton={false}>
           <DialogHeader>
             <DialogTitle>'{toolChoice.title}'을 어느 팩에 넣을까요?</DialogTitle>
-            <DialogDescription>고르지 않으면 넣지 않습니다.</DialogDescription>
+            <DialogDescription>지금 고르지 않아도 남아 있고, 팩 메뉴에서 다시 고를 수 있습니다.</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-1.5">
             {toolChoice.packs.map((p) => (

@@ -405,8 +405,10 @@ export type ClientMsg =
   | { type: "pack.create"; workspaceId: string; name: string }
   /** 팩을 이 워크스페이스에서 뗀다(.gaon/packs/<id>/ 삭제). 내 팩 목록에 저장한 사본은 그대로라 다시 붙일 수 있다. 그 워크스페이스의 열린 채팅은 닫힌다. */
   | { type: "pack.detach"; workspaceId: string; packId: string }
+  /** 고르지 않고 남은 도구의 팩 고르기 창을 다시 연다. */
+  | { type: "tool.choose.open"; workspaceId: string; draftId: string }
   /** tool.choose에 답해 도구를 넣을 팩을 고른다. */
-  | { type: "tool.place"; workspaceId: string; chatId: string; packId: string }
+  | { type: "tool.place"; workspaceId: string; draftId: string; packId: string }
   /** 이 워크스페이스에서 승인된 팩을 내 팩으로 저장한다. 저장 뒤 다른 폴더의 "팩 붙이기" 목록에 나온다. */
   | { type: "pack.share"; workspaceId: string; packId?: string }
   /** 보류 중인 팩 변경(pack.confirm)을 승인해 반영한다. 그 워크스페이스의 열린 채팅은 닫힌다. */
@@ -611,7 +613,9 @@ export type ServerMsg =
   /** 만든 도구를 팩에 넣었다(tabId: 옆 칸에 열 탭). skills: 열린 채팅이 아직 모르는 새 스킬(codex면 Codex 채팅이 열려 있음). */
   | { type: "tool.added"; workspaceId: string; packId: string; tabId?: string; skills?: string[]; codex?: true }
   /** 직접 만든 팩이 둘 이상이라 도구를 넣을 곳을 묻는다. tool.place로 답한다. */
-  | { type: "tool.choose"; workspaceId: string; chatId: string; title: string; packs: { id: string; name: string }[] }
+  | { type: "tool.choose"; workspaceId: string; draftId: string; title: string; packs: { id: string; name: string }[] }
+  /** 팩을 고르지 않아 남아 있는 도구 전체. */
+  | { type: "tool.pending"; workspaceId: string; items: { id: string; title: string }[] }
   /** 팩을 붙일 때 이미 있어 덮어쓰지 않은 파일과 스킬 폴더(프로젝트 폴더 기준). */
   | { type: "pack.skipped"; workspaceId: string; packId: string; files: string[] }
   /** 승인이 필요한 팩 변경을 보류했다. diff = 이전 승인본과 다른 부분. */

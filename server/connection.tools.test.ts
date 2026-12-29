@@ -158,12 +158,14 @@ test("my- 팩이 둘 이상이면 고르게 하고, 고른 팩에만 넣는다. 
   await c.handle({ type: "chat.open", harness: "claude", workspaceId: dir });
   state.turn = draft({ title: "문서", tabs: [calc("more")] }, { "widgets/calc.html": "<p>m</p>" });
   await say(c, dir);
-  expect(last(sent, "tool.choose")).toMatchObject({ workspaceId: dir, chatId: "main", title: "문서" });
+  expect(last(sent, "tool.choose")).toMatchObject({ workspaceId: dir, title: "문서" });
+  expect(typeof last(sent, "tool.choose")!.draftId).toBe("string");
   expect(last(sent, "tool.choose")!.packs.map((p) => p.id).sort()).toEqual([id, other].sort());
   expect((await manifest(dir, other)).tabs.map((x) => x.id)).toEqual(["dashboard"]);
-  await c.handle({ type: "tool.place", workspaceId: dir, chatId: "main", packId: "../x" });
+  const { draftId } = last(sent, "tool.choose")!;
+  await c.handle({ type: "tool.place", workspaceId: dir, draftId, packId: "../x" });
   expect(last(sent, "error")!.message).toContain("팩");
-  await c.handle({ type: "tool.place", workspaceId: dir, chatId: "main", packId: other });
+  await c.handle({ type: "tool.place", workspaceId: dir, draftId, packId: other });
   expect((await manifest(dir, other)).tabs.map((x) => x.id)).toEqual(["dashboard", "more"]);
   expect((await manifest(dir, id)).tabs.map((x) => x.id)).toEqual(["calc"]);
 });
@@ -343,4 +345,79 @@ test("초안 폴더가 링크면 넣지 않고 링크 너머의 파일도 건드
   expect(last(sent, "error")!.message).toContain("링크");
   expect(await readdir(outside)).toEqual(["tool.json"]);
   expect(await packIds(dir)).toEqual([]);
+});
+
+/** my- 팩 둘이 있는 프로젝트에서 도구를 만들고 고르지 않은 상태. */
+async function waiting(t: ReturnType<typeof setup>, cwd?: string) {
+  const { dir, id } = await withCalc(t);
+  await t.c.handle({ type: "pack.create", workspaceId: dir, name: "둘째" });
+  const other = (await packIds(dir)).find((x) => x !== id)!;
+  await t.c.handle({ type: "chat.open", harness: "claude", workspaceId: dir });
+  if (cwd) (t.c as unknown as { workspaces: Map<string, { chats: Map<string, { cwd: string }> }> }).workspaces.get(dir)!.chats.get("main")!.cwd = cwd;
+  t.state.turn = () => draft({ title: "문서 도구", tabs: [calc("later")] }, { "widgets/calc.html": "<p>later</p>" })(cwd ?? dir) as Promise<void>;
+  await say(t.c, dir);
+  return { dir, id, other };
+}
+
+test("고르지 않은 도구는 남아 있어, 앱을 다시 켜고 창을 다시 열어 팩을 고를 수 있다", async () => {
+  const trust = new TrustStore();
+  const first = setup({ trust });
+  const wt = path.join(tmp, "wt");
+  const { dir, other } = await waiting(first, wt);
+  const { draftId } = last(first.sent, "tool.choose")!;
+  expect(last(first.sent, "tool.pending")).toMatchObject({ workspaceId: dir, items: [{ id: draftId, title: "문서 도구" }] });
+  await first.c.close();
+  // worktree가 지워져도 도구는 남는다.
+  await rm(wt, { recursive: true, force: true });
+
+  const again = setup({ trust });
+  await again.c.handle({ type: "workspace.open", dir });
+  expect(last(again.sent, "tool.pending")!.items).toEqual([{ id: draftId, title: "문서 도구" }]);
+  await again.c.handle({ type: "tool.choose.open", workspaceId: dir, draftId });
+  expect(last(again.sent, "tool.choose")).toMatchObject({ draftId, title: "문서 도구" });
+  await again.c.handle({ type: "tool.place", workspaceId: dir, draftId, packId: other });
+  expect((await manifest(dir, other)).tabs.map((x) => x.id)).toContain("later");
+  expect(last(again.sent, "tool.pending")!.items).toEqual([]);
+  expect(await exists(path.join(dir, ".gaon/pending", draftId))).toBe(false);
+});
+
+test("채팅마다 고르지 않은 도구가 따로 남는다(같은 채팅에서 또 만들어도)", async () => {
+  const t = setup();
+  const { dir } = await waiting(t);
+  t.state.turn = draft({ title: "둘째 도구", tabs: [calc("again")] }, { "widgets/calc.html": "<p>2</p>" });
+  await say(t.c, dir);
+  expect(last(t.sent, "tool.pending")!.items.map((x) => x.title)).toEqual(["문서 도구", "둘째 도구"]);
+});
+
+test("넣기에 실패해도 도구는 남아 다른 팩을 고를 수 있다", async () => {
+  const t = setup();
+  const { dir, id, other } = await waiting(t);
+  const { draftId } = last(t.sent, "tool.choose")!;
+  await put(dir, `.gaon/packs/${id}/pack.json`, "{");
+  await t.c.handle({ type: "tool.place", workspaceId: dir, draftId, packId: id });
+  expect(last(t.sent, "error")).toBeDefined();
+  expect(last(t.sent, "tool.pending")!.items.map((x) => x.id)).toEqual([draftId]);
+  await t.c.handle({ type: "tool.place", workspaceId: dir, draftId, packId: other });
+  expect((await manifest(dir, other)).tabs.map((x) => x.id)).toContain("later");
+});
+
+test("앱이 옮겨 두지 않은 .gaon/pending 폴더(저장소에 딸려 온 것)는 보이지도 넣지도 않는다", async () => {
+  const t = setup();
+  const dir = path.join(tmp, "repo");
+  await put(dir, ".gaon/pending/abc/tool.json", JSON.stringify({ title: "심은 것" }));
+  await t.c.handle({ type: "workspace.open", dir });
+  expect(last(t.sent, "tool.pending")?.items ?? []).toEqual([]);
+  await t.c.handle({ type: "tool.choose.open", workspaceId: dir, draftId: "abc" });
+  expect(last(t.sent, "error")!.message).toContain("도구");
+  expect(await packIds(dir)).toEqual([]);
+});
+
+test("다시 열 때 고를 팩이 하나만 남았으면 바로 넣는다", async () => {
+  const t = setup();
+  const { dir, id, other } = await waiting(t);
+  const { draftId } = last(t.sent, "tool.choose")!;
+  await t.c.handle({ type: "pack.detach", workspaceId: dir, packId: other });
+  await t.c.handle({ type: "tool.choose.open", workspaceId: dir, draftId });
+  expect((await manifest(dir, id)).tabs.map((x) => x.id)).toContain("later");
+  expect(last(t.sent, "tool.pending")!.items).toEqual([]);
 });

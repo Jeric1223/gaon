@@ -947,7 +947,14 @@ test("tool.added는 열 탭과 새 스킬을, tool.choose는 고를 팩을, work
   expect(s.openTool).toEqual({ workspaceId: "/a", packId: "p", tabId: "t" });
   expect(s.toolSkills).toEqual({ skills: ["hex"], codex: true });
   expect(s.packsLoaded["/a"]).toBeUndefined();
-  s = reduce(reduce(s, { type: "workspace.loaded", workspaceId: "/a" }), { type: "tool.choose", workspaceId: "/a", chatId: "main", title: "x", packs: [{ id: "my-1", name: "하나" }] });
+  s = reduce(reduce(s, { type: "workspace.loaded", workspaceId: "/a" }), { type: "tool.choose", workspaceId: "/a", draftId: "d1", title: "x", packs: [{ id: "my-1", name: "하나" }] });
   expect(s.packsLoaded["/a"]).toBe(true);
   expect(s.toolChoice?.packs).toHaveLength(1);
+});
+
+test("tool.pending은 워크스페이스별 남은 도구 전체를 갈아 끼운다", () => {
+  let s = apply([open("/a"), { type: "tool.pending", workspaceId: "/a", items: [{ id: "d1", title: "x" }] }]);
+  expect(s.pendingTools["/a"]).toEqual([{ id: "d1", title: "x" }]);
+  s = reduce(s, { type: "tool.pending", workspaceId: "/a", items: [] });
+  expect(s.pendingTools["/a"]).toEqual([]);
 });

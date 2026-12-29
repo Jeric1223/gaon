@@ -43,7 +43,7 @@ import { loadPack } from "./packs/loader";
 import { createPackReader, type Connect, type PackReader } from "./packs/reader";
 import { startRecords, type RecordClock } from "./packs/records";
 import { mcpFingerprint, packDiff, trustFingerprint, TrustStore } from "./packs/trust";
-import { discardDraft, draftDir, placeTool, readDraft, type ToolDraft } from "./packs/toolDraft";
+import { discardDraft, draftDir, draftRel, parkDraft, pendingRel, placeTool, readDraft, type ToolDraft } from "./packs/toolDraft";
 import { watchPack } from "./packs/watch";
 import { cronMatches } from "./skills/cron";
 import { listSkills, saveSkill, skillFingerprint, skillPrompt } from "./skills/store";
@@ -510,8 +510,6 @@ export class Connection {
   }
 
   /** 승인 기록의 키. 옛 기록(워크스페이스 키)은 읽기만 한다: 지문에 팩 id가 들어 있어 다른 팩에는 맞지 않는다. */
-  /** tool.choose를 보내고 답을 기다리는 초안(채팅별). */
-  private drafts = new Map<string, { cwd: string }>();
   private trustKey = (workspaceId: string, packId: string) => `${workspaceId}::${packId}`;
   /** 예약 스킬 승인 키. 팩 키와 겹치지 않게 접두사를 두고, 열 때마다 달라지는 workspaceId 대신 폴더 경로를 쓴다. */
   private skillKey = (wsDir: string, name: string) => `skill::${wsDir}::${name}`;
@@ -601,6 +599,7 @@ export class Connection {
     this.send({ type: "workspace.ready", dir: ws.dir, workspaceId: ws.dir, ...(ws.dir === this.chatDir() ? { chat: true as const } : {}) });
     if (known) {
       await this.sendPack(ws.dir, w);
+      await this.sendPending(ws.dir, ws);
       return this.send({ type: "workspace.loaded", workspaceId: ws.dir });
     }
     // 호스트의 연결은 팩을 붙이지 않는다.
@@ -616,6 +615,7 @@ export class Connection {
         await this.reloadPack(ws.dir, w, packId);
         await this.watch(ws.dir, w, packId);
       }
+      if ((await this.pendingIds(ws)).length) await this.sendPending(ws.dir, ws);
       // 이 뒤로 목록에 없는 팩의 탭은 화면이 지워도 된다.
       this.send({ type: "workspace.loaded", workspaceId: ws.dir });
     } finally {
@@ -848,18 +848,19 @@ export class Connection {
         const manifest = await createBlankPack(w.ws, await this.newPackId(w.ws), name);
         return this.afterAttach(w.id, manifest.id, manifest);
       }
+      case "tool.choose.open":
       case "tool.place": {
         const w = this.requireWorkspace(msg.workspaceId);
-        if (typeof msg.chatId !== "string" || typeof msg.packId !== "string") throw new Error("도구를 넣을 팩이 올바르지 않습니다");
-        const key = this.tkey(w.id, msg.chatId);
         return this.oneByOne(async () => {
-          const waiting = this.drafts.get(key);
-          if (!waiting) throw new Error("넣기를 기다리는 도구가 없습니다");
-          if (!(await this.ownPackIds(w.ws)).includes(msg.packId)) throw new Error("직접 만든 팩만 고를 수 있습니다");
-          const draft = await readDraft(waiting.cwd, msg.chatId);
-          this.drafts.delete(key);
-          if (!draft) throw new Error("도구 초안이 없어졌습니다. 다시 만들어 주세요");
-          await this.addTool(w.id, draft, msg.packId);
+          const draft = await this.pendingDraft(w.ws, msg.draftId);
+          const mine = await this.ownPackIds(w.ws);
+          if (msg.type === "tool.choose.open") {
+            // 그사이 고를 것이 없어졌으면 만들 때처럼 바로 넣는다.
+            if (mine.length < 2) return this.placePending(w.id, w.ws, msg.draftId, draft, mine[0]);
+            return this.sendChoose(w.id, w.ws, msg.draftId, draft.tool.title, mine);
+          }
+          if (typeof msg.packId !== "string" || !mine.includes(msg.packId)) throw new Error("직접 만든 팩만 고를 수 있습니다");
+          return this.placePending(w.id, w.ws, msg.draftId, draft, msg.packId);
         });
       }
       case "pack.share": {
@@ -1896,18 +1897,60 @@ export class Connection {
   /** 이번 응답에서 만든 도구 초안이 있으면 직접 만든 팩에 넣는다. 둘 이상이면 사용자에게 고르게 한다. */
   private async collectTool(workspaceId: string, chatId: string, cwd: string, since: number): Promise<void> {
     try {
-      const draft = await readDraft(cwd, chatId, since);
+      const draft = await readDraft(cwd, draftRel(chatId), since);
       if (!draft) return;
       const { ws } = this.requireWorkspace(workspaceId);
       const mine = await this.ownPackIds(ws);
       if (mine.length < 2) return await this.addTool(workspaceId, draft, mine[0]);
-      this.drafts.set(this.tkey(workspaceId, chatId), { cwd });
-      const packs = await Promise.all(mine.map(async (id) => ({ id, name: (await readWorkspacePack(ws, id).catch(() => null))?.manifest.name ?? id })));
-      this.send({ type: "tool.choose", workspaceId, chatId, title: draft.tool.title, packs });
+      const id = await parkDraft(ws, draft);
+      await this.setPendingIds(ws, [...(await this.pendingIds(ws)), id]);
+      await this.sendPending(workspaceId, ws);
+      await this.sendChoose(workspaceId, ws, id, draft.tool.title, mine);
     } catch (e) {
       await discardDraft(cwd, chatId);
       this.send({ type: "error", message: e instanceof Error ? e.message : String(e) });
     }
+  }
+
+  private async sendChoose(workspaceId: string, ws: Workspace, draftId: string, title: string, mine: string[]): Promise<void> {
+    const packs = await Promise.all(mine.map(async (id) => ({ id, name: (await readWorkspacePack(ws, id).catch(() => null))?.manifest.name ?? id })));
+    this.send({ type: "tool.choose", workspaceId, draftId, title, packs });
+  }
+
+  /**
+   * 팩을 고르지 않아 남은 도구. 앱이 옮겨 둔 것만 인정하도록 목록은 워크스페이스 밖(TrustStore)에 둔다:
+   * 저장소에 딸려 온 .gaon/pending 폴더는 보이지 않는다.
+   */
+  private async pendingIds(ws: Workspace): Promise<string[]> {
+    const saved = await this.trust.get(`pending::${ws.dir}`);
+    return saved ? (JSON.parse(saved) as string[]) : [];
+  }
+
+  private setPendingIds(ws: Workspace, ids: string[]): Promise<void> {
+    return this.trust.set(`pending::${ws.dir}`, JSON.stringify(ids));
+  }
+
+  /** 기록에 있고 지금도 읽히는 도구. */
+  private async pendingDraft(ws: Workspace, draftId: unknown): Promise<ToolDraft> {
+    const draft = typeof draftId === "string" && (await this.pendingIds(ws)).includes(draftId) ? await readDraft(ws.dir, pendingRel(draftId)) : null;
+    if (!draft) throw new Error("넣기를 기다리는 도구가 없습니다");
+    return draft;
+  }
+
+  private async sendPending(workspaceId: string, ws: Workspace): Promise<void> {
+    const items: { id: string; title: string }[] = [];
+    for (const id of await this.pendingIds(ws)) {
+      const draft = await readDraft(ws.dir, pendingRel(id)).catch(() => null);
+      if (draft) items.push({ id, title: draft.tool.title });
+    }
+    this.send({ type: "tool.pending", workspaceId, items });
+  }
+
+  /** 대기 도구를 packId에 넣는다. 실패하면 남겨 두어 다른 팩을 고를 수 있다. */
+  private async placePending(workspaceId: string, ws: Workspace, draftId: string, draft: ToolDraft, packId?: string): Promise<void> {
+    await this.addTool(workspaceId, draft, packId);
+    await this.setPendingIds(ws, (await this.pendingIds(ws)).filter((x) => x !== draftId));
+    await this.sendPending(workspaceId, ws);
   }
 
   /** 사용자가 직접 만든 팩(id가 my-로 시작). */

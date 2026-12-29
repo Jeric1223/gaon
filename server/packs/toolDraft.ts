@@ -27,8 +27,11 @@ const toolSchema = z
   })
   .strict();
 
+/** 고를 때까지 옮겨 두는 자리(워크스페이스 기준). id는 parkDraft가 만든 것만 쓴다. */
+export const pendingRel = (id: string) => `${BRAND.settingsDir}/pending/${id}`;
+
 /** 채팅 id는 화면이 정한 글이라 폴더 이름으로 쓸 수 있게 바꾼다. */
-const draftRel = (chatId: string) => `${BRAND.settingsDir}/drafts/${chatId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+export const draftRel = (chatId: string) => `${BRAND.settingsDir}/drafts/${chatId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 export const draftDir = (cwd: string, chatId: string) => path.join(cwd, draftRel(chatId));
 
 export interface ToolDraft {
@@ -37,9 +40,8 @@ export interface ToolDraft {
   files: Entry[];
 }
 
-/** since 뒤에 쓴 초안. 없거나 그전 것이면 null(저장소에 딸려 온 파일이나 실패한 턴의 것을 아무 말에나 넣지 않는다). */
-export async function readDraft(cwd: string, chatId: string, since = 0): Promise<ToolDraft | null> {
-  const rel = draftRel(chatId);
+/** rel(draftRel·pendingRel)의 초안. since 뒤에 쓴 초안. 없거나 그전 것이면 null(저장소에 딸려 온 파일이나 실패한 턴의 것을 아무 말에나 넣지 않는다). */
+export async function readDraft(cwd: string, rel: string, since = 0): Promise<ToolDraft | null> {
   const file = path.join(cwd, rel, TOOL_FILE);
   const s = await lstat(file).catch(() => null);
   if (!s || s.mtimeMs < since) return null;
@@ -54,6 +56,20 @@ export async function readDraft(cwd: string, chatId: string, since = 0): Promise
   const unknown = files.filter((e) => !FOLDERS.includes(e.to.split("/")[0]!) || !e.to.includes("/"));
   if (unknown.length) throw new Error(`도구에 넣을 수 없는 파일입니다: ${unknown.map((e) => e.to).join(", ")}`);
   return { dir, tool: parsed.data, files };
+}
+
+/** 팩을 고를 때까지 초안을 워크스페이스로 옮긴다. worktree를 지워도, 같은 채팅에서 또 만들어도 남는다. */
+export async function parkDraft(ws: Workspace, draft: ToolDraft): Promise<string> {
+  let n = Date.now();
+  while (await exists(path.join(ws.dir, pendingRel(n.toString(36))))) n++;
+  const id = n.toString(36);
+  const files = [...draft.files.map((e) => e.to), TOOL_FILE];
+  for (const rel of files) await assertInside(ws, `${pendingRel(id)}/${rel}`);
+  await allOrNothing(async (out) => {
+    for (const rel of files) await out.copy(path.join(draft.dir, rel), path.join(ws.dir, pendingRel(id), rel));
+  });
+  await rm(draft.dir, { recursive: true, force: true });
+  return id;
 }
 
 /** 버린 초안은 다음에 다시 읽지 않는다. */

@@ -165,7 +165,9 @@ export interface State {
   /** 열린 채팅이 아직 모르는 새 스킬. */
   toolSkills: { skills: string[]; codex: boolean } | null;
   /** 도구를 넣을 팩을 고르는 중. */
-  toolChoice: { workspaceId: string; chatId: string; title: string; packs: { id: string; name: string }[] } | null;
+  toolChoice: { workspaceId: string; draftId: string; title: string; packs: { id: string; name: string }[] } | null;
+  /** 팩을 고르지 않아 남은 도구. 팩 메뉴에서 다시 고른다. */
+  pendingTools: Record<string, { id: string; title: string }[]>;
   approvals: ApprovalView[];
   /** 열린 승인 대화상자. nonce는 열 때마다 서버가 새로 발급한다. */
   dialog: { id: string; nonce: string; weekSpentKrw: number } | null;
@@ -560,6 +562,7 @@ export const initialState = (): State => ({
   openTool: null,
   toolSkills: null,
   toolChoice: null,
+  pendingTools: {},
 });
 
 /** 채팅 상태를 갱신한다. 없으면 만들고, 워크스페이스가 있으면 탭 목록에도 등록한다. */
@@ -949,7 +952,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "workspace.closed": {
       const workspaces = s.workspaces.filter((w) => w.id !== m.workspaceId);
       const chats = Object.fromEntries(Object.entries(s.chats).filter(([k]) => !k.startsWith(`${m.workspaceId}\n`)));
-      const gone = { wsPacks: omit(s.wsPacks, m.workspaceId), packConfirm: omit(s.packConfirm, m.workspaceId), secretNames: omit(s.secretNames, m.workspaceId), packTab: omit(s.packTab, m.workspaceId), firstMessage: omit(s.firstMessage, m.workspaceId), packsLoaded: omit(s.packsLoaded, m.workspaceId) };
+      const gone = { wsPacks: omit(s.wsPacks, m.workspaceId), packConfirm: omit(s.packConfirm, m.workspaceId), secretNames: omit(s.secretNames, m.workspaceId), packTab: omit(s.packTab, m.workspaceId), firstMessage: omit(s.firstMessage, m.workspaceId), packsLoaded: omit(s.packsLoaded, m.workspaceId), pendingTools: omit(s.pendingTools, m.workspaceId) };
       if (s.activeWorkspace !== m.workspaceId) return { ...s, workspaces, chats, ...gone };
       const next = workspaces.at(-1);
       return { ...s, ...resetWorkspaceViews, workspaces, chats, ...gone, activeWorkspace: next?.id ?? null, workspaceDir: next?.dir ?? null };
@@ -992,7 +995,9 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         ...(m.skills ? { toolSkills: { skills: m.skills, codex: !!m.codex } } : {}),
       };
     case "tool.choose":
-      return { ...s, toolChoice: { workspaceId: m.workspaceId, chatId: m.chatId, title: m.title, packs: m.packs } };
+      return { ...s, toolChoice: { workspaceId: m.workspaceId, draftId: m.draftId, title: m.title, packs: m.packs } };
+    case "tool.pending":
+      return { ...s, pendingTools: { ...s.pendingTools, [m.workspaceId]: m.items } };
     case "local.tool.opened":
       return { ...s, openTool: null };
     case "local.tool.skills.dismiss":
@@ -1289,6 +1294,7 @@ interface Actions {
   createTool(text: string): void;
   toolOpened(): void;
   placeTool(packId: string): void;
+  openToolChoice(draftId: string): void;
   dismissToolChoice(): void;
   dismissToolSkills(): void;
   /** 이 워크스페이스에서 팩을 뗀다(그 폴더의 사본을 지운다). */
@@ -1690,8 +1696,12 @@ export const useStore = create<State & Actions>((set, get) => {
     placeTool(packId) {
       const choice = get().toolChoice;
       if (!choice) return;
-      socket?.send({ type: "tool.place", workspaceId: choice.workspaceId, chatId: choice.chatId, packId });
+      socket?.send({ type: "tool.place", workspaceId: choice.workspaceId, draftId: choice.draftId, packId });
       dispatch({ type: "local.tool.choice.done" });
+    },
+    openToolChoice(draftId) {
+      const workspaceId = get().activeWorkspace;
+      if (workspaceId) socket?.send({ type: "tool.choose.open", workspaceId, draftId });
     },
     dismissToolChoice: () => dispatch({ type: "local.tool.choice.done" }),
     dismissToolSkills: () => dispatch({ type: "local.tool.skills.dismiss" }),

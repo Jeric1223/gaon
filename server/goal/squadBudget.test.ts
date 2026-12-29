@@ -31,8 +31,8 @@ async function setup() {
   const sent: ServerMsg[] = [];
   const cwds: string[] = [];
   let planned = 0;
-  /** 작업 턴 하나의 비용. */
-  const turn = { cost: 0.25 };
+  /** 작업 턴 하나의 비용. before는 턴이 끝나(비용이 잡혀) 버리기 전에 기다린다. */
+  const turn = { cost: 0.25, before: async () => {} };
   const limits = new GoalLimits();
   await limits.setSettings({ maxConcurrent: 3, dailyUsd: 50 });
   await limits.spend(11.33);
@@ -47,6 +47,7 @@ async function setup() {
         return {
           async *send(): AsyncGenerator<ChatEvent> {
             yield { type: "text", text: "했습니다" };
+            await turn.before();
             yield { type: "done", costUsd: turn.cost };
           },
           interrupt: async () => {},
@@ -142,6 +143,10 @@ test("남은 자리보다 많은 하위 작업은 worktree를 만들지 않고 �
 test("하루 상한에 막혀 일시정지한 작업은 할 일을 알리고, 상한을 올려 재개하면 같은 worktree를 쓴다", async () => {
   const t = await setup();
   t.turn.cost = 40;
+  // 두 목표가 다 생긴 뒤에 비용이 잡혀야 한다. 먼저 잡히면 둘째는 목표 없이 일시정지해 아래 cwd 비교가 달라진다.
+  t.turn.before = async () => {
+    while ((await t.goals.all()).length < 2) await Bun.sleep(2);
+  };
   await t.plan();
   // 첫 판단이 지시를 내린 뒤 작업 턴 비용으로 하루 상한을 넘는다. 다음 턴 경계에서 멈춘다.
   await t.approve();

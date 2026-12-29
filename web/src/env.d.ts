@@ -10,6 +10,12 @@ interface GaonBridge {
   pickFolder(): Promise<string | null>;
   inspectPick?(id: number, options?: { file?: boolean }): Promise<import("../../shared/inspect").PickReply>;
   inspectCancel?(id: number): void;
+  handoffPick?(id: number): Promise<import("../../shared/handoff").HandoffReply>;
+  handoffWiden?(id: number): Promise<import("../../shared/handoff").HandoffReply>;
+  handoffCancel?(id: number): void;
+  onHandoffSelection?(listener: (id: number, reply: import("../../shared/handoff").HandoffReply) => void): () => void;
+  /** 업무 앱 화면이 새 창으로 열려던 https 주소. 돌려받은 함수로 그만 듣는다. */
+  onAppOpen?(listener: (url: string) => void): () => void;
   /** 확대·축소를 눌렀을 때. 초점이 있는 터미널·채팅을 바꿨으면 true(아니면 앱 전체가 바뀐다). */
   onZoom?(handler: (dir: "in" | "out" | "reset") => boolean): void;
   onPageLog?(listener: (id: number, counts: import("../../shared/pageLog").PageLogCounts) => void): () => void;

@@ -20,7 +20,7 @@ export interface Guest extends Emitter, Partial<Pick<CaptureGuest, "insertCSS" |
     isAttached(): boolean;
     attach(version?: string): void;
     detach(): void;
-    sendCommand(method: string, params?: object): Promise<any>;
+    sendCommand(method: string, params?: object, sessionId?: string): Promise<any>;
   };
 }
 export interface InspectDeps {

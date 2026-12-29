@@ -1,0 +1,357 @@
+// check:ui webapps의 Electron 메인. 제품의 창 설정·webview 제한·preload를 그대로 쓴다.
+// 업무 앱 세션의 https는 모두 여기서 만든 가짜 페이지가 답하므로 밖으로 나가는 요청이 없다.
+import { app, BrowserWindow, ipcMain, session, webContents, type WebContents } from "electron";
+import path from "node:path";
+import { registerHandoff } from "../../desktop/handoff";
+import { appWebPreferences, guardWebviews } from "../../desktop/webviewGuard";
+import { APPS_PARTITION } from "../../shared/webApps";
+
+const dir = process.env.GAON_CHECK_DIR!;
+app.setPath("userData", path.join(dir, "userData"));
+app.commandLine.appendSwitch("use-mock-keychain");
+app.dock?.hide();
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(what: string, cond: () => unknown, ms = 8000): Promise<void> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await Promise.resolve().then(cond).catch(() => false)) return;
+    await sleep(50);
+  }
+  throw new Error(`확인 실패(기다림): ${what}`);
+}
+function expect(ok: boolean, what: string): void {
+  if (!ok) throw new Error(`확인 실패: ${what}`);
+  console.log(`✓ ${what}`);
+}
+
+const page = (name: string) => `<!doctype html><meta charset="utf-8"><title>${name}</title><body style="margin:0"><p style="margin:0;height:20px">${name} 가짜 페이지</p>`;
+/** 지라 흉내: 메시지·링크, 비밀번호와 쓰던 답장(읽으면 안 됨), 다른 출처 iframe. */
+const jiraPage = `${page("jira.example")}
+<div id="list" style="padding:0 0 10px;width:380px"><p>바깥 안내 글</p>
+<div id="card" style="padding:20px;width:300px"><span id="msg">회의는 3시입니다</span> <a href="https://docs.example/spec?key=CANARY-link">설계 문서</a>
+<input type="password" value="CANARY-password" style="display:block"><textarea style="display:block">CANARY-draft</textarea>
+<div contenteditable="true">CANARY-reply</div></div></div>
+<iframe src="https://frame.example/" style="display:block;border:0;width:300px;height:60px"></iframe>`;
+const framePage = `<!doctype html><meta charset="utf-8"><body style="margin:0"><p id="inner" style="margin:0;padding:20px">틀 안의 글</p>`;
+
+async function check(): Promise<void> {
+  const apps = session.fromPartition(APPS_PARTITION);
+  let failing = true;
+  apps.protocol.handle("https", (req) => {
+    const host = new URL(req.url).host;
+    if (host === "fail.example" && failing) return Response.error();
+    return new Response(host === "jira.example" ? jiraPage : host === "frame.example" ? framePage : page(host), { headers: { "content-type": "text/html; charset=utf-8" } });
+  });
+  const win = new BrowserWindow({ show: false, width: 1300, height: 800, webPreferences: { ...appWebPreferences(path.join(dir, "preload.cjs")), backgroundThrottling: false } });
+  guardWebviews({ app, win, session, openExternal: () => {} });
+  const menus: { label: string; click(): void }[][] = [];
+  registerHandoff(ipcMain, { app, host: () => win.webContents, appsSession: () => apps, fromId: (id) => webContents.fromId(id), popup: (items) => void menus.push(items), send: (channel, id, reply) => void win.webContents.send(channel, id, reply) });
+  const guests: WebContents[] = [];
+  win.webContents.on("did-attach-webview", (_e, wc) => guests.push(wc));
+  const js = <T>(code: string) => win.webContents.executeJavaScript(code, true) as Promise<T>;
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const rail = (name: string) => click(`.rail [aria-label="${name}"]`);
+  /** React가 알아채게 값을 넣고 폼을 보낸다. */
+  const submit = (label: string, value: string) =>
+    js(`(() => {
+      const input = document.querySelector('.web-apps [aria-label="${label}"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(value)});
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.form.requestSubmit();
+    })()`);
+  const style = (selector: string) => js<string>(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).visibility`);
+  const run = <T>(guest: WebContents, code: string) => guest.executeJavaScript(code, true) as Promise<T>;
+  const at = (host: string) => guests.find((g) => !g.isDestroyed() && URL.parse(g.getURL())?.host === host);
+  const loaded = async (host: string) => {
+    await until(`${host} 화면`, () => at(host) && !at(host)!.isLoading());
+    return at(host)!;
+  };
+
+  await win.loadURL(process.env.GAON_CHECK_URL!);
+  const composerReady = () => until("입력창", () => js(`!!document.querySelector('textarea:not([disabled])')`), 20_000);
+  await composerReady();
+  // 새 채팅의 기본값이 전체 허용이어도 가져온 글로 여는 채팅에는 넣지 않는지 본다.
+  await js(`localStorage.setItem('gaon.chatDefaults', JSON.stringify({ state: { byHarness: { claude: { permissionMode: 'bypassPermissions' } } }, version: 0 }))`);
+  win.webContents.reload();
+  await sleep(200);
+  await composerReady();
+  expect(guests.length === 0, "앱 화면은 누르기 전에는 만들지 않음");
+
+  await rail("지라");
+  await until("주소 묻기", () => js(`!!document.querySelector('.web-apps [aria-label="지라 주소"]')`));
+  await submit("지라 주소", "http://jira.example/");
+  await until("http 거절", () => js(`document.querySelector('.app-address [role="alert"]')?.textContent.includes('https')`));
+  expect(guests.length === 0, "https가 아닌 주소는 열지 않음");
+  await submit("지라 주소", "jira.example");
+  const jira = await loaded("jira.example");
+  expect(jira.session === apps && apps !== session.defaultSession, "업무 앱은 전용 세션에서 열림");
+  expect(await run<boolean>(jira, `[typeof require, typeof process, typeof window.gaon].every((t) => t === "undefined")`), "업무 앱 페이지는 Node·앱 다리에 닿지 못함");
+  expect((await run<string>(jira, `Notification.requestPermission()`)) === "denied", "업무 앱의 권한 요청은 거절");
+  expect(await js<boolean>(`JSON.parse(localStorage.getItem('gaon.webapps')).state.urls.jira === 'https://jira.example/'`), "지라 주소를 기억함");
+  await run(jira, `window.__keep = 1; void (location.href = "http://blocked.invalid/")`);
+  await sleep(300);
+  expect(jira.getURL() === "https://jira.example/" && (await run(jira, "window.__keep")) === 1, "https 밖으로는 이동하지 못함");
+
+  await rail("구글 챗");
+  const chat = await loaded("accounts.google.com");
+  await run(chat, "window.__keep = 2");
+  expect((await style('[data-app="jira"]')) === "hidden" && (await style('[data-app="chat"]')) === "visible", "고른 앱만 보임");
+  const kept = async () => (await run(jira, "window.__keep")) === 1 && (await run(chat, "window.__keep")) === 2 && guests.length === 2;
+  await rail("지라");
+  await click(".chief-link");
+  await until("비서", () => js(`!!document.querySelector('.chief')`));
+  await until("앱 화면 숨김", async () => (await style(".web-apps")) === "hidden");
+  await rail("지라");
+  await until("다시 지라", async () => (await style(".web-apps")) === "visible");
+  await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true }))`);
+  await until("설정", () => js(`!document.querySelector('.rail')`));
+  await until("설정에서는 숨김", async () => (await style(".web-apps")) === "hidden");
+  await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true }))`);
+  await until("설정에서 돌아옴", async () => (await js(`!!document.querySelector('.rail')`)) && (await style(".web-apps")) === "visible");
+  expect(await kept(), "앱·비서·설정을 다녀와도 페이지를 다시 읽지 않음");
+  expect(await js<boolean>(`document.querySelector('.main-work').inert`), "넓게 볼 때 아래 화면에는 키보드가 닿지 않음");
+  await click('.web-app[data-app="jira"] [aria-label="채팅과 나란히"]');
+  await until("나란히", () => js(`(() => {
+    const apps = document.querySelector('.web-apps').getBoundingClientRect();
+    const box = document.querySelector('textarea:not([disabled])').getBoundingClientRect();
+    return !document.querySelector('.main-work').inert && box.width > 0 && box.right <= apps.left;
+  })()`));
+  expect(await kept(), "채팅과 나란히 놓고 볼 수 있고 페이지는 그대로");
+  await click('.web-app[data-app="jira"] [aria-label="앱 화면 닫기"]');
+  await until("닫힘", async () => (await style(".web-apps")) === "hidden");
+  await rail("지라");
+  expect(await kept(), "닫았다 열어도 페이지는 그대로");
+
+  await run(jira, `void window.open("http://blocked.invalid/a"); void window.open("file:///etc/hosts", "x", "width=200,height=200")`);
+  await sleep(300);
+  expect(BrowserWindow.getAllWindows().length === 1 && guests.length === 2, "https가 아닌 새 창은 만들지 않음");
+  await run(jira, `window.__pop = window.open("https://login.example/", "login", "width=400,height=400"); 0`);
+  await until("로그인 팝업", () => BrowserWindow.getAllWindows().length === 2);
+  const popup = BrowserWindow.getAllWindows().find((w) => w !== win)!;
+  await until("팝업 로드", () => popup.webContents.getURL() === "https://login.example/" && !popup.webContents.isLoading());
+  const prefs = (popup.webContents as unknown as { getLastWebPreferences(): Record<string, unknown> }).getLastWebPreferences();
+  expect(popup.webContents.session === apps && prefs.sandbox === true && prefs.nodeIntegration === false && !prefs.preload, "로그인 팝업은 같은 세션·같은 제한의 앱 안 창");
+  await run(popup.webContents, `void (location.href = "http://blocked.invalid/")`);
+  await sleep(300);
+  expect(popup.webContents.getURL() === "https://login.example/", "팝업도 https 밖으로는 이동하지 못함");
+  await until("팝업 제목", () => popup.getTitle() === "login.example");
+  await run(jira, `window.__pop.close()`);
+  await until("팝업 닫힘", () => BrowserWindow.getAllWindows().length === 1);
+  await run(jira, `void window.open("https://docs.example/page")`);
+  const web = await loaded("docs.example");
+  expect(web.session === apps && (await style('[data-app="web"]')) === "visible" && (await run(jira, "window.__keep")) === 1, "그 밖의 https 새 창은 웹 화면에서 열림");
+
+  await submit("주소 (https만)", "https://fail.example/");
+  const failure = `document.querySelector('.web-app[data-app="web"] .app-failure')`;
+  await until("실패 화면", () => js(`${failure}?.textContent.includes('읽지 못했습니다')`));
+  expect(await js<boolean>(`!document.querySelector('.web-app[data-app="jira"] .app-failure')`) && (await run(jira, "window.__keep")) === 1, "읽기에 실패하면 이유를 보이고 다른 앱은 그대로");
+  failing = false;
+  await js(`${failure}.querySelector('button').click()`);
+  await loaded("fail.example");
+  await until("실패 화면 사라짐", () => js(`!${failure}`));
+  expect(true, "다시 시도로 읽음");
+
+  await rail("지라");
+  jira.forcefullyCrashRenderer();
+  const dead = `document.querySelector('.web-app[data-app="jira"] .app-failure')`;
+  await until("죽은 화면", () => js(`${dead}?.textContent.includes('프로세스')`));
+  expect((await run(chat, "window.__keep")) === 2, "한 앱의 프로세스가 죽어도 다른 앱은 그대로");
+  await js(`${dead}.querySelector('button').click()`);
+  await until("되살아남", async () => !jira.isCrashed() && !jira.isLoading() && (await run(jira, "document.body.textContent.includes('jira.example')")));
+  await until("실패 화면 사라짐", () => js(`!${dead}`));
+  expect(true, "죽은 페이지를 다시 시도로 되살림");
+
+  await handoffCheck();
+
+  async function handoffCheck(): Promise<void> {
+    const jiraApp = `.web-app[data-app="jira"]`;
+    const button = `${jiraApp} [aria-label="AI에게 맡기기"]`;
+    const dialog = `document.querySelector('[role="dialog"].handoff')`;
+    const body = `${dialog}?.querySelector('[aria-label="가져온 글"]')?.value`;
+    const press = (label: string) => js(`[...${dialog}.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)}).click()`);
+    const composers = `[...document.querySelectorAll('.composer > textarea')].map((t) => t.value)`;
+    const noSend = () => js<boolean>(`!document.querySelector('.msg.user') && !document.querySelector('.goal-card') && !document.querySelector('.composer.bypass')`);
+    const box = async (selector: string) => run<{ x: number; y: number }>(jira, `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top) }; })()`);
+    const clickAt = async (x: number, y: number) => {
+      jira.sendInputEvent({ type: "mouseMove", x, y });
+      jira.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+      jira.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    };
+    const startPick = async () => {
+      await rail("지라");
+      if ((await style(".web-apps")) === "hidden") await rail("지라");
+      await until("맡기기 단추", () => js(`!document.querySelector('${button}').disabled`));
+      await click(button);
+      await until("고르는 중", () => jira.debugger.isAttached());
+      await sleep(250);
+    };
+    const pickCard = async () => {
+      await startPick();
+      const at = await box("#card");
+      await clickAt(at.x + 8, at.y + 8);
+      await until("맡기기 상자", () => js(`!!${dialog}`));
+    };
+
+    await until("지라", () => !jira.isLoading());
+    await pickCard();
+    const got = await js<string>(body);
+    expect(got.includes("회의는 3시입니다") && got.includes("https://docs.example/spec?key=…") && !got.includes("CANARY") && !got.includes("바깥 안내 글"), "고른 요소의 글·링크만 가져오고 비밀번호·쓰던 답장은 빼며 주소의 값은 가림");
+    await press("범위 넓히기");
+    await until("넓힘", async () => (await js<string>(body)).includes("바깥 안내 글"));
+    expect(!(await js<string>(body)).includes("CANARY"), "범위를 넓혀도 입력한 값은 읽지 않음");
+    await press("그냥 묻기");
+    await until("일반 채팅에 채움", () => js(`!${dialog} && ${composers}.some((v) => v.includes('지라에서 가져온') && v.includes('<자료>'))`));
+    expect((await noSend()) && (await js<boolean>(`!document.querySelector('[aria-label="목표 모드"]')`)), "그냥 묻기: 일반 채팅의 새 채팅 입력창에 채우고 보내지 않음");
+    expect((await js<boolean>(`document.querySelector('.main-work').textContent.includes('가져온 글이 있어 기본 권한으로 시작했습니다')`)) && (await kept2()), "전체 허용으로 시작하지 않고 앱 페이지는 그대로");
+
+    await pickCard();
+    await press("프로젝트에서 시작");
+    await until("프로젝트 채팅에 채움", () => js(`!${dialog} && !!document.querySelector('[aria-label="목표 모드"]') && ${composers}.some((v) => v.includes('회의는 3시입니다'))`));
+    expect(await noSend(), "프로젝트에서 시작: 새 채팅 입력창에 채우고 보내지 않음");
+    expect(await js<boolean>(`Object.keys(JSON.parse(localStorage.getItem('gaon.webapps')).state.projects).length === 1 && !localStorage.getItem('gaon.webapps').includes('회의는')`), "페이지와 프로젝트의 짝만 기억하고 고른 글은 저장하지 않음");
+
+    await pickCard();
+    await press("목표로 맡기기");
+    await until("목표 상자", () => js(`!${dialog} && document.querySelector('.goal-start textarea')?.value.includes('회의는 3시입니다')`));
+    expect(await noSend(), "목표로 맡기기: 목표 상자를 채워 열고 시작하지 않음");
+
+    await startPick();
+    await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await until("취소", async () => !jira.debugger.isAttached() && !(await js(`!!${dialog}`)));
+    await startPick();
+    jira.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+    await until("페이지에서 취소", () => !jira.debugger.isAttached());
+    await startPick();
+    await click(button);
+    await until("단추로 취소", () => !jira.debugger.isAttached());
+    await startPick();
+    await rail("구글 챗");
+    await until("화면을 옮기면 취소", () => !jira.debugger.isAttached());
+    expect(!(await js(`!!${dialog}`)), "Esc(앱 창·페이지)·단추·화면 옮기기로 취소");
+
+    await startPick();
+    await run(jira, `history.pushState(null, "", "/room/2")`);
+    await until("이동 중 멈춤", () => js(`document.querySelector('${jiraApp} [role="status"]')?.textContent.includes('페이지가 바뀌어')`));
+    expect(!jira.debugger.isAttached() && !(await js(`!!${dialog}`)), "고르는 중 페이지가 바뀌면 멈추고 버림");
+    await run(jira, `history.back()`);
+    await until("원래 주소", () => jira.getURL() === "https://jira.example/");
+
+    await startPick();
+    const frame = await box("iframe");
+    // sendInputEvent는 다른 출처 iframe에 닿지 않아 CDP로 누른다.
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await jira.debugger.sendCommand("Input.dispatchMouseEvent", { type, x: frame.x + 30, y: frame.y + 28, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+    await until("iframe 맡기기", () => js(`!!${dialog}`));
+    expect((await js<string>(body)).includes("틀 안의 글"), "다른 출처 iframe 안의 요소도 고름");
+    await press("취소");
+    await until("상자 닫힘", async () => !(await js(`!!${dialog}`)) && !jira.debugger.isAttached());
+
+    await run(jira, `(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector("#msg")); getSelection().removeAllRanges(); getSelection().addRange(r); })()`);
+    const msg = await box("#msg");
+    jira.sendInputEvent({ type: "mouseDown", x: msg.x + 10, y: msg.y + 8, button: "right", clickCount: 1 });
+    jira.sendInputEvent({ type: "mouseUp", x: msg.x + 10, y: msg.y + 8, button: "right", clickCount: 1 });
+    await until("오른쪽 클릭 메뉴", () => menus.length > 0);
+    expect(menus.at(-1)![0]!.label === "AI에게 맡기기" && !(await js(`!!${dialog}`)), "드래그한 글은 메뉴를 누르기 전에는 가져오지 않음");
+    menus.at(-1)![0]!.click();
+    await until("드래그 글 상자", () => js(`${body} === '회의는 3시입니다'`));
+    await press("프로젝트에서 시작");
+    await until("드래그 글 채움", () => js(`!${dialog} && ${composers}.some((v) => v.includes('\\n회의는 3시입니다\\n'))`));
+    expect(await noSend(), "드래그한 글도 같은 상자로 맡기고 보내지 않음");
+
+    /** 그 페이지에서 selector 안을 모두 선택하고 오른쪽 클릭 → AI에게 맡기기를 누른다. */
+    const dragAsk = async (guest: WebContents, selector: string, clickOn: string) => {
+      const at = await run<{ x: number; y: number }>(guest, `(() => {
+        const r = document.createRange(); r.selectNodeContents(document.querySelector(${JSON.stringify(selector)}));
+        getSelection().removeAllRanges(); getSelection().addRange(r);
+        const b = document.querySelector(${JSON.stringify(clickOn)}).getBoundingClientRect();
+        return { x: Math.round(b.left) + 10, y: Math.round(b.top) + 8 };
+      })()`);
+      const count = menus.length;
+      guest.sendInputEvent({ type: "mouseDown", ...at, button: "right", clickCount: 1 });
+      guest.sendInputEvent({ type: "mouseUp", ...at, button: "right", clickCount: 1 });
+      await until("오른쪽 클릭 메뉴", () => menus.length > count);
+      menus.at(-1)![0]!.click();
+    };
+
+    // 선택이 쓰던 답장(contenteditable)에 걸치면 가져오지 않고, 빈 입력 칸이면 가져온다.
+    await rail("지라");
+    await dragAsk(jira, "#list", "#msg");
+    await until("입력 칸에 걸친 선택", () => js(`document.querySelector('${jiraApp} [role="status"]')?.textContent.includes('입력 칸')`));
+    expect(!(await js(`!!${dialog}`)), "드래그가 쓰던 답장에 걸치면 가져오지 않고 이유를 알림");
+    await run(jira, `document.querySelector("#card [contenteditable]").textContent = ""`);
+    await dragAsk(jira, "#list", "#msg");
+    await until("빈 입력 칸에 걸친 선택", () => js(`!!${dialog}`));
+    const wide = await js<string>(body);
+    expect(wide.includes("회의는 3시입니다") && !wide.includes("CANARY-password") && !wide.includes("CANARY-draft"), "빈 입력 칸에 걸친 선택은 가져오고 비밀번호·textarea 값은 빠짐");
+    await press("취소");
+
+    await until("상자 닫힘", async () => !(await js(`!!${dialog}`)));
+    await run(jira, `(() => { const host = document.createElement("div"); host.id = "shadow"; document.querySelector("#card").append(host); host.attachShadow({ mode: "open" }).innerHTML = '<div contenteditable="true">CANARY-shadow</div>'; })()`);
+    await dragAsk(jira, "#list", "#msg");
+    await until("shadow 안의 입력 칸에 걸친 선택", () => js(`document.querySelector('${jiraApp} [role="status"]')?.textContent.includes('입력 칸')`));
+    expect(!(await js(`!!${dialog}`)), "shadow DOM 안의 쓰던 답장에 걸쳐도 가져오지 않음");
+    await run(jira, `document.querySelector("#shadow").remove()`);
+
+    // 다른 출처 iframe 안에서 드래그한 글. sendInputEvent가 닿지 않아 그 틀의 CDP 세션으로 오른쪽 클릭한다.
+    const inner = jira.mainFrame.framesInSubtree.find((f) => f.url === "https://frame.example/")!;
+    await inner.executeJavaScript(`(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector("#inner")); getSelection().removeAllRanges(); getSelection().addRange(r); })()`, true);
+    await run(jira, `getSelection().removeAllRanges()`);
+    const count = menus.length;
+    let frameSession = "";
+    const attached = (_e: unknown, method: string, params: { sessionId: string; targetInfo: { type: string } }) => {
+      if (method === "Target.attachedToTarget" && params.targetInfo.type === "iframe") frameSession = params.sessionId;
+    };
+    jira.debugger.attach("1.3");
+    jira.debugger.on("message", attached);
+    await jira.debugger.sendCommand("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    await until("iframe 세션", () => frameSession);
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await jira.debugger.sendCommand("Input.dispatchMouseEvent", { type, x: 30, y: 28, button: type === "mouseMoved" ? "none" : "right", clickCount: 1 }, frameSession);
+    await until("iframe 오른쪽 클릭 메뉴", () => menus.length > count);
+    jira.debugger.removeListener("message", attached);
+    jira.debugger.detach();
+    menus.at(-1)![0]!.click();
+    await until("iframe 드래그 글 상자", () => js(`${body} === '틀 안의 글'`));
+    expect(true, "다른 출처 iframe 안에서 드래그한 글도 맡김");
+    await press("취소");
+
+    // 드래그한 글도 나머지 두 갈래로 채워진다.
+    const dragged = `'\\n회의는 3시입니다\\n'`;
+    for (const [label, filled] of [
+      ["그냥 묻기", `!document.querySelector('[aria-label="목표 모드"]') && ${composers}.some((v) => v.includes(${dragged}))`],
+      ["목표로 맡기기", `!!document.querySelector('.goal-start textarea')?.value.includes(${dragged})`],
+    ] as const) {
+      await until("상자 닫힘", async () => !(await js(`!!${dialog}`)));
+      if ((await style(".web-apps")) === "hidden") await rail("지라");
+      await dragAsk(jira, "#msg", "#msg");
+      await until("드래그 글 상자", () => js(`${body} === '회의는 3시입니다'`));
+      await press(label);
+      await until(`드래그 글 ${label}`, () => js(`!${dialog} && ${filled}`));
+      expect(await noSend(), `드래그한 글: ${label}로 채우고 보내지 않음`);
+    }
+  }
+  async function kept2(): Promise<boolean> {
+    return (await run(chat, "window.__keep")) === 2;
+  }
+
+  const plain = new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false } });
+  await plain.loadURL(process.env.GAON_CHECK_URL!);
+  const other = <T>(code: string) => plain.webContents.executeJavaScript(code, true) as Promise<T>;
+  await until("레일", () => other(`!!document.querySelector('.rail [aria-label="지라"]')`));
+  await other(`document.querySelector('.rail [aria-label="지라"]').click()`);
+  await until("데스크톱 안내", () => other(`document.querySelector('.web-apps')?.textContent.includes('데스크톱 앱에서만') && !document.querySelector('webview')`));
+  expect(true, "데스크톱 앱이 아니면 안내만 보임");
+}
+
+setTimeout(() => {
+  console.error("확인 실패: 45초 안에 끝나지 않았습니다");
+  app.exit(2);
+}, 45_000);
+void app.whenReady().then(() =>
+  check().then(
+    () => app.exit(0),
+    (e) => {
+      console.error(e instanceof Error ? e.message : e);
+      app.exit(1);
+    },
+  ),
+);

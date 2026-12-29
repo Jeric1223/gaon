@@ -13,6 +13,8 @@ export interface SavedChat {
   /** 직접 고른 가지라 전체 허용을 넣지 않았다(안내를 남긴다). */
   withheld?: true;
   title?: string;
+  /** 업무 앱에서 가져온 글을 넣은 채팅. */
+  outside?: true;
   /** 그 채팅을 연 하네스. 이 값이 생기기 전에 저장된 탭에는 없다(기본 하네스로 연다). */
   harness?: string;
   /** 터미널로 보던 채팅이면 그 터미널 id. 다시 켜도 터미널로 연다. */
@@ -37,7 +39,7 @@ const KEY = "gaon.layout";
 /** 채팅 하나를 다시 열 때 필요한 것. */
 export function savedChat(s: Pick<State, "chats">, workspaceId: string, id: string): SavedChat {
   const c = s.chats[chatKey(workspaceId, id)];
-  return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}), ...(c && (c.chosen || Object.values(c.settings).some(Boolean)) ? { settings: c.settings } : {}), ...(c && !c.sessionId && (c.talked || c.messages?.length) ? { talked: true as const } : {}), ...(c?.withheld ? { withheld: true as const } : {}), ...(c?.title ? { title: c.title } : {}), ...(c?.harness ? { harness: c.harness } : {}), ...(c?.term ? { term: c.term.id } : {}) };
+  return { id, ...(c?.sessionId ? { sessionId: c.sessionId } : {}), ...(c?.worktree ? { worktree: c.worktree.name } : {}), ...(c && (c.chosen || Object.values(c.settings).some(Boolean)) ? { settings: c.settings } : {}), ...(c && !c.sessionId && (c.talked || c.messages?.length) ? { talked: true as const } : {}), ...(c?.withheld ? { withheld: true as const } : {}), ...(c?.outside ? { outside: true as const } : {}), ...(c?.title ? { title: c.title } : {}), ...(c?.harness ? { harness: c.harness } : {}), ...(c?.term ? { term: c.term.id } : {}) };
 }
 
 export function pickLayout(s: Pick<State, "workspaces" | "activeWorkspace" | "chats">): SavedLayout {

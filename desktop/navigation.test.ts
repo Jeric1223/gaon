@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { LOCAL_PARTITION, blocksFrameNavigation, canAttachWebview, denyAllPermissions } from "./navigation";
+import { APPS_PARTITION } from "../shared/webApps";
+import { LOCAL_PARTITION, WEBVIEW_PARTITIONS, WIDGET_PARTITION, blocksFrameNavigation, canAttachWebview, denyAllPermissions } from "./navigation";
 import { isLocalDevUrl } from "../shared/localUrl";
 
 test("위젯 iframe이 외부 주소로 이동하는 것은 막는다", () => {
@@ -42,4 +43,12 @@ test("브라우저 칸 세션은 카메라·마이크·위치 등 권한 요청�
   request!(null, "geolocation", (ok) => answers.push(ok));
   expect(answers).toEqual([false, false]);
   expect(check!(null, "notifications")).toBe(false);
+});
+
+test("업무 앱·브라우저 칸·위젯의 세션 이름은 서로 다르고, 업무 앱은 https만 붙인다", () => {
+  expect(new Set([APPS_PARTITION, LOCAL_PARTITION, WIDGET_PARTITION]).size).toBe(3);
+  expect([...WEBVIEW_PARTITIONS].sort()).toEqual([LOCAL_PARTITION, APPS_PARTITION, WIDGET_PARTITION].sort());
+  expect(APPS_PARTITION.startsWith("persist:")).toBe(true);
+  expect(canAttachWebview("https://jira.example/", APPS_PARTITION)).toBe(true);
+  for (const url of ["http://jira.example/", "http://localhost:3000/", "file:///etc/passwd", "data:text/html,x", "javascript:1", "https://", ""]) expect(canAttachWebview(url, APPS_PARTITION)).toBe(false);
 });

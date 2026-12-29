@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ApprovalDialog } from "./components/ApprovalDialog";
 import { PaneArea } from "./components/panes/PaneArea";
+import { WebApps } from "./components/WebApps";
 import { PackConfirmDialog } from "./components/PackConfirmDialog";
 import { SuggestionCard } from "./components/SuggestionCard";
 import { Layout } from "./Layout";
@@ -120,18 +121,14 @@ function App() {
   const onSkill = () => setWizard({ kind: "skill", draft: s.suggestion?.skill });
   const onPack = () => setWizard({ kind: "pack", draft: s.suggestion!.pack! });
 
-  if (settingsOpen) {
-    return (
-      <div className="h-screen">
-        <ErrorBoundary name="설정" className="h-full" onClose={() => setSettingsOpen(false)}>
-          <Settings initial={section} onClose={() => setSettingsOpen(false)} />
-        </ErrorBoundary>
-        <ApprovalDialog />
-      </div>
-    );
-  }
-
-  return (
+  const screen = settingsOpen ? (
+    <div className="h-screen">
+      <ErrorBoundary name="설정" className="h-full" onClose={() => setSettingsOpen(false)}>
+        <Settings initial={section} onClose={() => setSettingsOpen(false)} />
+      </ErrorBoundary>
+      <ApprovalDialog />
+    </div>
+  ) : (
     <Layout onOpenSettings={() => setSettingsOpen(true)}>
       {!ready ? (
         <Start />
@@ -159,6 +156,16 @@ function App() {
       <ApprovalDialog />
       <PackConfirmDialog />
     </Layout>
+  );
+
+  // 업무 앱 화면은 설정에 다녀와도 페이지가 남게 두 화면 밖에 둔다.
+  return (
+    <>
+      {screen}
+      <ErrorBoundary name="업무 앱" className="fixed right-3 bottom-9 z-50 rounded-lg bg-background shadow-panel">
+        <WebApps />
+      </ErrorBoundary>
+    </>
   );
 }
 

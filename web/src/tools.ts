@@ -27,6 +27,12 @@ export function toolSummary(name: string, input: unknown): string {
   return "";
 }
 
+/** 채팅의 도구 칩에 붙일 한 줄. Bash는 에이전트가 쓴 설명을 먼저 보인다. 동의 화면(권한 카드)은 실제 명령을 보이는 toolSummary를 쓴다. */
+export function chipSummary(name: string, input: unknown): string {
+  const described = name === "Bash" && input && typeof input === "object" ? str((input as Input).description).trim() : "";
+  return described || toolSummary(name, input);
+}
+
 export interface ToolDiff {
   path: string;
   hunks: { before: string; after: string }[];

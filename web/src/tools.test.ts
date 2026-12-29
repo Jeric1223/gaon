@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { diffExtras, joinAnswer, latestTodos, lineDiff, parseQuestions, toolDiff, toolLabel, toolSummary, workspacePath } from "./tools";
+import { chipSummary, diffExtras, joinAnswer, latestTodos, lineDiff, parseQuestions, toolDiff, toolLabel, toolSummary, workspacePath } from "./tools";
 
 test("toolSummary: 도구별로 한 줄 요약을 뽑는다", () => {
   expect(toolSummary("Bash", { command: "ls -la" })).toBe("ls -la");
@@ -94,4 +94,19 @@ test("workspacePath: 도구가 준 경로를 워크스페이스 기준 경로로
   expect(workspacePath("/Users/me/app2/a.ts", "/Users/me/app")).toBeNull();
   expect(workspacePath("/etc/hosts", "/Users/me/app")).toBeNull();
   expect(workspacePath("../x.ts", "/Users/me/app")).toBeNull();
+});
+
+test("chipSummary: Bash는 설명을 먼저 보인다. 권한 카드가 쓰는 toolSummary는 명령 그대로다", () => {
+  const input = { command: "rm -rf build", description: " 빌드 폴더 지우기 " };
+  expect(chipSummary("Bash", input)).toBe("빌드 폴더 지우기");
+  expect(toolSummary("Bash", input)).toBe("rm -rf build");
+});
+
+test("chipSummary: 설명이 없거나 비었거나 문자열이 아니면 명령 첫 줄", () => {
+  for (const description of [undefined, "", "  ", 3, { a: 1 }, null]) expect(chipSummary("Bash", { command: "cd x\nls", description })).toBe("cd x …");
+  expect(chipSummary("Bash", undefined)).toBe("");
+});
+
+test("chipSummary: Bash가 아닌 도구는 toolSummary와 같다", () => {
+  expect(chipSummary("Read", { file_path: "/a/c.ts", description: "읽기" })).toBe("c.ts");
 });

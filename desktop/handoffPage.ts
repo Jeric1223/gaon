@@ -76,6 +76,31 @@ export function collectText(node: TextNode, env: TextEnv): RawHandoff {
   return { text: text.replace(/[ \t]+\n/g, "\n").trim(), links, cut, canWiden };
 }
 
+/**
+ * 드래그한 범위가 글이 든 입력 칸(contenteditable·textbox)에 걸쳤는지. 선택한 글에는 쓰던 답장이 섞인다
+ * (input·textarea의 값은 Chromium이 뺀다). 함수 글자를 페이지에 보내며 참·거짓만 돌려받는다.
+ * shadow root 안은 범위를 비교할 수 없어, host가 걸치고 안에 쓴 글이 있으면 걸친 것으로 본다. 닫힌 shadow root는 보지 못한다.
+ */
+export function draftSelected(doc: Document): boolean {
+  const selection = doc.getSelection();
+  if (!selection?.rangeCount) return false;
+  const range = selection.getRangeAt(0);
+  const editable = '[contenteditable]:not([contenteditable="false"]), [role="textbox"]';
+  const inShadow = (root: ShadowRoot): boolean =>
+    Array.from(root.querySelectorAll("*")).some((el) => (el.matches(editable) && !!el.textContent?.trim()) || (!!el.shadowRoot && inShadow(el.shadowRoot)));
+  return Array.from(doc.querySelectorAll("*")).some((el) => {
+    if (!range.intersectsNode(el)) return false;
+    if (el.shadowRoot && inShadow(el.shadowRoot)) return true;
+    if (!el.matches(editable)) return false;
+    const part = doc.createRange();
+    part.selectNodeContents(el);
+    if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset);
+    if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset);
+    return part.toString().trim() !== "";
+  });
+}
+export const DRAFT_SOURCE = `(${draftSelected.toString()})(document)`;
+
 /** Runtime.callFunctionOn에 넘길 글. this가 고른 노드다. */
 export const TEXT_SOURCE = `function () {
   return (${collectText.toString()})(this, { style: (el) => el.ownerDocument.defaultView.getComputedStyle(el) });

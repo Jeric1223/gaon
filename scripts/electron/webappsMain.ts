@@ -257,6 +257,62 @@ async function check(): Promise<void> {
     await press("프로젝트에서 시작");
     await until("드래그 글 채움", () => js(`!${dialog} && ${composers}.some((v) => v.includes('\\n회의는 3시입니다\\n'))`));
     expect(await noSend(), "드래그한 글도 같은 상자로 맡기고 보내지 않음");
+
+    /** 그 페이지에서 selector 안을 모두 선택하고 오른쪽 클릭 → AI에게 맡기기를 누른다. */
+    const dragAsk = async (guest: WebContents, selector: string, clickOn: string) => {
+      const at = await run<{ x: number; y: number }>(guest, `(() => {
+        const r = document.createRange(); r.selectNodeContents(document.querySelector(${JSON.stringify(selector)}));
+        getSelection().removeAllRanges(); getSelection().addRange(r);
+        const b = document.querySelector(${JSON.stringify(clickOn)}).getBoundingClientRect();
+        return { x: Math.round(b.left) + 10, y: Math.round(b.top) + 8 };
+      })()`);
+      const count = menus.length;
+      guest.sendInputEvent({ type: "mouseDown", ...at, button: "right", clickCount: 1 });
+      guest.sendInputEvent({ type: "mouseUp", ...at, button: "right", clickCount: 1 });
+      await until("오른쪽 클릭 메뉴", () => menus.length > count);
+      menus.at(-1)![0]!.click();
+    };
+
+    // 선택이 쓰던 답장(contenteditable)에 걸치면 가져오지 않고, 빈 입력 칸이면 가져온다.
+    await rail("지라");
+    await dragAsk(jira, "#list", "#msg");
+    await until("입력 칸에 걸친 선택", () => js(`document.querySelector('${jiraApp} [role="status"]')?.textContent.includes('입력 칸')`));
+    expect(!(await js(`!!${dialog}`)), "드래그가 쓰던 답장에 걸치면 가져오지 않고 이유를 알림");
+    await run(jira, `document.querySelector("#card [contenteditable]").textContent = ""`);
+    await dragAsk(jira, "#list", "#msg");
+    await until("빈 입력 칸에 걸친 선택", () => js(`!!${dialog}`));
+    const wide = await js<string>(body);
+    expect(wide.includes("회의는 3시입니다") && !wide.includes("CANARY-password") && !wide.includes("CANARY-draft"), "빈 입력 칸에 걸친 선택은 가져오고 비밀번호·textarea 값은 빠짐");
+    await press("취소");
+
+    await until("상자 닫힘", async () => !(await js(`!!${dialog}`)));
+    await run(jira, `(() => { const host = document.createElement("div"); host.id = "shadow"; document.querySelector("#card").append(host); host.attachShadow({ mode: "open" }).innerHTML = '<div contenteditable="true">CANARY-shadow</div>'; })()`);
+    await dragAsk(jira, "#list", "#msg");
+    await until("shadow 안의 입력 칸에 걸친 선택", () => js(`document.querySelector('${jiraApp} [role="status"]')?.textContent.includes('입력 칸')`));
+    expect(!(await js(`!!${dialog}`)), "shadow DOM 안의 쓰던 답장에 걸쳐도 가져오지 않음");
+    await run(jira, `document.querySelector("#shadow").remove()`);
+
+    // 다른 출처 iframe 안에서 드래그한 글. sendInputEvent가 닿지 않아 그 틀의 CDP 세션으로 오른쪽 클릭한다.
+    const inner = jira.mainFrame.framesInSubtree.find((f) => f.url === "https://frame.example/")!;
+    await inner.executeJavaScript(`(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector("#inner")); getSelection().removeAllRanges(); getSelection().addRange(r); })()`, true);
+    await run(jira, `getSelection().removeAllRanges()`);
+    const count = menus.length;
+    let frameSession = "";
+    const attached = (_e: unknown, method: string, params: { sessionId: string; targetInfo: { type: string } }) => {
+      if (method === "Target.attachedToTarget" && params.targetInfo.type === "iframe") frameSession = params.sessionId;
+    };
+    jira.debugger.attach("1.3");
+    jira.debugger.on("message", attached);
+    await jira.debugger.sendCommand("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    await until("iframe 세션", () => frameSession);
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await jira.debugger.sendCommand("Input.dispatchMouseEvent", { type, x: 30, y: 28, button: type === "mouseMoved" ? "none" : "right", clickCount: 1 }, frameSession);
+    await until("iframe 오른쪽 클릭 메뉴", () => menus.length > count);
+    jira.debugger.removeListener("message", attached);
+    jira.debugger.detach();
+    menus.at(-1)![0]!.click();
+    await until("iframe 드래그 글 상자", () => js(`${body} === '틀 안의 글'`));
+    expect(true, "다른 출처 iframe 안에서 드래그한 글도 맡김");
+    await press("취소");
   }
   async function kept2(): Promise<boolean> {
     return (await run(chat, "window.__keep")) === 2;

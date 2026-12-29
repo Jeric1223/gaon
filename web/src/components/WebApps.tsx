@@ -108,17 +108,6 @@ export function WebApps() {
     };
   }, [slot]);
   useEffect(() => window.gaon?.onAppOpen?.(openInWeb), []);
-  // 오른쪽 클릭 메뉴로 맡긴 드래그 글. 어느 앱의 webview인지는 여기서 찾는다.
-  useEffect(
-    () =>
-      window.gaon?.onHandoffSelection?.((guestId, reply) => {
-        const el = [...document.querySelectorAll<WebviewEl>(".web-app webview")].find((v) => v.getWebContentsId() === guestId);
-        const app = APPS.find((a) => a.id === el?.closest<HTMLElement>(".web-app")?.dataset.app);
-        const s = useHandoff.getState();
-        if (app && reply.ok && !s.box) s.open(app.id, app.name, guestId, reply.item);
-      }),
-    [],
-  );
   if (!opened.length) return null;
   const visible = !!slot && !!active && !chiefOpen;
   return (
@@ -218,6 +207,18 @@ function AppView({ app, shown }: { app: AppDef; shown: boolean }) {
     if (!reply.ok) return setNotice("reason" in reply ? (reply.reason ?? "") : "");
     useHandoff.getState().open(app.id, app.name, id, reply.item);
   };
+
+  // 오른쪽 클릭 메뉴로 맡긴 드래그 글. 이 화면의 webview 것만 받는다.
+  useEffect(
+    () =>
+      window.gaon?.onHandoffSelection?.((guestId, reply) => {
+        if (view.current?.getWebContentsId() !== guestId) return;
+        setNotice(reply.ok || !("reason" in reply) ? "" : (reply.reason ?? ""));
+        const s = useHandoff.getState();
+        if (reply.ok && !s.box) s.open(app.id, app.name, guestId, reply.item);
+      }),
+    [],
+  );
 
   const made = !!first;
   useEffect(() => {

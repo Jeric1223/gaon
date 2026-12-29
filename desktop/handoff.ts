@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { buildHandoff, type HandoffReply, type RawHandoff } from "../shared/handoff";
 import { isHttps } from "../shared/webApps";
 import { BUSY, type Guest } from "./inspect";
-import { PARENT_SOURCE, TEXT_SOURCE } from "./handoffPage";
+import { DRAFT_SOURCE, PARENT_SOURCE, TEXT_SOURCE } from "./handoffPage";
 
 type Listener = (...args: any[]) => void;
 
@@ -17,7 +17,9 @@ export interface HandoffDeps {
 }
 
 const REFUSED = "이 화면은 읽을 수 없습니다. 업무 앱 화면에서만 맡길 수 있습니다";
-const FAILED = "요소를 읽지 못했습니다. 다시 골라 주세요";
+const FAILED = "요소를 읽지 못했습니다. 다시 고르거나, 글을 드래그한 뒤 오른쪽 클릭 → AI에게 맡기기로 넘겨 주세요";
+const DRAFT = "선택이 입력 칸의 글에 걸쳐 있어 가져오지 않았습니다. 입력 칸을 빼고 다시 드래그해 주세요";
+const UNSELECTED = "선택한 글을 읽지 못했습니다. 다시 드래그해 주세요";
 const MOVED = "페이지가 바뀌어 멈췄습니다";
 export const EMPTY = "읽을 글이 없습니다. 글을 드래그한 뒤 오른쪽 클릭 → AI에게 맡기기로 넘겨 주세요";
 const HIGHLIGHT = { showInfo: false, contentColor: { r: 111, g: 168, b: 220, a: 0.45 } };
@@ -220,16 +222,21 @@ export function registerHandoff(ipc: Ipc, deps: RegisterDeps): void {
   ipc.handle("gaon:handoff:widen", (e, id) => handoff.widen(e.sender, id));
   ipc.on("gaon:handoff:cancel", (e, id) => handoff.cancel(e.sender, id));
   deps.app.on("web-contents-created", (_e, contents) => {
-    contents.on("context-menu", (_event: unknown, params: { selectionText: string; isEditable: boolean }) => {
-      const { selectionText, isEditable } = params;
+    contents.on("context-menu", (_event: unknown, params: { selectionText: string; isEditable: boolean; frame: { executeJavaScript(code: string): Promise<unknown> } | null }) => {
+      const { selectionText, isEditable, frame } = params;
       if (isEditable || !selectionText.trim() || !checkApp(deps, deps.host(), contents.id)) return;
+      // 선택이 남아 있는 지금 묻는다. 모르면 가져오지 않는다.
+      const draft = Promise.resolve()
+        .then(() => frame?.executeJavaScript(DRAFT_SOURCE))
+        .catch(() => undefined);
       deps.popup([
         {
           label: "AI에게 맡기기",
-          click: () => {
-            const reply = handoff.selection(contents.id, selectionText, isEditable);
-            if (reply) deps.send("gaon:handoff:selection", contents.id, reply);
-          },
+          click: () =>
+            void draft.then((found) => {
+              const reply: HandoffReply | undefined = found === false ? handoff.selection(contents.id, selectionText, isEditable) : { ok: false, reason: found === true ? DRAFT : UNSELECTED };
+              if (reply) deps.send("gaon:handoff:selection", contents.id, reply);
+            }),
         },
       ]);
     });

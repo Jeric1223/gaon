@@ -144,7 +144,9 @@ test("읽는 사이 주소가 바뀌었으면 버린다. 글이 없으면 드래
   expect(blank.attached()).toBe(false);
 });
 
-test("드래그한 글은 메뉴에서 맡기기를 눌러야 보내고, 입력 칸·다른 세션의 글은 메뉴도 띄우지 않는다", () => {
+const frame = (found: unknown = false) => ({ executeJavaScript: async () => found });
+
+test("드래그한 글은 메뉴에서 맡기기를 눌러야 보내고, 입력 칸·다른 세션의 글은 메뉴도 띄우지 않는다", async () => {
   const g = fakeGuest();
   const app = new EventEmitter();
   const menus: { label: string; click(): void }[][] = [];
@@ -155,18 +157,29 @@ test("드래그한 글은 메뉴에서 맡기기를 눌러야 보내고, 입력 
     { ...deps(g.guest), app: app as unknown as RegisterDeps["app"], popup: (items) => void menus.push(items), send: (...a) => void sent.push(a) },
   );
   app.emit("web-contents-created", {}, g.guest);
-  g.guest.emit("context-menu", {}, { selectionText: "비밀", isEditable: true });
-  g.guest.emit("context-menu", {}, { selectionText: "  ", isEditable: false });
+  g.guest.emit("context-menu", {}, { selectionText: "비밀", isEditable: true, frame: frame() });
+  g.guest.emit("context-menu", {}, { selectionText: "  ", isEditable: false, frame: frame() });
   expect(menus).toEqual([]);
-  g.guest.emit("context-menu", {}, { selectionText: " 드래그한 글 ", isEditable: false });
+  g.guest.emit("context-menu", {}, { selectionText: " 드래그한 글 ", isEditable: false, frame: frame() });
   expect(menus[0]!.map((m) => m.label)).toEqual(["AI에게 맡기기"]);
   expect(sent).toEqual([]);
   menus[0]![0]!.click();
+  await tick();
   expect(sent).toMatchObject([["gaon:handoff:selection", 2, { ok: true, item: { text: "드래그한 글", canWiden: false } }]]);
   expect(handlers).toEqual(["gaon:handoff:pick", "gaon:handoff:widen", "gaon:handoff:cancel"]);
   const other = fakeGuest({ session: {} });
   Object.assign(other.guest, { id: 3 });
   app.emit("web-contents-created", {}, other.guest);
-  other.guest.emit("context-menu", {}, { selectionText: "글", isEditable: false });
+  other.guest.emit("context-menu", {}, { selectionText: "글", isEditable: false, frame: frame() });
   expect(menus).toHaveLength(1);
+  // 선택이 쓰던 답장에 걸쳤거나 확인하지 못하면 글을 보내지 않고 이유만 알린다.
+  const broken = { executeJavaScript: async () => Promise.reject(new Error("gone")) };
+  for (const from of [frame(true), frame(null), broken, null]) {
+    sent.length = 0;
+    g.guest.emit("context-menu", {}, { selectionText: "CANARY", isEditable: false, frame: from });
+    menus.at(-1)![0]!.click();
+    await tick();
+    expect(sent).toMatchObject([["gaon:handoff:selection", 2, { ok: false, reason: expect.any(String) }]]);
+    expect(JSON.stringify(sent)).not.toContain("CANARY");
+  }
 });

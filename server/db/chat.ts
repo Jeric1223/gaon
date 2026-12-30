@@ -11,7 +11,7 @@ export class DbChat {
 
   constructor(host: Omit<DbToolHost, "refuse" | "reader">, open?: OpenDb) {
     this.reader = new DbReader(open);
-    this.host = { ...host, open, reader: this.reader, refuse: () => this.refuse() };
+    this.host = { ...host, reader: this.reader, refuse: () => this.refuse() };
   }
 
   /** 턴을 연다. remote는 폰·봇에서 온 말로 시작한 턴. 돌려주는 함수로 닫는다. */

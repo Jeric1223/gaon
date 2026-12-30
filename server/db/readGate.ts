@@ -4,7 +4,7 @@ import { type DbKind, isRead, maskSql, splitSql, unlocksReadOnly } from "../../s
 
 const WORD = /[A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*/g;
 const WRITE_WORDS = new Set(["INTO", "INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "COPY", "CALL", "EXECUTE"]);
-const DENIED_FUNCTIONS = /^(set_config|dblink\w*|lo_\w*|(query|table|cursor|schema|database)_to_xml\w*|ts_stat|ts_rewrite|nextval|setval|load_file|get_lock|release_\w*lock\w*|sleep|benchmark|\w*_pos_wait|wait_\w*gtid\w*|sys_exec|sys_eval|inet_server_\w+)$/;
+const DENIED_FUNCTIONS = /^(set_config|dblink\w*|lo_\w*|(query|table|cursor|schema|database)_to_xml\w*|ts_stat|ts_rewrite|crosstab\w*|connectby|pgr_\w*|nextval|setval|load_file|get_lock|release_\w*lock\w*|sleep|benchmark|\w*_pos_wait|wait_\w*gtid\w*|sys_exec|sys_eval|inet_server_\w+)$/;
 const ALLOWED_PG = /^pg_(size_pretty|typeof|\w*_size|get_\w*def)$/;
 
 const SHOW = {

@@ -79,13 +79,16 @@ export class DbReader {
     }
   }
 
-  /** `#`로 고른 테이블의 구조를 읽는다. stopAll과 시간 초과에서 쿼리를 취소하고 그만둔다. */
-  async schema(config: DbConfig, password: string, text: string, ms: number): Promise<Schema> {
+  /** 테이블 구조를 읽는다(describe 도구와 `#`). stopAll·중단 신호·시간 초과에서 쿼리를 취소하고 그만둔다. */
+  async schema(config: DbConfig, password: string, text: string, ms: number = this.limits.ms, signal?: AbortSignal): Promise<Schema> {
     const stop = new AbortController();
+    const onAbort = () => stop.abort(new Error(STOPPED));
     const timer = setTimeout(() => stop.abort(new Error(`${ms / 1000}초가 지나 읽기를 멈췄습니다`)), ms);
     this.live.add(stop);
     let session: DbSession | undefined;
     const stopped = new Promise<never>((_, reject) => stop.signal.addEventListener("abort", () => reject(stop.signal.reason as Error), { once: true }));
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
     const reading = readSchema(config, password, { text }, async (c, p) => {
       session = await this.open(c, p);
       if (stop.signal.aborted) {
@@ -105,6 +108,7 @@ export class DbReader {
       throw e;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       this.live.delete(stop);
     }
   }

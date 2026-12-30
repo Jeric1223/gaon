@@ -83,6 +83,11 @@ const refused: [DbKind, string][] = [
   ["postgres", "SHOW data_directory"],
   ["postgres", "SHOW ALL"],
   ["mysql", "DO SLEEP(1)"],
+  // 받은 글을 SQL로 실행하는 확장 함수는 안을 볼 수 없다.
+  ["postgres", "SELECT * FROM crosstab('SELECT pg_read_file(''/etc/passwd''), 1, 2') AS t(a text, b text)"],
+  ["postgres", "SELECT * FROM crosstab3('SELECT 1')"],
+  ["postgres", "SELECT * FROM connectby('t', 'id', 'parent', '1', 0) AS t(a text)"],
+  ["postgres", "SELECT * FROM pgr_dijkstra('SELECT 1', 1, 2)"],
 ];
 
 test.each(passes)("읽기는 통과한다: %s %s", (kind, sql) => {

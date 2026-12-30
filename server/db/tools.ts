@@ -4,11 +4,10 @@ import { z } from "zod";
 import { data } from "../goal/judge";
 import { asText } from "./toolText";
 import type { Allowed } from "./access";
-import type { OpenDb } from "./driver";
 import { hide } from "./hide";
 import { refuseRead } from "./readGate";
 import type { DbReader } from "./reader";
-import { readSchema, renderSchema } from "./schema";
+import { renderSchema } from "./schema";
 
 export const DB_SERVER = "gaon_db";
 export const DB_TOOLS = ["list_connections", "describe", "query", "suggest_sql"] as const;
@@ -23,7 +22,6 @@ export interface DbToolHost {
   allowed(): Promise<Allowed[]>;
   password(id: string): Promise<string>;
   reader: DbReader;
-  open?: OpenDb;
 }
 
 export interface DbToolResult {
@@ -67,7 +65,7 @@ export async function callDbTool(host: DbToolHost, name: DbToolName, args: Args,
   try {
     password = await host.password(id);
     if (name === "describe") {
-      const schema = await readSchema(config, password, { text: [args.schema, ...(args.tables ?? [])].filter(Boolean).join(" ") }, host.open);
+      const schema = await host.reader.schema(config, password, [args.schema, ...(args.tables ?? [])].filter(Boolean).join(" "), undefined, signal);
       const out = renderSchema(schema, 50_000);
       return ok(meta(), `${out.partial ? "구조가 커서 일부만 실었습니다. tables에 이름을 주면 그 테이블의 칸을 먼저 싣습니다.\n" : ""}${wrapped(out.text)}`);
     }

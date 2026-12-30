@@ -80,7 +80,7 @@ export type ChatEvent =
   /** 이번 턴에 보낸 내 메시지의 uuid. 파일을 이 메시지 전으로 되돌릴 때 쓴다(Claude). */
   | { type: "checkpoint"; uuid: string }
   /** id가 있으면 같은 id의 started와 completed/failed가 짝이다. 완료 이벤트의 name은 비어 있을 수 있다. */
-  | { type: "tool"; id?: string; name: string; status: "started" | "completed" | "failed"; input?: unknown; /** 끝난 도구의 결과(앞부분). 서버가 기록에만 두고, 폰이 chat.tool로 물을 때만 보낸다. */ output?: string }
+  | { type: "tool"; id?: string; name: string; status: "started" | "completed" | "failed"; input?: unknown; /** 끝난 도구의 결과(앞부분). 서버가 기록에만 두고, 폰이 chat.tool로 물을 때만 보낸다. */ output?: string; /** DB 도구의 접속 이름·행 수·시간(맥 화면에만). */ db?: DbToolInfo }
   /** 서브에이전트(Task/Agent 도구) 안에서 부른 도구. parent는 그 Task 도구의 id. */
   | { type: "subtool"; parent: string; name: string; input?: unknown }
   /** 턴이 끝날 때 지금 대화가 차지한 토큰. window를 모르면 생략. */
@@ -645,6 +645,14 @@ export interface DbTreeItem {
   nullable?: true;
   pk?: true;
 }
+/** 채팅의 DB 도구 줄에 보일 것. */
+export interface DbToolInfo {
+  connId: string;
+  name: string;
+  rows?: number;
+  ms?: number;
+  cut?: boolean;
+}
 export type DbAiMode = "write" | "edit" | "fix";
 export const DB_AI_MAX = { ask: 2000, sql: 20_000, error: 4000 } as const;
 /** 데이터베이스 탭. tabId·runId·requestId는 웹이 정한다. 폰·봇에서는 쓸 수 없다. */
@@ -666,7 +674,10 @@ export type DbClientMsg =
   | { type: "db.close"; tabId: string }
   /** ⌘I: AI에게 SQL을 쓰게 한다. 탭마다 하나이고 새 요청은 앞의 것을 멈춘다. sql은 선택한 글(edit)이나 실패한 문장(fix). */
   | { type: "db.ai.ask"; tabId: string; requestId: string; connId: string; mode: DbAiMode; ask: string; sql?: string; error?: string }
-  | { type: "db.ai.stop"; tabId: string };
+  | { type: "db.ai.stop"; tabId: string }
+  /** 이 프로젝트의 채팅 AI에게 조회를 허용한 접속. 답은 db.access. */
+  | { type: "db.access.get"; workspaceId: string }
+  | { type: "db.access.set"; workspaceId: string; connId: string; allow: boolean };
 export type DbServerMsg =
   | { type: "db.list"; list: DbConnection[]; error?: string }
   /** db.save·db.test의 답. saved는 저장한 접속 id, version은 붙어 본 서버의 버전. */
@@ -686,6 +697,7 @@ export type DbServerMsg =
   /** sql이 있으면 넣을 수 있는 답, 없으면 설명. partial: 구조가 커서 일부만 보냈다. */
   | { type: "db.ai.done"; tabId: string; requestId: string; sql?: string; explain?: string; partial?: true }
   | { type: "db.ai.error"; tabId: string; requestId: string; message: string }
+  | { type: "db.access"; workspaceId: string; connIds: string[] }
   /** 메시지 자체가 잘못됐다. */
   | { type: "error"; message: string };
 
@@ -757,7 +769,7 @@ export type ServerMsg =
   | { type: "pack.written"; id: string }
   /** worktree: worktree에서 연 채팅이면 그 폴더와 가지. */
   /** fresh: 이어 열려던 터미널 세션에 대화가 없어 새 세션으로 열었다(가지고 있던 세션 id는 버린다). */
-  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string }; fresh?: true; /** 직접 고른 가지의 worktree다. 화면은 기본값의 전체 허용을 켜지 않는다. */ untrusted?: true; /** 이 채팅에 끝나지 않은 목표가 있다. 화면은 되살린 채팅에 기본값을 넣지 않는다. */ hasGoal?: true; /** 비서가 돌리는 채팅에 붙었다. busy면 응답 중. */ hosted?: true; busy?: true }
+  | { type: "chat.ready"; workspaceId: string; chatId: string; worktree?: { cwd: string; branch: string }; fresh?: true; /** 직접 고른 가지의 worktree다. 화면은 기본값의 전체 허용을 켜지 않는다. */ untrusted?: true; /** 이 채팅에 끝나지 않은 목표가 있다. 화면은 되살린 채팅에 기본값을 넣지 않는다. */ hasGoal?: true; /** 비서가 돌리는 채팅에 붙었다. busy면 응답 중. */ hosted?: true; busy?: true; /** 이 채팅의 AI는 허용한 DB를 조회할 수 있다. */ db?: true }
   | { type: "chat.event"; workspaceId: string; chatId: string; event: ChatEvent }
   /** chat.rewind 결과. */
   | { type: "chat.rewind"; workspaceId: string; chatId: string; uuid: string; result: RewindView }
@@ -952,6 +964,8 @@ export interface Goal {
   /** 예약 시각이 아직 오지 않아 한 번도 돌지 않았다. */
   waiting?: boolean;
   status: GoalStatus;
+  /** 폰·봇에서 온 말이 섞였다. 이 목표의 턴은 DB를 조회하지 않는다. 서버만 정한다. */
+  phone?: true;
   /** 사용량 한도로 멈춘 목표를 자동으로 재개하는 시각(epoch ms). */
   resumeAt?: number;
   pauseReason?: string;

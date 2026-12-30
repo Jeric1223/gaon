@@ -60,6 +60,12 @@ interface DbState {
   /** 키는 treeKey. */
   tree: Record<string, TreeNode>;
   form: FormState | null;
+  /** 워크스페이스(프로젝트)의 채팅 AI에게 조회를 허용한 접속 id. */
+  access: Record<string, string[]>;
+  loadAccess(workspaceId: string): void;
+  setAccess(workspaceId: string, connId: string, allow: boolean): void;
+  /** 열기 전의 탭에 접속과 SQL을 채운다. 실행하지 않는다. */
+  seed(tabId: string, connId: string, sql: string): void;
   /** 위험한 쿼리를 실행하기 전에 묻는다. 설정에서 끈다. 다음 실행에도 유지한다. */
   confirmDanger: boolean;
   setConfirmDanger(on: boolean): void;
@@ -121,6 +127,10 @@ export const useDb = create<DbState>()(persist((set, get) => {
     tabs: {},
     tree: {},
     form: null,
+    access: {},
+    loadAccess: (workspaceId) => sender?.({ type: "db.access.get", workspaceId }),
+    setAccess: (workspaceId, connId, allow) => sender?.({ type: "db.access.set", workspaceId, connId, allow }),
+    seed: (tabId, connId, sql) => tab(tabId, (t) => ({ ...t, connId, sql })),
     confirmDanger: true,
     setConfirmDanger: (confirmDanger) => set({ confirmDanger }),
     loadConnections: () => sender?.({ type: "db.list" }),
@@ -229,6 +239,7 @@ function patch(tabId: string, runId: string, fn: (r: DbRun) => DbRun): void {
 export function routeDb(m: Exclude<DbServerMsg, { type: "error" }>): void {
   if (m.type === "db.ai.text" || m.type === "db.ai.done" || m.type === "db.ai.error") return routeDbAi(m);
   const s = useDb.getState();
+  if (m.type === "db.access") return void useDb.setState({ access: { ...s.access, [m.workspaceId]: m.connIds } });
   switch (m.type) {
     case "db.list": {
       // 고치거나 지운 접속의 목록은 다시 읽어야 한다.

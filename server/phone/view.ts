@@ -1,4 +1,5 @@
 import type { ChatEvent, Goal, PhoneWorkspace, ServerMsg, TranscriptItem } from "../../shared/protocol";
+import { toolInfo } from "../db/toolText";
 
 /** 목록에 보일 도구 입력은 짧게만 보낸다. 전부는 도구 줄을 눌렀을 때(chat.tool) 보낸다. */
 const BRIEF = 300;
@@ -48,8 +49,9 @@ export const snapshotForPhone = (list: PhoneWorkspace[]): PhoneWorkspace[] => li
 export function forMac(m: ServerMsg): ServerMsg {
   const strip = <T extends ChatEvent | TranscriptItem>(e: T): T => {
     if (e.type !== "tool" || e.output === undefined) return e;
-    const { output: _, ...rest } = e;
-    return rest as T;
+    const { output, ...rest } = e;
+    const db = toolInfo(output);
+    return (db ? { ...rest, db } : rest) as T;
   };
   if (m.type === "chat.event") return { ...m, event: strip(m.event) };
   if (m.type === "chat.transcript") return { ...m, items: m.items.map(strip) };
@@ -58,8 +60,8 @@ export function forMac(m: ServerMsg): ServerMsg {
   return m;
 }
 
-/** 팩 도구(게이트웨이를 거친 것). Claude는 mcp__gateway…__도구, Codex는 gateway….도구. */
-const isPack = (name: string) => /gateway/i.test(name);
+/** 팩 도구(게이트웨이를 거친 것)와 DB 도구. Claude는 mcp__gateway…__도구·mcp__gaon_db__도구, Codex는 gateway….도구. */
+const isPack = (name: string) => /gateway|gaon_db/i.test(name);
 
 /** 도구 줄을 눌렀을 때 보일 입력과 결과. 팩 데이터(계좌·주문 등)는 폰으로 보내지 않는다. 모르는 도구면 null. */
 export function toolDetail(items: TranscriptItem[], id: string): { name: string; input?: unknown; output?: string; hidden?: true } | null {

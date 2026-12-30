@@ -548,7 +548,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
         ) : current.kind === "issues" ? (
           <IssueBoard workspaceId={workspaceId} />
         ) : current.kind === "db" ? (
-          <DatabaseTab key={current.dbId} tabId={current.dbId} />
+          <DatabaseTab key={current.dbId} workspaceId={workspaceId} tabId={current.dbId} />
         ) : current.kind === "term" ? (
           (() => {
             const view = <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} {...(current.ssh ? { ssh: current.ssh } : current.shell ? {} : { agent: { ...(current.session ? { session: current.session } : {}), ...(current.settings ? { settings: current.settings } : {}) } })} onClose={() => closePaneTab(workspaceId, paneId, current)} />;

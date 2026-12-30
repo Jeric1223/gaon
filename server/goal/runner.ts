@@ -195,7 +195,7 @@ export class GoalRunner {
     return (await this.list(workspaceId)).filter((g) => g.chatId === chatId && !FINISHED.has(g.status)).pop();
   }
 
-  async start(a: GoalStart & { workspaceId: string; chatId: string; cwd: string; lastReply?: string }): Promise<Goal> {
+  async start(a: GoalStart & { workspaceId: string; chatId: string; cwd: string; lastReply?: string; phone?: true }): Promise<Goal> {
     const text = a.text.trim();
     if (!text) throw new Error("목표를 적어 주세요");
     const before = await this.active(a.workspaceId, a.chatId);
@@ -222,6 +222,7 @@ export class GoalRunner {
       ...(a.repeat ? { repeat: a.repeat } : {}),
       ...(delay > 0 ? { waiting: true } : {}),
       status: delay > 0 ? "scheduled" : "deciding",
+      ...(a.phone ? { phone: true as const } : {}),
       log: [],
       createdAt: at,
       updatedAt: at,
@@ -274,11 +275,11 @@ export class GoalRunner {
     if (goal.relay) currentRun(goal.relay).status = "done";
     await this.save(goal);
     if (!goal.repeat || goal.startAt === undefined) return;
-    const { workspaceId, chatId, cwd, text, autonomy, model, maxSteps, maxUsd, verify, repeat } = goal;
+    const { workspaceId, chatId, cwd, text, autonomy, model, maxSteps, maxUsd, verify, repeat, phone } = goal;
     // 예약 시각보다 일찍 끝나는 일은 없으므로 다음 칸은 항상 지금 뒤다.
     const startAt = this.nextAt(goal.startAt);
     const again = goal.relay && { stages: goal.relay.stages, permissionMode: goal.relay.permissionMode };
-    await this.start({ workspaceId, chatId, cwd, text, autonomy, model, maxSteps, maxUsd, verify, repeat, startAt, ...(again ? { relay: again } : {}) })
+    await this.start({ workspaceId, chatId, cwd, text, autonomy, model, maxSteps, maxUsd, verify, repeat, startAt, phone, ...(again ? { relay: again } : {}) })
       .then((next) => (goal.added ? this.save(Object.assign(next, { added: [...goal.added] })) : undefined))
       .catch((e) => console.error("다음 반복을 예약하지 못했습니다:", e));
   }
@@ -401,9 +402,10 @@ export class GoalRunner {
   }
 
   /** rule을 주면 먼저 저장한다. 저장하지 못하면 답하지 않는다. */
-  async reply(id: string, text: string, rule?: string): Promise<void> {
+  async reply(id: string, text: string, rule?: string, phone?: boolean): Promise<void> {
     const goal = await this.get(id);
     if (goal.status !== "waiting-user" || !goal.question) return;
+    if (phone) goal.phone = true;
     if (rule !== undefined) {
       if (this.host.untrusted?.(goal)) throw new Error("믿지 않는 worktree의 목표에는 규칙을 저장하지 않습니다");
       await this.rules.addAnswer(await projectOf(goal), rule);
@@ -417,7 +419,7 @@ export class GoalRunner {
   }
 
   /** 끝나지 않은 목표에 일을 덧붙인다. 상태는 바꾸지 않고, 다음 판단부터 본다. */
-  async add(id: string, text: string): Promise<void> {
+  async add(id: string, text: string, phone?: boolean): Promise<void> {
     const line = typeof text === "string" ? text.trim() : "";
     if (!line) throw new Error("추가할 일을 적어 주세요");
     if (line.length > MAX_ADDED_CHARS) throw new Error(`추가할 일은 ${MAX_ADDED_CHARS}자까지 적을 수 있습니다`);
@@ -425,13 +427,18 @@ export class GoalRunner {
     if (FINISHED.has(goal.status)) throw new Error("끝난 목표에는 추가할 수 없습니다. 새 목표로 시작해 주세요");
     if ((goal.added?.length ?? 0) >= MAX_ADDED) throw new Error(`목표에는 ${MAX_ADDED}개까지 추가할 수 있습니다`);
     goal.added = [...(goal.added ?? []), line];
+    if (phone) goal.phone = true;
     goal.log.push({ at: this.now(), step: goal.step, action: "add", note: line });
     await this.save(goal);
   }
 
-  async intervene(workspaceId: string, chatId: string, text: string): Promise<void> {
+  async intervene(workspaceId: string, chatId: string, text: string, phone?: boolean): Promise<void> {
     const goal = await this.active(workspaceId, chatId);
     if (!goal) return;
+    if (phone && !goal.phone) {
+      goal.phone = true;
+      await this.save(goal);
+    }
     this.run(goal.id).userNotes.push(text);
     // 예약은 사용자가 그 전에 채팅을 써도 남긴다.
     if ((goal.status !== "paused" && goal.status !== "scheduled") || this.awaitingReset(goal)) await this.pause(goal.id, USER_PAUSE.intervene);

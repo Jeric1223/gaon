@@ -5,7 +5,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs, savedChat } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView, UserMcpServer, ScopedSkill } from "../../shared/protocol";
+import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView, UserMcpServer, ScopedSkill, DbToolInfo } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { chiefNotification, lastReport, newReports } from "./chiefNotice";
 import { goalAlert, goalMoving } from "../../shared/goalNotice";
@@ -46,6 +46,8 @@ export interface ChatMessage {
   status?: "running" | "done" | "failed";
   toolId?: string;
   input?: unknown;
+  /** DB 도구의 접속 이름·행 수·시간. */
+  db?: DbToolInfo;
   /** 서브에이전트 도구일 때 그 안에서 부른 도구 수와 마지막 호출. */
   sub?: { count: number; last: { name: string; input?: unknown } };
   /** role이 user일 때, 파일을 이 메시지 전으로 되돌리는 데 쓰는 id. 없으면 되돌릴 기준이 없다. */
@@ -648,7 +650,7 @@ function onChatEvent(c: ChatState, e: ChatEvent, at?: number): ChatState {
     const i = c.messages.findIndex((x) => x.role === "tool" && x.status === "running" && (e.id ? x.toolId === e.id : x.text === e.name));
     if (i < 0) return c;
     const messages = c.messages.slice();
-    messages[i] = { ...messages[i]!, status: e.status === "completed" ? "done" : "failed" };
+    messages[i] = { ...messages[i]!, status: e.status === "completed" ? "done" : "failed", ...(e.db ? { db: e.db } : {}) };
     return { ...c, messages };
   }
   if (e.type === "subtool") {
@@ -1332,6 +1334,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "db.ai.text":
     case "db.ai.done":
     case "db.ai.error":
+    case "db.access":
     case "db.notice":
       return s;
   }
@@ -1622,6 +1625,7 @@ export const useStore = create<State & Actions>((set, get) => {
       case "db.ai.text":
       case "db.ai.done":
       case "db.ai.error":
+      case "db.access":
         return routeDb(m);
     }
     if (m.type === "term.profile") return useTerminals.setState({ profile: m.profile });

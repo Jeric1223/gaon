@@ -985,3 +985,9 @@ test("묶어서 저장 창: 닫았거나 다른 폴더의 창에 온 답은 버�
   expect(reduce(s, { type: "local.bundle.back" }).bundle).toEqual({ workspaceId: "w", items });
   expect(reduce(s, { type: "bundle.saved", workspaceId: "w", name: "묶음" }).bundle!.saved).toBe("묶음");
 });
+
+test("DB 도구 줄은 끝날 때 접속 이름·행 수·시간을 받는다", () => {
+  const db = { connId: "c1", name: "로컬", rows: 2, ms: 5 };
+  const s = inW([ev({ type: "tool", id: "1", name: "mcp__gaon_db__query", status: "started", input: { sql: "SELECT 1" } }), ev({ type: "tool", id: "1", name: "", status: "completed", db })]);
+  expect(selectChat(s).messages).toMatchObject([{ role: "tool", status: "done", db }]);
+});

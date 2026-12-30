@@ -393,6 +393,10 @@ pre.db-message { font-family: var(--font-mono); font-size: var(--text-code); whi
 .db-danger { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; max-height: 40vh; overflow: auto; }
 .db-danger pre { margin: 0; padding: 8px; max-height: 120px; overflow: auto; border-radius: var(--r-sm); background: var(--muted); font: var(--text-code) / 1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .db-danger p { margin: 4px 0 0; font-size: var(--text-body); color: var(--destructive); }
+.db-allow { flex: none; display: flex; align-items: center; gap: 4px; font-size: var(--text-caption); color: var(--muted-foreground); }
+.db-chip details { display: inline-block; vertical-align: top; }
+.db-chip details[open] { display: block; }
+.db-chip-open { margin: 0 8px; padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; }
 .db-ask { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--border); }
 .db-ask-row { display: flex; align-items: center; gap: 4px; }
 .db-ask-row kbd { font: inherit; opacity: .7; }

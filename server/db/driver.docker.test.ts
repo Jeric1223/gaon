@@ -1,6 +1,8 @@
 // 실제 DB로 드라이버를 확인한다: GAON_DB_TEST=1 bun test ./server/db/driver.docker.test.ts (Docker 필요). 없으면 건너뛴다.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readTree, testDb } from "./catalog";
+import { refuseRead } from "./readGate";
+import { DbReader, READ_LIMITS } from "./reader";
 import { readSchema, renderSchema } from "./schema";
 import { DOCKER, PASSWORD, SERVERS, startDb, type TestDb } from "./docker.fixture";
 import type { DbSession } from "./driver";
@@ -215,6 +217,32 @@ for (const server of SERVERS) {
       const both = await readSchema(db.config, PASSWORD, { text: "ai_extra의 ai_other" });
       expect(renderSchema(both).text).toContain("ai_extra.ai_other (id int");
       expect(renderSchema(both).text).toContain(`${base}.ai_pk (a int`);
+    });
+
+    test("AI 조회: 허용하는 읽기는 실제로 돌고, 세션은 쓰기를 막으며, 멈추거나 시간이 넘으면 DB에 도는 쿼리가 남지 않는다", async () => {
+      const admin = await session();
+      await admin.execute("CREATE TABLE ai_read (a int PRIMARY KEY)", Infinity);
+      await admin.execute("INSERT INTO ai_read VALUES (1), (2)", Infinity);
+      const reader = new DbReader();
+      const reads = my
+        ? ["SELECT * FROM ai_read", "SHOW TABLES", "SHOW FULL COLUMNS FROM ai_read", "SHOW INDEX FROM ai_read", "SHOW CREATE TABLE ai_read", "DESC ai_read", "EXPLAIN SELECT * FROM ai_read"]
+        : ["SELECT * FROM ai_read", "SHOW search_path", "SHOW server_version", "EXPLAIN SELECT * FROM ai_read", "SELECT pg_size_pretty(pg_total_relation_size('ai_read'))"];
+      for (const sql of reads) {
+        expect(refuseRead(sql, server.kind)).toBeNull();
+        expect((await reader.query(db.config, PASSWORD, sql)).rows).toBeGreaterThan(0);
+      }
+      // 검사를 지나쳤다고 쳐도 읽기 전용 세션이 막는다. 접속 설정은 읽기 전용이 아니다.
+      expect(db.config.readOnly).toBe(false);
+      await expect(reader.query(db.config, PASSWORD, "DELETE FROM ai_read")).rejects.toThrow(/read.only/i);
+      const slow = my ? "SELECT SLEEP(30) AS ai_mark" : "SELECT pg_sleep(30) AS ai_mark";
+      const abort = new AbortController();
+      for (const [limits, stop] of [[READ_LIMITS, () => abort.abort()], [{ ...READ_LIMITS, ms: 1500 }, () => {}]] as const) {
+        const got = message(new DbReader(undefined, limits).query(db.config, PASSWORD, slow, abort.signal.aborted ? undefined : abort.signal));
+        expect(await until(async () => (await running(admin, "ai_mark")) === 1)).toBe(true);
+        stop();
+        expect(await got).toContain("취소했습니다");
+        expect(await until(async () => (await running(admin, "ai_mark")) === 0)).toBe(true);
+      }
     });
 
     test("DB가 연결을 끊으면 알린다: 쉬는 중에도, 도는 중에도", async () => {

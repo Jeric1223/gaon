@@ -117,6 +117,54 @@ async function askCheck(page: Page): Promise<void> {
   await page.waitFor(`${output}?.includes('영향받은 행 1개') && ${noDialog}`, "영향받은 행");
 }
 
+const chat = `[...document.querySelectorAll('.db-chip')]`;
+
+/** 채팅의 AI 조회: 허용 켜기, 새 채팅의 도구 줄, "DB 탭에서 열기", 결과의 "채팅에 묻기", 끄면 거절. */
+async function dbChatCheck(page: Page): Promise<void> {
+  const allow = labelled("이 프로젝트의 AI에게 조회 허용");
+  await page.click(dbTab, "데이터베이스 탭");
+  await page.click(allow, "AI 조회 허용");
+  await page.waitFor(`${dialog}?.textContent.includes('AI 모델로 전송') && ${dialog}.textContent.includes('조회 전용 계정') && ${still}`, "허용 안내");
+  expect(await page.eval<boolean>(`${allow}.dataset.state === "unchecked"`), "기본은 꺼짐이고, 켜기 전에 전송과 계정 안내를 보임");
+  await page.click(button(dialog, "허용"), "허용");
+  await page.waitFor(`${noDialog} && ${allow}.dataset.state === "checked"`, "켜짐");
+
+  await page.click(`document.querySelector('[role="tab"]')`, "채팅 탭");
+  await page.waitFor(`!${tab}?.checkVisibility()`, "채팅 탭");
+  // 켠 뒤 새로 연 채팅부터 싣는다.
+  await key(page, "t", "KeyT", 84, META);
+  await page.waitFor(composer(0), "새 채팅 입력창");
+  await page.click(composer(0), "입력창");
+  await page.type("[[db]] 사람 목록");
+  await key(page, "Enter", "Enter", 13);
+  await page.waitFor(`${chat}.length === 2 && ${chat}[0].textContent.includes('시험 DB · 2행')`, "DB 조회 줄", 20_000);
+  expect(await page.eval<boolean>(`${chat}[0].textContent.includes('SQL 보기') && !!${button(`${chat}[0]`, "DB 탭에서 열기")} && !!${button(`${chat}[1]`, "DB 탭에서 열기")}`), "조회 줄에 접속 이름·행 수·시간·SQL 보기·DB 탭에서 열기를 보임");
+  const ran = await page.eval<number>(`${runs}.length`);
+  await page.click(button(`${chat}[1]`, "DB 탭에서 열기"), "제안을 DB 탭에서 열기");
+  await page.waitFor(`${tab}?.checkVisibility() && ${tab}.querySelector('.cm-content').textContent === 'DELETE FROM people WHERE id = 1' && ${labelled("접속")}.textContent.includes('시험 DB')`, "새 DB 탭");
+  expect((await page.eval<number>(`${runs}.length`)) === ran, "제안한 SQL을 새 DB 탭에 채우기만 하고 실행하지 않음");
+
+  await runSql(page, "SELECT rows 80");
+  await page.waitFor(`${status}?.includes('80행')`, "80행");
+  await page.click(`[...${tab}.querySelectorAll('.db-status input[type="checkbox"]')][0]`, "행도 넣기");
+  await page.click(button(tab, "채팅에 묻기"), "채팅에 묻기");
+  await page.waitFor(`${composer(0)}?.value.includes('SELECT rows 80') && ${composer(0)}.value.includes('결과 (50행, 처음 50행)')`, "입력창에 SQL과 행");
+  expect(await page.eval<boolean>(`!globalThis.__sent.some((m) => m.type === "chat.send" && m.text.includes("SELECT rows 80"))`), "채팅에 묻기는 입력창에 채우기만 하고 보내지 않음(행은 50행까지)");
+
+  await page.click(dbTab, "데이터베이스 탭");
+  await page.waitFor(`${tab}?.checkVisibility()`, "데이터베이스 탭");
+  await page.click(allow, "AI 조회 끄기");
+  await page.waitFor(`${allow}.dataset.state === "unchecked"`, "꺼짐");
+  await page.click(`[...document.querySelectorAll('[role="tab"]')].filter((t) => !/시험 DB|데이터베이스/.test(t.textContent)).at(-1)`, "새 채팅 탭");
+  await page.waitFor(composer(0), "입력창");
+  await page.click(composer(0), "입력창");
+  await key(page, "a", "KeyA", 65, META);
+  await page.type("[[db]] 다시");
+  await key(page, "Enter", "Enter", 13);
+  await page.waitFor(`${chat}.length === 4 && !!${chat}[2].querySelector('[aria-label="실패"]')`, "끈 뒤의 조회", 20_000);
+  expect(true, "끄면 열린 채팅에서도 바로 거절함");
+}
+
 export async function dbCheck(run: Run): Promise<void> {
   const page = await openApp(run, { initScript: RECORD });
   await page.waitFor(composer(0), "입력창", 20_000);
@@ -215,10 +263,13 @@ export async function dbCheck(run: Run): Promise<void> {
   await Bun.sleep(500);
   expect(await page.eval<boolean>(`!globalThis.__sent.some((m) => ["db.run", "db.tree", "db.more"].includes(m.type)) && !!${button(tab, "목록 불러오기")}`), "다시 열면 탭과 SQL이 돌아오고, 저절로 접속하거나 실행하지 않음");
 
+  await dbChatCheck(page);
+
   await page.eval(`(() => { const s = JSON.parse(localStorage.getItem("gaon.shell") ?? '{"state":{},"version":0}'); s.state.vimMode = true; localStorage.setItem("gaon.shell", JSON.stringify(s)); })()`);
   await page.reload();
   await page.waitFor(composer(0), "Vim으로 새로고침", 20_000);
-  await page.click(dbTab, "데이터베이스 탭");
+  // DB 탭을 그리기 전에는 접속 목록이 없어 탭 이름이 "데이터베이스"다.
+  await page.click(`[...document.querySelectorAll('[role="tab"]')].find((t) => /시험 DB|데이터베이스/.test(t.textContent))`, "데이터베이스 탭");
   await page.waitFor(`${tab}?.querySelector('.cm-vim-panel')`, "Vim 모드 편집기");
   await page.click(`${tab}.querySelector('.cm-content')`, "SQL 편집기");
   await key(page, "i", "KeyI", 73, META);

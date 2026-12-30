@@ -30,7 +30,7 @@ type PanesState = {
   /** 워크스페이스 폴더의 일반 로그인 셸 탭을 연다. */
   openShell(workspaceId: string, paneId: string): void;
   /** 데이터베이스 탭을 새로 연다. */
-  openDb(workspaceId: string, paneId: string): void;
+  openDb(workspaceId: string, paneId: string, dbId?: string): void;
   /** 셸이 끝난 터미널 탭을 모든 워크스페이스에서 뺀다. */
 };
 
@@ -80,7 +80,7 @@ export const usePanes = create<PanesState>()(persist((set) => {
       update(w, (l) => openTab(l, paneId, { kind: "term", termId: newTermId(), session: resume ?? crypto.randomUUID(), ...(resume ? { resumed: true as const } : {}), ...(settings ? { settings } : {}) }));
     },
     openShell: (w, paneId) => update(w, (l) => openTab(l, paneId, { kind: "term", termId: newId("sh-"), shell: true })),
-    openDb: (w, paneId) => update(w, (l) => openTab(l, paneId, { kind: "db", dbId: newId("db-") })),
+    openDb: (w, paneId, dbId = newId("db-")) => update(w, (l) => openTab(l, paneId, { kind: "db", dbId })),
     openSsh: (w, paneId, host) => update(w, (l) => openTab(l, paneId, { kind: "term", termId: newId("ssh-"), ssh: host })),
   };
 }, {

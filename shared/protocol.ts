@@ -605,7 +605,8 @@ export type ClientMsg =
   /** base: 편집을 시작할 때의 내용. 디스크가 그사이 바뀌었으면 저장하지 않는다. force면 그래도 덮어쓴다(사용자가 충돌을 보고 고름). */
   | { type: "file.save"; workspaceId: string; path: string; text: string; base: string; force?: true; worktree?: string }
   /** ⌘P 빠른 열기용 전체 파일 목록. */
-  | { type: "files.all"; workspaceId: string; worktree?: string };
+  | { type: "files.all"; workspaceId: string; worktree?: string }
+  | DbClientMsg;
 
 /** 저장한 DB 접속의 설정. 비밀번호는 여기 넣지 않는다(비밀 저장소에만 둔다). mysql은 MariaDB도 뜻한다. */
 export interface DbConfig {
@@ -636,8 +637,42 @@ export interface DbTreeItem {
   nullable?: true;
   pk?: true;
 }
+/** 데이터베이스 탭. tabId·runId·requestId는 웹이 정한다. 폰·봇에서는 쓸 수 없다. */
+export type DbClientMsg =
+  | { type: "db.list" }
+  /** id가 없으면 새 접속. password가 비면 저장된 것을 그대로 둔다. 응답은 db.form. */
+  | { type: "db.save"; requestId: string; id?: string; config: DbConfig; password: string }
+  /** 저장하지 않고 붙어 본다. password가 비고 id가 있으면 저장된 비밀번호를 쓴다. 응답은 db.form. */
+  | { type: "db.test"; requestId: string; id?: string; config: DbConfig; password: string }
+  | { type: "db.delete"; id: string }
+  /** schema가 없으면 스키마, table이 없으면 테이블, 둘 다 있으면 컬럼 목록. */
+  | { type: "db.tree"; connId: string; schema?: string; table?: string }
+  /** 문장 하나를 실행한다. confirmed: 위험한 쿼리를 사용자가 확인했다(또는 확인을 꺼 두었다). */
+  | { type: "db.run"; tabId: string; runId: string; connId: string; sql: string; confirmed?: boolean }
+  /** 멈춰 둔 결과를 이어 받는다. 다시 실행하지 않는다. */
+  | { type: "db.more"; tabId: string; runId: string; count: number }
+  | { type: "db.cancel"; tabId: string; runId: string }
+  /** 탭을 닫았다. 도는 쿼리를 중단하고 DB 연결을 닫는다. */
+  | { type: "db.close"; tabId: string };
+export type DbServerMsg =
+  | { type: "db.list"; list: DbConnection[]; error?: string }
+  /** db.save·db.test의 답. saved는 저장한 접속 id, version은 붙어 본 서버의 버전. */
+  | { type: "db.form"; requestId: string; saved?: string; version?: string; error?: string }
+  | { type: "db.tree"; connId: string; schema?: string; table?: string; items?: DbTreeItem[]; error?: string }
+  /** columns가 null이면 결과 표가 없는 문장. cancelMissed: 취소를 보냈지만 DB가 완료로 답했다. hiddenSets: 보여 주지 않은 결과 표 수. */
+  | { type: "db.result"; tabId: string; runId: string; columns: string[] | null; rows: DbCell[][]; more: boolean; ms: number; affected?: number; hiddenSets?: number; cancelMissed?: true }
+  /** stopped: 남은 행이 있었지만 더 받을 수 없다(시간이 지났거나 다른 쿼리를 돌렸다). */
+  | { type: "db.rows"; tabId: string; runId: string; rows: DbCell[][]; more: boolean; stopped?: true }
+  /** lost: 도는 중에 연결이 끊겼다. 실행됐을 수도 있다. */
+  | { type: "db.error"; tabId: string; runId: string; message: string; cancelled?: true; lost?: true }
+  /** 쉬는 중에 DB 연결이 끊겼다. 다음 실행 때 다시 접속한다. */
+  | { type: "db.lost"; tabId: string }
+  | { type: "db.notice"; tabId: string; message: string }
+  /** 메시지 자체가 잘못됐다. */
+  | { type: "error"; message: string };
 
 export type ServerMsg =
+  | DbServerMsg
   | { type: "hello"; version: 1 }
   /** phone.pair 응답. link는 폰 앱에 붙여 넣거나 QR로 보여 줄 주소, expiresAt은 epoch ms, pairId는 이 링크로 붙은 폰을 알아보는 값(비밀이 아니다). */
   | { type: "phone.pair"; link: string; expiresAt: number; pairId?: string }

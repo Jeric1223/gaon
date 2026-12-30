@@ -1304,6 +1304,16 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "term.exit":
     case "term.profile":
       return s;
+    // 데이터베이스는 db/store가 따로 다룬다.
+    case "db.list":
+    case "db.form":
+    case "db.tree":
+    case "db.result":
+    case "db.rows":
+    case "db.error":
+    case "db.lost":
+    case "db.notice":
+      return s;
   }
 }
 

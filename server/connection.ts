@@ -72,6 +72,9 @@ import { agentCommand, type Command, type SpawnPty, Terminals } from "./terminal
 import { attachPack, createBlankPack, createWorkspace, detachPack, exportPack, installSkills, listPackIds, openWorkspace, packDir, readWorkspacePack, type Workspace } from "./workspace/workspace";
 
 import type { AccountStore } from "./accounts";
+import type { OpenDb } from "./db/driver";
+import type { DbConnectionStore } from "./db/store";
+import { DbTabs } from "./db/tabs";
 import { LimitError, type GoalLimits } from "./chief/limits";
 import type { ProjectStore } from "./chief/projects";
 
@@ -137,6 +140,10 @@ export interface ConnectionDeps {
   setups?: SetupStore;
   /** 준비 명령 시간 제한. 테스트가 줄인다. */
   setupTimeoutMs?: number;
+  /** 저장한 DB 접속. 없으면 db.*를 거부한다. */
+  dbs?: DbConnectionStore;
+  /** DB를 여는 함수. 테스트가 가짜를 넣는다. */
+  openDb?: OpenDb;
   /** 채팅별 git worktree를 만드는 폴더(~/.gaon/worktrees). 없으면 worktree 채팅을 거부한다. */
   worktreeRoot?: string;
   /** 목표 저장소. 없으면 메모리에만 둔다. */
@@ -165,7 +172,7 @@ export interface ConnectionDeps {
  * 앱(데스크톱·개발 서버)이 반드시 넘겨야 하는 의존성. 빠지면 typecheck가 실패한다 — 선택 항목이라 조용히 꺼지는 일이 없게.
  * 여기서 빼는 것은 Connection의 기본값을 그대로 쓰거나 테스트만 바꿔 끼우는 것뿐이다. ConnectionDeps에 새로 더한 것은 저절로 필수가 된다.
  */
-export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "recordClock" | "clock" | "setupTimeoutMs" | "headless">>;
+export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "openDb" | "recordClock" | "clock" | "setupTimeoutMs" | "headless">>;
 
 /** 폰이 붙을 때 보내는 지난 대화의 채팅당 상한(오래된 것부터 버린다). */
 const MAX_TRANSCRIPT_ITEMS = 500;
@@ -1332,6 +1339,22 @@ export class Connection {
         else if (msg.type === "bot.start") await bots.start(msg.platform, { channel: msg.channel, allowUser: msg.allowUser });
         else if (msg.type === "bot.stop") bots.stop(msg.platform);
         this.send({ type: "bots", list: await bots.status() });
+        return;
+      }
+      case "db.list":
+      case "db.save":
+      case "db.test":
+      case "db.delete":
+      case "db.tree":
+      case "db.run":
+      case "db.more":
+      case "db.cancel":
+      case "db.close": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        if (!this.deps.dbs) throw new Error("데이터베이스를 쓸 수 없는 서버입니다");
+        this.dbTabs ??= new DbTabs(this.deps.dbs, (m) => this.send(m), this.deps.openDb);
+        // 쿼리는 오래 걸린다. 기다리면 같은 연결의 다음 메시지(취소)가 밀린다.
+        void this.dbTabs.handle(msg);
         return;
       }
       case "ssh.hosts":
@@ -2522,6 +2545,8 @@ export class Connection {
   }
 
   private closing?: Promise<void>;
+  /** DB 탭들. 처음 쓸 때 만든다. */
+  private dbTabs?: DbTabs;
 
   /** ws가 끊길 때와 앱이 끝날 때 둘 다 부른다. 나중에 부른 쪽도 같은 정리를 기다린다. */
   close(): Promise<void> {
@@ -2536,10 +2561,12 @@ export class Connection {
     this.detach?.();
     this.cancelOpening("");
     const terminals = this.terminals.closeAll();
+    const dbs = this.dbTabs?.closeAll();
     await this.squads?.closeAll();
     await this.goals?.closeAll(APP_PAUSE.disconnect);
     for (const w of this.workspaces.values()) await this.closePacks(w);
     await this.closeAllChats();
     await terminals;
+    await dbs;
   }
 }

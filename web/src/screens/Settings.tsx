@@ -1,12 +1,12 @@
 import { CHIEF_MODELS, type ChiefModel } from "../../../shared/protocol";
 import { useState, type ReactNode, useEffect } from "react";
-import { ArrowLeft, Bot, Briefcase, CircleCheck, Database, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Plug, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
+import { ArrowLeft, Bot, Briefcase, CircleCheck, Database, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Plug, Wand2, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/class-names";
 import type { PackManifest } from "../../../shared/pack";
-import type { BotPlatform, BotStatus, PermissionMode, PhoneDevice } from "../../../shared/protocol";
+import type { BotPlatform, BotStatus, PermissionMode, PhoneDevice, ScopedSkill } from "../../../shared/protocol";
 import { safeHttpsUrl } from "../safeUrl";
 import { type ThemePref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
@@ -28,6 +28,7 @@ const SECTIONS = [
   { id: "appearance", title: "화면", icon: Palette },
   { id: "packs", title: "팩", icon: Package },
   { id: "secrets", title: "비밀값", icon: KeyRound },
+  { id: "skills", title: "스킬", icon: Wand2 },
   { id: "mcp", title: "MCP", icon: Plug },
   { id: "database", title: "데이터베이스", icon: Database },
   { id: "chief", title: "비서", icon: Briefcase },
@@ -76,6 +77,7 @@ export function Settings({ onClose, initial = "agent" }: { onClose: () => void; 
           {active === "appearance" && <AppearanceSection />}
           {active === "packs" && <PacksSection />}
           {active === "secrets" && <SecretsSection />}
+          {active === "skills" && <SkillsSection />}
           {active === "mcp" && <McpSection />}
           {active === "database" && <DatabaseSection />}
           {active === "chief" && <ChiefSection />}
@@ -237,6 +239,30 @@ function ChatIconPreview({ place, size, opacity }: { place: ChatIcon; size: numb
       </div>
       <div className="absolute inset-x-8 bottom-2 h-12 rounded-lg border border-border bg-card" />
     </div>
+  );
+}
+
+function SkillsSection() {
+  const scopes = useStore((s) => s.skillScopes);
+  const connected = useStore((s) => s.connected);
+  const workspace = useStore((s) => s.activeWorkspace);
+  useEffect(() => useStore.getState().loadSkillScopes(), [connected, workspace]);
+  const rows = (list: ScopedSkill[], to: "shared" | "project", action: string) =>
+    list.map((s) => (
+      <Row key={s.name} label={s.name} description={s.description} control={<Button size="sm" variant="outline" aria-label={`${s.name} ${action}`} onClick={() => useStore.getState().moveSkill(s.name, to)}>{action}</Button>} />
+    ));
+  return (
+    <Section title="스킬" description="스킬을 지금 프로젝트에서만 쓸지, 모든 프로젝트와 일반 채팅에서 쓸지 정합니다. 옮기면 스킬 폴더가 이동합니다. 새 채팅부터 적용됩니다.">
+      <Group title="모든 곳에서 쓰는 스킬">
+        {scopes?.shared.length === 0 && <Row label="아직 없습니다" control={null} />}
+        {scopes && rows(scopes.shared, "project", "이 프로젝트만으로")}
+      </Group>
+      <Group title="지금 프로젝트의 스킬">
+        {scopes?.project.length === 0 && <Row label="이 프로젝트에는 스킬이 없습니다" control={null} />}
+        {scopes && rows(scopes.project, "shared", "모든 곳에서 쓰기")}
+      </Group>
+      <p className="text-sm text-muted-foreground">모든 곳의 스킬은 <code>/my:이름</code>으로 부릅니다. 도구 권한이나 명령이 생기는 스킬과 반복 일정이 있는 스킬은 올릴 수 없습니다. 일반 채팅은 파일·셸 도구가 없어 글을 다루는 스킬만 제대로 동작합니다.</p>
+    </Section>
   );
 }
 

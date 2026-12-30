@@ -5,7 +5,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs, savedChat } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView, UserMcpServer } from "../../shared/protocol";
+import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView, UserMcpServer, ScopedSkill } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { chiefNotification, lastReport, newReports } from "./chiefNotice";
 import { goalAlert, goalMoving } from "../../shared/goalNotice";
@@ -213,6 +213,8 @@ export interface State {
   sshHosts: string[] | null;
   /** 개인 MCP 서버. 아직 못 받았으면 null. */
   userMcp: UserMcpServer[] | null;
+  /** 설정 > 스킬의 목록. 아직 못 받았으면 null. */
+  skillScopes: { shared: ScopedSkill[]; project: ScopedSkill[] } | null;
   /** 봇 연결 상태(bots 응답). 받기 전에는 null. */
   bots: BotStatus[] | null;
   /** 워크스페이스별 worktree 준비 설정(worktree.setup 응답). */
@@ -535,6 +537,7 @@ export const initialState = (): State => ({
   goalRefined: {},
   sshHosts: null,
   userMcp: null,
+  skillScopes: null,
   bots: null,
   ports: {},
   historySearch: {},
@@ -1244,6 +1247,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, branches: { ...s.branches, [m.workspaceId]: m.list } };
     case "ssh.hosts":
       return { ...s, sshHosts: m.hosts };
+    case "skills.scopes":
+      return { ...s, skillScopes: { shared: m.shared, project: m.project } };
     case "mcp.user":
       return { ...s, userMcp: m.servers };
     case "bots":
@@ -1509,7 +1514,9 @@ interface Actions {
   approve(id: string, nonce: string): void;
   rejectApproval(id: string): void;
   closeApproval(): void;
-  saveSkill(draft: SkillDraft): void;
+  saveSkill(draft: SkillDraft, scope?: "shared"): void;
+  loadSkillScopes(): void;
+  moveSkill(name: string, to: "shared" | "project"): void;
   writePack(draft: PackManifest, confirmed: PackConfirmation): void;
   dismissSuggestion(): void;
   dismissPackSkipped(): void;
@@ -2262,7 +2269,12 @@ export const useStore = create<State & Actions>((set, get) => {
     approve: (id, nonce) => socket?.send({ type: "approval.approve", id, nonce }),
     rejectApproval: (id) => socket?.send({ type: "approval.reject", id }),
     closeApproval: () => dispatch({ type: "local.approval.close" }),
-    saveSkill: (draft) => socket?.send({ type: "skill.save", draft, workspaceId: get().activeWorkspace ?? undefined }),
+    saveSkill: (draft, scope) => socket?.send({ type: "skill.save", draft, workspaceId: get().activeWorkspace ?? undefined, ...(scope ? { scope } : {}) }),
+    loadSkillScopes: () => socket?.send({ type: "skill.scopes", workspaceId: get().activeWorkspace ?? undefined }),
+    moveSkill(name, to) {
+      const workspaceId = get().activeWorkspace;
+      if (workspaceId) socket?.send({ type: "skill.move", workspaceId, name, to });
+    },
     writePack: (draft, confirmed) => socket?.send({ type: "pack.write", draft, confirmed }),
     dismissSuggestion: () => dispatch({ type: "local.suggestion.dismiss" }),
     dismissPackSkipped: () => dispatch({ type: "local.packSkipped.dismiss" }),

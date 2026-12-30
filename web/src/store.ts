@@ -226,6 +226,8 @@ export interface State {
   userMcp: UserMcpServer[] | null;
   /** 설정 > 스킬의 목록. 아직 못 받았으면 null. */
   skillScopes: { shared: ScopedSkill[]; project: ScopedSkill[] } | null;
+  /** 원본 경로 확인을 기다리는 링크 스킬. */
+  skillLinks: { name: string; action: "move" | "refresh"; links: string[] } | null;
   /** 봇 연결 상태(bots 응답). 받기 전에는 null. */
   bots: BotStatus[] | null;
   /** 워크스페이스별 worktree 준비 설정(worktree.setup 응답). */
@@ -564,6 +566,7 @@ export const initialState = (): State => ({
   sshHosts: null,
   userMcp: null,
   skillScopes: null,
+  skillLinks: null,
   bots: null,
   ports: {},
   historySearch: {},
@@ -1275,7 +1278,9 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "ssh.hosts":
       return { ...s, sshHosts: m.hosts };
     case "skills.scopes":
-      return { ...s, skillScopes: { shared: m.shared, project: m.project } };
+      return { ...s, skillScopes: { shared: m.shared, project: m.project }, skillLinks: null };
+    case "skill.links":
+      return { ...s, skillLinks: { name: m.name, action: m.action, links: m.links } };
     case "mcp.user":
       return { ...s, userMcp: m.servers };
     case "bots":
@@ -1547,7 +1552,9 @@ interface Actions {
   closeApproval(): void;
   saveSkill(draft: SkillDraft, scope?: "shared"): void;
   loadSkillScopes(): void;
-  moveSkill(name: string, to: "shared" | "project"): void;
+  moveSkill(name: string, to: "shared" | "project", links?: string[]): void;
+  refreshSkill(name: string, links?: string[]): void;
+  cancelSkillLinks(): void;
   writePack(draft: PackManifest, confirmed: PackConfirmation): void;
   dismissSuggestion(): void;
   dismissPackSkipped(): void;
@@ -2308,9 +2315,11 @@ export const useStore = create<State & Actions>((set, get) => {
     closeApproval: () => dispatch({ type: "local.approval.close" }),
     saveSkill: (draft, scope) => socket?.send({ type: "skill.save", draft, workspaceId: get().activeWorkspace ?? undefined, ...(scope ? { scope } : {}) }),
     loadSkillScopes: () => socket?.send({ type: "skill.scopes", workspaceId: get().activeWorkspace ?? undefined }),
-    moveSkill(name, to) {
+    refreshSkill: (name, links) => socket?.send({ type: "skill.refresh", workspaceId: get().activeWorkspace ?? undefined, name, ...(links ? { links } : {}) }),
+    cancelSkillLinks: () => set({ skillLinks: null }),
+    moveSkill(name, to, links) {
       const workspaceId = get().activeWorkspace;
-      if (workspaceId) socket?.send({ type: "skill.move", workspaceId, name, to });
+      if (workspaceId) socket?.send({ type: "skill.move", workspaceId, name, to, ...(links ? { links } : {}) });
     },
     writePack: (draft, confirmed) => socket?.send({ type: "pack.write", draft, confirmed }),
     dismissSuggestion: () => dispatch({ type: "local.suggestion.dismiss" }),

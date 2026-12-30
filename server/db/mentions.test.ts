@@ -59,3 +59,13 @@ test("덩어리는 붙인 모양 그대로 뗀다", () => {
   expect(withMentions("/skill", block).startsWith("/skill")).toBe(true);
   expect(stripMentions("그냥 글")).toBe("그냥 글");
 });
+
+test("CLI가 /명령을 태그로 감싸 남긴 기록에서도 뗀다", () => {
+  const block = wrapMentions("자료");
+  // CLI는 명령 뒤의 글 전부를 command-args에 담는다.
+  const recorded = (args: string) => `<command-message>skill</command-message>\n<command-name>/skill</command-name>\n<command-args>${args}</command-args>`;
+  const sent = withMentions("/skill #로컬.people", block);
+  expect(stripMentions(recorded(sent.slice("/skill ".length)))).toBe(recorded("#로컬.people"));
+  // 내 글에 태그가 없으면 가운데의 표시는 건드리지 않는다.
+  expect(stripMentions(`설명\n\n${block}`)).toBe(`설명\n\n${block}`);
+});

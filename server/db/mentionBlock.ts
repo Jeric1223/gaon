@@ -9,6 +9,8 @@ export const wrapMentions = (body: string): string => `${OPEN}\n${body.replaceAl
 /** 덩어리는 내 글 앞에 붙는다. /명령은 맨 앞에 있어야 하므로 뒤에 붙인다. */
 export const withMentions = (text: string, block: string): string => (!block ? text : text.startsWith("/") ? `${text}\n\n${block}` : `${block}\n\n${text}`);
 
+/** /명령 뒤에 붙인 덩어리는 기록에서 글의 끝이거나, CLI가 인자를 감싼 </command-args> 앞에 있다. */
 export function stripMentions(text: string): string {
-  return text.replace(new RegExp(`^\\s*${BLOCK}\\n\\n`), "").replace(new RegExp(`(^\\s*/[\\s\\S]*?)\\n\\n${BLOCK}\\s*$`), "$1");
+  const out = text.replace(new RegExp(`^\\s*${BLOCK}\\n\\n`), "");
+  return /^\s*(\/|<command-)/.test(out) ? out.replace(new RegExp(`\\n\\n${BLOCK}(?=\\s*(</command-args>\\s*)?$)`), "") : out;
 }

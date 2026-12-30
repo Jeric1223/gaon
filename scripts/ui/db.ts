@@ -286,7 +286,8 @@ export async function dbCheck(run: Run): Promise<void> {
   await page.waitFor(composer(0), "Vim으로 새로고침", 20_000);
   // DB 탭을 그리기 전에는 접속 목록이 없어 탭 이름이 "데이터베이스"다.
   await page.click(`[...document.querySelectorAll('[role="tab"]')].find((t) => /시험 DB|데이터베이스/.test(t.textContent))`, "데이터베이스 탭");
-  await page.waitFor(`${tab}?.querySelector('.cm-vim-panel')`, "Vim 모드 편집기");
+  // 접속 목록이 오기 전의 ⌘I는 열 것이 없어 지나간다.
+  await page.waitFor(`${tab}?.querySelector('.cm-vim-panel') && ${labelled("접속")}.textContent.includes('시험 DB')`, "Vim 모드 편집기");
   await page.click(`${tab}.querySelector('.cm-content')`, "SQL 편집기");
   await key(page, "i", "KeyI", 73, META);
   await page.waitFor(`document.activeElement === ${labelled("AI에게 요청")}`, "Vim 모드의 ⌘I");

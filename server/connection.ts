@@ -76,6 +76,7 @@ import { attachPack, createBlankPack, createWorkspace, detachPack, exportPack, i
 import type { AccountStore } from "./accounts";
 import type { OpenDb } from "./db/driver";
 import type { DbConnectionStore } from "./db/store";
+import { DbAi, type SqlWriter } from "./db/ai";
 import { DbTabs } from "./db/tabs";
 import { LimitError, type GoalLimits } from "./chief/limits";
 import type { ProjectStore } from "./chief/projects";
@@ -113,6 +114,8 @@ export interface ConnectionDeps {
   commitMessage?: (s: { diff: string; recent: string[] }) => Promise<string>;
   /** 목표 글을 다듬는 AI. 없으면 goal.refine에 error를 보낸다. */
   goalRefiner?: (text: string) => Promise<string>;
+  /** DB 탭의 ⌘I가 부르는 AI. 없으면 db.ai.ask에 error를 보낸다. */
+  sqlWriter?: SqlWriter;
   /** PR 초안을 쓰는 AI. 없으면 커밋 제목과 파일 목록으로 채운다. */
   prWriter?: PrWriter;
   /** gh 실행. 테스트가 가짜를 넣는다. */
@@ -1380,8 +1383,19 @@ export class Connection {
         if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
         if (!this.deps.dbs) throw new Error("데이터베이스를 쓸 수 없는 서버입니다");
         this.dbTabs ??= new DbTabs(this.deps.dbs, (m) => this.send(m), this.deps.openDb);
+        if (msg.type === "db.close") this.dbAi?.stop(msg.tabId);
+        if (msg.type === "db.delete") this.dbAi?.stopConn(msg.id);
         // 쿼리는 오래 걸린다. 기다리면 같은 연결의 다음 메시지(취소)가 밀린다.
         void this.dbTabs.handle(msg);
+        return;
+      }
+      case "db.ai.ask":
+      case "db.ai.stop": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        if (msg.type === "db.ai.stop") return void this.dbAi?.stop(msg.tabId);
+        if (!this.deps.dbs || !this.deps.sqlWriter) return this.send({ type: "db.ai.error", tabId: msg.tabId, requestId: msg.requestId, message: "이 서버에서는 AI로 SQL을 쓸 수 없습니다" });
+        this.dbAi ??= new DbAi(this.deps.dbs, (m) => this.send(m), this.deps.sqlWriter, this.deps.openDb);
+        void this.dbAi.ask(msg);
         return;
       }
       case "mcp.user.get":
@@ -2588,6 +2602,7 @@ export class Connection {
   private closing?: Promise<void>;
   /** DB 탭들. 처음 쓸 때 만든다. */
   private dbTabs?: DbTabs;
+  private dbAi?: DbAi;
 
   /** ws가 끊길 때와 앱이 끝날 때 둘 다 부른다. 나중에 부른 쪽도 같은 정리를 기다린다. */
   close(): Promise<void> {
@@ -2602,6 +2617,7 @@ export class Connection {
     this.detach?.();
     this.cancelOpening("");
     const terminals = this.terminals.closeAll();
+    this.dbAi?.closeAll();
     const dbs = this.dbTabs?.closeAll();
     await this.squads?.closeAll();
     await this.goals?.closeAll(APP_PAUSE.disconnect);

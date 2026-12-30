@@ -39,6 +39,7 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
       ["⌘F", "대화 안에서 찾기 (Enter 위로 · ⇧Enter 아래로)"],
       ["⌘F", "터미널 안에서 찾기"],
       ["⌘S", "파일 탭 저장"],
+      ["⌘I", "DB 탭의 SQL 편집기에서 AI에게 SQL 쓰기 (Tab 넣기 · Esc 버리기)"],
       ["⌘L", "고른 코드(파일·diff)를 채팅 입력창에"],
       ["⌘Enter", "Git 패널 커밋 메시지에서 커밋"],
     ],

@@ -19,7 +19,7 @@ async function once<T>(open: OpenDb, config: DbConfig, password: string, use: (s
 export const testDb = (config: DbConfig, password: string, open: OpenDb = openDb): Promise<string> =>
   once(open, config, password, async (s) => (await s.execute("SELECT version()", 1)).rows[0]?.[0] ?? "");
 
-const SQL = {
+export const SQL = {
   mysql: {
     schemas: "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys') ORDER BY schema_name",
     tables: "SELECT table_name, CASE WHEN table_type LIKE '%VIEW%' THEN '1' ELSE '' END FROM information_schema.tables WHERE table_schema = ? ORDER BY table_name",

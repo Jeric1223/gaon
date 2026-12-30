@@ -17,7 +17,7 @@ import { listHarnesses, openSession } from "../server/harness/manager";
 import { startServer } from "../server/index";
 import { applyLoginPath } from "../server/loginPath";
 import { listPacks } from "../server/packs/loader";
-import { suggestCommitMessage, suggestPr } from "../server/git/message";
+import { suggestCommitMessage, suggestPr, writeSql } from "../server/git/message";
 import { readItermProfile } from "../server/terminal/itermProfile";
 import { fetchClaudeUsage } from "../server/usage/claude";
 import { claudeHistory } from "../server/history/claude";
@@ -73,6 +73,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     termProfile: readItermProfile,
     commitMessage: suggestCommitMessage,
     goalRefiner: refineGoal,
+    sqlWriter: writeSql,
     prWriter: suggestPr,
     history: claudeHistory,
     goals,

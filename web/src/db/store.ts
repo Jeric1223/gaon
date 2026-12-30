@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { ClientMsg, DbCell, DbConfig, DbConnection, DbServerMsg, DbTreeItem } from "../../../shared/protocol";
+import { bindDbAiSocket, closeAsk, dbAiConnected, failAsk, routeDbAi } from "./ai";
 
 /** "전부 가져오기"가 한 번에 받는 행 수. 다 그린 뒤에 다음 묶음을 달라고 해 서버와 화면이 밀리지 않는다. */
 const CHUNK = 5000;
@@ -25,6 +26,8 @@ export interface DbRun {
   note?: string;
   error?: string;
   cancelled?: boolean;
+  /** 연결이 끊겨 끝났다. SQL을 고칠 일이 아니다. */
+  lost?: boolean;
 }
 
 export interface DbTab {
@@ -103,6 +106,7 @@ export const dbLabels = (s: DbState): string => Object.keys(s.tabs).map((id) => 
 /** 메인 스토어가 소켓을 만든 뒤 연결한다(서로 import하지 않으려고). */
 export function bindDbSocket(send: (m: ClientMsg) => void): void {
   sender = send;
+  bindDbAiSocket(send);
 }
 
 const skipped = (n: number) => (n ? `뒤의 문장 ${n}개는 실행하지 않았습니다` : undefined);
@@ -121,6 +125,8 @@ export const useDb = create<DbState>()(persist((set, get) => {
     setConfirmDanger: (confirmDanger) => set({ confirmDanger }),
     loadConnections: () => sender?.({ type: "db.list" }),
     choose(tabId, connId) {
+      // 다른 접속의 구조로 물은 답은 쓸 수 없다.
+      if (tabOf(get(), tabId).connId !== connId) closeAsk(tabId);
       tab(tabId, (t) => ({ ...t, connId }));
       if (!get().tree[treeKey(connId)]?.items) get().loadTree(connId);
     },
@@ -168,6 +174,7 @@ export const useDb = create<DbState>()(persist((set, get) => {
     clearForm: () => set({ form: null }),
     remove: (connId) => sender?.({ type: "db.delete", id: connId }),
     close(tabId) {
+      closeAsk(tabId);
       sender?.({ type: "db.close", tabId });
       set((s) => {
         const { [tabId]: _, ...tabs } = s.tabs;
@@ -177,6 +184,7 @@ export const useDb = create<DbState>()(persist((set, get) => {
     suspend(tabIds) {
       for (const tabId of tabIds) {
         if (!get().tabs[tabId]) continue;
+        closeAsk(tabId);
         sender?.({ type: "db.close", tabId });
         tab(tabId, (t) => ({ ...t, runs: [], shown: 0, queue: [], notice: undefined }));
       }
@@ -219,6 +227,7 @@ function patch(tabId: string, runId: string, fn: (r: DbRun) => DbRun): void {
 
 /** 메인 스토어가 받은 db.* 메시지를 넘긴다. 이미 닫은 탭이나 지난 실행의 답은 버린다. */
 export function routeDb(m: Exclude<DbServerMsg, { type: "error" }>): void {
+  if (m.type === "db.ai.text" || m.type === "db.ai.done" || m.type === "db.ai.error") return routeDbAi(m);
   const s = useDb.getState();
   switch (m.type) {
     case "db.list": {
@@ -236,6 +245,7 @@ export function routeDb(m: Exclude<DbServerMsg, { type: "error" }>): void {
       return void useDb.setState({ tree: { ...s.tree, [key]: { ...n, loading: false, items: m.items ?? n?.items, error: m.error } } });
     }
     case "db.lost":
+      failAsk(m.tabId, "DB 연결이 끊겨 멈췄습니다");
       if (s.tabs[m.tabId]) useDb.setState({ tabs: { ...s.tabs, [m.tabId]: stopRows({ ...s.tabs[m.tabId]!, notice: "DB 연결이 끊겼습니다. 다음 실행 때 다시 접속합니다. 끝내지 않은 트랜잭션과 임시 테이블은 사라졌습니다" }) } });
       return;
     case "db.notice":
@@ -258,7 +268,7 @@ export function routeDb(m: Exclude<DbServerMsg, { type: "error" }>): void {
     // 이미 받은 행은 남긴다.
     const got = r.status === "done";
     const note = join(got && `처음 ${r.rows.length}행만 받고 멈췄습니다`, m.lost && `DB 연결이 끊겼습니다${got ? "" : `. ${MAYBE}`}`, skipped(t.queue.length));
-    patch(m.tabId, m.runId, (x) => ({ ...x, status: got ? "done" : "error", loading: false, more: false, cancelling: undefined, ...(m.cancelled ? { cancelled: true } : {}), ...(got && m.cancelled ? {} : { error: m.message }), note }));
+    patch(m.tabId, m.runId, (x) => ({ ...x, status: got ? "done" : "error", loading: false, more: false, cancelling: undefined, ...(m.cancelled ? { cancelled: true } : {}), ...(m.lost ? { lost: true } : {}), ...(got && m.cancelled ? {} : { error: m.message }), note }));
     useDb.setState((x) => ({ tabs: { ...x.tabs, [m.tabId]: { ...x.tabs[m.tabId]!, queue: [] } } }));
     return;
   }
@@ -279,6 +289,7 @@ function stopRows(t: DbTab): DbTab {
 /** 가온 서버와의 연결. 끊기면 서버가 DB 연결을 모두 닫으므로 도는 쿼리의 결과를 알 수 없다. */
 export function dbConnected(on: boolean): void {
   connected = on;
+  dbAiConnected(on);
   if (on) return;
   useDb.setState((s) => ({
     form: s.form && "busy" in s.form ? { error: "가온 서버와 연결이 끊겼습니다" } : s.form,
@@ -286,7 +297,7 @@ export function dbConnected(on: boolean): void {
     tabs: Object.fromEntries(
       Object.entries(s.tabs).map(([id, t]) => {
         const stopped = stopRows(t);
-        return [id, { ...stopped, queue: [], runs: stopped.runs.map((r) => (r.status === "running" ? { ...r, status: "error" as const, cancelling: undefined, error: "가온 서버와 연결이 끊겼습니다", note: join(MAYBE, skipped(t.queue.length)) } : r)) }];
+        return [id, { ...stopped, queue: [], runs: stopped.runs.map((r) => (r.status === "running" ? { ...r, status: "error" as const, lost: true, cancelling: undefined, error: "가온 서버와 연결이 끊겼습니다", note: join(MAYBE, skipped(t.queue.length)) } : r)) }];
       }),
     ),
   }));

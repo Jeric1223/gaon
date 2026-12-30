@@ -645,6 +645,8 @@ export interface DbTreeItem {
   nullable?: true;
   pk?: true;
 }
+export type DbAiMode = "write" | "edit" | "fix";
+export const DB_AI_MAX = { ask: 2000, sql: 20_000, error: 4000 } as const;
 /** 데이터베이스 탭. tabId·runId·requestId는 웹이 정한다. 폰·봇에서는 쓸 수 없다. */
 export type DbClientMsg =
   | { type: "db.list" }
@@ -661,7 +663,10 @@ export type DbClientMsg =
   | { type: "db.more"; tabId: string; runId: string; count: number }
   | { type: "db.cancel"; tabId: string; runId: string }
   /** 탭을 닫았다. 도는 쿼리를 중단하고 DB 연결을 닫는다. */
-  | { type: "db.close"; tabId: string };
+  | { type: "db.close"; tabId: string }
+  /** ⌘I: AI에게 SQL을 쓰게 한다. 탭마다 하나이고 새 요청은 앞의 것을 멈춘다. sql은 선택한 글(edit)이나 실패한 문장(fix). */
+  | { type: "db.ai.ask"; tabId: string; requestId: string; connId: string; mode: DbAiMode; ask: string; sql?: string; error?: string }
+  | { type: "db.ai.stop"; tabId: string };
 export type DbServerMsg =
   | { type: "db.list"; list: DbConnection[]; error?: string }
   /** db.save·db.test의 답. saved는 저장한 접속 id, version은 붙어 본 서버의 버전. */
@@ -676,6 +681,11 @@ export type DbServerMsg =
   /** 쉬는 중에 DB 연결이 끊겼다. 다음 실행 때 다시 접속한다. */
   | { type: "db.lost"; tabId: string }
   | { type: "db.notice"; tabId: string; message: string }
+  /** AI 답의 조각. 지난 requestId의 것은 버린다. */
+  | { type: "db.ai.text"; tabId: string; requestId: string; delta: string }
+  /** sql이 있으면 넣을 수 있는 답, 없으면 설명. partial: 구조가 커서 일부만 보냈다. */
+  | { type: "db.ai.done"; tabId: string; requestId: string; sql?: string; explain?: string; partial?: true }
+  | { type: "db.ai.error"; tabId: string; requestId: string; message: string }
   /** 메시지 자체가 잘못됐다. */
   | { type: "error"; message: string };
 

@@ -31,6 +31,9 @@ export class FakeSession implements DbSession {
   /** "rows N"이 있으면 N행, "slow"가 있으면 취소할 때까지 돈다, "bad"면 오류, 쓰기면 1행이 바뀐다. */
   async execute(sql: string, limit: number, params: string[] = []): Promise<Executed> {
     this.ran.push(sql);
+    // 스키마 여러 개를 한 번에 읽는 쿼리(schema.ts).
+    if (sql.startsWith("/* gaon:tables */")) return { columns: ["s", "n", "v"], more: false, rows: [["app", "people", ""], ["app", "people_v", "1"]] };
+    if (sql.startsWith("/* gaon:columns */")) return { columns: ["s", "t", "n", "y", "p"], more: false, rows: [["app", "people", "id", "int", "1"], ["app", "people", "name", "varchar(20)", ""], ["app", "people_v", "id", "int", ""]] };
     if (/information_schema|pg_catalog/.test(sql)) return { columns: ["a", "b", "c", "d"], more: false, rows: params.length === 2 ? [["id", "int", "", "1"], ["name", "varchar(20)", "1", ""]] : params.length ? [["people", "", null, null], ["people_v", "1", null, null]] : [["app", null, null, null]] };
     if (/slow/.test(sql)) await new Promise<void>((_, reject) => (this.stop = reject));
     if (/bad/.test(sql)) throw new Error("You have an error in your SQL syntax near 'bad'");

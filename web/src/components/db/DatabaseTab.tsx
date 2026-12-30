@@ -4,13 +4,15 @@ import { cn } from "@/lib/class-names";
 import type { DbConnection } from "../../../../shared/protocol";
 import { type Danger, dangerOf, splitSql, statementAt } from "../../../../shared/sql";
 import { toCsv } from "../../csv";
+import { applyAnswer, closeAsk, openAsk, refuseInsert, sendAsk, useDbAi } from "../../db/ai";
 import { sqlLanguage } from "../../db/complete";
 import { busyOf, type DbRun, tabOf, treeKey, useDb } from "../../db/store";
 import { useShellUi } from "../../shellUi";
-import { CodeEditor } from "../CodeEditor";
+import { CodeEditor, type EditorApi } from "../CodeEditor";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import { AskBar } from "./AskBar";
 import { ConnectionDialog } from "./ConnectionDialog";
 import { ResultGrid } from "./ResultGrid";
 
@@ -37,6 +39,9 @@ export function DatabaseTab({ tabId }: { tabId: string }) {
   const [ratio, setRatio] = useState(0.45);
   const body = useRef<HTMLDivElement>(null);
   const cursor = useRef({ from: 0, to: 0, head: 0 });
+  const editor = useRef<EditorApi | null>(null);
+  const [selected, setSelected] = useState(false);
+  const [askFocus, setAskFocus] = useState(0);
   // 접속이 바뀔 때만 새로 만든다.
   const language = useMemo(() => sqlLanguage(conn), [conn?.id, conn?.kind, conn?.database]);
   // 저장한 접속 목록만 읽는다. DB에는 붙지 않는다.
@@ -53,6 +58,27 @@ export function DatabaseTab({ tabId }: { tabId: string }) {
     });
     if (danger.length && confirmDanger) return setAsk({ statements, danger });
     db.run(tabId, statements, danger.length > 0);
+  };
+
+  const openBar = (fix?: { sql: string; error: string }) => {
+    if (!conn) return;
+    openAsk(tabId, fix);
+    setAskFocus((n) => n + 1);
+    // "AI로 고치기"는 누른 것이 곧 요청이다.
+    if (fix) send();
+  };
+  const send = () => {
+    if (conn) sendAsk(tabId, conn.id, { doc: useDb.getState().tabs[tabId]?.sql ?? "", ...cursor.current, kind: conn.kind });
+  };
+  const insert = () => {
+    const ask = useDbAi.getState().asks[tabId];
+    const sql = ask?.status === "done" ? ask.answer?.sql : undefined;
+    if (!sql || !conn || !editor.current) return;
+    const change = applyAnswer(useDb.getState().tabs[tabId]?.sql ?? "", ask!.target, sql, editor.current.head(), conn.kind);
+    if (!change) return refuseInsert(tabId);
+    editor.current.replace(change);
+    closeAsk(tabId);
+    editor.current.focus();
   };
 
   const onDivider = (e: PointerEvent<HTMLDivElement>) => {
@@ -111,11 +137,14 @@ export function DatabaseTab({ tabId }: { tabId: string }) {
               onChange={(sql) => db.setSql(tabId, sql)}
               onSave={() => {}}
               onRun={run}
-              onSelect={(s) => (cursor.current = s)}
+              onSelect={(s) => ((cursor.current = s), setSelected(s.from !== s.to))}
+              onAsk={() => openBar()}
+              api={editor}
             />
           </div>
+          {conn && <AskBar tabId={tabId} selected={selected} focus={askFocus} onSend={send} onInsert={insert} onClose={() => editor.current?.focus()} />}
           <div className="db-divider" role="separator" aria-orientation="horizontal" onPointerDown={onDivider} />
-          <Results tabId={tabId} hasConnection={!!conn} loaded={connections !== null} onNew={() => setForm({})} />
+          <Results tabId={tabId} hasConnection={!!conn} loaded={connections !== null} onNew={() => setForm({})} onFix={conn ? openBar : undefined} />
         </div>
       </div>
       {form && <ConnectionDialog conn={form.conn} onClose={(saved) => (setForm(null), saved && saved !== tab.connId && db.choose(tabId, saved))} />}
@@ -219,7 +248,7 @@ function Folder({ connId, schema, table, name, view, depth }: { connId: string; 
 const oneLine = (sql: string) => sql.replace(/\s+/g, " ").slice(0, 40);
 const count = (n: number) => n.toLocaleString("ko-KR");
 
-function Results({ tabId, hasConnection, loaded, onNew }: { tabId: string; hasConnection: boolean; loaded: boolean; onNew: () => void }) {
+function Results({ tabId, hasConnection, loaded, onNew, onFix }: { tabId: string; hasConnection: boolean; loaded: boolean; onNew: () => void; onFix?: (fix: { sql: string; error: string }) => void }) {
   const tab = useDb((s) => tabOf(s, tabId));
   const r = tab.runs[tab.shown];
   if (!r)
@@ -247,12 +276,12 @@ function Results({ tabId, hasConnection, loaded, onNew }: { tabId: string; hasCo
       <div className="db-output">
         {r.status === "running" ? <p className="db-message">실행하는 중…</p> : r.columns ? <ResultGrid key={r.runId} columns={r.columns} rows={r.rows} /> : r.error ? <pre className="db-message db-error" role="alert">{r.cancelled ? `취소했습니다\n${r.error}` : r.error}</pre> : <p className="db-message">완료했습니다{r.affected === undefined ? "" : `. 영향받은 행 ${count(r.affected)}개`}</p>}
       </div>
-      <Status tabId={tabId} run={r} busy={busyOf(tab)} />
+      <Status tabId={tabId} run={r} busy={busyOf(tab)} onFix={r.status === "error" && !r.cancelled && !r.lost && onFix ? () => onFix({ sql: r.sql, error: r.error ?? "" }) : undefined} />
     </div>
   );
 }
 
-function Status({ tabId, run: r, busy }: { tabId: string; run: DbRun; busy: boolean }) {
+function Status({ tabId, run: r, busy, onFix }: { tabId: string; run: DbRun; busy: boolean; onFix?: () => void }) {
   const [copied, setCopied] = useState("");
   useEffect(() => {
     if (!copied) return;
@@ -267,6 +296,7 @@ function Status({ tabId, run: r, busy }: { tabId: string; run: DbRun; busy: bool
       {r.columns && r.error && <span className="db-error">{r.error}</span>}
       {r.note && <span className="db-note">{r.note}</span>}
       <span className="flex-1" />
+      {onFix && <Button size="xs" variant="outline" onClick={onFix}>AI로 고치기</Button>}
       {r.loading ? <span>가져오는 중…</span> : r.more && <Button size="xs" variant="outline" disabled={busy} onClick={() => useDb.getState().fetchAll(tabId)}>전부 가져오기</Button>}
       {r.columns && (
         <Button

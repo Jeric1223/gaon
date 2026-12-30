@@ -54,6 +54,69 @@ async function runSql(page: Page, sql: string, waitFirst?: string): Promise<void
   await key(page, "Enter", "Enter", 13, META);
 }
 
+const editorText = `[...${tab}.querySelectorAll('.cm-line')].map((l) => l.textContent).join("\\n")`;
+const bar = `${tab}.querySelector('.db-ask')`;
+const askInput = labelled("AI에게 요청");
+const preview = `${labelled("AI의 답")}?.textContent`;
+const focused = `document.activeElement`;
+
+/** ⌘I: 미리보기, 넣기(Tab)·버리기(Esc), ⌘Z, 선택 고치기, AI로 고치기. 끝나면 편집기를 앞 점검의 글로 되돌린다. */
+async function askCheck(page: Page): Promise<void> {
+  const openBar = async () => {
+    await page.click(`${tab}.querySelector('.cm-content')`, "SQL 편집기");
+    await key(page, "i", "KeyI", 73, META);
+    await page.waitFor(`${focused} === ${askInput}`, "⌘I 입력칸");
+  };
+  const request = async (text: string) => {
+    await page.type(text);
+    await key(page, "Enter", "Enter", 13);
+  };
+  await page.click(`${tab}.querySelector('.cm-content')`, "SQL 편집기");
+  await key(page, "a", "KeyA", 65, META);
+  await key(page, "Backspace", "Backspace", 8);
+  await openBar();
+  await request("이름 목록");
+  await page.waitFor(`${preview} === "SELECT name FROM people" && ${bar}.textContent.includes('넣기')`, "AI의 답");
+  expect(await page.eval<boolean>(`${editorText} === "" && !globalThis.__sent.some((m) => m.type === "db.run" && m.sql === "SELECT name FROM people")`), "⌘I의 답은 미리보기에만 보이고 편집기를 바꾸거나 실행하지 않음");
+  await key(page, "Tab", "Tab", 9);
+  await page.waitFor(`${editorText} === "SELECT name FROM people" && !${bar} && ${tab}.querySelector('.cm-content').contains(${focused})`, "Tab으로 넣기");
+  await key(page, "z", "KeyZ", 90, META);
+  await page.waitFor(`${editorText} === ""`, "⌘Z");
+  expect(true, "Tab으로 넣고 ⌘Z 한 번으로 되돌림");
+
+  await page.type("SELECT id FROM people");
+  await key(page, "a", "KeyA", 65, META);
+  await key(page, "i", "KeyI", 73, META);
+  await page.waitFor(`${focused} === ${askInput} && ${bar}.textContent.includes('선택한 SQL도 보냅니다')`, "선택을 함께 보낸다는 안내");
+  await request("설명해 줘");
+  await page.waitFor(`${preview}?.includes('읽는 쿼리입니다')`, "설명");
+  expect(await page.eval<boolean>(`!${bar}.textContent.includes('넣기') && globalThis.__sent.filter((m) => m.type === "db.ai.ask").at(-1).sql === "SELECT id FROM people"`), "선택한 SQL을 보내고, 설명 답에는 넣기가 없음");
+  await page.eval(`${askInput}.select()`);
+  await request("느리게");
+  await page.waitFor(`${preview}?.startsWith('\`\`\`sql')`, "써지는 중");
+  await key(page, "Escape", "Escape", 27);
+  await page.waitFor(`!${bar} && ${tab}.querySelector('.cm-content').contains(${focused}) && globalThis.__sent.at(-1).type === "db.ai.stop" && ${editorText} === "SELECT id FROM people"`, "Esc로 멈추고 편집기로");
+  expect(true, "Esc가 도는 요청을 멈추고 닫으며 편집기 글은 그대로");
+
+  await runSql(page, "SELECT bad");
+  await page.waitFor(button(tab, "AI로 고치기"), "AI로 고치기");
+  await page.click(button(tab, "AI로 고치기"), "AI로 고치기");
+  await page.waitFor(`${preview} === "SELECT id FROM people" && ${bar}.textContent.includes('실패한 문장·오류')`, "고친 답");
+  await key(page, "Tab", "Tab", 9);
+  await page.waitFor(`${editorText} === "SELECT id FROM people"`, "실패한 문장을 바꿈");
+  expect(true, "AI로 고치기는 실패한 문장을 바꿈");
+
+  await openBar();
+  await request("실패");
+  await page.waitFor(`${bar}.querySelector('[role="alert"]')?.textContent === '가짜 AI가 실패했습니다' && ${askInput}.value === '실패'`, "실패 이유");
+  expect(true, "실패하면 이유를 보이고 요청 글을 남김");
+  await key(page, "Escape", "Escape", 27);
+  await runSql(page, "DELETE FROM people");
+  await page.waitFor(`${dialog} && ${still}`, "확인 창");
+  await page.click(button(dialog, "실행"), "실행");
+  await page.waitFor(`${output}?.includes('영향받은 행 1개') && ${noDialog}`, "영향받은 행");
+}
+
 export async function dbCheck(run: Run): Promise<void> {
   const page = await openApp(run, { initScript: RECORD });
   await page.waitFor(composer(0), "입력창", 20_000);
@@ -138,6 +201,8 @@ export async function dbCheck(run: Run): Promise<void> {
   await page.waitFor(`${output}?.includes('영향받은 행 1개')`, "영향받은 행");
   expect(await page.eval<boolean>(`${runs}.length === ${before + 1} && ${runs}.at(-1).confirmed === true`), "확인하면 한 번 실행하고 바뀐 행 수를 보임");
 
+  await askCheck(page);
+
   await page.click(`document.querySelector('[role="tab"]')`, "채팅 탭");
   await page.waitFor(`!${tab}?.checkVisibility()`, "채팅 탭으로 옮김");
   await page.click(dbTab, "데이터베이스 탭");
@@ -149,6 +214,18 @@ export async function dbCheck(run: Run): Promise<void> {
   await page.waitFor(`${tab}?.querySelector('.cm-content')?.textContent === 'DELETE FROM people' && ${labelled("접속")}.textContent.includes('시험 DB')`, "새로고침 뒤 탭");
   await Bun.sleep(500);
   expect(await page.eval<boolean>(`!globalThis.__sent.some((m) => ["db.run", "db.tree", "db.more"].includes(m.type)) && !!${button(tab, "목록 불러오기")}`), "다시 열면 탭과 SQL이 돌아오고, 저절로 접속하거나 실행하지 않음");
+
+  await page.eval(`(() => { const s = JSON.parse(localStorage.getItem("gaon.shell") ?? '{"state":{},"version":0}'); s.state.vimMode = true; localStorage.setItem("gaon.shell", JSON.stringify(s)); })()`);
+  await page.reload();
+  await page.waitFor(composer(0), "Vim으로 새로고침", 20_000);
+  await page.click(dbTab, "데이터베이스 탭");
+  await page.waitFor(`${tab}?.querySelector('.cm-vim-panel')`, "Vim 모드 편집기");
+  await page.click(`${tab}.querySelector('.cm-content')`, "SQL 편집기");
+  await key(page, "i", "KeyI", 73, META);
+  await page.waitFor(`document.activeElement === ${labelled("AI에게 요청")}`, "Vim 모드의 ⌘I");
+  await key(page, "Escape", "Escape", 27);
+  await page.waitFor(`!${tab}.querySelector('.db-ask') && ${tab}.querySelector('.cm-content').contains(document.activeElement)`, "Esc로 편집기");
+  expect(true, "Vim 모드에서도 ⌘I가 열리고 Esc로 편집기에 돌아감");
 
   await page.click(labelled("접속 삭제"), "접속 삭제");
   await page.waitFor(`${dialog} && ${still}`, "삭제 확인");

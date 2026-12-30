@@ -154,6 +154,17 @@ async function main() {
     // 분업 점검용 가짜 비서: 바로 완료라고 답한다. 모델은 부르지 않는다.
     goals,
     rules: new RuleStore(path.join(homedir(), BRAND.settingsDir, "goal-rules.json")),
+    // ⌘I 점검용 가짜 AI: 조각으로 나눠 답한다. 요청에 "느리게"가 있으면 멈출 때까지 끝나지 않고, "설명"이면 설명, "실패"면 오류.
+    sqlWriter: async (prompt, { signal, onText }) => {
+      const ask = prompt.slice(prompt.lastIndexOf("## 요청"));
+      if (ask.includes("실패")) throw new Error("가짜 AI가 실패했습니다");
+      const answer = ask.includes("설명") ? "people 테이블에서 이름을 읽는 쿼리입니다." : ask.includes("오류") || prompt.includes("## 실패한 문장") ? "```sql\nSELECT id FROM people\n```" : "```sql\nSELECT name FROM people\n```";
+      onText(answer.slice(0, 10));
+      if (ask.includes("느리게")) await new Promise<void>((_, reject) => signal.addEventListener("abort", () => reject(new Error("멈춤")), { once: true }));
+      await new Promise((r) => setTimeout(r, 200));
+      onText(answer.slice(10));
+      return answer;
+    },
     goalRefiner: async (t) => `## 목표\n${t} (다듬음)\n<<run:relay>> 점검용 이유`,
     squads,
     limits,

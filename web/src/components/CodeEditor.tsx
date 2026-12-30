@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import { basicSetup } from "codemirror";
-import { Annotation, Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, type Extension, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
-import { indentWithTab } from "@codemirror/commands";
+import { indentWithTab, isolateHistory } from "@codemirror/commands";
 import { syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { Vim, vim } from "@replit/codemirror-vim";
@@ -31,11 +31,19 @@ const theme = EditorView.theme({
   ".cm-panels": { backgroundColor: "var(--card)", color: "var(--foreground)", borderColor: "var(--border)" },
 });
 
+/** 밖에서 편집기를 다루는 손잡이. */
+export interface EditorApi {
+  focus(): void;
+  head(): number;
+  /** ⌘Z 한 번으로 되돌아가는 바꿈 하나. */
+  replace(change: { from: number; to: number; insert: string }): void;
+}
+
 /**
  * 파일 탭의 편집기(CodeMirror 6). value가 밖에서 바뀌면(다시 읽기·초안 버림) 문서를 그것으로 바꾼다.
  * 한 경로에 하나씩 만들어 쓴다(부모가 key={path}). 되돌리기 기록은 그 안에서만 이어진다.
  */
-export function CodeEditor({ path, value, readOnly, vimMode = false, language, onChange, onSave, onQuote, onRun, onSelect }: { path: string; value: string; readOnly: boolean; vimMode?: boolean; /** 구문 강조·자동완성. 없으면 path로 고른다. */ language?: Extension; onChange: (text: string) => void; onSave: () => void; onQuote?: (q: { from: number; to: number; text: string }) => void; /** ⌘Enter. 있을 때만 받는다. */ onRun?: () => void; /** 선택이나 커서가 바뀌었다. */ onSelect?: (s: { from: number; to: number; head: number }) => void }) {
+export function CodeEditor({ path, value, readOnly, vimMode = false, language, onChange, onSave, onQuote, onRun, onSelect, onAsk, api }: { path: string; value: string; readOnly: boolean; vimMode?: boolean; /** 구문 강조·자동완성. 없으면 path로 고른다. */ language?: Extension; onChange: (text: string) => void; onSave: () => void; onQuote?: (q: { from: number; to: number; text: string }) => void; /** ⌘Enter. 있을 때만 받는다. */ onRun?: () => void; /** 선택이나 커서가 바뀌었다. */ onSelect?: (s: { from: number; to: number; head: number }) => void; /** ⌘I. 있을 때만 받는다. */ onAsk?: () => void; api?: { current: EditorApi | null } }) {
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const editable = useRef(new Compartment());
@@ -43,8 +51,8 @@ export function CodeEditor({ path, value, readOnly, vimMode = false, language, o
   // vim 확장은 다른 키맵보다 앞에 둬야 키를 먼저 받는다. 켜고 끌 수 있게 칸을 따로 둔다.
   const keys = useRef(new Compartment());
   // 편집기는 한 번만 만들므로 최신 콜백은 ref로 읽는다.
-  const latest = useRef({ onChange, onSave, onQuote, onRun, onSelect });
-  latest.current = { onChange, onSave, onQuote, onRun, onSelect };
+  const latest = useRef({ onChange, onSave, onQuote, onRun, onSelect, onAsk });
+  latest.current = { onChange, onSave, onQuote, onRun, onSelect, onAsk };
 
   useEffect(() => {
     const v = new EditorView({
@@ -52,6 +60,15 @@ export function CodeEditor({ path, value, readOnly, vimMode = false, language, o
       state: EditorState.create({
         doc: value,
         extensions: [
+          // vim과 CodeMirror의 기본 Mod-i보다 먼저 받는다. 한글 입력 상태도 되게 글자 대신 자리(code)를 본다.
+          Prec.highest(EditorView.domEventHandlers({
+            keydown(e) {
+              if (!latest.current.onAsk || e.code !== "KeyI" || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false;
+              e.preventDefault();
+              latest.current.onAsk();
+              return true;
+            },
+          })),
           keys.current.of(vimMode ? vim({ status: true }) : []),
           keymap.of([
             { key: "Mod-s", preventDefault: true, run: () => (latest.current.onSave(), true) },
@@ -77,10 +94,17 @@ export function CodeEditor({ path, value, readOnly, vimMode = false, language, o
       }),
     });
     view.current = v;
+    if (api)
+      api.current = {
+        focus: () => v.focus(),
+        head: () => v.state.selection.main.head,
+        replace: (change) => v.dispatch({ changes: change, selection: { anchor: change.from + change.insert.length }, annotations: isolateHistory.of("full"), scrollIntoView: true }),
+      };
     savers.set(v, () => latest.current.onSave());
     if (!readOnly) v.focus();
     return () => {
       v.destroy();
+      if (api) api.current = null;
       view.current = null;
     };
   }, []);

@@ -1,6 +1,7 @@
 // 실제 DB로 드라이버를 확인한다: GAON_DB_TEST=1 bun test ./server/db/driver.docker.test.ts (Docker 필요). 없으면 건너뛴다.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readTree, testDb } from "./catalog";
+import { readSchema, renderSchema } from "./schema";
 import { DOCKER, PASSWORD, SERVERS, startDb, type TestDb } from "./docker.fixture";
 import type { DbSession } from "./driver";
 
@@ -199,6 +200,21 @@ for (const server of SERVERS) {
       ]);
       // 이름은 값으로 넘긴다.
       expect(await readTree(db.config, PASSWORD, { schema: "x' OR '1'='1" })).toEqual([]);
+    });
+
+    test("AI에게 줄 구조를 한 접속에서 읽는다: 기본 스키마와 글에 나온 스키마, 복합 기본 키", async () => {
+      const s = await session();
+      const base = my ? "app" : "public";
+      await s.execute("CREATE TABLE ai_pk (a int, b int, note varchar(10), PRIMARY KEY (a, b))", Infinity);
+      await s.execute(my ? "CREATE DATABASE ai_extra" : "CREATE SCHEMA ai_extra", Infinity);
+      await s.execute("CREATE TABLE ai_extra.ai_other (id int PRIMARY KEY)", Infinity);
+      const only = await readSchema(db.config, PASSWORD, { text: "ai_pk를 읽어 줘" });
+      expect(only.tables.map((t) => t.schema)).not.toContain("ai_extra");
+      expect(only.tables.find((t) => t.name === "ai_pk")!.columns).toMatchObject([{ name: "a", pk: true }, { name: "b", pk: true }, { name: "note" }]);
+      expect([...only.mentioned]).toEqual([`${base}.ai_pk`]);
+      const both = await readSchema(db.config, PASSWORD, { text: "ai_extra의 ai_other" });
+      expect(renderSchema(both).text).toContain("ai_extra.ai_other (id int");
+      expect(renderSchema(both).text).toContain(`${base}.ai_pk (a int`);
     });
 
     test("DB가 연결을 끊으면 알린다: 쉬는 중에도, 도는 중에도", async () => {

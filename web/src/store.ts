@@ -1329,6 +1329,9 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "db.rows":
     case "db.error":
     case "db.lost":
+    case "db.ai.text":
+    case "db.ai.done":
+    case "db.ai.error":
     case "db.notice":
       return s;
   }
@@ -1616,6 +1619,9 @@ export const useStore = create<State & Actions>((set, get) => {
       case "db.error":
       case "db.lost":
       case "db.notice":
+      case "db.ai.text":
+      case "db.ai.done":
+      case "db.ai.error":
         return routeDb(m);
     }
     if (m.type === "term.profile") return useTerminals.setState({ profile: m.profile });

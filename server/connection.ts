@@ -46,7 +46,8 @@ import { mcpFingerprint, packDiff, trustFingerprint, TrustStore } from "./packs/
 import { discardDraft, draftDir, draftRel, parkDraft, pendingRel, placeTool, readDraft, type ToolDraft } from "./packs/toolDraft";
 import { watchPack } from "./packs/watch";
 import { cronMatches } from "./skills/cron";
-import { listSkills, saveSkill, skillFingerprint, skillPrompt } from "./skills/store";
+import { listSkills, saveSkill, skillFingerprint, skillPrompt, type Skill } from "./skills/store";
+import type { SharedSkills } from "./skills/shared";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -145,6 +146,8 @@ export interface ConnectionDeps {
   dbs?: DbConnectionStore;
   /** 채팅에서 켤 수 있는 개인 MCP. 없으면 mcp.user.*를 거부한다. */
   userMcp?: UserMcpStore;
+  /** 모든 곳에서 쓰는 스킬. 없으면 그 범위를 거부한다. */
+  sharedSkills?: SharedSkills;
   /** DB를 여는 함수. 테스트가 가짜를 넣는다. */
   openDb?: OpenDb;
   /** 채팅별 git worktree를 만드는 폴더(~/.gaon/worktrees). 없으면 worktree 채팅을 거부한다. */
@@ -175,7 +178,7 @@ export interface ConnectionDeps {
  * 앱(데스크톱·개발 서버)이 반드시 넘겨야 하는 의존성. 빠지면 typecheck가 실패한다 — 선택 항목이라 조용히 꺼지는 일이 없게.
  * 여기서 빼는 것은 Connection의 기본값을 그대로 쓰거나 테스트만 바꿔 끼우는 것뿐이다. ConnectionDeps에 새로 더한 것은 저절로 필수가 된다.
  */
-export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "openDb" | "userMcp" | "recordClock" | "clock" | "setupTimeoutMs" | "headless">>;
+export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "openDb" | "userMcp" | "sharedSkills" | "recordClock" | "clock" | "setupTimeoutMs" | "headless">>;
 
 /** 폰이 붙을 때 보내는 지난 대화의 채팅당 상한(오래된 것부터 버린다). */
 const MAX_TRANSCRIPT_ITEMS = 500;
@@ -1047,10 +1050,31 @@ export class Connection {
         this.chatOfApproval(msg.id).queue.reject(msg.id);
         return;
       case "skill.save": {
+        if (msg.scope === "shared") {
+          if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+          await this.shared().save(msg.draft);
+          this.send({ type: "skill.saved", name: msg.draft.name });
+          return;
+        }
         const { ws } = this.requireWorkspace(msg.workspaceId);
         await saveSkill(ws, msg.draft);
         await this.approveSkill(ws, msg.draft.name);
         this.send({ type: "skill.saved", name: msg.draft.name });
+        return;
+      }
+      case "skill.scopes":
+      case "skill.move": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        const shared = this.shared();
+        const w = msg.workspaceId === undefined ? undefined : this.requireWorkspace(msg.workspaceId);
+        // 일반 채팅 폴더는 프로젝트가 아니다.
+        const ws = w && w.ws.dir !== this.chatDir() ? w.ws : undefined;
+        if (msg.type === "skill.move") {
+          if (!ws) throw new Error("프로젝트 워크스페이스에서만 옮길 수 있습니다");
+          await (msg.to === "shared" ? shared.share(ws, msg.name) : shared.unshare(ws, msg.name));
+        }
+        const brief = (list: Skill[]) => list.map(({ name, description }) => ({ name, description }));
+        this.send({ type: "skills.scopes", shared: brief(await shared.list()), project: ws ? brief(await listSkills(ws)) : [] });
         return;
       }
       case "skill.approve": {
@@ -1392,7 +1416,7 @@ export class Connection {
       }
       case "commands.list": {
         const w = this.requireWorkspace(msg.workspaceId);
-        this.send({ type: "commands", workspaceId: w.id, list: await listCommands(w.ws) });
+        this.send({ type: "commands", workspaceId: w.id, list: await listCommands(w.ws, await this.deps.sharedSkills?.list()) });
         return;
       }
       case "worktree.setup.get":
@@ -1755,6 +1779,7 @@ export class Connection {
       cwd,
       mcp: mergeMcp(packs),
       ...(this.deps.userMcp ? { userMcp: this.deps.userMcp.selected() } : {}),
+      ...(this.deps.sharedSkills?.plugin() ? { sharedSkills: this.deps.sharedSkills.plugin() } : {}),
       gateway: access[0] && { url: access[0].url, headers: access[0].headers, allowedTools: access[0].allowedTools },
       ...(access.length > 1 ? { gateways: access.slice(1) } : {}),
       ...(chatOnly ? { chatOnly } : {}),
@@ -2448,6 +2473,11 @@ export class Connection {
       this.permissions.set(id, { resolve, workspaceId, chatId, req });
       this.send({ type: "permission.request", workspaceId, chatId, id, ...req });
     });
+  }
+
+  private shared(): SharedSkills {
+    if (!this.deps.sharedSkills) throw new Error("모든 곳에서 쓰는 스킬을 쓸 수 없는 서버입니다");
+    return this.deps.sharedSkills;
   }
 
   private async closeChat(workspaceId: string, chatId: string): Promise<void> {

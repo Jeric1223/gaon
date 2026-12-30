@@ -34,6 +34,8 @@ export interface OpenSessionOptions {
   askPermission: (req: { tool: string; server?: string; input?: unknown }) => Promise<PermissionReply>;
   /** 설정에서 고른 개인 MCP 서버(Claude만). 실제로 싣는지는 sessionMcp가 정한다. */
   userMcp?: Record<string, McpServerConfig>;
+  /** 모든 곳에서 쓰는 스킬의 플러그인 폴더(Claude만). 실제로 싣는지는 sessionSkills가 정한다. */
+  sharedSkills?: string;
   /** 이어 열 세션 id. */
   resume?: string;
   /** resume 세션을 갈라 새 세션으로 연다(Claude). 원래 세션은 그대로 남는다. */
@@ -144,6 +146,12 @@ export function sessionMcp(o: Partial<Pick<OpenSessionOptions, "userMcp" | "mcp"
   const commits = Object.values(o.mcp ?? {}).some((s) => Object.values(s.tools).includes("commit"));
   const user = o.judge || o.chatOnly || o.untrusted || o.chief || commits ? {} : o.userMcp;
   return { ...user, ...Object.fromEntries(gatewayList(o).map((g) => [g.name, { type: "http" as const, url: g.url, headers: g.headers }])) };
+}
+/** 모든 곳에서 쓰는 스킬을 싣는 설정. 일반 채팅은 도구가 정해져 있어 Skill 도구를 더한다. 비서 세션과 믿지 않는 폴더에는 싣지 않는다. */
+export function sessionSkills(o: Partial<Pick<OpenSessionOptions, "sharedSkills" | "judge" | "chatOnly" | "untrusted" | "chief">>) {
+  if (!o.sharedSkills || o.judge || o.chief || o.untrusted) return {};
+  const plugins = [{ type: "local" as const, path: o.sharedSkills }];
+  return o.chatOnly ? { plugins, tools: [...CHAT_ONLY.options.tools, "Skill"], allowedTools: ["Skill"] } : { plugins };
 }
 // 에이전트 도구 호출을 게이트웨이로 강제할 수 있다고 확인된 하네스만 허용한다.
 const SUPPORTED = new Set(["claude", "codex"]);
@@ -315,6 +323,7 @@ function openClaude(o: OpenSessionOptions): ChatSession {
         // 첫 턴 전(아직 새 id가 없을 때)만 갈라 연다. 그 뒤에는 갈라진 새 세션을 잇는다.
         ...(o.fork && resume === o.resume ? { forkSession: true } : {}),
         ...(o.chatOnly ? CHAT_ONLY.options : {}),
+        ...sessionSkills(o),
         ...(o.judge ? { ...JUDGE.options, mcpServers: { goal: o.judge.tools }, fallbackModel: o.judge.fallbackModel } : {}),
       },
     });

@@ -1,3 +1,4 @@
+import { SharedSkills } from "../server/skills/shared";
 import { UserMcpStore } from "../server/userMcp";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
@@ -86,6 +87,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     trust,
     setups,
     dbs,
+    sharedSkills: new SharedSkills(path.join(settingsDir, "shared-skills")),
     userMcp: new UserMcpStore(path.join(settingsDir, "user-mcp.json")),
     hub,
     phone,

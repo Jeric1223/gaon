@@ -1,4 +1,5 @@
 // 개발용 진입점(`bun run dev`). Electron 쉘(Task 17)은 같은 조립을 실제 토큰·키체인으로 수행한다.
+import { SharedSkills } from "./skills/shared";
 import { UserMcpStore } from "./userMcp";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
@@ -77,7 +78,7 @@ const phone = createPhoneService({
 await phone.start();
 
 // 창의 연결과 비서의 호스트 연결이 같은 것을 쓴다.
-const shared = { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, goalRefiner: refineGoal, prWriter: suggestPr, history: claudeHistory, goals, rules, limits, projects, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, setups, dbs, userMcp: new UserMcpStore(path.join(settingsDir, "user-mcp.json")), hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") };
+const shared = { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, goalRefiner: refineGoal, prWriter: suggestPr, history: claudeHistory, goals, rules, limits, projects, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, setups, dbs, sharedSkills: new SharedSkills(path.join(settingsDir, "shared-skills")), userMcp: new UserMcpStore(path.join(settingsDir, "user-mcp.json")), hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") };
 // 호스트는 hub에 올리지 않는다(폰·봇의 대상이 아니다). 분업도 돌리지 않는다.
 const host = new ChiefHost((send) => new Connection(send, { ...shared, hub: undefined, planner: undefined, headless: true }), path.join(settingsDir, "chief", "hosted.json"));
 const chief = new ChiefService({

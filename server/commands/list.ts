@@ -18,9 +18,10 @@ const HARNESS: CommandInfo[] = [
  * 컴포저의 / 메뉴. 가온은 Claude를 parity "project"로 열어 프로젝트 설정만 읽으므로
  * 스킬과 사용자 명령도 이 폴더의 .claude/ 아래 것만 보인다.
  */
-export async function listCommands(ws: Workspace): Promise<CommandInfo[]> {
+export async function listCommands(ws: Workspace, shared: { name: string; description: string }[] = []): Promise<CommandInfo[]> {
   const out = [...HARNESS];
   for (const s of await listSkills(ws)) out.push({ name: s.name, kind: "skill", ...(s.description ? { description: s.description } : {}) });
+  for (const s of shared) out.push({ name: `my:${s.name}`, kind: "skill", ...(s.description ? { description: s.description } : {}) });
   const files = await readdir(path.join(ws.dir, ".claude", "commands")).catch(() => [] as string[]);
   for (const f of files) {
     const name = f.slice(0, -3);

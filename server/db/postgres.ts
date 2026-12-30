@@ -79,6 +79,8 @@ class PostgresSession implements DbSession {
   }
 
   async execute(sql: string, limit: number, params: string[] = []): Promise<Executed> {
+    // 앞 문장이 끝난 직후에 보낸 취소가 남아 있으면 먼저 기다린다.
+    await this.settle();
     if (this.config.readOnly) await orLost(this.lock(), this.lost);
     const cursor = this.c.query(new SafeCursor(sql, params, { rowMode: "array", types: RAW }));
     this.cursor = cursor;

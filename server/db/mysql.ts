@@ -94,6 +94,8 @@ class MysqlSession implements DbSession {
   }
 
   async execute(sql: string, limit: number, params?: string[]): Promise<Executed> {
+    // 앞 문장이 끝난 직후에 보낸 취소가 남아 있으면 먼저 받아 낸다.
+    await this.settle();
     // 앞 문장이 스스로 풀었더라도 다시 잠근다.
     if (this.config.readOnly) await orLost(simple(this.c, "SET SESSION TRANSACTION READ ONLY"), this.lost);
     const a: Active = { rows: [], sets: 0, want: limit, dropping: false, done: false };

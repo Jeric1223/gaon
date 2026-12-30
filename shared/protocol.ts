@@ -1,6 +1,7 @@
 // 서버 ↔ 웹 와이어 계약. 이후 Task가 케이스를 추가한다.
 import type { PackConfirmation, SkillDraft } from "./maker";
 import type { PackManifest } from "./pack";
+import type { DbKind } from "./sql";
 
 /** 팩 변경 중 승인이 필요한 부분. 있는 키만 바뀌었다. */
 /** 승인이 필요한 항목별 이전 값과 새 값(비밀값은 이름만 있다). widgets는 tool.read 위젯의 도구 목록이다. */
@@ -605,6 +606,26 @@ export type ClientMsg =
   | { type: "file.save"; workspaceId: string; path: string; text: string; base: string; force?: true; worktree?: string }
   /** ⌘P 빠른 열기용 전체 파일 목록. */
   | { type: "files.all"; workspaceId: string; worktree?: string };
+
+/** 저장한 DB 접속의 설정. 비밀번호는 여기 넣지 않는다(비밀 저장소에만 둔다). mysql은 MariaDB도 뜻한다. */
+export interface DbConfig {
+  name: string;
+  kind: DbKind;
+  host: string;
+  port: number;
+  user: string;
+  /** MySQL은 비워 둘 수 있다. */
+  database: string;
+  /** require는 암호화만 하고 서버가 진짜인지는 보지 않는다. verify는 인증서와 호스트 이름을 확인한다. */
+  ssl: "off" | "require" | "verify";
+  /** verify에서 믿을 CA 인증서 파일의 전체 경로. 없으면 기본 인증 기관. */
+  caFile?: string;
+  readOnly: boolean;
+}
+export interface DbConnection extends DbConfig {
+  id: string;
+  hasPassword: boolean;
+}
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }

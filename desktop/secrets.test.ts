@@ -32,6 +32,16 @@ test("get은 저장한 값을 돌려주고, 새 인스턴스(앱 재시작)에�
   expect(await again.get("B")).toBe("v2");
 });
 
+test("delete는 그 값만 파일에서 지운다. 없는 키는 그냥 지나간다", async () => {
+  await make().set("A", "v1");
+  await make().set("B", "v2");
+  await make().delete("A");
+  await make().delete("NOPE");
+  expect(Object.keys(JSON.parse(await readFile(file, "utf8")))).toEqual(["B"]);
+  expect(await make().get("A")).toBeUndefined();
+  expect(await make().get("B")).toBe("v2");
+});
+
 test("없는 키는 undefined", async () => {
   expect(await make().get("NOPE")).toBeUndefined();
 });

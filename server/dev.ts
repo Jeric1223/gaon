@@ -44,7 +44,7 @@ const packs = await listPacks([path.resolve("packs"), userPacksDir]);
 // 격리한 HOME으로 화면을 확인할 때는 키체인이 없어 security가 멈춘다. GAON_DEV_MEMORY_SECRETS=1이면 비밀값을 메모리에만 둔다.
 const memory = new Map<string, string>();
 const secrets = process.env.GAON_DEV_MEMORY_SECRETS
-  ? { get: async (k: string) => memory.get(k), set: async (k: string, v: string) => void memory.set(k, v) }
+  ? { get: async (k: string) => memory.get(k), set: async (k: string, v: string) => void memory.set(k, v), delete: async (k: string) => void memory.delete(k) }
   : createDevSecretStore();
 // 승인한 팩 지문은 워크스페이스 밖(~/.gaon)에 둔다. 연결마다 새로 만들지 않고 하나를 같이 쓴다.
 const setups = new SetupStore(path.join(homedir(), BRAND.settingsDir, "worktree-setup.json"));

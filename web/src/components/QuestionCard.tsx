@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { joinAnswer, type Question } from "../tools";
 
 /** 에이전트의 질문(AskUserQuestion). 질문마다 선택지를 고르거나 직접 입력해 답한다. */
-export function QuestionCard({ questions, stage, onAnswer }: { questions: Question[]; stage?: string; onAnswer: (answers: Record<string, string> | null) => void }) {
+export function QuestionCard({ questions, stage, why, onAnswer }: { questions: Question[]; stage?: string; why?: string; onAnswer: (answers: Record<string, string> | null) => void }) {
   const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
   // 같은 질문 카드가 채팅과 "답할 것"에 함께 있어도 라디오 묶음이 섞이지 않게 한다.
   const id = useId();
@@ -13,6 +13,7 @@ export function QuestionCard({ questions, stage, onAnswer }: { questions: Questi
   return (
     <div className="perm-card question-card" data-request role="group" aria-label="에이전트 질문">
       {stage && <p className="q-stage">'{stage}' 단계의 질문</p>}
+      {why && <p className="q-stage">나에게 온 이유: {why}</p>}
       {questions.map((q, i) => (
         <fieldset key={i}>
           <legend>

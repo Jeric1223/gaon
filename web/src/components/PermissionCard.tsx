@@ -14,6 +14,7 @@ export function PermissionCard({ p, onAnswer }: { p: Omit<Permission, "at">; onA
         <div>
           {p.stage ? `'${p.stage}' 단계의 에이전트가` : "에이전트가"} <b>{p.tool}</b>
           {p.server ? ` (${p.server})` : ""} 실행을 요청했습니다
+          {p.why && <span className="perm-why">나에게 온 이유: {p.why}</span>}
           {summary && <code className="perm-summary">{summary}</code>}
         </div>
       </div>

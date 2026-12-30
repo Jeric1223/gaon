@@ -145,6 +145,27 @@ test("B: 도구 권한은 사람에게 묻고, 질문은 비서가 답한다", a
   t.release();
 });
 
+test("A: 카드에 나에게 온 이유가 실리고, 카드가 떠 있어도 다른 요청은 비서가 답하며, 카드에 모두 답해야 이어진다", async () => {
+  const t = setup([go, { action: "permit", allow: true, note: "n" }], true);
+  await t.open();
+  await t.c.handle({ type: "goal.start", workspaceId: tmp, chatId: "main", text: "목표", autonomy: "auto" });
+  await until(() => t.texts.length === 1);
+  const ask = t.opened[0]!.askPermission;
+  const cards = () => t.sent.filter((m): m is Extract<ServerMsg, { type: "permission.request" }> => m.type === "permission.request");
+  const push = ask({ tool: "Bash", input: { command: "git push" } });
+  const outside = ask({ tool: "Bash", input: { command: "rm -rf /etc/x" } });
+  await until(() => cards().length === 2);
+  expect(cards().map((m) => m.why)).toEqual(["원격 저장소나 git 기록을 바꾸는 명령", "작업 폴더 밖이거나 어디를 지우는지 확인할 수 없는 삭제"]);
+  expect(await ask({ tool: "Bash", input: { command: "rm -rf dist" } })).toEqual({ allow: true });
+  await t.c.handle({ type: "permission.answer", id: cards()[0]!.id, allow: false });
+  expect(await push).toEqual({ allow: false });
+  expect(t.goal()!.status).toBe("waiting-user");
+  await t.c.handle({ type: "permission.answer", id: cards()[1]!.id, allow: false });
+  expect(await outside).toEqual({ allow: false });
+  expect(t.goal()!.status).toBe("running");
+  t.release();
+});
+
 test("나갔다 와서 같은 채팅을 이어 열면 목표가 그 채팅에 다시 붙고, 비서가 마지막 답을 본다", async () => {
   const store = new GoalStore();
   const inputs: JudgeInput[] = [];

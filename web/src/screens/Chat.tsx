@@ -504,7 +504,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         {pendingPermissions.map((p) => {
           const questions = p.tool === "AskUserQuestion" ? parseQuestions(p.input) : null;
           return questions ? (
-            <QuestionCard key={p.id} questions={questions} stage={p.stage} onAnswer={(a) => answerPermission(p.id, a !== null, a ?? undefined)} />
+            <QuestionCard key={p.id} questions={questions} stage={p.stage} why={p.why} onAnswer={(a) => answerPermission(p.id, a !== null, a ?? undefined)} />
           ) : (
             <PermissionCard key={p.id} p={p} onAnswer={(allow) => answerPermission(p.id, allow)} />
           );

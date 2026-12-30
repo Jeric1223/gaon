@@ -9,7 +9,7 @@ import { data, fitsJudge, stageRule, type Decision, type Judge } from "./judge";
 import { RuleStore, subjectOf } from "./rules";
 import { advance, checkStages, currentRun, isLastStage, MAX_BACKS, MAX_BATON, stageBrief, startRelay } from "./relay";
 import { LIMIT_REASON, realClock, waitForReset, type Clock } from "./limitResume";
-import { needsHuman } from "./risk";
+import { needsHuman, personReason } from "./risk";
 import type { GoalStore } from "./store";
 import type { CheckResult } from "./verify";
 
@@ -481,8 +481,8 @@ export class GoalRunner {
     }
   }
 
-  /** 작업 채팅의 권한·질문 요청. null이면 사람에게 묻는다. */
-  async permission(workspaceId: string, chatId: string, req: { tool: string; server?: string; input?: unknown }): Promise<PermissionReply | null> {
+  /** 작업 채팅의 권한·질문 요청. null이나 toPerson이면 사람에게 묻는다. toPerson은 비서가 답하지 않은 이유다. */
+  async permission(workspaceId: string, chatId: string, req: { tool: string; server?: string; input?: unknown }): Promise<PermissionReply | { toPerson: string } | null> {
     const goal = await this.active(workspaceId, chatId);
     if (!goal || !working(goal)) return null;
     const question = req.tool === "AskUserQuestion";
@@ -500,14 +500,21 @@ export class GoalRunner {
         return { allow: rule.allow };
       }
     }
-    // 다른 요청의 답을 기다리는 중이면 비서를 부르지 않고 전처럼 카드를 띄운다.
-    if (goal.status !== "running") return null;
-    const toPerson = risky || broke || !!learned?.error || (!question && (goal.autonomy === "ask-user" || !fitsJudge(req.input)));
-    if (toPerson) {
+    const person = async (toPerson: string) => {
+      goal.status = "waiting-user";
+      await this.save(goal);
+      return { toPerson };
+    };
+    if (!question && goal.autonomy === "ask-user") {
       goal.status = "waiting-user";
       await this.save(goal);
       return null;
     }
+    const why = personReason(req.tool, req.input, goal.cwd);
+    if (why) return await person(why);
+    if (broke) return await person("비용 상한에 닿음");
+    if (learned?.error) return await person("저장한 규칙을 읽지 못함");
+    if (!question && !fitsJudge(req.input)) return await person("내용이 길어 비서가 다 볼 수 없음");
     const run = this.run(goal.id);
     const gen = run.gen;
     try {
@@ -516,16 +523,18 @@ export class GoalRunner {
       const { decision, costUsd, costUnknown } = await this.ask(run, { goal, lastReply: run.lastReply, diffStat: await this.host.diffStat(goal.cwd), pending: req, userNotes: [], rules });
       await this.spend(goal, costUsd);
       if (costUnknown) await this.spendUnknown(goal);
-      if (run.gen !== gen || !decision) return null;
+      if (run.gen !== gen) return null;
+      if (!decision) return await person("비서가 결정을 내지 못함");
       goal.log.push({ at: this.now(), step: goal.step, action: decision.action, note: decision.note });
       await this.save(goal);
-      if (question) return decision.action === "answer" ? { allow: true, answers: decision.answers } : null;
-      return decision.action === "permit" ? { allow: decision.allow } : null;
+      if (question && decision.action === "answer") return { allow: true, answers: decision.answers };
+      if (!question && decision.action === "permit") return { allow: decision.allow };
+      return await person(`비서가 확신하지 못함: ${oneLine(decision.action === "ask_user" ? decision.question : decision.note, 200)}`);
     } catch (e) {
       console.error("비서 판단 실패:", e);
       await this.spend(goal, costOf(e));
       if (unknownOf(e)) await this.spendUnknown(goal);
-      return null;
+      return run.gen === gen ? await person("비서의 판단이 실패함") : null;
     }
   }
 
@@ -574,11 +583,11 @@ export class GoalRunner {
     await this.save(goal);
   }
 
-  /** 사람이 권한 요청에 답했다. */
-  async answered(workspaceId: string, chatId: string, req?: { tool: string; server?: string; input?: unknown }, allow?: boolean): Promise<void> {
+  /** 사람이 권한 요청에 답했다. more면 그 채팅에 답을 기다리는 요청이 더 있다. */
+  async answered(workspaceId: string, chatId: string, req?: { tool: string; server?: string; input?: unknown }, allow?: boolean, more = false): Promise<void> {
     const goal = await this.active(workspaceId, chatId);
     if (goal && req && allow !== undefined && (goal.status === "running" || goal.status === "waiting-user")) await this.learn(goal, req, allow);
-    if (goal?.status !== "waiting-user" || goal.question) return;
+    if (more || goal?.status !== "waiting-user" || goal.question) return;
     goal.status = "running";
     await this.save(goal);
   }

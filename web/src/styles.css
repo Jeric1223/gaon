@@ -306,6 +306,7 @@ button.usage-chip:hover { background: var(--muted); color: var(--foreground); }
 .q-option input { margin-top: 3px; }
 .q-option small { display: block; color: var(--muted-foreground); font-size: var(--text-caption); }
 .q-typed { font: inherit; font-size: var(--text-body); padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: transparent; color: inherit; }
+.perm-why { display: block; margin-top: 2px; font-size: var(--text-caption); font-weight: 400; color: var(--muted-foreground); }
 .perm-summary { display: block; margin-top: 2px; font-size: var(--text-caption); font-weight: 400; color: var(--muted-foreground); word-break: break-all; }
 .perm-card .tool-input { font-size: var(--text-caption); max-height: 160px; margin: 0; }
 .perm-actions { display: flex; gap: 8px; }

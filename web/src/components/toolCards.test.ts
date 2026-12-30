@@ -18,3 +18,9 @@ test("설명이 있는 Bash도 권한 카드의 요약은 실제 명령이다", 
   const html = renderToStaticMarkup(createElement(PermissionCard, { p: { id: "p1", tool: "Bash", input }, onAnswer: () => {} }));
   expect(html).toContain('<code class="perm-summary">rm -rf build</code>');
 });
+
+test("비서가 넘긴 권한 카드에는 나에게 온 이유가 보이고, 없으면 보이지 않는다", () => {
+  const card = (why?: string) => renderToStaticMarkup(createElement(PermissionCard, { p: { id: "p1", tool: "Bash", input, why }, onAnswer: () => {} })).replaceAll("<!-- -->", "");
+  expect(card("비용 상한에 닿음")).toContain('<span class="perm-why">나에게 온 이유: 비용 상한에 닿음</span>');
+  expect(card()).not.toContain("나에게 온 이유");
+});

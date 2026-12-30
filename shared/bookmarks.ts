@@ -4,6 +4,8 @@
 export interface Bookmark {
   name: string;
   url?: string;
+  /** 크롬에 저장된 파비콘(data URL). */
+  icon?: string;
   children?: Bookmark[];
 }
 

@@ -48,7 +48,7 @@ async function check(): Promise<void> {
   const external: string[] = [];
   guardWebviews({ app, win, session, openExternal: (url) => void external.push(url) });
   ipcMain.handle("gaon:bookmarks", () => [
-    { id: "Default", name: "업무", items: [{ name: "폴더", children: [{ name: "https 즐겨찾기", url: "https://bookmark.example/" }] }, { name: "http 즐겨찾기", url: "http://plain.example/" }] },
+    { id: "Default", name: "업무", items: [{ name: "폴더", children: [{ name: "https 즐겨찾기", url: "https://bookmark.example/" }] }, { name: "http 즐겨찾기", url: "http://plain.example/", icon: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }] },
   ]);
   const menus: { label: string; click(): void }[][] = [];
   registerHandoff(ipcMain, { app, host: () => win.webContents, appsSession: () => apps, fromId: (id) => webContents.fromId(id), popup: (items) => void menus.push(items), send: (channel, id, reply) => void win.webContents.send(channel, id, reply) });
@@ -223,16 +223,15 @@ async function check(): Promise<void> {
   await until("실패 화면 사라짐", () => js(`!${failure}`));
   expect(true, "다시 시도로 읽음");
 
-  const star = '.web-app[data-app="web"] [aria-label="크롬 즐겨찾기"]';
-  const item = (name: string) => js(`[...document.querySelectorAll('.bookmarks-menu .app-row-name')].find((e) => e.textContent === ${JSON.stringify(name)}).click()`);
-  await click(star);
-  await until("즐겨찾기 목록", () => js(`!!document.querySelector('.bookmarks-menu details')`));
+  const bar = '.web-app[data-app="web"] .bookmarks-bar';
+  const item = (name: string) => js(`[...document.querySelectorAll('${bar} .bookmarks-item, .bookmarks-menu .app-row-name')].find((e) => e.textContent === ${JSON.stringify(name)}).click()`);
+  await until("즐겨찾기 바", () => js(`!!document.querySelector('${bar} .bookmarks-item')`));
+  await until("파비콘", () => js(`document.querySelector('${bar} img')?.naturalWidth > 0`));
   await item("폴더");
+  await until("폴더 목록", () => js(`!!document.querySelector('.bookmarks-menu')`));
   await item("https 즐겨찾기");
   await loaded("bookmark.example");
-  expect(await js<boolean>(`!document.querySelector('.bookmarks-menu')`), "즐겨찾기를 고르면 웹 화면에서 열리고 목록은 닫힘");
-  await click(star);
-  await until("즐겨찾기 목록", () => js(`!!document.querySelector('.bookmarks-menu details')`));
+  expect(await js<boolean>(`!document.querySelector('.bookmarks-menu')`), "폴더의 즐겨찾기를 고르면 웹 화면에서 열리고 목록은 닫힘");
   await item("http 즐겨찾기");
   await until("기본 브라우저", () => external.includes("http://plain.example/"));
   expect(!at("plain.example"), "http 즐겨찾기는 기본 브라우저로 열림");

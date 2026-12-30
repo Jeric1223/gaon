@@ -119,7 +119,7 @@ async function askCheck(page: Page): Promise<void> {
 
 const chat = `[...document.querySelectorAll('.db-chip')]`;
 
-/** 채팅의 AI 조회: 허용 켜기, 새 채팅의 도구 줄, "DB 탭에서 열기", 결과의 "채팅에 묻기", 끄면 거절. */
+/** 채팅의 AI 조회: 허용 켜기, 새 채팅의 도구 줄, "DB 탭에서 열기", 결과의 "채팅에 묻기", # 테이블 목록, 끄면 거절. */
 async function dbChatCheck(page: Page): Promise<void> {
   const allow = labelled("이 프로젝트의 AI에게 조회 허용");
   await page.click(dbTab, "데이터베이스 탭");
@@ -150,6 +150,22 @@ async function dbChatCheck(page: Page): Promise<void> {
   await page.click(button(tab, "채팅에 묻기"), "채팅에 묻기");
   await page.waitFor(`${composer(0)}?.value.includes('SELECT rows 80') && ${composer(0)}.value.includes('결과 (50행, 처음 50행)')`, "입력창에 SQL과 행");
   expect(await page.eval<boolean>(`!globalThis.__sent.some((m) => m.type === "chat.send" && m.text.includes("SELECT rows 80"))`), "채팅에 묻기는 입력창에 채우기만 하고 보내지 않음(행은 50행까지)");
+
+  const tables = `document.querySelector('[role="listbox"][aria-label="테이블"]')`;
+  await page.click(composer(0), "입력창");
+  // ⌘A는 textarea에 먹지 않으므로 직접 선택해 덮어쓴다.
+  await page.eval(`${composer(0)}.select()`);
+  await page.type("# 제목");
+  expect(await page.eval<boolean>(`!${tables}`), "'# 제목'에서는 테이블 목록이 뜨지 않음");
+  await page.eval(`${composer(0)}.select()`);
+  await page.type("#peo");
+  await page.waitFor(`${tables}?.textContent.includes('#시험 DB.people')`, "# 테이블 목록");
+  await key(page, "Enter", "Enter", 13);
+  await page.waitFor(`${composer(0)}.value === "#시험 DB.people " && !${tables}`, "고른 테이블");
+  expect(true, "#으로 허용한 접속의 테이블을 골라 넣음");
+  await key(page, "Enter", "Enter", 13);
+  await page.waitFor(`${composer(0)}.value === "" && [...document.querySelectorAll('.messages')].some((m) => m.textContent.includes('#시험 DB.people'))`, "보낸 메시지");
+  expect(await page.eval<boolean>(`!document.body.textContent.includes('gaon:db')`), "내 메시지에는 구조 글이 보이지 않음");
 
   await page.click(dbTab, "데이터베이스 탭");
   await page.waitFor(`${tab}?.checkVisibility()`, "데이터베이스 탭");

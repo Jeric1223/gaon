@@ -5,6 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { ConnectionDeps } from "../../server/connection";
+import { stripMentions } from "../../server/db/mentionBlock";
 import { stripIntro } from "../../server/history/claude";
 import type { TranscriptItem } from "../../shared/protocol";
 import { reply as perfReply } from "../perf/data";
@@ -185,7 +186,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
       // 실제 기록 읽기처럼 첫 메시지 앞의 가온 안내문(strip)을 뺀다.
       read: async (_cwd, id, strip) => {
         const items = sessions.get(id);
-        return items ? { items: items.map((it) => (it.type === "user" ? { ...it, text: stripIntro(it.text, strip).trimStart() } : it)) } : null;
+        return items ? { items: items.map((it) => (it.type === "user" ? { ...it, text: stripMentions(stripIntro(it.text, strip).trimStart()) } : it)) } : null;
       },
       has: async (_cwd, id) => sessions.has(id),
     },

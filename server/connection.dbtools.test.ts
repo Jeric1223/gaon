@@ -7,6 +7,9 @@ import path from "node:path";
 import type { ChatEvent, Goal, ServerMsg } from "../shared/protocol";
 import { Connection, type ConnectionDeps } from "./connection";
 import { DbAccess } from "./db/access";
+import { stripMentions } from "./db/mentionBlock";
+import { stripIntro } from "./history/claude";
+import { MAKER_INSTRUCTION } from "./maker/instruction";
 import type { DbToolResult } from "./db/tools";
 import { fakeDb } from "./db/fake.fixture";
 import { DbConnectionStore } from "./db/store";
@@ -36,6 +39,7 @@ async function setup(over: Partial<ConnectionDeps> = {}, sql = "SELECT 1") {
   const opened: OpenSessionOptions[] = [];
   const results: DbToolResult[] = [];
   const decisions: Decision[] = [];
+  const texts: string[] = [];
   const c = new Connection((m) => sent.push(m), {
     chatDir: path.join(dir, "no-chat"),
     packs: [],
@@ -45,7 +49,8 @@ async function setup(over: Partial<ConnectionDeps> = {}, sql = "SELECT 1") {
       open: (o) => {
         opened.push(o);
         return {
-          async *send(): AsyncGenerator<ChatEvent> {
+          async *send(text: string): AsyncGenerator<ChatEvent> {
+            texts.push(text);
             if (o.db) results.push(await o.db.call("query", { sql }));
             yield { type: "done" };
           },
@@ -73,7 +78,7 @@ async function setup(over: Partial<ConnectionDeps> = {}, sql = "SELECT 1") {
   const allow = (on = true) => c.handle({ type: "db.access.set", workspaceId: dir, connId, allow: on });
   const open = (chatId = "main", more: Record<string, unknown> = {}) => c.handle({ type: "chat.open", harness: "claude", workspaceId: dir, chatId, ...more });
   const say = (origin?: "phone", chatId = "main") => c.handle({ type: "chat.send", workspaceId: dir, chatId, text: "물어봄" }, origin);
-  return { c, db, dbs, sent, opened, results, decisions, connId, config, allow, open, say };
+  return { c, db, dbs, texts, sent, opened, results, decisions, connId, config, allow, open, say };
 }
 
 test("허용한 접속이 있는 프로젝트의 새 Claude 채팅에만 싣고, 전체 허용에서도 도구는 네 개뿐이다", async () => {
@@ -245,5 +250,43 @@ test("이어달리기의 단계 세션도 원래 채팅의 DB 도구를 쓴다",
   await until(() => t.results.length);
   expect(t.opened).toHaveLength(2);
   expect(t.results[0]!.isError).toBeUndefined();
+  await t.c.close();
+});
+
+test("#으로 고른 테이블의 구조를 맥에서 보낸 글에만 함께 주고, 화면의 내 메시지는 그대로다", async () => {
+  const t = await setup();
+  await t.allow();
+  await t.open();
+  const said = async (text: string, origin?: "phone") => {
+    t.sent.length = 0;
+    await t.c.handle({ type: "chat.send", workspaceId: dir, chatId: "main", text }, origin);
+    return t.texts.at(-1)!;
+  };
+  const first = await said("#로컬.people 설명");
+  expect(first).toContain("app.people (id int PK");
+  expect(stripMentions(stripIntro(first, MAKER_INSTRUCTION))).toEndWith("#로컬.people 설명");
+  const second = await said("#로컬.people 다시");
+  expect(stripMentions(second)).toBe("#로컬.people 다시");
+  expect(await said("#로컬.people", "phone")).toBe("#로컬.people");
+  expect((t.sent.find((m) => m.type === "chat.user") as { text: string }).text).toBe("#로컬.people");
+  t.db.refuse = "refused";
+  expect(await said("#로컬.people 못 읽음")).toContain("구조를 읽지 못했습니다");
+  await t.allow(false);
+  t.db.refuse = undefined;
+  expect(await said("#로컬.people")).toBe("#로컬.people");
+  await t.c.close();
+});
+
+test("구조를 읽는 사이에 멈추면 보내지 않고 턴을 끝낸다", async () => {
+  const t = await setup({ openDb: () => new Promise(() => {}) });
+  await t.allow();
+  await t.open();
+  t.sent.length = 0;
+  const turn = t.c.handle({ type: "chat.send", workspaceId: dir, chatId: "main", text: "#로컬.people" });
+  await Bun.sleep(20);
+  await t.c.handle({ type: "chat.interrupt", workspaceId: dir, chatId: "main" });
+  await turn;
+  expect(t.texts).toEqual([]);
+  expect(t.sent.some((m) => m.type === "chat.event" && m.event.type === "done")).toBe(true);
   await t.c.close();
 });

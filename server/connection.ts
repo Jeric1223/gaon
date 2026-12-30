@@ -79,6 +79,7 @@ import type { DbConnectionStore } from "./db/store";
 import { DbAccess } from "./db/access";
 import { DbAi, type SqlWriter } from "./db/ai";
 import { DbChat } from "./db/chat";
+import { withMentions } from "./db/mentionBlock";
 import { DbTabs } from "./db/tabs";
 import { LimitError, type GoalLimits } from "./chief/limits";
 import type { ProjectStore } from "./chief/projects";
@@ -2023,8 +2024,7 @@ export class Connection {
       const packIds = [...w.packs].filter(([, s]) => s.pack).map(([k]) => k);
       // 일반 채팅(대화 전용)은 파일을 쓰지 못한다.
       const tools = this.deps.headless || w.ws.dir === this.chatDir() ? "" : toolInstruction(draftDir(chat.cwd, chatId), w.ws.settingsDir);
-      const text = chat.instructed ? userText : MAKER_INSTRUCTION + tools + (packIds.length ? packInstruction(packIds, chat.cwd === w.ws.dir ? "" : w.ws.dir) : "") + userText;
-      chat.instructed = true;
+      const intro = chat.instructed ? "" : MAKER_INSTRUCTION + tools + (packIds.length ? packInstruction(packIds, chat.cwd === w.ws.dir ? "" : w.ws.dir) : "");
       // 맥에서 보낸 글은 화면이 이미 그렸으니 hub(폰)에만 알리고, 폰에서 온 글·예약 실행은 맥 화면에도 알린다.
       const user = { type: "chat.user", workspaceId: w.id, chatId, text: userText } as const;
       if (origin === "phone") this.send({ ...user, from: "phone", ...(sendId ? { sendId } : {}), ...(images?.length ? { images } : {}) });
@@ -2032,6 +2032,15 @@ export class Connection {
       else this.observe({ ...user, ...(images?.length ? { images } : {}) });
       let reply = "";
       const result: TurnResult = { reply: "" };
+      // `#`로 고른 테이블의 구조. 맥에서 직접 보낸 글에만 붙인다.
+      const tables = origin === undefined ? ((await chat.db?.mention(userText).catch(() => "")) ?? "") : "";
+      // 읽는 사이에 멈췄거나 닫았으면 보내지 않고 턴을 끝낸다.
+      if (chat.interrupted || w.chats.get(chatId) !== chat) {
+        if (w.chats.get(chatId) === chat) this.send({ type: "chat.event", workspaceId: w.id, chatId, event: { type: "done" } });
+        return result;
+      }
+      const text = intro + withMentions(userText, tables);
+      chat.instructed = true;
       for await (const event of chat.session.send(text, images)) {
         if (event.type === "text") reply += event.text;
         if (event.type === "done" || event.type === "error") result.costUsd = event.costUsd;

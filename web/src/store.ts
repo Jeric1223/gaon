@@ -93,6 +93,8 @@ export interface ChatState {
   unread: boolean;
   /** 이 채팅의 하네스(claude·codex·gemini). 없으면 앱에서 고른 기본 하네스. */
   harness?: string;
+  /** 서버가 이 채팅의 AI에게 DB 도구를 실었다. #으로 테이블을 고를 수 있다. */
+  db?: true;
   /** 비서가 시작해 서버의 호스트가 돌리는 채팅. */
   hosted?: true;
   /** 이 채팅의 세션을 채팅 대신 Claude 터미널로 보고 있다. id는 서버 터미널 id, 세션은 sessionId. 그동안 서버에는 채팅이 없다. */
@@ -1065,6 +1067,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         // 건너뛴 이유는 채팅이 열린 뒤에도 남긴다.
         ...(setup?.state === "skipped" ? { setup } : {}),
         ...c,
+        db: m.db,
         ...openedSettings({ ...c, blank }, m, c.harness ?? s.harness),
         ...(sessionId && !m.fresh ? { sessionId } : {}),
         // 비서가 돌리는 채팅에 붙었다: 늘 Claude이고, 응답 중일 수 있다.

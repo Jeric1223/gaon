@@ -54,6 +54,7 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
       ["/goal", "목표 모드 (/goal #12는 이슈로 시작)"],
       ["/resume", "지난 세션 이어하기"],
       ["@", "파일 붙이기"],
+      ["#", "DB 테이블 구조 함께 보내기 (AI 조회를 허용한 프로젝트)"],
       ["Tab · Esc", "목록에서 고르기 · 닫기"],
     ],
   },

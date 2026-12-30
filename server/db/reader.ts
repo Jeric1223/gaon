@@ -2,6 +2,7 @@
 import type { DbCell, DbConfig } from "../../shared/protocol";
 import { openDb } from "./catalog";
 import type { DbSession, Executed, OpenDb } from "./driver";
+import { readSchema, type Schema } from "./schema";
 
 export interface ReadLimits {
   rows: number;
@@ -75,6 +76,36 @@ export class DbReader {
       signal?.removeEventListener("abort", onAbort);
       this.live.delete(stop);
       session?.close();
+    }
+  }
+
+  /** `#`로 고른 테이블의 구조를 읽는다. stopAll과 시간 초과에서 쿼리를 취소하고 그만둔다. */
+  async schema(config: DbConfig, password: string, text: string, ms: number): Promise<Schema> {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(new Error(`${ms / 1000}초가 지나 읽기를 멈췄습니다`)), ms);
+    this.live.add(stop);
+    let session: DbSession | undefined;
+    const stopped = new Promise<never>((_, reject) => stop.signal.addEventListener("abort", () => reject(stop.signal.reason as Error), { once: true }));
+    const reading = readSchema(config, password, { text }, async (c, p) => {
+      session = await this.open(c, p);
+      if (stop.signal.aborted) {
+        session.close();
+        throw stop.signal.reason;
+      }
+      return session;
+    });
+    reading.catch(() => {});
+    try {
+      return await Promise.race([reading, stopped]);
+    } catch (e) {
+      if (stop.signal.aborted && session) {
+        await Promise.race([session.cancel().catch(() => {}), new Promise((r) => setTimeout(r, CANCEL_WAIT_MS))]);
+        session.close();
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+      this.live.delete(stop);
     }
   }
 

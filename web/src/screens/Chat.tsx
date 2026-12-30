@@ -23,7 +23,7 @@ import { squadOfGoal } from "../squad";
 import { goalFinished, shownSquad, useDismissed } from "../dismissed";
 import { RelayMap } from "../components/RelayMap";
 import { GoalHistory } from "../components/GoalHistory";
-import { FileMenu, SessionMenu, SlashMenu } from "../components/SlashMenu";
+import { FileMenu, SessionMenu, SlashMenu, TableMenu } from "../components/SlashMenu";
 import { latestTodos, parseQuestions } from "../tools";
 import { activeWorkspaceView, chatKey, relayKey, selectChat, useStore } from "../store";
 import { currentModel, effortKey, stepEffort } from "../effort";
@@ -35,6 +35,8 @@ import { UsageDialog } from "../components/UsageDialog";
 import { useTerminals } from "../terminal/store";
 import { filterCommands, goalQuery, resumable, resumeQuery, slashQuery } from "../slash";
 import { insertMention, mentionQuery } from "../mention";
+import { hashItems, hashNeeds, hashQuery, insertHash } from "../dbMention";
+import { treeKey, useDb } from "../db/store";
 import { rankFiles } from "../quickOpen";
 import { composeMessage, readAttachment, type Attachment } from "../attach";
 import { attachmentsFor, saveAttachments } from "../attachDrafts";
@@ -156,14 +158,41 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     setCaret(r.caret);
     requestAnimationFrame(() => textarea.current?.setSelectionRange(r.caret, r.caret));
   };
+  // # 메뉴: DB 도구를 실은 채팅에서 커서 앞이 #단어면 허용한 접속의 테이블을 보여 준다.
+  const hash = w && selectChat(s, chatId).db && query === null && resume === null && !menuClosed ? hashQuery(text, caret) : null;
+  const allowed = useDb((d) => (w ? d.access[w.id] : undefined));
+  const connections = useDb((d) => d.connections);
+  const tree = useDb((d) => d.tree);
+  const hashSource = { connections: (connections ?? []).filter((c) => allowed?.includes(c.id)), tree };
+  const tableHits = hash ? hashItems(hash.query, hashSource) : [];
+  useEffect(() => {
+    if (!hash || !w) return;
+    useDb.getState().loadAccess(w.id);
+    useDb.getState().loadConnections();
+  }, [hash !== null, s.activeWorkspace]);
+  // 받지 못한 것은 메뉴를 다시 열 때 한 번씩만 더 묻는다.
+  const needs = hash ? hashNeeds(hash.query, hashSource).filter((n) => !tree[treeKey(n.connId, n.schema)]) : [];
+  useEffect(() => {
+    for (const n of needs) useDb.getState().loadTree(n.connId, n.schema);
+  }, [JSON.stringify(needs)]);
+  useEffect(() => {
+    if (!hash) return;
+    for (const n of hashNeeds(hash.query, hashSource)) if (tree[treeKey(n.connId, n.schema)]?.error) useDb.getState().loadTree(n.connId, n.schema);
+  }, [hash !== null]);
+  const pickTable = (label: string) => {
+    const r = insertHash(text, hash!, label);
+    edit(r.text);
+    setCaret(r.caret);
+    requestAnimationFrame(() => textarea.current?.setSelectionRange(r.caret, r.caret));
+  };
   const pickSession = (id: string) => {
     // 새 탭으로 옮겨 가기 전에 이 탭의 초안을 비운다.
     saveDraft(draftKey, "");
     edit("");
     s.resumeSession(id);
   };
-  const menuCount = menu.length || sessions.length || fileHits.length;
-  const choose = (i: number) => (menu.length ? pick(menu[i]!) : sessions.length ? pickSession(sessions[i]!.id) : pickFile(fileHits[i]!));
+  const menuCount = menu.length || sessions.length || fileHits.length || tableHits.length;
+  const choose = (i: number) => (menu.length ? pick(menu[i]!) : sessions.length ? pickSession(sessions[i]!.id) : fileHits.length ? pickFile(fileHits[i]!) : pickTable(tableHits[i]!.label));
   // Git 패널의 "채팅에 넣기": 쓰던 글 뒤에 붙이고 입력칸으로 옮긴다. 보내는 건 사용자가 한다.
   const fill = s.composerFill?.key === draftKey ? s.composerFill : null;
   useEffect(() => {
@@ -419,6 +448,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
               <li><kbd>/</kbd> 명령·스킬</li>
               {harness === "claude" && <li><kbd>/resume</kbd> 지난 세션 이어하기</li>}
               {!w?.chat && <li><kbd>@</kbd> 파일 붙이기</li>}
+              {selectChat(s, chatId).db && <li><kbd>#</kbd> DB 테이블 구조 함께 보내기</li>}
               <li><kbd>↑</kbd> 보낸 프롬프트 다시</li>
               <li>이미지는 끌어다 놓기</li>
               <li><kbd>⌘/</kbd> 단축키 모두 보기</li>
@@ -537,6 +567,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
         {menu.length > 0 && <SlashMenu items={menu} selected={Math.min(picked, menu.length - 1)} onPick={pick} />}
         {resume !== null && !menuClosed && <SessionMenu list={history && sessions} selected={Math.min(picked, sessions.length - 1)} onPick={pickSession} />}
         {menu.length === 0 && fileHits.length > 0 && <FileMenu paths={fileHits} selected={Math.min(picked, fileHits.length - 1)} onPick={pickFile} />}
+        {menu.length === 0 && tableHits.length > 0 && <TableMenu items={tableHits} selected={Math.min(picked, tableHits.length - 1)} onPick={pickTable} />}
         <textarea
           ref={textarea}
           value={text}

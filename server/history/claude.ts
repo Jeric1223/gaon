@@ -2,6 +2,7 @@
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { stripMentions } from "../db/mentionBlock";
 import type { SessionHit, SessionSummary, TranscriptItem } from "../../shared/protocol";
 import { claudeEvents, isPrompt } from "../harness/manager";
 
@@ -51,7 +52,7 @@ export function parseTranscript(text: string, strip = ""): { title: string; item
     if (l.isMeta || l.isSidechain || (l.type !== "user" && l.type !== "assistant")) continue;
     if (l.type === "user") {
       let t = userText(l.message?.content);
-      t = stripIntro(t, strip);
+      t = stripMentions(stripIntro(t, strip));
       // 되돌리기 기준이 되는 uuid는 사용자가 보낸 글에만 싣는다.
       const uuid = l.uuid && !l.isCompactSummary && isPrompt(l.message?.content) ? l.uuid : undefined;
       if (t.trim()) items.push({ type: "user", text: t, ...(uuid ? { uuid } : {}) });

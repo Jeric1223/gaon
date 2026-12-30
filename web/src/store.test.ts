@@ -58,6 +58,18 @@ test("서버 error 메시지는 notice로", () => {
   expect(s.notice).toEqual({ kind: "failed", message: "폴더가 비어 있지 않습니다" });
 });
 
+test("안내를 닫으면 채팅의 안내와 앱 전체 안내가 함께 사라진다", () => {
+  const s = inW([ev({ type: "error", kind: "failed", message: "x" }), { type: "error", message: "y" }, { type: "local.notice.dismiss" }]);
+  expect(selectChat(s).notice).toBeNull();
+  expect(s.notice).toBeNull();
+});
+
+test("안내를 닫아도 다른 채팅의 안내는 남는다", () => {
+  const s = inW([ev({ type: "error", kind: "failed", message: "x" }), ev({ type: "error", kind: "failed", message: "z" }, "/w", "other"), { type: "local.notice.dismiss", chatId: "main" }]);
+  expect(selectChat(s).notice).toBeNull();
+  expect(selectChat(s, "other").notice?.message).toBe("z");
+});
+
 const PM = { id: "p", name: "P", description: "", onboarding: [], tabs: [], summary: [] };
 
 test("pack.detached: 그 팩만 목록·비밀 이름·선택에서 빠지고 그 워크스페이스의 채팅이 초기화된다", () => {

@@ -28,6 +28,25 @@ export async function chatcopyCheck(run: Run): Promise<void> {
   expect(true, "끌어서 선택하면 복사됨");
   await page.waitFor(`document.querySelector('.term-toast')`, "복사됨 표시");
 
+  const ask = `[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('이 부분 묻기'))`;
+  await page.waitFor(ask, "이 부분 묻기");
+  await page.click(ask, "이 부분 묻기");
+  await page.waitFor(`${composer(0)}.value === ${JSON.stringify(`> ${SAID}\n`)} && document.activeElement === ${composer(0)} && !${ask}`, "인용으로 넣기");
+  expect(true, "이 부분 묻기가 고른 글을 인용으로 입력창에 넣고 초점을 옮김");
+  await drag(start, { x: box.r - 1, y: box.y });
+  await page.waitFor(ask, "다시 선택");
+  for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "l", code: "KeyL", windowsVirtualKeyCode: 76, modifiers: 4 });
+  await page.waitFor(`${composer(0)}.value.split(${JSON.stringify(`> ${SAID}`)}).length === 3 && !${ask}`, "⌘L로 인용");
+  expect(true, "⌘L로도 쓰던 글 뒤에 인용을 넣음");
+  await drag(start, { x: box.r - 1, y: box.y });
+  await page.waitFor(ask, "선택");
+  await page.eval(`window.getSelection().removeAllRanges()`);
+  await page.waitFor(`!${ask}`, "선택이 풀림");
+  expect(true, "선택이 풀리면 단추도 사라짐");
+  await page.eval(`${composer(0)}.select()`);
+  await page.type(" ");
+  await drag(start, { x: box.r - 1, y: box.y });
+
   await page.eval(`void (window.__copied = 'keep')`);
   const middle = { x: (box.l + box.r) / 2, y: box.y };
   await drag(middle, middle);

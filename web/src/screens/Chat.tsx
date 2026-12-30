@@ -35,6 +35,7 @@ import { UsageDialog } from "../components/UsageDialog";
 import { useTerminals } from "../terminal/store";
 import { filterCommands, goalQuery, resumable, resumeQuery, slashQuery } from "../slash";
 import { insertMention, mentionQuery } from "../mention";
+import { quoteReply } from "../quote";
 import { hashItems, hashNeeds, hashQuery, insertHash } from "../dbMention";
 import { treeKey, useDb } from "../db/store";
 import { rankFiles } from "../quickOpen";
@@ -299,6 +300,38 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   };
   // 터미널처럼 대화에서 끌어서(두 번·세 번 눌러서) 선택하면 바로 복사한다. 누르는 것(버튼·링크·답 입력칸)에서 시작한 것은 뺀다.
   const [copied, setCopied] = useState(false);
+  // 대화에서 고른 부분을 되묻는다. 읽기 전용인 단계 대화(view)에는 없다.
+  const [asking, setAsking] = useState(false);
+  const selectedText = () => {
+    const picked = window.getSelection();
+    const root = list.current;
+    return picked && !picked.isCollapsed && root?.contains(picked.anchorNode) && root.contains(picked.focusNode) ? picked.toString() : "";
+  };
+  const askSelection = () => {
+    const picked = selectedText();
+    if (!w || view || !picked.trim()) return false;
+    window.getSelection()!.removeAllRanges();
+    setAsking(false);
+    s.fillChat(w.id, rewindChat, quoteReply(picked));
+    return true;
+  };
+  const askRef = useRef(askSelection);
+  askRef.current = askSelection;
+  useEffect(() => {
+    const onChange = () => {
+      if (!selectedText().trim()) setAsking(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.code !== "KeyL" || e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
+      if (askRef.current()) e.preventDefault();
+    };
+    document.addEventListener("selectionchange", onChange);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("selectionchange", onChange);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
   const copySelection = (e: React.MouseEvent) => {
     if (e.button !== 0 || (e.target as Element).closest("button, a, input, textarea, select")) return;
     // 선택한 곳을 그냥 누르면 mouseup 뒤에야 선택이 풀리므로 한 박자 늦게 읽는다.
@@ -306,6 +339,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
       setTimeout(() => {
         const picked = window.getSelection();
         if (!picked?.toString() || !list.current?.contains(picked.anchorNode)) return;
+        setAsking(!!selectedText().trim());
         void navigator.clipboard?.writeText(picked.toString()).then(() => {
           setCopied(true);
           setTimeout(() => setCopied(false), 1200);
@@ -493,6 +527,14 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
       {copied && (
         <div className="relative z-10 h-0">
           <span className="term-toast">복사됨</span>
+        </div>
+      )}
+      {asking && !view && (
+        <div className="relative z-20 h-0">
+          {/* 누를 때 선택이 풀리지 않게 mousedown을 막는다. */}
+          <Button variant="outline" size="sm" className="absolute bottom-2 right-3 rounded-full bg-background shadow-panel" onMouseDown={(e) => e.preventDefault()} onClick={askSelection}>
+            이 부분 묻기 <kbd>⌘L</kbd>
+          </Button>
         </div>
       )}
       {away && (

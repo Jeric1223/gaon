@@ -7,6 +7,7 @@ import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
 import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView, UserMcpServer, ScopedSkill, DbToolInfo } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
+import { quoteTerminal } from "./quote";
 import { chiefNotification, lastReport, newReports } from "./chiefNotice";
 import { goalAlert, goalMoving } from "../../shared/goalNotice";
 import { askNotificationPermission, goalNotificationFor, notificationFor, showNotification, windowFocused } from "./notify";
@@ -1556,6 +1557,8 @@ interface Actions {
   takeGoalFor(key: string): void;
   /** 파일·diff에서 고른 코드를 활성 채팅 입력창에 붙이고 그 채팅 탭을 보여 준다(⌘L). */
   quoteToChat(text: string): void;
+  /** 터미널의 글을 그 워크스페이스의 지금 채팅 입력창에 넣는다. 못 넣으면 이유. */
+  terminalToChat(termId: string, workspaceId: string, text: string): string | undefined;
   getData(source: string): void;
   listFiles(dir: string): void;
   getEntry(entry: string, packId: string): void;
@@ -2341,6 +2344,13 @@ export const useStore = create<State & Actions>((set, get) => {
       pasteIfTerminal();
       const layout = usePanes.getState().layouts[w.id];
       if (layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "chat", chatId: w.activeChat });
+    },
+    terminalToChat(termId, workspaceId, text) {
+      const w = activeWorkspaceView(get());
+      if (!w || w.id !== workspaceId || !w.chats.includes(w.activeChat)) return "넣을 채팅이 없습니다";
+      if (get().chats[chatKey(w.id, w.activeChat)]?.term?.id === termId) return "지금 채팅이 이 터미널이라 넣지 않았습니다";
+      if (!text.trim()) return "넣을 글이 없습니다";
+      get().quoteToChat(quoteTerminal(text));
     },
     commentsToChat() {
       const id = get().activeWorkspace;

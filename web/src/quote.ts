@@ -36,3 +36,23 @@ export function selectedLines(state: { selection: { main: { from: number; to: nu
   if (!sel.empty && last.from === sel.to && last.number > first.number) last = state.doc.lineAt(sel.to - 1);
   return { from: first.number, to: last.number, text: state.sliceDoc(first.from, last.to) };
 }
+
+export const TERMINAL_MAX_CHARS = 20_000;
+export const REPLY_MAX_CHARS = 4_000;
+
+/** 터미널에서 가져온 글. 길면 뒤쪽(최근 출력)을 남긴다. */
+export function quoteTerminal(text: string): string {
+  let body = text;
+  if (body.length > TERMINAL_MAX_CHARS) body = body.slice(-TERMINAL_MAX_CHARS).replace(/^[\uDC00-\uDFFF]/, "");
+  const cut = text.length - body.length;
+  const f = fence(body);
+  return `${cut ? `(앞부분 ${cut.toLocaleString()}자를 잘랐습니다)\n` : ""}${f}\n${body}\n${f}`;
+}
+
+/** 대화에서 고른 부분을 `>` 인용으로. */
+export function quoteReply(text: string): string {
+  const all = text.replace(/^\n+|\s+$/g, "");
+  const cut = all.length > REPLY_MAX_CHARS;
+  const body = cut ? `${all.slice(0, REPLY_MAX_CHARS).replace(/[\uD800-\uDBFF]$/, "")}\n…(뒤를 잘랐습니다)` : all;
+  return body.split("\n").map((line) => `> ${line}`.trimEnd()).join("\n") + "\n";
+}

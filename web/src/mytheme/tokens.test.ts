@@ -75,3 +75,27 @@ test("상태색과 비슷한 강조색을 알린다", () => {
   expect(similarStatus({ h: 262, c: 0.1 })).toEqual([]);
   expect(similarStatus({ h: 27, c: 0 })).toEqual([]);
 });
+
+test("두 번째 색이 있으면 --hue2도 덮어쓴다", () => {
+  expect(themeVars({ h: 30, c: 0.1 }, "normal", "light", 200)["--hue2"]).toBe("200");
+  expect(themeCss({ h: 30, c: 0.1 }, "normal", 200).match(/--hue2:200;/g)).toHaveLength(2);
+});
+
+test("배경 그라데이션 끝 색 위에서도 틀 글자 대비가 4.5:1 이상이다", () => {
+  const css = readFileSync(join(import.meta.dir, "..", "styles.css"), "utf8");
+  const glows = [...css.matchAll(/--frame-glow: oklch\(([\d.]+) calc\(([\d.]+) \* min\(var\(--tint\), ([\d.]+)\)\) var\(--hue2\)\);/g)];
+  expect(glows).toHaveLength(2);
+  const low: string[] = [];
+  for (const [i, mode] of (["light", "dark"] as const).entries()) {
+    const [l, c, cap] = glows[i]!.slice(1).map(Number) as [number, number, number];
+    for (let hue = 0; hue < 360; hue += 10) for (const strength of STRENGTHS) {
+      const t = modeTokens({ h: hue, c: 0.19 }, strength, mode);
+      for (let hue2 = 0; hue2 < 360; hue2 += 10) {
+        const glow = linearRgb(l, c * Math.min(t.tint, cap), hue2);
+        const texts = { 본문: neutral(mode, "foreground", hue, t.tint), 보조: neutral(mode, "muted-foreground", hue, t.tint), gaon: linearRgb(t.gaon.l, t.gaon.c, t.gaon.h) };
+        for (const [name, color] of Object.entries(texts)) if (contrast(color, glow) < 4.5) low.push(`${hue}/${hue2}/${strength}/${mode} ${name} ${contrast(color, glow).toFixed(2)}`);
+      }
+    }
+  }
+  expect(low).toEqual([]);
+});

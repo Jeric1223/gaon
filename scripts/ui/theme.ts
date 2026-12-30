@@ -162,6 +162,19 @@ export async function themeCheck(run: Run): Promise<void> {
   );
 
   await openAppearance(page);
+  const toggle = `document.querySelector('[aria-label="배경 그라데이션"]')`;
+  const frameImage = `getComputedStyle(document.querySelector('.shell')).backgroundImage`;
+  await page.click(toggle, "배경 그라데이션 켜기");
+  await closeSettings(page);
+  await page.waitFor(`${frameImage}.startsWith('linear-gradient')`, "틀에 그라데이션");
+  await page.reload();
+  await page.waitFor(composer(0), "그라데이션 켠 뒤 입력창", 20_000);
+  expect(await page.eval<boolean>(`${frameImage}.startsWith('linear-gradient')`), "새로고침 뒤에도 그라데이션");
+  await openAppearance(page);
+  await page.click(toggle, "배경 그라데이션 끄기");
+  await closeSettings(page);
+  await page.waitFor(`${frameImage} === 'none'`, "끄면 단색");
+  await openAppearance(page);
   await reject(page, "a.svg", "image/svg+xml");
   await page.waitFor(`${alert}?.includes('PNG')`, "SVG 거절 이유");
   await reject(page, "a.png", "image/png");

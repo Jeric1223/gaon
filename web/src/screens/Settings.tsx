@@ -8,7 +8,7 @@ import { cn } from "@/lib/class-names";
 import type { PackManifest } from "../../../shared/pack";
 import type { BotPlatform, BotStatus, PermissionMode, PhoneDevice, ScopedSkill } from "../../../shared/protocol";
 import { safeHttpsUrl } from "../safeUrl";
-import { type ThemePref, useThemePref } from "../theme";
+import { type ThemePref, useGradientPref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
 import { ruleTarget } from "../rules";
 import { useDb } from "../db/store";
@@ -43,7 +43,7 @@ export function Settings({ onClose, initial = "agent" }: { onClose: () => void; 
   const [active, setActive] = useState<SectionId>(initial);
   // 앱 화면과 같은 짜임: 물든 틀 위에 탐색, 내용은 떠 있는 패널.
   return (
-    <div className="flex h-full w-full bg-(--frame) text-foreground">
+    <div className="flex h-full w-full [background:var(--frame-fill)] text-foreground">
       <aside className="flex w-[280px] shrink-0 flex-col">
         <div className="flex h-12 shrink-0 items-center px-3">
           <Button variant="ghost" size="sm" className="w-full justify-start gap-2 text-sm text-muted-foreground" onClick={onClose}>
@@ -300,6 +300,7 @@ function DatabaseSection() {
 
 function AppearanceSection() {
   const [pref, setPref] = useThemePref();
+  const [gradient, setGradient] = useGradientPref();
   const { vimMode, setVimMode, chatIcon, setChatIcon, chatIconSize, setChatIconSize, chatIconOpacity, setChatIconOpacity } = useShellUi();
   return (
     <Section title="화면" description="앱의 밝기를 고릅니다. 시스템을 고르면 macOS 설정을 따라 바뀝니다.">
@@ -327,6 +328,11 @@ function AppearanceSection() {
               ))}
             </div>
           }
+        />
+        <Row
+          label="배경 그라데이션"
+          description="바깥 틀에 다른 색이 옅게 번집니다. 내 테마를 쓰면 이미지의 두 번째 대표색이 쓰입니다."
+          control={<Switch checked={gradient} onCheckedChange={setGradient} aria-label="배경 그라데이션" />}
         />
       </Group>
       <Group title="내 테마">

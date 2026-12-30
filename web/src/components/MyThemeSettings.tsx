@@ -110,7 +110,9 @@ export function MyThemeSettings() {
 
   const apply = () => {
     if (!draft) return;
-    const failed = addTheme({ name: draft.name, image: draft.image, seed: draft.seeds[draft.pick]!, strength: draft.strength });
+    // 배경 그라데이션에 쓸 두 번째 색. 고르지 않은 대표색 중 가장 많이 쓰인 것.
+    const second = draft.seeds.find((s, i) => i !== draft.pick && s.c > 0);
+    const failed = addTheme({ name: draft.name, image: draft.image, seed: draft.seeds[draft.pick]!, strength: draft.strength, ...(second ? { hue2: second.h } : {}) });
     setError(failed);
     if (!failed) setDraft(null);
   };

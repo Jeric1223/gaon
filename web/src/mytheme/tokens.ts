@@ -49,14 +49,14 @@ export function modeTokens(seed: Seed, strength: Strength, mode: Mode): ModeToke
 const css = (v: { l: number; c: number; h: number }) => `oklch(${v.l} ${v.c} ${v.h})`;
 
 /** 미리보기와 적용이 함께 쓰는 덮어쓰기 토큰. 성공·경고·오류 색과 터미널 ANSI 색은 건드리지 않는다. */
-export function themeVars(seed: Seed, strength: Strength, mode: Mode): Record<string, string> {
+export function themeVars(seed: Seed, strength: Strength, mode: Mode, hue2?: number): Record<string, string> {
   const t = modeTokens(seed, strength, mode);
-  return { "--hue": String(seed.h), "--tint": String(t.tint), "--gaon": css(t.gaon), "--gaon-foreground": css(t.onGaon) };
+  return { "--hue": String(seed.h), ...(hue2 === undefined ? {} : { "--hue2": String(hue2) }), "--tint": String(t.tint), "--gaon": css(t.gaon), "--gaon-foreground": css(t.onGaon) };
 }
 
 /** :root를 두 번 적어 styles.css보다 먼저 놓여도 이긴다. index.html이 이 모양만 받아들인다. */
-export function themeCss(seed: Seed, strength: Strength): string {
-  const block = (mode: Mode) => Object.entries(themeVars(seed, strength, mode)).map(([k, v]) => `${k}:${v};`).join("");
+export function themeCss(seed: Seed, strength: Strength, hue2?: number): string {
+  const block = (mode: Mode) => Object.entries(themeVars(seed, strength, mode, hue2)).map(([k, v]) => `${k}:${v};`).join("");
   return `:root:root{${block("light")}}:root:root[data-theme="dark"]{${block("dark")}}`;
 }
 

@@ -4,7 +4,7 @@ import { dockImage } from "./image";
 import { STRENGTHS, themeCss, type Strength } from "./tokens";
 
 /** image는 가운데를 잘라 256px로 줄인 PNG data URL. 이 맥의 localStorage에만 둔다. */
-export type MyTheme = { id: string; name: string; image: string; seed: Seed; strength: Strength };
+export type MyTheme = { id: string; name: string; image: string; seed: Seed; strength: Strength; hue2?: number };
 export type MyThemes = { active: string | null; themes: MyTheme[] };
 
 export const MAX_THEMES = 10;
@@ -23,6 +23,7 @@ function isTheme(v: unknown): v is MyTheme {
     && typeof t.image === "string" && t.image.length <= 400_000 && PNG.test(t.image)
     && !!t.seed && Number.isInteger(t.seed.h) && t.seed.h >= 0 && t.seed.h < 360
     && typeof t.seed.c === "number" && t.seed.c >= 0 && t.seed.c <= 0.5
+    && (t.hue2 === undefined || (Number.isInteger(t.hue2) && t.hue2 >= 0 && t.hue2 < 360))
     && STRENGTHS.includes(t.strength);
 }
 
@@ -58,7 +59,7 @@ export const currentTheme = () => activeTheme(load());
 /** 화면·첫 화면 CSS·Dock 아이콘을 지금 상태에 맞춘다. */
 function apply() {
   const t = currentTheme();
-  const css = t ? themeCss(t.seed, t.strength) : "";
+  const css = t ? themeCss(t.seed, t.strength, t.hue2) : "";
   let style = document.getElementById("gaon-my-theme");
   if (!style) {
     style = document.createElement("style");

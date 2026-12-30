@@ -382,6 +382,7 @@ function markSeen(s: State): State {
 export type LocalMsg =
   | { type: "local.connected"; connected: boolean }
   | { type: "local.permission.answered"; id: string }
+  | { type: "local.notice.dismiss"; chatId?: string }
   | { type: "local.chief"; open: boolean }
   | { type: "local.chiefShown"; shown: boolean }
   | { type: "local.revealed" }
@@ -835,6 +836,11 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const w = activeWorkspaceView(s);
       if (!w) return s;
       return withChat({ ...s, notice: null }, w.id, m.chatId ?? w.activeChat, (c) => ({ ...c, streaming: true, notice: null, messages: [...c.messages, userMsg(m.text, m.images)] }));
+    }
+    case "local.notice.dismiss": {
+      // 화면은 채팅의 안내가 없으면 앱 전체 안내를 보이므로 둘 다 지운다.
+      const w = activeWorkspaceView(s);
+      return w ? withChat({ ...s, notice: null }, w.id, m.chatId ?? w.activeChat, (c) => ({ ...c, notice: null })) : { ...s, notice: null };
     }
     case "permission.done":
     case "local.permission.answered": {
@@ -1489,6 +1495,8 @@ interface Actions {
   interrupt(chatId?: string): void;
   /** answers: 질문 도구에 대한 답(질문 → 답). */
   answerPermission(id: string, allow: boolean, answers?: Record<string, string>): void;
+  /** 채팅의 안내(오류 카드)를 닫는다. */
+  dismissNotice(chatId?: string): void;
   listApprovals(): void;
   openApproval(id: string): void;
   approve(id: string, nonce: string): void;
@@ -2365,6 +2373,7 @@ export const useStore = create<State & Actions>((set, get) => {
       socket?.send({ type: "permission.answer", id, allow, ...(answers ? { answers } : {}) });
       dispatch({ type: "local.permission.answered", id });
     },
+    dismissNotice: (chatId) => dispatch({ type: "local.notice.dismiss", chatId }),
   };
 });
 

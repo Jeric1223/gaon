@@ -308,6 +308,7 @@ button.usage-chip:hover { background: var(--muted); color: var(--foreground); }
 .notice.failed, .notice.refused { border-color: color-mix(in oklab, var(--bad) 40%, transparent); background: color-mix(in oklab, var(--bad) 6%, var(--card)); }
 .notice pre { margin: 4px 0 0; white-space: pre-wrap; font-size: var(--text-code); }
 .notice .notice-action { margin-top: 8px; }
+.notice .notice-close { float: right; margin: -4px -4px 0 8px; }
 .setup-card p { margin: 4px 0 0; }
 .setup-card .row { display: flex; gap: 8px; }
 /* 긴 출력은 끝부분이 먼저 보이게 뒤집어 쌓는다. */

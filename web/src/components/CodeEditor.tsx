@@ -54,7 +54,8 @@ export function CodeEditor({ path, value, readOnly, vimMode = false, language, o
             { key: "Mod-s", preventDefault: true, run: () => (latest.current.onSave(), true) },
             // ⌘L: 고른 줄(없으면 커서 줄)을 채팅 입력창에 넣는다.
             { key: "Mod-l", preventDefault: true, run: (v) => (latest.current.onQuote?.(selectedLines(v.state)), true) },
-            { key: "Mod-Enter", run: () => !!latest.current.onRun && (latest.current.onRun(), true) },
+            // 선택을 다시 넣으면 떠 있던 자동완성 목록이 닫힌다.
+            { key: "Mod-Enter", run: (v) => !!latest.current.onRun && (v.dispatch({ selection: v.state.selection }), latest.current.onRun(), true) },
             indentWithTab,
           ]),
           basicSetup,

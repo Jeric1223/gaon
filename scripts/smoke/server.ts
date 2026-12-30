@@ -9,6 +9,8 @@ import type { SpawnPty } from "../../server/terminal/terminals";
 import { TrustStore } from "../../server/packs/trust";
 import { GoalStore, SquadStore } from "../../server/goal/store";
 import { SetupStore } from "../../server/worktreeSetup";
+import { fakeDb } from "../../server/db/fake.fixture";
+import { DbConnectionStore } from "../../server/db/store";
 import { RuleStore } from "../../server/goal/rules";
 import { GoalLimits } from "../../server/chief/limits";
 import { ProjectStore } from "../../server/chief/projects";
@@ -47,6 +49,7 @@ async function main() {
   const seed = Number(process.env.GAON_SMOKE_SEED) || 0;
   const fake = createFake(REPLY, seed ? { perf: history(seed) } : {}, { codex: process.env.GAON_SMOKE_CODEX === "1", options: process.env.GAON_SMOKE_OPTIONS === "1" });
   const secrets = new Map<string, string>();
+  const vault = { get: async (k: string) => secrets.get(k), set: async (k: string, v: string) => void secrets.set(k, v), delete: async (k: string) => void secrets.delete(k) };
   const trust = new TrustStore(path.join(homedir(), BRAND.settingsDir, "trusted-packs.json"));
   const setups = new SetupStore(path.join(homedir(), BRAND.settingsDir, "worktree-setup.json"));
   const goals = new GoalStore();
@@ -133,7 +136,10 @@ async function main() {
     ...fake,
     packs: [],
     userPacksDir: path.join(homedir(), BRAND.settingsDir, "user-packs"),
-    secrets: { get: async (k) => secrets.get(k), set: async (k, v) => void secrets.set(k, v) },
+    secrets: vault,
+    // 데이터베이스 점검용 가짜 DB. 진짜 DB에 붙지 않는다.
+    dbs: new DbConnectionStore(vault, path.join(homedir(), BRAND.settingsDir, "db-connections.json")),
+    openDb: fakeDb().open,
     startGateway: async () => {
       throw new Error("점검에서는 게이트웨이를 쓰지 않습니다");
     },

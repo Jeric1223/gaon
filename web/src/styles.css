@@ -362,6 +362,9 @@ button.db-tree-row:focus-visible { outline: 2px solid var(--ring); outline-offse
 .db-tree-error, .db-error { color: var(--destructive); }
 .db-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .db-editor { flex: 0 0 auto; min-height: 60px; display: flex; flex-direction: column; overflow: hidden; }
+/* 자동완성 목록. CodeMirror의 기본색은 밝은 화면용이라 어두운 화면에서 글이 안 보인다. */
+.db-tab .db-editor .cm-tooltip { background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); border-radius: var(--r-xs); overflow: hidden; }
+.db-tab .db-editor .cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--accent); color: var(--accent-foreground); }
 .db-divider { flex: none; height: 5px; border-top: 1px solid var(--border); cursor: row-resize; }
 .db-results { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .db-empty { align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; font-size: var(--text-body); color: var(--muted-foreground); }

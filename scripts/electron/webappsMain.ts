@@ -45,7 +45,11 @@ async function check(): Promise<void> {
     return new Response(host === "jira.example" ? jiraPage : host === "frame.example" ? framePage : page(host), { headers: { "content-type": "text/html; charset=utf-8" } });
   });
   const win = new BrowserWindow({ show: false, width: 1300, height: 800, webPreferences: { ...appWebPreferences(path.join(dir, "preload.cjs")), backgroundThrottling: false } });
-  guardWebviews({ app, win, session, openExternal: () => {} });
+  const external: string[] = [];
+  guardWebviews({ app, win, session, openExternal: (url) => void external.push(url) });
+  ipcMain.handle("gaon:bookmarks", () => [
+    { id: "Default", name: "업무", items: [{ name: "폴더", children: [{ name: "https 즐겨찾기", url: "https://bookmark.example/" }] }, { name: "http 즐겨찾기", url: "http://plain.example/" }] },
+  ]);
   const menus: { label: string; click(): void }[][] = [];
   registerHandoff(ipcMain, { app, host: () => win.webContents, appsSession: () => apps, fromId: (id) => webContents.fromId(id), popup: (items) => void menus.push(items), send: (channel, id, reply) => void win.webContents.send(channel, id, reply) });
   const guests: WebContents[] = [];
@@ -218,6 +222,20 @@ async function check(): Promise<void> {
   await loaded("fail.example");
   await until("실패 화면 사라짐", () => js(`!${failure}`));
   expect(true, "다시 시도로 읽음");
+
+  const star = '.web-app[data-app="web"] [aria-label="크롬 즐겨찾기"]';
+  const item = (name: string) => js(`[...document.querySelectorAll('.bookmarks-menu .app-row-name')].find((e) => e.textContent === ${JSON.stringify(name)}).click()`);
+  await click(star);
+  await until("즐겨찾기 목록", () => js(`!!document.querySelector('.bookmarks-menu details')`));
+  await item("폴더");
+  await item("https 즐겨찾기");
+  await loaded("bookmark.example");
+  expect(await js<boolean>(`!document.querySelector('.bookmarks-menu')`), "즐겨찾기를 고르면 웹 화면에서 열리고 목록은 닫힘");
+  await click(star);
+  await until("즐겨찾기 목록", () => js(`!!document.querySelector('.bookmarks-menu details')`));
+  await item("http 즐겨찾기");
+  await until("기본 브라우저", () => external.includes("http://plain.example/"));
+  expect(!at("plain.example"), "http 즐겨찾기는 기본 브라우저로 열림");
 
   await rail("지라");
   jira.forcefullyCrashRenderer();

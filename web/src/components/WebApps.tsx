@@ -10,6 +10,7 @@ import { HandoffDialog } from "./HandoffDialog";
 import { useHandoff } from "../handoff";
 import { usePanes } from "../panes/store";
 import { activeWorkspaceView, useStore } from "../store";
+import { BookmarksButton } from "./BookmarksButton";
 import { allApps, openPreloads, useAppList } from "../appList";
 import { appUrl, openInWeb, useWebApps, type AppDef } from "../webApps";
 
@@ -232,6 +233,7 @@ function AppView({ app, shown }: { app: AppDef; shown: boolean }) {
         <Button variant="ghost" size="icon-sm" tooltip="뒤로" aria-label="뒤로" disabled={!nav.back} onClick={() => view.current?.goBack()}><ArrowLeft size={14} /></Button>
         <Button variant="ghost" size="icon-sm" tooltip="앞으로" aria-label="앞으로" disabled={!nav.forward} onClick={() => view.current?.goForward()}><ArrowRight size={14} /></Button>
         <Button variant="ghost" size="icon-sm" tooltip="새로 고침" aria-label="새로 고침" disabled={!first} onClick={() => (failure ? retry() : view.current?.reload())}><RotateCw size={14} /></Button>
+        {app.id === "web" && window.gaon?.chromeBookmarks && <BookmarksButton />}
         {app.id === "web" ? (
           <form
             className="flex min-w-0 flex-1"

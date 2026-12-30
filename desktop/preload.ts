@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld("gaon", {
   /** 실패 이유를 돌려준다(열었으면 ""). 경로는 메인이 정하므로 아무것도 넘기지 않는다. */
   openLogs: (): Promise<string> => ipcRenderer.invoke("gaon:openLogs"),
   showWindow: () => ipcRenderer.send("gaon:show"),
+  /** 크롬 즐겨찾기. 어느 파일을 읽을지는 메인이 정한다. */
+  chromeBookmarks: () => ipcRenderer.invoke("gaon:bookmarks"),
   /** "내 테마"의 Dock 아이콘(256px PNG data URL), null이면 원래 아이콘. 메인이 검증한다. */
   setDockIcon: (png: string | null) => ipcRenderer.send("gaon:dockIcon", png),
   /** 메뉴 막대에 보여 줄 채팅들. 메인이 검증한다. */

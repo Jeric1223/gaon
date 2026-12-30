@@ -626,6 +626,16 @@ export interface DbConnection extends DbConfig {
   id: string;
   hasPassword: boolean;
 }
+/** DB가 준 글자 그대로. NULL은 null. */
+export type DbCell = string | null;
+/** 스키마·테이블·컬럼 하나. type·nullable·pk는 컬럼에만. */
+export interface DbTreeItem {
+  name: string;
+  view?: true;
+  type?: string;
+  nullable?: true;
+  pk?: true;
+}
 
 export type ServerMsg =
   | { type: "hello"; version: 1 }

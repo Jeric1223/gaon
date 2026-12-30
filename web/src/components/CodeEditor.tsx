@@ -1,12 +1,12 @@
 import { useEffect, useRef } from "react";
 import { basicSetup } from "codemirror";
-import { Annotation, Compartment, EditorState } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
 import { syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { Vim, vim } from "@replit/codemirror-vim";
-import { languageFor, languageNamed } from "../codeLanguage";
+import { languageFor } from "../codeLanguage";
 import { selectedLines } from "../quote";
 
 // Vim의 :w는 전역 명령이라 편집기마다 저장 함수를 따로 찾아 부른다.
@@ -25,6 +25,9 @@ const theme = EditorView.theme({
   "&.cm-focused": { outline: "none" },
   ".cm-cursor": { borderLeftColor: "var(--foreground)" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "color-mix(in srgb, var(--gaon) 28%, transparent) !important" },
+  // 자동완성 목록. CodeMirror 기본색은 밝은 화면용이라 어두운 화면에서 글이 안 보인다.
+  ".cm-tooltip": { backgroundColor: "var(--popover)", color: "var(--popover-foreground)", border: "1px solid var(--border)", borderRadius: "var(--r-xs)", overflow: "hidden" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--accent)", color: "var(--accent-foreground)" },
   ".cm-panels": { backgroundColor: "var(--card)", color: "var(--foreground)", borderColor: "var(--border)" },
 });
 
@@ -32,7 +35,7 @@ const theme = EditorView.theme({
  * 파일 탭의 편집기(CodeMirror 6). value가 밖에서 바뀌면(다시 읽기·초안 버림) 문서를 그것으로 바꾼다.
  * 한 경로에 하나씩 만들어 쓴다(부모가 key={path}). 되돌리기 기록은 그 안에서만 이어진다.
  */
-export function CodeEditor({ path, value, readOnly, vimMode = false, language, onChange, onSave, onQuote, onRun, onSelect }: { path: string; value: string; readOnly: boolean; vimMode?: boolean; /** 언어 이름. 없으면 path로 고른다. */ language?: string; onChange: (text: string) => void; onSave: () => void; onQuote?: (q: { from: number; to: number; text: string }) => void; /** ⌘Enter. 있을 때만 받는다. */ onRun?: () => void; /** 선택이나 커서가 바뀌었다. */ onSelect?: (s: { from: number; to: number; head: number }) => void }) {
+export function CodeEditor({ path, value, readOnly, vimMode = false, language, onChange, onSave, onQuote, onRun, onSelect }: { path: string; value: string; readOnly: boolean; vimMode?: boolean; /** 구문 강조·자동완성. 없으면 path로 고른다. */ language?: Extension; onChange: (text: string) => void; onSave: () => void; onQuote?: (q: { from: number; to: number; text: string }) => void; /** ⌘Enter. 있을 때만 받는다. */ onRun?: () => void; /** 선택이나 커서가 바뀌었다. */ onSelect?: (s: { from: number; to: number; head: number }) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const editable = useRef(new Compartment());
@@ -84,9 +87,9 @@ export function CodeEditor({ path, value, readOnly, vimMode = false, language, o
 
   useEffect(() => {
     let alive = true;
-    void (language ? languageNamed(language) : languageFor(path))?.load().then((support) => {
-      if (alive) view.current?.dispatch({ effects: lang.current.reconfigure(support) });
-    });
+    const set = (support: Extension) => alive && view.current?.dispatch({ effects: lang.current.reconfigure(support) });
+    if (language) set(language);
+    else void languageFor(path)?.load().then(set);
     return () => void (alive = false);
   }, [language]);
 

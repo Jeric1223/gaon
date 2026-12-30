@@ -66,6 +66,7 @@ export async function dbCheck(run: Run): Promise<void> {
   await page.waitFor(`${inDialog("이름")} && ${still}`, "새 접속 창");
   await fill(page, "이름", "시험 DB");
   await fill(page, "사용자", "root");
+  await fill(page, "데이터베이스 (선택)", "app");
   await fill(page, "비밀번호", PASSWORD);
   await page.click(button(dialog, "연결 테스트"), "연결 테스트");
   await page.waitFor(`${dialog}.textContent.includes('연결했습니다. 8.0-fake')`, "연결 테스트 결과");
@@ -109,6 +110,21 @@ export async function dbCheck(run: Run): Promise<void> {
   await runSql(page, "SELECT id DESC", `${completions} && getComputedStyle(${completions}).color !== getComputedStyle(${completions}).backgroundColor`);
   await page.waitFor(`${status}?.includes('2행') && !${completions}`, "자동완성 목록이 닫힘");
   expect(true, "자동완성 목록이 떠 있어도 ⌘↵로 실행하고 목록을 닫음");
+
+  await page.click(`${tab}.querySelector('.cm-content')`, "SQL 편집기");
+  await key(page, "a", "KeyA", 65, META);
+  for (const c of "SELECT * FROM ") await page.type(c);
+  const offered = `[...document.querySelectorAll('.cm-tooltip-autocomplete li')].map((l) => l.textContent.replace(/[^\\w]/g, ""))`;
+  await page.waitFor(`${offered}.includes("people") && ${offered}.includes("people_v") && !${offered}.includes("SELECT")`, "FROM 뒤의 테이블 목록");
+  // 고르지 않은 줄도 읽혀야 한다: 글자와 바탕의 밝기 차이.
+  const contrast = await page.eval<number>(`(() => {
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const light = (color) => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const box = document.querySelector('.cm-tooltip-autocomplete');
+    return Math.abs(light(getComputedStyle(box.querySelector('li:not([aria-selected])')).color) - light(getComputedStyle(box).backgroundColor));
+  })()`);
+  expect(contrast > 100, `FROM 뒤에 테이블 이름이 뜨고 글이 읽힘(밝기 차 ${Math.round(contrast)})`);
+  await key(page, "Escape", "Escape", 27);
 
   const before = await page.eval<number>(`${runs}.length`);
   await runSql(page, "DELETE FROM people");

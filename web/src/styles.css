@@ -832,7 +832,10 @@ main { position: relative; }
 .app-row:hover { background: var(--accent); }
 .app-row-name { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 4px 6px; border: 0; background: none; color: inherit; text-align: left; font-size: var(--text-caption); }
 .bookmarks-menu summary { cursor: pointer; list-style: none; }
-.bookmarks-profile { width: 100%; margin-bottom: 4px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: inherit; font-size: var(--text-caption); }
+.bookmarks-bar { display: flex; flex: none; align-items: center; gap: 2px; overflow-x: auto; padding: 2px 8px; border-bottom: 1px solid var(--border); scrollbar-width: none; }
+.bookmarks-item { display: flex; flex: none; max-width: 160px; align-items: center; gap: 6px; padding: 3px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font-size: var(--text-caption); white-space: nowrap; }
+.bookmarks-item:hover { background: var(--accent); }
+.bookmarks-profile { flex: none; max-width: 110px; margin-right: 4px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: inherit; font-size: var(--text-caption); }
 .bookmarks-menu .app-row-name { width: 100%; }
 .app-menu-head { margin: 8px 6px 2px; font-size: var(--text-caption); color: var(--muted-foreground); }
 /* 앱 화면은 탭 자리 위에 겹친다. 칸 경계선(4)보다 아래여야 경계를 잡을 수 있다. */

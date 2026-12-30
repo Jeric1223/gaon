@@ -10,7 +10,7 @@ import { HandoffDialog } from "./HandoffDialog";
 import { useHandoff } from "../handoff";
 import { usePanes } from "../panes/store";
 import { activeWorkspaceView, useStore } from "../store";
-import { BookmarksButton } from "./BookmarksButton";
+import { BookmarksBar } from "./BookmarksBar";
 import { allApps, openPreloads, useAppList } from "../appList";
 import { appUrl, openInWeb, useWebApps, type AppDef } from "../webApps";
 
@@ -233,7 +233,6 @@ function AppView({ app, shown }: { app: AppDef; shown: boolean }) {
         <Button variant="ghost" size="icon-sm" tooltip="뒤로" aria-label="뒤로" disabled={!nav.back} onClick={() => view.current?.goBack()}><ArrowLeft size={14} /></Button>
         <Button variant="ghost" size="icon-sm" tooltip="앞으로" aria-label="앞으로" disabled={!nav.forward} onClick={() => view.current?.goForward()}><ArrowRight size={14} /></Button>
         <Button variant="ghost" size="icon-sm" tooltip="새로 고침" aria-label="새로 고침" disabled={!first} onClick={() => (failure ? retry() : view.current?.reload())}><RotateCw size={14} /></Button>
-        {app.id === "web" && window.gaon?.chromeBookmarks && <BookmarksButton />}
         {app.id === "web" ? (
           <form
             className="flex min-w-0 flex-1"
@@ -276,6 +275,7 @@ function AppView({ app, shown }: { app: AppDef; shown: boolean }) {
           {isPicking ? "취소 (Esc)" : "AI에게 맡기기"}
         </Button>
       </div>
+      {app.id === "web" && <BookmarksBar shown={shown} />}
       {(isPicking || notice) && <p className="web-pane-note" role="status">{isPicking ? "페이지에서 맡길 요소를 누르세요. Esc로 취소합니다. 글은 드래그한 뒤 오른쪽 클릭으로도 맡길 수 있습니다." : notice}</p>}
       {asking && (
         <form

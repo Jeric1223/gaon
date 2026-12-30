@@ -3,6 +3,7 @@ import { useState } from "react";
 export type ThemePref = "light" | "dark" | "system";
 
 const KEY = "gaon.theme";
+const GRADIENT_KEY = "gaon.gradient";
 const DARK = "(prefers-color-scheme: dark)";
 
 export function resolveTheme(pref: ThemePref, systemDark: boolean): "light" | "dark" {
@@ -26,9 +27,24 @@ function apply(pref: ThemePref) {
   document.documentElement.dataset.theme = resolveTheme(pref, matchMedia(DARK).matches);
 }
 
+function loadGradient(): boolean {
+  try {
+    return localStorage.getItem(GRADIENT_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
+
+/** styles.css의 --frame-fill이 이 속성을 본다. */
+function applyGradient(on: boolean) {
+  if (on) document.documentElement.dataset.gradient = "on";
+  else delete document.documentElement.dataset.gradient;
+}
+
 /** 앱 시작 때 한 번. 저장된 선택을 적용하고, "시스템"이면 운영체제 설정이 바뀔 때 따라간다. */
 export function startTheme() {
   apply(loadThemePref());
+  applyGradient(loadGradient());
   matchMedia(DARK).addEventListener("change", () => apply(loadThemePref()));
 }
 
@@ -44,4 +60,18 @@ export function useThemePref(): [ThemePref, (p: ThemePref) => void] {
     setPref(p);
   };
   return [pref, set];
+}
+
+export function useGradientPref(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(loadGradient);
+  const set = (next: boolean) => {
+    try {
+      localStorage.setItem(GRADIENT_KEY, next ? "on" : "off");
+    } catch {
+      // 저장하지 못하면 이번 실행 동안만 적용된다.
+    }
+    applyGradient(next);
+    setOn(next);
+  };
+  return [on, set];
 }

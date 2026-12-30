@@ -20,6 +20,8 @@ test("깨진 저장값은 가온 기본으로 연다", () => {
     { seed: { h: 999, c: 0.1 } },
     { seed: { h: "1;}body{", c: 0.1 } },
     { strength: "max" },
+    { hue2: 360 },
+    { hue2: "1;}body{" },
     { name: "" },
   ];
   for (const patch of bad) expect(parseMyThemes(JSON.stringify({ active: "t1", themes: [{ ...good, ...patch }] }))).toEqual({ active: null, themes: [] });
@@ -42,6 +44,8 @@ test("첫 화면 스크립트는 만든 CSS만 입힌다", () => {
   for (const strength of STRENGTHS) for (const seed of [{ h: 0, c: 0 }, { h: 90, c: 0.19 }, { h: 359, c: 0.04 }]) {
     const css = themeCss(seed, strength);
     expect(run(css)).toBe(css);
+    const two = themeCss(seed, strength, 200);
+    expect(run(two)).toBe(two);
   }
   const css = themeCss({ h: 1, c: 0.1 }, "normal");
   for (const bad of [null, "", "body{display:none}", `${css}body{display:none}`, css.replace("--hue:1;", "--hue:url(x);")]) expect(run(bad)).toBeUndefined();

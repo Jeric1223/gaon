@@ -55,7 +55,11 @@
   /* 색상각과 바탕에 물드는 정도. 내 테마(mytheme/)가 이 둘과 --gaon만 덮어쓴다. */
   --hue: 262;
   --tint: 1;
+  /* 배경 그라데이션(설정 > 화면). 틀 아래쪽이 --hue2 색으로 살짝 넘어간다. 밝기는 --frame과 같아 글자 대비가 유지된다. */
+  --hue2: calc(var(--hue) + 60);
+  --frame-fill: var(--frame);
   --gaon: oklch(0.5 0.15 var(--hue)); --gaon-foreground: #fff; --frame: oklch(0.952 calc(0.011 * var(--tint)) var(--hue));
+  --frame-glow: oklch(0.952 calc(0.032 * min(var(--tint), 1.4)) var(--hue2));
   --background: #fff; --foreground: oklch(0.2 calc(0.014 * var(--tint)) var(--hue)); --card: #fff; --primary: oklch(0.22 calc(0.014 * var(--tint)) var(--hue)); --primary-foreground: #fafafa;
   --secondary: oklch(0.966 calc(0.005 * var(--tint)) var(--hue)); --muted: oklch(0.966 calc(0.005 * var(--tint)) var(--hue)); --accent: oklch(0.95 calc(0.008 * var(--tint)) var(--hue)); --muted-foreground: oklch(0.5 calc(0.016 * var(--tint)) var(--hue));
   --border: oklch(0.915 calc(0.008 * var(--tint)) var(--hue)); --input: oklch(0.89 calc(0.01 * var(--tint)) var(--hue)); --ring: color-mix(in oklab, var(--gaon) 75%, transparent); --overlay: rgb(10 14 30 / .4); --overlay-strong: rgb(10 14 30 / .6);
@@ -84,6 +88,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --gaon: oklch(0.74 0.12 var(--hue)); --gaon-foreground: oklch(0.18 0.04 var(--hue)); --frame: oklch(0.15 calc(0.008 * var(--tint)) var(--hue));
+  --frame-glow: oklch(0.15 calc(0.035 * min(var(--tint), 1.4)) var(--hue2));
   --background: oklch(0.19 calc(0.008 * var(--tint)) var(--hue)); --foreground: oklch(0.95 calc(0.004 * var(--tint)) var(--hue)); --card: oklch(0.225 calc(0.009 * var(--tint)) var(--hue)); --primary: oklch(0.92 calc(0.006 * var(--tint)) var(--hue)); --primary-foreground: oklch(0.2 calc(0.01 * var(--tint)) var(--hue));
   --secondary: oklch(0.25 calc(0.009 * var(--tint)) var(--hue)); --muted: oklch(0.25 calc(0.009 * var(--tint)) var(--hue)); --accent: oklch(0.3 calc(0.011 * var(--tint)) var(--hue)); --muted-foreground: oklch(0.72 calc(0.012 * var(--tint)) var(--hue));
   --border: rgb(255 255 255 / .08); --input: rgb(255 255 255 / .15); --overlay: rgb(0 0 0 / .6); --overlay-strong: rgb(0 0 0 / .8);
@@ -100,6 +105,7 @@
   --floating-surface: var(--popover); --dialog-surface: var(--card);
   --status-warning: #eab308; --status-warning-text: var(--status-warning);
 }
+:root[data-gradient="on"] { --frame-fill: linear-gradient(170deg, var(--frame) 25%, var(--frame-glow)); }
 ::selection { background: color-mix(in oklab, var(--gaon) 28%, transparent); }
 /* 라디오·체크박스·범위 같은 브라우저 기본 조작도 가온 색으로. */
 :root { accent-color: var(--gaon); }
@@ -120,7 +126,7 @@ input:where(:not([data-slot])), textarea:where(:not([data-slot])) { font: inheri
 input:where(:not([data-slot])):focus-visible, textarea:where(:not([data-slot])):focus-visible, button:where(:not([data-slot])):focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 /* 앱 틀: 레일·사이드바는 물든 바깥 틀(--frame) 위에 테두리 없이 놓이고, 작업 영역(main)과 오른쪽 패널은 둥근 패널로 뜬다. */
-.shell { display: grid; grid-template-columns: 48px var(--side-w, 232px) 1fr; grid-template-rows: minmax(0, 1fr) 24px; height: 100vh; background: var(--frame); }
+.shell { display: grid; grid-template-columns: 48px var(--side-w, 232px) 1fr; grid-template-rows: minmax(0, 1fr) 24px; height: 100vh; background: var(--frame-fill); }
 /* 상태 표시줄: 틀 위에 얹는 한 줄. 모든 열을 가로지른다. */
 .status-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 2px; padding: 0 8px; font-size: var(--text-caption); color: var(--muted-foreground); font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; white-space: nowrap; }
 .status-item { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border-radius: var(--r-xs); background: none; color: inherit; font: inherit; border: 0; text-decoration: none; }

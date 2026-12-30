@@ -59,7 +59,7 @@
   --hue2: calc(var(--hue) + 60);
   --frame-fill: var(--frame);
   --gaon: oklch(0.5 0.15 var(--hue)); --gaon-foreground: #fff; --frame: oklch(0.952 calc(0.011 * var(--tint)) var(--hue));
-  --frame-glow: oklch(0.952 calc(0.032 * min(var(--tint), 1.4)) var(--hue2));
+  --frame-glow: oklch(0.952 calc(0.044 * min(var(--tint), 1.4)) var(--hue2));
   --background: #fff; --foreground: oklch(0.2 calc(0.014 * var(--tint)) var(--hue)); --card: #fff; --primary: oklch(0.22 calc(0.014 * var(--tint)) var(--hue)); --primary-foreground: #fafafa;
   --secondary: oklch(0.966 calc(0.005 * var(--tint)) var(--hue)); --muted: oklch(0.966 calc(0.005 * var(--tint)) var(--hue)); --accent: oklch(0.95 calc(0.008 * var(--tint)) var(--hue)); --muted-foreground: oklch(0.5 calc(0.016 * var(--tint)) var(--hue));
   --border: oklch(0.915 calc(0.008 * var(--tint)) var(--hue)); --input: oklch(0.89 calc(0.01 * var(--tint)) var(--hue)); --ring: color-mix(in oklab, var(--gaon) 75%, transparent); --overlay: rgb(10 14 30 / .4); --overlay-strong: rgb(10 14 30 / .6);
@@ -88,7 +88,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --gaon: oklch(0.74 0.12 var(--hue)); --gaon-foreground: oklch(0.18 0.04 var(--hue)); --frame: oklch(0.15 calc(0.008 * var(--tint)) var(--hue));
-  --frame-glow: oklch(0.27 calc(0.08 * min(var(--tint), 1.4)) var(--hue2));
+  --frame-glow: oklch(0.29 calc(0.13 * min(var(--tint), 1.4)) var(--hue2));
   --background: oklch(0.19 calc(0.008 * var(--tint)) var(--hue)); --foreground: oklch(0.95 calc(0.004 * var(--tint)) var(--hue)); --card: oklch(0.225 calc(0.009 * var(--tint)) var(--hue)); --primary: oklch(0.92 calc(0.006 * var(--tint)) var(--hue)); --primary-foreground: oklch(0.2 calc(0.01 * var(--tint)) var(--hue));
   --secondary: oklch(0.25 calc(0.009 * var(--tint)) var(--hue)); --muted: oklch(0.25 calc(0.009 * var(--tint)) var(--hue)); --accent: oklch(0.3 calc(0.011 * var(--tint)) var(--hue)); --muted-foreground: oklch(0.72 calc(0.012 * var(--tint)) var(--hue));
   --border: rgb(255 255 255 / .08); --input: rgb(255 255 255 / .15); --overlay: rgb(0 0 0 / .6); --overlay-strong: rgb(0 0 0 / .8);
@@ -105,7 +105,7 @@
   --floating-surface: var(--popover); --dialog-surface: var(--card);
   --status-warning: #eab308; --status-warning-text: var(--status-warning);
 }
-:root[data-gradient="on"] { --frame-fill: linear-gradient(170deg, var(--frame) 25%, var(--frame-glow)); }
+:root[data-gradient="on"] { --frame-fill: linear-gradient(170deg, var(--frame) 25%, color-mix(in oklab, var(--frame-glow) var(--glow-mix, 80%), var(--frame))); }
 ::selection { background: color-mix(in oklab, var(--gaon) 28%, transparent); }
 /* 라디오·체크박스·범위 같은 브라우저 기본 조작도 가온 색으로. */
 :root { accent-color: var(--gaon); }

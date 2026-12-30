@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseThemePref, resolveTheme } from "./theme";
+import { GRADIENT_AMOUNT, parseGradientAmount, parseThemePref, resolveTheme } from "./theme";
 
 describe("resolveTheme", () => {
   test("직접 고른 값은 시스템 설정과 상관없이 그대로", () => {
@@ -22,4 +22,11 @@ describe("parseThemePref", () => {
     expect(parseThemePref(null)).toBe("system");
     expect(parseThemePref("blue")).toBe("system");
   });
+});
+
+test("그라데이션 진하기는 범위 안의 값만 쓴다", () => {
+  expect(parseGradientAmount("35")).toBe(35);
+  expect(parseGradientAmount("999")).toBe(GRADIENT_AMOUNT.max);
+  expect(parseGradientAmount("0")).toBe(GRADIENT_AMOUNT.min);
+  for (const bad of [null, "abc", "50%;}body{"]) expect(parseGradientAmount(bad)).toBe(GRADIENT_AMOUNT.initial);
 });

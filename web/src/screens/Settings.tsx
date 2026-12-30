@@ -8,7 +8,7 @@ import { cn } from "@/lib/class-names";
 import type { PackManifest } from "../../../shared/pack";
 import type { BotPlatform, BotStatus, PermissionMode, PhoneDevice, ScopedSkill } from "../../../shared/protocol";
 import { safeHttpsUrl } from "../safeUrl";
-import { type ThemePref, useGradientPref, useThemePref } from "../theme";
+import { GRADIENT_AMOUNT, type ThemePref, useGradientAmount, useGradientPref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
 import { ruleTarget } from "../rules";
 import { useDb } from "../db/store";
@@ -301,6 +301,7 @@ function DatabaseSection() {
 function AppearanceSection() {
   const [pref, setPref] = useThemePref();
   const [gradient, setGradient] = useGradientPref();
+  const [amount, setAmount] = useGradientAmount();
   const { vimMode, setVimMode, chatIcon, setChatIcon, chatIconSize, setChatIconSize, chatIconOpacity, setChatIconOpacity } = useShellUi();
   return (
     <Section title="화면" description="앱의 밝기를 고릅니다. 시스템을 고르면 macOS 설정을 따라 바뀝니다.">
@@ -334,6 +335,7 @@ function AppearanceSection() {
           description="바깥 틀에 다른 색이 옅게 번집니다. 내 테마를 쓰면 이미지의 두 번째 대표색이 쓰입니다."
           control={<Switch checked={gradient} onCheckedChange={setGradient} aria-label="배경 그라데이션" />}
         />
+        {gradient && <Row label="그라데이션 진하기" control={<Range label="그라데이션 진하기" slot="gradient-amount" range={GRADIENT_AMOUNT} value={amount} unit="%" onChange={setAmount} />} />}
       </Group>
       <Group title="내 테마">
         <MyThemeSettings />

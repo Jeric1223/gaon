@@ -170,6 +170,11 @@ export async function themeCheck(run: Run): Promise<void> {
   await page.reload();
   await page.waitFor(composer(0), "그라데이션 켠 뒤 입력창", 20_000);
   expect(await page.eval<boolean>(`${frameImage}.startsWith('linear-gradient')`), "새로고침 뒤에도 그라데이션");
+  const before = await page.eval<string>(frameImage);
+  await openAppearance(page);
+  await page.eval(`(() => { const r = document.querySelector('[data-slot="gradient-amount"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(r, '100'); r.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await closeSettings(page);
+  expect((await page.eval<string>(frameImage)) !== before, "진하기 바를 움직이면 틀 색이 바뀜");
   await openAppearance(page);
   await page.click(toggle, "배경 그라데이션 끄기");
   await closeSettings(page);

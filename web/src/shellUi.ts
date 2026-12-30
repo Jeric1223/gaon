@@ -12,7 +12,7 @@ export const CHAT_ICON_OPACITY = { min: 5, default: 10, max: 40, step: 5 } as co
 
 type ShellUi = {
   /** 오른쪽 패널은 하나만 연다. 설정에 다녀와도(Layout이 다시 그려져도) 그대로 둔다. */
-  panel: "git" | "files" | null;
+  panel: "git" | "files" | "inbox" | null;
   /** 사이드바(워크스페이스 목록)를 접었는지. ⌘B. 다음 실행에도 유지한다. */
   sidebarHidden: boolean;
   /** 사이드바 폭(px). 오른쪽 가장자리를 끌어 바꾼다. 다음 실행에도 유지한다. */
@@ -34,7 +34,7 @@ type ShellUi = {
   setNewItem(item: "browser" | "markdown" | null): void;
   /** "새 빠른 명령" 창. 저장하지 않는다. */
   quickAdd: boolean;
-  setPanel(panel: "git" | "files" | null): void;
+  setPanel(panel: "git" | "files" | "inbox" | null): void;
   toggleSidebar(): void;
   setSidebarWidth(width: number): void;
   setVimMode(on: boolean): void;

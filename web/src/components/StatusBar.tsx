@@ -1,16 +1,18 @@
 import { useEffect } from "react";
-import { Cpu, FileDiff, GitBranch, GitFork, Radio } from "lucide-react";
+import { Cpu, FileDiff, GitBranch, GitFork, Inbox, Radio } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "@/lib/class-names";
 import { useStore } from "../store";
 import { useShellUi } from "../shellUi";
 import { statusItems } from "../statusBar";
+import { inboxItems } from "../inbox";
 
 /** 앱 맨 아래 한 줄: 연결·가지·변경·포트, 오른쪽에 앱 CPU·메모리. */
 export function StatusBar() {
   const it = useStore(useShallow(statusItems));
   const loadStats = useStore((s) => s.loadStats);
   const setPanel = useShellUi((s) => s.setPanel);
+  const asking = useStore((s) => inboxItems(s).length);
 
   // 창이 보일 때만 5초마다 묻는다. ps 한 번이라 가볍다.
   useEffect(() => {
@@ -27,6 +29,12 @@ export function StatusBar() {
         <span className={cn("dot", it.connected && "on")} aria-hidden />
         {it.connected ? "연결됨" : "서버에 연결 중…"}
       </span>
+      {asking > 0 && (
+        <button data-slot="status-inbox" className="status-item" title="답할 것 모아 보기 (⇧⌘J)" onClick={() => setPanel("inbox")}>
+          <Inbox aria-hidden />
+          답할 것 {asking}
+        </button>
+      )}
       {it.branch && (
         <button data-slot="status-item" className="status-item" title="Git 변경 패널 열기" onClick={() => setPanel("git")}>
           <GitBranch aria-hidden />

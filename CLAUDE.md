@@ -21,7 +21,7 @@ Claude Code 위에서 도는 macOS 에이전트 작업 환경. 쓰는 법·안�
 - `bun run test:fast` 전체 테스트(6개씩 동시에, 1분 안팎). 커밋 전에 한 번 돌린다. 차례로 도는 `bun test`는 몇 분 걸린다
 - `bun run smoke` 임시 HOME·가짜 하네스로 화면까지 점검(Chrome 필요, 60초 안)
 - `bun run perf` 메시지 2,000개 채팅의 입력·스트리밍 시간 측정(`--profile`로 원인 확인)
-- `bun run check:ui [pane outside scroll waiting modes relay rules logs render rewind ship setup squad inspect split guard webpane chief notice phone goal wtmenu addmenu panezoom groupdrag permdefault goaldismiss find reopen wsorder theme dock webapps tools db usermcp skillscope]` 오류 화면·스크롤 같은 화면 동작 점검(3개씩 동시에, 실패하면 혼자 한 번 더). 합계에 `재시도로 통과`가 자주 나오는 점검은 원인을 찾는다. 화면을 고치면 그 화면의 이름만 주고 돌린다
+- `bun run check:ui [pane outside scroll waiting modes relay rules logs render rewind ship setup squad inspect split guard webpane chief notice phone goal wtmenu addmenu panezoom groupdrag permdefault goaldismiss find reopen wsorder theme dock webapps tools db usermcp skillscope inbox]` 오류 화면·스크롤 같은 화면 동작 점검(3개씩 동시에, 실패하면 혼자 한 번 더). 합계에 `재시도로 통과`가 자주 나오는 점검은 원인을 찾는다. 화면을 고치면 그 화면의 이름만 주고 돌린다
 
 터미널(node-pty)은 bun에서 동작하지 않는다. 서버는 node(tsx)·Electron에서만 돌리고,
 터미널 테스트는 `server/terminal/pipePty.ts`를 쓴다.

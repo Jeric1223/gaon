@@ -37,6 +37,8 @@ export interface Permission {
   input?: unknown;
   /** 이어달리기의 단계가 물었으면 그 단계 이름. */
   stage?: string;
+  /** 화면이 받은 순서(시각, ms). "답할 것"이 오래된 순으로 세운다. */
+  at: number;
 }
 export interface ChatMessage {
   role: "user" | "assistant" | "tool";
@@ -189,6 +191,8 @@ export interface State {
   revealed: number;
   /** chatKey → 그 채팅의 가장 최근 목표. */
   goals: Record<string, Goal>;
+  /** 답을 기다리는 목표(goalId)의 질문과 처음 본 순서. */
+  goalAsked: Record<string, { question: string; at: number }>;
   /** 워크스페이스별 목표 전체(지난 것 포함). */
   goalHistory: Record<string, Goal[]>;
   /** 워크스페이스별 분업(지난 것 포함). */
@@ -479,6 +483,20 @@ function goalChanges(s: State, m: Extract<ServerMsg, { type: "goal.update" | "go
   });
 }
 
+let lastArrival = 0;
+/** 받은 순서대로 늘 커지는 시각. 같은 ms에 온 것도 뒤에 붙는다. */
+const arrival = () => (lastArrival = Math.max(Date.now(), lastArrival + 1));
+
+/** 질문이 그대로면 처음 본 순서를 지키고, 새 질문이면 끝에 붙인다. */
+function withAsked(asked: State["goalAsked"], list: Goal[]): State["goalAsked"] {
+  const next = { ...asked };
+  for (const g of list) {
+    if (g.status !== "waiting-user" || !g.question) delete next[g.id];
+    else if (next[g.id]?.question !== g.question) next[g.id] = { question: g.question, at: arrival() };
+  }
+  return next;
+}
+
 /** 채팅마다 가장 나중에 만든 목표만 둔다. 늦게 온 옛 목표의 알림이 새 목표를 덮지 않는다. */
 function withGoals(s: State, list: Goal[]): State {
   const goals = { ...s.goals };
@@ -492,7 +510,7 @@ function withGoals(s: State, list: Goal[]): State {
     const before = goalHistory[g.workspaceId] ?? [];
     goalHistory[g.workspaceId] = before.some((x) => x.id === g.id) ? before.map((x) => (x.id === g.id ? g : x)) : [...before, g];
   }
-  return { ...s, goals, goalHistory };
+  return { ...s, goals, goalHistory, goalAsked: withAsked(s.goalAsked, list) };
 }
 
 export const initialState = (): State => ({
@@ -502,6 +520,7 @@ export const initialState = (): State => ({
   relayView: {},
   goalRules: null,
   goals: {},
+  goalAsked: {},
   goalHistory: {},
   squads: {},
   squadCompare: {},
@@ -1080,7 +1099,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       }));
     case "permission.request": {
       const { id, tool, server, input, stage } = m;
-      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, pendingPermissions: [...c.pendingPermissions, { id, tool, server, input, ...(stage ? { stage } : {}) }] }));
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, pendingPermissions: [...c.pendingPermissions, { id, tool, server, input, at: arrival(), ...(stage ? { stage } : {}) }] }));
     }
     case "error":
       return { ...s, notice: { kind: "failed", message: m.message } };

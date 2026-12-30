@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, session, shell, Tray, webContents, nativeImage } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, session, shell, Tray, webContents, nativeImage, Notification } from "electron";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import { installErrorLog } from "../server/log";
@@ -13,6 +13,7 @@ import { APPS_PARTITION } from "../shared/webApps";
 import { registerPageLog } from "./pageLog";
 import { fitPng } from "./capture";
 import { registerDockIcon } from "./dockIcon";
+import { forwardChatNotifications } from "./chatNotify";
 import { createPickFiles } from "./pickFiles";
 import { LOCAL_PARTITION } from "./navigation";
 import { appWebPreferences, guardWebviews } from "./webviewGuard";
@@ -116,6 +117,24 @@ async function createWindow() {
     setIcon: (image) => app.dock?.setIcon(image),
   });
   guardWebviews({ app, win, session, openExternal: (url) => shell.openExternal(url) });
+  // 구글 챗 알림. 화면을 만들기 전에 걸어야 처음 뜨는 서비스 워커도 잡는다.
+  // 누를 때까지 객체를 들고 있지 않으면 클릭이 사라진다.
+  const chatAlerts = new Set<Electron.Notification>();
+  forwardChatNotifications({
+    app,
+    session: session.fromPartition(APPS_PARTITION),
+    preload: path.join(import.meta.dirname, "chatPreload.cjs"),
+    show: (title, body) => {
+      const n = new Notification({ title, body });
+      chatAlerts.add(n);
+      n.on("click", () => {
+        chatAlerts.delete(n);
+        showWindow(win);
+      });
+      n.on("close", () => chatAlerts.delete(n));
+      n.show();
+    },
+  });
   // 브라우저 칸의 "요소 고르기". 이 창의 브라우저 칸 webview만 읽는다.
   registerInspect(ipcMain, { host: () => win.webContents, localSession: () => session.fromPartition(LOCAL_PARTITION), fromId: (id) => webContents.fromId(id), fit: fitPng(nativeImage), files: createPickFiles(path.join(app.getPath("home"), BRAND.settingsDir, "tmp", "inspect")) });
   // 업무 앱 화면의 "AI에게 맡기기". 사용자가 고른 요소·글만 이 창에 보낸다. guardWebviews 뒤에 건다(web-contents-created).

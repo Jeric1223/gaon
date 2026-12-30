@@ -3,6 +3,7 @@
 const builds = [
   { entrypoints: ["desktop/main.ts"], format: "esm" as const, naming: "[name].js" },
   { entrypoints: ["desktop/preload.ts"], format: "cjs" as const, naming: "[name].cjs" },
+  { entrypoints: ["desktop/chatPreload.ts"], format: "cjs" as const, naming: "[name].cjs" },
 ];
 for (const b of builds) {
   const r = await Bun.build({ ...b, outdir: "dist/main", target: "node", external: ["electron", "node-pty"] });

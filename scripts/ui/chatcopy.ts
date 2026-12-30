@@ -46,6 +46,8 @@ export async function chatcopyCheck(run: Run): Promise<void> {
   await page.eval(`${composer(0)}.select()`);
   await page.type(" ");
   await drag(start, { x: box.r - 1, y: box.y });
+  // 복사는 손을 뗀 다음 박자에 한다. 끝난 뒤에 'keep'을 넣어야 덮이지 않는다.
+  await page.waitFor(ask, "누르기 전의 선택");
 
   await page.eval(`void (window.__copied = 'keep')`);
   const middle = { x: (box.l + box.r) / 2, y: box.y };

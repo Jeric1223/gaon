@@ -4,6 +4,7 @@ import { cn } from "@/lib/class-names";
 import type { DbConnection } from "../../../../shared/protocol";
 import { type Danger, dangerOf, splitSql, statementAt } from "../../../../shared/sql";
 import { toCsv } from "../../csv";
+import { sqlLanguage } from "../../db/complete";
 import { busyOf, type DbRun, tabOf, treeKey, useDb } from "../../db/store";
 import { useShellUi } from "../../shellUi";
 import { CodeEditor } from "../CodeEditor";
@@ -36,6 +37,8 @@ export function DatabaseTab({ tabId }: { tabId: string }) {
   const [ratio, setRatio] = useState(0.45);
   const body = useRef<HTMLDivElement>(null);
   const cursor = useRef({ from: 0, to: 0, head: 0 });
+  // 접속이 바뀔 때만 새로 만든다.
+  const language = useMemo(() => sqlLanguage(conn), [conn?.id, conn?.kind, conn?.database]);
   // 저장한 접속 목록만 읽는다. DB에는 붙지 않는다.
   useEffect(() => db.loadConnections(), []);
 
@@ -101,7 +104,7 @@ export function DatabaseTab({ tabId }: { tabId: string }) {
           <div className="db-editor" style={{ flexBasis: `${ratio * 100}%` }}>
             <CodeEditor
               path="SQL"
-              language={conn?.kind === "postgres" ? "PostgreSQL" : "MySQL"}
+              language={language}
               value={tab.sql}
               readOnly={false}
               vimMode={vimMode}

@@ -137,7 +137,8 @@ async function dbChatCheck(page: Page): Promise<void> {
   await page.click(composer(0), "입력창");
   await page.type("[[db]] 사람 목록");
   await key(page, "Enter", "Enter", 13);
-  await page.waitFor(`${chat}.length === 2 && ${chat}[0].textContent.includes('시험 DB · 2행')`, "DB 조회 줄", 20_000);
+  // "DB 탭에서 열기"는 도구 결과가 온 뒤에 생기므로 두 줄이 모두 끝나기를 기다린다.
+  await page.waitFor(`${chat}.length === 2 && ${chat}[0].textContent.includes('시험 DB · 2행') && !!${chat}[1].querySelector('[aria-label="끝남"]')`, "DB 조회 줄", 20_000);
   expect(await page.eval<boolean>(`${chat}[0].textContent.includes('SQL 보기') && !!${button(`${chat}[0]`, "DB 탭에서 열기")} && !!${button(`${chat}[1]`, "DB 탭에서 열기")}`), "조회 줄에 접속 이름·행 수·시간·SQL 보기·DB 탭에서 열기를 보임");
   const ran = await page.eval<number>(`${runs}.length`);
   await page.click(button(`${chat}[1]`, "DB 탭에서 열기"), "제안을 DB 탭에서 열기");

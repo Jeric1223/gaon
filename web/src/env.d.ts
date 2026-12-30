@@ -8,6 +8,8 @@ interface GaonBridge {
   /** Electron 데스크톱 앱이면 true. browser 위젯(webview)은 여기서만 열린다. */
   webview?: true;
   pickFolder(): Promise<string | null>;
+  /** 크롬 즐겨찾기(읽기 전용). */
+  chromeBookmarks?(): Promise<import("../../shared/bookmarks").BookmarkProfile[]>;
   inspectPick?(id: number, options?: { file?: boolean }): Promise<import("../../shared/inspect").PickReply>;
   inspectCancel?(id: number): void;
   handoffPick?(id: number): Promise<import("../../shared/handoff").HandoffReply>;

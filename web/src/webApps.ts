@@ -53,6 +53,8 @@ interface WebApps {
   slots: Partial<Record<AppId, HTMLElement>>;
   /** 탭이나 칸 경계를 끄는 중. */
   dragging: boolean;
+  /** 즐겨찾기를 볼 크롬 프로필. */
+  bookmarkProfile?: string;
   open(id: AppId): void;
   served(): void;
   go(id: AppId, url: string): void;
@@ -98,7 +100,7 @@ export const useWebApps = create<WebApps>()(
     {
       name: "gaon.webapps",
       storage: createJSONStorage(() => (typeof localStorage === "undefined" ? noStorage : localStorage)),
-      partialize: (s) => ({ urls: s.urls, projects: s.projects }),
+      partialize: (s) => ({ urls: s.urls, projects: s.projects, bookmarkProfile: s.bookmarkProfile }),
     },
   ),
 );

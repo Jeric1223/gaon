@@ -14,6 +14,7 @@ import { registerPageLog } from "./pageLog";
 import { fitPng } from "./capture";
 import { registerDockIcon } from "./dockIcon";
 import { forwardChatNotifications } from "./chatNotify";
+import { readChromeBookmarks } from "./bookmarks";
 import { createPickFiles } from "./pickFiles";
 import { LOCAL_PARTITION } from "./navigation";
 import { appWebPreferences, guardWebviews } from "./webviewGuard";
@@ -109,6 +110,7 @@ async function createWindow() {
   ipcMain.on("gaon:tray", (e, raw: unknown) => {
     if (e.sender === win.webContents) drawTray(raw);
   });
+  ipcMain.handle("gaon:bookmarks", (e) => (e.sender === win.webContents ? readChromeBookmarks(path.join(app.getPath("appData"), "Google", "Chrome")) : []));
   // "내 테마"의 Dock 아이콘. 앱을 끄면 Finder의 원래 아이콘이 다시 보인다.
   registerDockIcon(ipcMain, {
     host: () => win.webContents,

@@ -4,6 +4,14 @@ export type ThemePref = "light" | "dark" | "system";
 
 const KEY = "gaon.theme";
 const GRADIENT_KEY = "gaon.gradient";
+const AMOUNT_KEY = "gaon.gradient.amount";
+/** 배경 그라데이션 진하기(%). styles.css의 --frame-glow를 --frame과 섞는 비율이다. */
+export const GRADIENT_AMOUNT = { min: 10, max: 100, step: 5, initial: 80 };
+
+export function parseGradientAmount(raw: string | null): number {
+  const n = Number(raw ?? NaN);
+  return Number.isFinite(n) ? Math.min(GRADIENT_AMOUNT.max, Math.max(GRADIENT_AMOUNT.min, Math.round(n))) : GRADIENT_AMOUNT.initial;
+}
 const DARK = "(prefers-color-scheme: dark)";
 
 export function resolveTheme(pref: ThemePref, systemDark: boolean): "light" | "dark" {
@@ -41,10 +49,23 @@ function applyGradient(on: boolean) {
   else delete document.documentElement.dataset.gradient;
 }
 
+function loadAmount(): number {
+  try {
+    return parseGradientAmount(localStorage.getItem(AMOUNT_KEY));
+  } catch {
+    return GRADIENT_AMOUNT.initial;
+  }
+}
+
+function applyAmount(n: number) {
+  document.documentElement.style.setProperty("--glow-mix", `${n}%`);
+}
+
 /** 앱 시작 때 한 번. 저장된 선택을 적용하고, "시스템"이면 운영체제 설정이 바뀔 때 따라간다. */
 export function startTheme() {
   apply(loadThemePref());
   applyGradient(loadGradient());
+  applyAmount(loadAmount());
   matchMedia(DARK).addEventListener("change", () => apply(loadThemePref()));
 }
 
@@ -74,4 +95,18 @@ export function useGradientPref(): [boolean, (on: boolean) => void] {
     setOn(next);
   };
   return [on, set];
+}
+
+export function useGradientAmount(): [number, (n: number) => void] {
+  const [amount, setAmount] = useState(loadAmount);
+  const set = (n: number) => {
+    try {
+      localStorage.setItem(AMOUNT_KEY, String(n));
+    } catch {
+      // 저장하지 못하면 이번 실행 동안만 적용된다.
+    }
+    applyAmount(n);
+    setAmount(n);
+  };
+  return [amount, set];
 }

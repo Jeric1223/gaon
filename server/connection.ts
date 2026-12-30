@@ -47,7 +47,7 @@ import { discardDraft, draftDir, draftRel, parkDraft, pendingRel, placeTool, rea
 import { watchPack } from "./packs/watch";
 import { cronMatches } from "./skills/cron";
 import { listSkills, saveSkill, skillFingerprint, skillPrompt, type Skill } from "./skills/store";
-import type { SharedSkills } from "./skills/shared";
+import { LinkConfirm, type SharedSkills } from "./skills/shared";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -1063,17 +1063,29 @@ export class Connection {
         return;
       }
       case "skill.scopes":
+      case "skill.refresh":
       case "skill.move": {
         if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
         const shared = this.shared();
         const w = msg.workspaceId === undefined ? undefined : this.requireWorkspace(msg.workspaceId);
         // 일반 채팅 폴더는 프로젝트가 아니다.
         const ws = w && w.ws.dir !== this.chatDir() ? w.ws : undefined;
-        if (msg.type === "skill.move") {
-          if (!ws) throw new Error("프로젝트 워크스페이스에서만 옮길 수 있습니다");
-          await (msg.to === "shared" ? shared.share(ws, msg.name) : shared.unshare(ws, msg.name));
+        if (msg.type !== "skill.scopes") {
+          const links = msg.links ?? [];
+          if (!Array.isArray(links) || links.some((l) => typeof l !== "string")) throw new Error("잘못된 링크 목록입니다");
+          try {
+            if (msg.type === "skill.refresh") await shared.refresh(msg.name, links);
+            else {
+              if (!ws) throw new Error("프로젝트 워크스페이스에서만 옮길 수 있습니다");
+              await (msg.to === "shared" ? shared.share(ws, msg.name, links) : shared.unshare(ws, msg.name));
+            }
+          } catch (e) {
+            if (!(e instanceof LinkConfirm)) throw e;
+            this.send({ type: "skill.links", name: msg.name, action: msg.type === "skill.refresh" ? "refresh" : "move", links: e.links });
+            return;
+          }
         }
-        const brief = (list: Skill[]) => list.map(({ name, description }) => ({ name, description }));
+        const brief = (list: (Skill & { linked?: boolean; changed?: boolean })[]) => list.map(({ name, description, linked, changed }) => ({ name, description, ...(linked ? { linked, changed: !!changed } : {}) }));
         this.send({ type: "skills.scopes", shared: brief(await shared.list()), project: ws ? brief(await listSkills(ws)) : [] });
         return;
       }

@@ -419,7 +419,9 @@ export type ClientMsg =
   /** 설정 > 스킬: 모든 곳의 스킬과 이 워크스페이스의 스킬. 응답은 skills.scopes. */
   | { type: "skill.scopes"; workspaceId?: string }
   /** 스킬을 모든 곳(shared)이나 이 워크스페이스(project)로 옮긴다. 응답은 skills.scopes. */
-  | { type: "skill.move"; workspaceId: string; name: string; to: "shared" | "project" }
+  | { type: "skill.move"; workspaceId: string; name: string; to: "shared" | "project"; links?: string[] }
+  /** 링크에서 복사해 올린 스킬을 원본 내용으로 다시 가져온다. 응답은 skills.scopes. */
+  | { type: "skill.refresh"; workspaceId?: string; name: string; links?: string[] }
   /** 디스크에 있는 스킬의 지금 내용을 예약 실행해도 된다고 승인한다fingerprint는 사용자가 본 내용의 skillFingerprint이며 디스크 내용과 다르면 거부한다(앱에서 저장한 스킬은 저장할 때 이미 승인된다). */
   | { type: "skill.approve"; name: string; fingerprint: string; workspaceId?: string }
   | { type: "pack.write"; draft: PackManifest; confirmed: PackConfirmation }
@@ -744,6 +746,8 @@ export type ServerMsg =
   | { type: "maker.suggest"; skill?: SkillDraft; pack?: PackManifest }
   | { type: "skill.saved"; name: string }
   | { type: "skills.scopes"; shared: ScopedSkill[]; project: ScopedSkill[] }
+  /** 링크가 든 스킬이라 원본 경로를 확인받아야 한다. 확인하면 같은 요청을 links와 함께 다시 보낸다. */
+  | { type: "skill.links"; name: string; action: "move" | "refresh"; links: string[] }
   | { type: "pack.written"; id: string }
   /** worktree: worktree에서 연 채팅이면 그 폴더와 가지. */
   /** fresh: 이어 열려던 터미널 세션에 대화가 없어 새 세션으로 열었다(가지고 있던 세션 id는 버린다). */
@@ -1061,4 +1065,4 @@ export interface Accounts {
 /** 사용자가 Claude Code에 등록한 MCP 서버. 설정(주소·명령·환경 변수)은 보내지 않는다. */
 export type UserMcpServer = { name: string; on: boolean };
 
-export type ScopedSkill = { name: string; description: string };
+export type ScopedSkill = { name: string; description: string; linked?: boolean; changed?: boolean };

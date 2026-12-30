@@ -1,5 +1,5 @@
 import { CHIEF_MODELS, type ChiefModel } from "../../../shared/protocol";
-import { useState, type ReactNode, useEffect } from "react";
+import { Fragment, useState, type ReactNode, useEffect } from "react";
 import { ArrowLeft, Bot, Briefcase, CircleCheck, Database, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Plug, Wand2, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -247,12 +247,34 @@ function SkillsSection() {
   const connected = useStore((s) => s.connected);
   const workspace = useStore((s) => s.activeWorkspace);
   useEffect(() => useStore.getState().loadSkillScopes(), [connected, workspace]);
+  const pending = useStore((s) => s.skillLinks);
   const rows = (list: ScopedSkill[], to: "shared" | "project", action: string) =>
     list.map((s) => (
-      <Row key={s.name} label={s.name} description={s.description} control={<Button size="sm" variant="outline" aria-label={`${s.name} ${action}`} onClick={() => useStore.getState().moveSkill(s.name, to)}>{action}</Button>} />
+      <Fragment key={s.name}>
+        <Row
+          label={s.name}
+          description={s.changed ? `원본이 바뀌었습니다. ${s.description}` : s.description}
+          control={
+            <span className="flex gap-2">
+              {s.changed && <Button size="sm" aria-label={`${s.name} 다시 가져오기`} onClick={() => useStore.getState().refreshSkill(s.name)}>다시 가져오기</Button>}
+              <Button size="sm" variant="outline" aria-label={`${s.name} ${action}`} onClick={() => useStore.getState().moveSkill(s.name, to)}>{action}</Button>
+            </span>
+          }
+        />
+        {pending?.name === s.name && (
+          <div data-slot="skill-links" role="alert" className="space-y-2 py-3 text-xs">
+            <p>링크가 든 스킬입니다. 아래 원본의 내용을 복사해 모든 곳에서 씁니다. 원본은 그대로 둡니다.</p>
+            <ul className="font-mono break-all text-muted-foreground">{pending.links.map((l) => <li key={l}>{l}</li>)}</ul>
+            <div className="flex gap-2">
+              <Button size="sm" onClick={() => (pending.action === "refresh" ? useStore.getState().refreshSkill(s.name, pending.links) : useStore.getState().moveSkill(s.name, "shared", pending.links))}>복사해서 쓰기</Button>
+              <Button size="sm" variant="ghost" onClick={() => useStore.getState().cancelSkillLinks()}>취소</Button>
+            </div>
+          </div>
+        )}
+      </Fragment>
     ));
   return (
-    <Section title="스킬" description="스킬을 지금 프로젝트에서만 쓸지, 모든 프로젝트와 일반 채팅에서 쓸지 정합니다. 옮기면 스킬 폴더가 이동합니다. 새 채팅부터 적용됩니다.">
+    <Section title="스킬" description="스킬을 지금 프로젝트에서만 쓸지, 모든 프로젝트와 일반 채팅에서 쓸지 정합니다. 옮기면 스킬 폴더가 이동합니다(링크가 든 스킬은 원본을 복사합니다). 새 채팅부터 적용됩니다.">
       <Group title="모든 곳에서 쓰는 스킬">
         {scopes?.shared.length === 0 && <Row label="아직 없습니다" control={null} />}
         {scopes && rows(scopes.shared, "project", "이 프로젝트만으로")}

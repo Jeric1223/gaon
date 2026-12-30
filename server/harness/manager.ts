@@ -1,4 +1,4 @@
-import type { McpSdkServerConfigWithInstance, RewindFilesResult } from "@anthropic-ai/claude-agent-sdk";
+import type { McpServerConfig, McpSdkServerConfigWithInstance, RewindFilesResult } from "@anthropic-ai/claude-agent-sdk";
 import {
   AgentSession,
   AuthRequiredError,
@@ -32,6 +32,8 @@ export interface OpenSessionOptions {
   gateways?: Array<GatewayAccess & { name: string }>;
   /** 에이전트가 쓰기 도구·셸 등을 호출할 때 사용자에게 물어 허용 여부를 돌려준다. */
   askPermission: (req: { tool: string; server?: string; input?: unknown }) => Promise<PermissionReply>;
+  /** 설정에서 고른 개인 MCP 서버(Claude만). 실제로 싣는지는 sessionMcp가 정한다. */
+  userMcp?: Record<string, McpServerConfig>;
   /** 이어 열 세션 id. */
   resume?: string;
   /** resume 세션을 갈라 새 세션으로 연다(Claude). 원래 세션은 그대로 남는다. */
@@ -131,8 +133,17 @@ export interface ChatSession {
 const GATEWAY = "gateway";
 
 /** 첫 게이트웨이는 옛 이름("gateway")을 유지하고, 나머지는 자기 이름으로 붙인다. */
-function gatewayList(o: OpenSessionOptions): Array<GatewayAccess & { name: string }> {
+function gatewayList(o: Partial<Pick<OpenSessionOptions, "gateway" | "gateways">>): Array<GatewayAccess & { name: string }> {
   return [...(o.gateway ? [{ name: GATEWAY, ...o.gateway }] : []), ...(o.gateways ?? [])];
+}
+/**
+ * Claude 세션에 싣는 MCP: 팩 게이트웨이와, 프로젝트 채팅이면 고른 개인 MCP(권한 모드를 그대로 따른다).
+ * commit 도구가 있는 팩의 채팅에는 개인 MCP를 싣지 않는다. 같은 서버를 따로 등록해 뒀으면 앱의 승인 없이 부를 수 있다.
+ */
+export function sessionMcp(o: Partial<Pick<OpenSessionOptions, "userMcp" | "mcp" | "gateway" | "gateways" | "judge" | "chatOnly" | "untrusted" | "chief">>): Record<string, McpServerConfig> {
+  const commits = Object.values(o.mcp ?? {}).some((s) => Object.values(s.tools).includes("commit"));
+  const user = o.judge || o.chatOnly || o.untrusted || o.chief || commits ? {} : o.userMcp;
+  return { ...user, ...Object.fromEntries(gatewayList(o).map((g) => [g.name, { type: "http" as const, url: g.url, headers: g.headers }])) };
 }
 // 에이전트 도구 호출을 게이트웨이로 강제할 수 있다고 확인된 하네스만 허용한다.
 const SUPPORTED = new Set(["claude", "codex"]);
@@ -291,7 +302,7 @@ function openClaude(o: OpenSessionOptions): ChatSession {
       model: s.model,
       onPermission: async (req) => claudeDecision(req, await o.askPermission({ tool: req.toolName, input: req.input })),
       options: {
-        mcpServers: Object.fromEntries(gatewayList(o).map((g) => [g.name, { type: "http" as const, url: g.url, headers: g.headers }])),
+        mcpServers: sessionMcp(o),
         strictMcpConfig: true,
         allowedTools: gatewayList(o).flatMap((g) => g.allowedTools.map((t) => `mcp__${g.name}__${t}`)),
         // 대화 중에 bypass로 바꿀 수 있으려면 시작할 때 허용해 둬야 한다. 시작 모드는 permissionMode가 정한다.

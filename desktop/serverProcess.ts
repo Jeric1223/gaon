@@ -1,3 +1,4 @@
+import { UserMcpStore } from "../server/userMcp";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -85,6 +86,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     trust,
     setups,
     dbs,
+    userMcp: new UserMcpStore(path.join(settingsDir, "user-mcp.json")),
     hub,
     phone,
     bots,

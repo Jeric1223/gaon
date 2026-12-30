@@ -467,6 +467,9 @@ export type ClientMsg =
   | { type: "term.open"; termId: string; workspaceId: string; cols: number; rows: number; agent?: TermAgent; /** 원격 터미널: ~/.ssh/config의 Host 이름. */ ssh?: string }
   /** 원격 터미널을 열 수 있는 ~/.ssh/config Host 목록. 응답은 ssh.hosts. */
   | { type: "ssh.hosts" }
+  /** 내 개인 MCP 서버 목록과 켜고 끄기(names가 켤 것 전부). 응답은 mcp.user. */
+  | { type: "mcp.user.get" }
+  | { type: "mcp.user.set"; names: string[] }
   /** 봇(Slack·Discord·Telegram) 연결. 토큰은 비밀 저장소에만 둔다. 응답은 모두 bots. */
   | { type: "bot.status" }
   | { type: "bot.token"; platform: BotPlatform; value: string }
@@ -798,6 +801,7 @@ export type ServerMsg =
   /** null이면 못 읽었다(gh 없음·로그인 전·GitHub 저장소 아님). */
   | { type: "git.issues"; workspaceId: string; issues: IssueCard[] | null }
   | { type: "ssh.hosts"; hosts: string[] }
+  | { type: "mcp.user"; servers: UserMcpServer[] }
   | { type: "bots"; list: BotStatus[] }
   /** worktree 채팅을 열기 전 준비의 진행. done이면 곧 chat.ready가 온다. skipped는 직접 고른 가지라 아무것도 하지 않은 것. */
   | { type: "chat.setup"; workspaceId: string; chatId: string; worktree: string; state: "ask" | "running" | "failed" | "skipped" | "done"; message?: string; output?: string; ask?: SetupAsk }
@@ -1047,3 +1051,6 @@ export interface Accounts {
   active: string | null;
   list: { name: string; dir: string }[];
 }
+
+/** 사용자가 Claude Code에 등록한 MCP 서버. 설정(주소·명령·환경 변수)은 보내지 않는다. */
+export type UserMcpServer = { name: string; on: boolean };

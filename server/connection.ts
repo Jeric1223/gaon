@@ -50,6 +50,7 @@ import { listSkills, saveSkill, skillFingerprint, skillPrompt } from "./skills/s
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
+import type { UserMcpStore } from "./userMcp";
 import { readSshConfig, sshCommand, sshHosts } from "./terminal/ssh";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
@@ -142,6 +143,8 @@ export interface ConnectionDeps {
   setupTimeoutMs?: number;
   /** 저장한 DB 접속. 없으면 db.*를 거부한다. */
   dbs?: DbConnectionStore;
+  /** 채팅에서 켤 수 있는 개인 MCP. 없으면 mcp.user.*를 거부한다. */
+  userMcp?: UserMcpStore;
   /** DB를 여는 함수. 테스트가 가짜를 넣는다. */
   openDb?: OpenDb;
   /** 채팅별 git worktree를 만드는 폴더(~/.gaon/worktrees). 없으면 worktree 채팅을 거부한다. */
@@ -172,7 +175,7 @@ export interface ConnectionDeps {
  * 앱(데스크톱·개발 서버)이 반드시 넘겨야 하는 의존성. 빠지면 typecheck가 실패한다 — 선택 항목이라 조용히 꺼지는 일이 없게.
  * 여기서 빼는 것은 Connection의 기본값을 그대로 쓰거나 테스트만 바꿔 끼우는 것뿐이다. ConnectionDeps에 새로 더한 것은 저절로 필수가 된다.
  */
-export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "openDb" | "recordClock" | "clock" | "setupTimeoutMs" | "headless">>;
+export type AppDeps = Required<Omit<ConnectionDeps, "defaultWorkspaceDir" | "chatDir" | "toRequest" | "shell" | "spawnPty" | "sshConfig" | "gh" | "connectUpstream" | "openDb" | "userMcp" | "recordClock" | "clock" | "setupTimeoutMs" | "headless">>;
 
 /** 폰이 붙을 때 보내는 지난 대화의 채팅당 상한(오래된 것부터 버린다). */
 const MAX_TRANSCRIPT_ITEMS = 500;
@@ -1357,6 +1360,13 @@ export class Connection {
         void this.dbTabs.handle(msg);
         return;
       }
+      case "mcp.user.get":
+      case "mcp.user.set":
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        if (!this.deps.userMcp) throw new Error("개인 MCP를 쓸 수 없는 서버입니다");
+        if (msg.type === "mcp.user.set") await this.deps.userMcp.set(msg.names);
+        this.send({ type: "mcp.user", servers: this.deps.userMcp.list() });
+        return;
       case "ssh.hosts":
         this.send({ type: "ssh.hosts", hosts: sshHosts(await this.sshConfig()) });
         return;
@@ -1744,6 +1754,7 @@ export class Connection {
       harness,
       cwd,
       mcp: mergeMcp(packs),
+      ...(this.deps.userMcp ? { userMcp: this.deps.userMcp.selected() } : {}),
       gateway: access[0] && { url: access[0].url, headers: access[0].headers, allowedTools: access[0].allowedTools },
       ...(access.length > 1 ? { gateways: access.slice(1) } : {}),
       ...(chatOnly ? { chatOnly } : {}),

@@ -76,6 +76,10 @@ import { attachPack, createBlankPack, createWorkspace, detachPack, exportPack, i
 import type { AccountStore } from "./accounts";
 import type { OpenDb } from "./db/driver";
 import type { DbConnectionStore } from "./db/store";
+import { DbAccess } from "./db/access";
+import { DbAi, type SqlWriter } from "./db/ai";
+import { DbChat } from "./db/chat";
+import { withMentions } from "./db/mentionBlock";
 import { DbTabs } from "./db/tabs";
 import { LimitError, type GoalLimits } from "./chief/limits";
 import type { ProjectStore } from "./chief/projects";
@@ -113,6 +117,10 @@ export interface ConnectionDeps {
   commitMessage?: (s: { diff: string; recent: string[] }) => Promise<string>;
   /** 목표 글을 다듬는 AI. 없으면 goal.refine에 error를 보낸다. */
   goalRefiner?: (text: string) => Promise<string>;
+  /** 프로젝트별 AI 조회 허용. 연결끼리 같이 써야 한다. 없으면 메모리에만 둔다. */
+  dbAccess?: DbAccess;
+  /** DB 탭의 ⌘I가 부르는 AI. 없으면 db.ai.ask에 error를 보낸다. */
+  sqlWriter?: SqlWriter;
   /** PR 초안을 쓰는 AI. 없으면 커밋 제목과 파일 목록으로 채운다. */
   prWriter?: PrWriter;
   /** gh 실행. 테스트가 가짜를 넣는다. */
@@ -225,6 +233,8 @@ interface Chat {
   settings: ChatSettings;
   /** 사용자에게 보여 준 되돌리기 미리보기. 같은 것을 확인했을 때만 실행한다. */
   rewindPreview?: { uuid: string; fingerprint: string };
+  /** AI가 DB를 조회할 수 있는 채팅이면 있다. 이어달리기의 단계 세션도 같이 쓴다. */
+  db?: DbChat;
 }
 /** 워크스페이스에 붙은 팩 하나(dir = <ws>/.gaon/packs/<id>)와 그 팩의 실행 상태. */
 interface PackSlot {
@@ -281,6 +291,7 @@ export class Connection {
   private creatingPr = new Set<string>();
   private permissions = new Map<string, PendingPermission>();
   private rules: RuleStore;
+  private dbAccess: DbAccess;
   private setups: SetupStore;
   /** 준비 중인 채팅(tkey → 취소). 채팅·폴더를 닫으면 명령을 끝낸다. */
   private opening = new Map<string, AbortController>();
@@ -326,6 +337,7 @@ export class Connection {
     this.trust = deps.trust ?? new TrustStore();
     this.setups = deps.setups ?? new SetupStore();
     this.rules = deps.rules ?? new RuleStore();
+    this.dbAccess = deps.dbAccess ?? new DbAccess();
     this.stages = new Stages({
       open: (o) => deps.harness.open(o),
       has: deps.history?.has,
@@ -336,14 +348,16 @@ export class Connection {
       this.goals = new GoalRunner(deps.goals ?? new GoalStore(), deps.judge, {
         instruct: async (goal, text) => {
           const w = this.requireWorkspace(goal.workspaceId);
-          if (!goal.relay) return this.sendChat(w, goal.chatId, text, undefined, "goal");
+          if (!goal.relay) return this.sendChat(w, goal.chatId, text, undefined, "goal", undefined, goal.phone);
           // 원래 채팅처럼 파일을 고치는 턴으로 센다(되돌리기와 겹치지 않게).
           if (overlaps(activeRewinds, goal.cwd)) return { reply: "", error: "failed" };
           const turn = { cwd: goal.cwd };
           activeTurns.add(turn);
+          const endDb = w.chats.get(goal.chatId)?.db?.begin(!!goal.phone);
           try {
             return await this.stages.send(goal, text);
           } finally {
+            endDb?.();
             activeTurns.delete(turn);
           }
         },
@@ -1133,7 +1147,7 @@ export class Connection {
         // 응답 중이면 어차피 보내지 못하므로 목표를 멈추지 않는다.
         if (w.chats.get(chatId)?.busy === false) {
           const relay = await this.goals?.active(w.id, chatId);
-          await this.goals?.intervene(w.id, chatId, msg.text);
+          await this.goals?.intervene(w.id, chatId, msg.text, origin === "phone");
           // 두 에이전트가 같은 파일을 고치지 않게 단계의 턴을 끝낸 뒤에 보낸다.
           if (relay?.relay) await this.stopStage(relay);
         }
@@ -1147,11 +1161,12 @@ export class Connection {
         const chat = w.chats.get(msg.chatId);
         if (!chat) throw new Error("채팅이 열려 있지 않습니다");
         if (chat.busy) throw new Error("응답이 끝난 뒤에 목표를 시작해 주세요");
-        const { type: _, workspaceId: __, relay, ...start } = msg;
+        // phone은 서버만 정한다.
+        const { type: _, workspaceId: __, relay, phone: _p, ...start } = msg as typeof msg & { phone?: unknown };
         if (relay !== undefined) {
           Object.assign(start, { relay: this.checkRelay(chat, relay) });
         }
-        await this.goals.start({ ...start, workspaceId: w.id, cwd: chat.cwd, lastReply: this.lastReply(w.id, msg.chatId) });
+        await this.goals.start({ ...start, workspaceId: w.id, cwd: chat.cwd, lastReply: this.lastReply(w.id, msg.chatId), ...(origin === "phone" ? { phone: true as const } : {}) });
         return;
       }
       case "limits.get":
@@ -1185,7 +1200,7 @@ export class Connection {
         return this.controlGoal(msg.goalId, "resume");
       case "goal.reply":
         if (msg.rule !== undefined && typeof msg.rule !== "string") throw new Error("규칙 글이 올바르지 않습니다");
-        await this.goals?.reply(msg.goalId, msg.text, msg.rule);
+        await this.goals?.reply(msg.goalId, msg.text, msg.rule, origin === "phone");
         return;
       case "goal.rule":
         if (typeof msg.offerId !== "string" || typeof msg.accept !== "boolean") throw new Error("제안의 답이 올바르지 않습니다");
@@ -1207,7 +1222,7 @@ export class Connection {
         return;
       }
       case "goal.add":
-        await this.goals?.add(msg.goalId, msg.text);
+        await this.goals?.add(msg.goalId, msg.text, origin === "phone");
         return;
       case "goal.refine": {
         const w = this.requireWorkspace(msg.workspaceId);
@@ -1276,6 +1291,7 @@ export class Connection {
         if (goal?.relay) await this.stopStage(goal);
         const stopped = w.chats.get(msg.chatId ?? DEFAULT_CHAT);
         if (stopped) stopped.interrupted = true;
+        stopped?.db?.reader.stopAll();
         await stopped?.session.interrupt();
         return;
       }
@@ -1380,8 +1396,37 @@ export class Connection {
         if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
         if (!this.deps.dbs) throw new Error("데이터베이스를 쓸 수 없는 서버입니다");
         this.dbTabs ??= new DbTabs(this.deps.dbs, (m) => this.send(m), this.deps.openDb);
+        if (msg.type === "db.close") this.dbAi?.stop(msg.tabId);
+        if (msg.type === "db.delete") this.dbAi?.stopConn(msg.id);
         // 쿼리는 오래 걸린다. 기다리면 같은 연결의 다음 메시지(취소)가 밀린다.
-        void this.dbTabs.handle(msg);
+        const handled = this.dbTabs.handle(msg);
+        // 접속을 바꾸거나 지우면 조회 허용도 없어진다.
+        const dbs = this.deps.dbs;
+        if ((msg.type === "db.save" || msg.type === "db.delete") && msg.id) void handled.then(() => this.dbAccess.prune(msg.id!, dbs)).catch((e) => console.error("DB 조회 허용을 정리하지 못했습니다:", e));
+        return;
+      }
+      case "db.access.get":
+      case "db.access.set": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        const { dbs } = this.deps;
+        if (!dbs) throw new Error("데이터베이스를 쓸 수 없는 서버입니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        const project = this.project(w.id);
+        if (msg.type === "db.access.set") {
+          if (typeof msg.connId !== "string" || msg.connId.length > 200 || typeof msg.allow !== "boolean") throw new Error("허용 설정이 올바르지 않습니다");
+          if (w.ws.dir === this.chatDir()) throw new Error("일반 채팅에는 DB 조회를 허용할 수 없습니다");
+          await this.dbAccess.set(project, msg.connId, msg.allow, dbs);
+        }
+        this.send({ type: "db.access", workspaceId: w.id, connIds: (await this.dbAccess.allowed(project, dbs)).map((a) => a.id) });
+        return;
+      }
+      case "db.ai.ask":
+      case "db.ai.stop": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        if (msg.type === "db.ai.stop") return void this.dbAi?.stop(msg.tabId);
+        if (!this.deps.dbs || !this.deps.sqlWriter) return this.send({ type: "db.ai.error", tabId: msg.tabId, requestId: msg.requestId, message: "이 서버에서는 AI로 SQL을 쓸 수 없습니다" });
+        this.dbAi ??= new DbAi(this.deps.dbs, (m) => this.send(m), this.deps.sqlWriter, this.deps.openDb);
+        void this.dbAi.ask(msg);
         return;
       }
       case "mcp.user.get":
@@ -1787,6 +1832,8 @@ export class Connection {
       ...(wt && !wt.trusted ? { untrusted: true as const } : {}),
       ...(this.deps.limits ? { costs: this.deps.limits.sessions } : {}),
     };
+    const db = harness === "claude" && !chatOnly && !(wt && !wt.trusted) ? await this.chatDb(w.id) : undefined;
+    if (db) Object.assign(options, { db: db.session() });
     const session = this.deps.harness.open({
       ...options,
       askPermission: (req) => this.askPermission(w.id, chatId, req),
@@ -1794,20 +1841,34 @@ export class Connection {
       ...(fork ? { fork } : {}),
     });
     // 이어 연 세션은 처음 열 때 이미 안내문을 받았다.
-    const opened: Chat = { session, options, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly, harness, settings: {} };
+    const opened: Chat = { session, options, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly, harness, settings: {}, ...(db ? { db } : {}) };
     w.chats.set(chatId, opened);
     if (resume) {
       const past = await this.deps.history?.read(cwd, resume, MAKER_INSTRUCTION);
       if (past) this.send({ type: "chat.transcript", workspaceId: w.id, chatId, items: past.items });
     }
     const hasGoal = !!(await this.goals?.active(w.id, chatId));
-    this.send({ type: "chat.ready", workspaceId: w.id, chatId, ...(wt ? { worktree: wt } : {}), ...(wt && !wt.trusted ? { untrusted: true as const } : {}), ...(hasGoal ? { hasGoal: true as const } : {}), ...(lostSession ? { fresh: true as const } : {}) });
+    this.send({ type: "chat.ready", workspaceId: w.id, chatId, ...(wt ? { worktree: wt } : {}), ...(wt && !wt.trusted ? { untrusted: true as const } : {}), ...(hasGoal ? { hasGoal: true as const } : {}), ...(lostSession ? { fresh: true as const } : {}), ...(db ? { db: true as const } : {}) });
     // 폰이 연 채팅의 에이전트와 모델을 맥 화면은 모른다.
     if (phone) this.phoneSettings(w.id, chatId, opened, phone);
     const offered = await session.options?.();
     if (offered?.models.length) this.models.set(harness, offered.models);
     if (offered) this.permissionModes.set(harness, offered.permissionModes);
     if (offered) this.send({ type: "chat.options", workspaceId: w.id, chatId, ...offered });
+  }
+
+  /** 조회를 허용한 접속을 묶는 프로젝트 = 워크스페이스의 실제 폴더. */
+  private project(workspaceId: string): string {
+    return this.realDirs.get(workspaceId) ?? workspaceId;
+  }
+
+  /** 이 채팅에 DB 도구를 실을 것인가. 창 없는 호스트의 채팅과 허용한 접속이 없는 프로젝트에는 싣지 않는다. */
+  private async chatDb(workspaceId: string): Promise<DbChat | undefined> {
+    const { dbs, openDb } = this.deps;
+    if (!dbs || this.deps.headless) return;
+    const project = this.project(workspaceId);
+    if (!(await this.dbAccess.allowed(project, dbs)).length) return;
+    return new DbChat({ allowed: () => this.dbAccess.allowed(project, dbs), password: (id) => dbs.password(id) }, openDb);
   }
 
   /** 폰이 정한 설정을 적용한다. 권한 모드를 보내지 않으면 지금 것을 둔다(보낼 수 있는지는 command.ts가 정한다). */
@@ -1942,7 +2003,7 @@ export class Connection {
     if (replay) this.send({ type: "term.data", termId: msg.termId, data: replay, replay: true });
   }
 
-  private async sendChat(w: { id: string } & OpenWorkspace, chatId: string, userText: string, images: ChatImage[] | undefined, origin?: "phone" | "schedule" | "goal", sendId?: string): Promise<TurnResult> {
+  private async sendChat(w: { id: string } & OpenWorkspace, chatId: string, userText: string, images: ChatImage[] | undefined, origin?: "phone" | "schedule" | "goal", sendId?: string, /** 폰에서 온 말이 섞인 목표의 턴. */ remoteGoal?: boolean): Promise<TurnResult> {
     const chat = w.chats.get(chatId);
     if (!chat) throw new Error("채팅이 열려 있지 않습니다");
     if (chat.busy) throw new Error("이전 응답이 끝나지 않았습니다");
@@ -1958,12 +2019,12 @@ export class Connection {
     const startedAt = Date.now() - 1000;
     const turn = { cwd: chat.cwd };
     activeTurns.add(turn);
+    const endDb = chat.db?.begin(origin === "phone" || !!remoteGoal);
     try {
       const packIds = [...w.packs].filter(([, s]) => s.pack).map(([k]) => k);
       // 일반 채팅(대화 전용)은 파일을 쓰지 못한다.
       const tools = this.deps.headless || w.ws.dir === this.chatDir() ? "" : toolInstruction(draftDir(chat.cwd, chatId), w.ws.settingsDir);
-      const text = chat.instructed ? userText : MAKER_INSTRUCTION + tools + (packIds.length ? packInstruction(packIds, chat.cwd === w.ws.dir ? "" : w.ws.dir) : "") + userText;
-      chat.instructed = true;
+      const intro = chat.instructed ? "" : MAKER_INSTRUCTION + tools + (packIds.length ? packInstruction(packIds, chat.cwd === w.ws.dir ? "" : w.ws.dir) : "");
       // 맥에서 보낸 글은 화면이 이미 그렸으니 hub(폰)에만 알리고, 폰에서 온 글·예약 실행은 맥 화면에도 알린다.
       const user = { type: "chat.user", workspaceId: w.id, chatId, text: userText } as const;
       if (origin === "phone") this.send({ ...user, from: "phone", ...(sendId ? { sendId } : {}), ...(images?.length ? { images } : {}) });
@@ -1971,6 +2032,15 @@ export class Connection {
       else this.observe({ ...user, ...(images?.length ? { images } : {}) });
       let reply = "";
       const result: TurnResult = { reply: "" };
+      // `#`로 고른 테이블의 구조. 맥에서 직접 보낸 글에만 붙인다.
+      const tables = origin === undefined ? ((await chat.db?.mention(userText).catch(() => "")) ?? "") : "";
+      // 읽는 사이에 멈췄거나 닫았으면 보내지 않고 턴을 끝낸다.
+      if (chat.interrupted || w.chats.get(chatId) !== chat) {
+        if (w.chats.get(chatId) === chat) this.send({ type: "chat.event", workspaceId: w.id, chatId, event: { type: "done" } });
+        return result;
+      }
+      const text = intro + withMentions(userText, tables);
+      chat.instructed = true;
       for await (const event of chat.session.send(text, images)) {
         if (event.type === "text") reply += event.text;
         if (event.type === "done" || event.type === "error") result.costUsd = event.costUsd;
@@ -1985,6 +2055,7 @@ export class Connection {
       if (!this.deps.headless && w.ws.dir !== this.chatDir() && !result.error && !chat.interrupted) await this.oneByOne(() => this.collectTool(w.id, chatId, chat.cwd, startedAt));
       return result;
     } finally {
+      endDb?.();
       chat.busy = false;
       activeTurns.delete(turn);
     }
@@ -2267,7 +2338,9 @@ export class Connection {
         const goal = await goals().find(id);
         const running = goal.status === "running" || goal.status === "waiting-user";
         await goals().stop(id);
-        if (running) await this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId)?.session.interrupt();
+        const chat = running ? this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId) : undefined;
+        chat?.db?.reader.stopAll();
+        await chat?.session.interrupt();
       },
       goal: (id) => goals().find(id).catch(() => undefined),
       takenNames: async (workspaceId) => {
@@ -2324,6 +2397,7 @@ export class Connection {
     const running = goal.status === "running" || goal.status === "waiting-user" || this.goals.inTurn(goal.id);
     await this.goals.stop(goal.id);
     if (!running) return;
+    chat()?.db?.reader.stopAll();
     // 멈춘 턴이 기다리던 권한은 거절한다.
     for (const [id, p] of this.permissions) {
       if (p.workspaceId !== goal.workspaceId || p.chatId !== goal.chatId) continue;
@@ -2457,6 +2531,7 @@ export class Connection {
   /** 단계의 턴을 멈춘다. 답을 기다리던 권한은 거절해야 턴이 끝난다. */
   private async stopStage(goal: Goal): Promise<void> {
     if (!this.stages.busy(goal.id)) return;
+    this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId)?.db?.reader.stopAll();
     for (const [id, p] of this.permissions) if (p.workspaceId === goal.workspaceId && p.chatId === goal.chatId && p.req.stage) this.settle(id, { allow: false });
     await this.stages.interrupt(goal.id);
   }
@@ -2491,6 +2566,7 @@ export class Connection {
     await this.goals?.halt(workspaceId, chatId, APP_PAUSE.reopen);
     await this.stages.closeChat(workspaceId, chatId);
     w.chats.delete(chatId);
+    chat.db?.reader.stopAll();
     this.transcripts.delete(this.tkey(workspaceId, chatId));
     for (const [id, p] of this.permissions) {
       if (p.workspaceId === workspaceId && p.chatId === chatId) {
@@ -2588,6 +2664,7 @@ export class Connection {
   private closing?: Promise<void>;
   /** DB 탭들. 처음 쓸 때 만든다. */
   private dbTabs?: DbTabs;
+  private dbAi?: DbAi;
 
   /** ws가 끊길 때와 앱이 끝날 때 둘 다 부른다. 나중에 부른 쪽도 같은 정리를 기다린다. */
   close(): Promise<void> {
@@ -2602,6 +2679,7 @@ export class Connection {
     this.detach?.();
     this.cancelOpening("");
     const terminals = this.terminals.closeAll();
+    this.dbAi?.closeAll();
     const dbs = this.dbTabs?.closeAll();
     await this.squads?.closeAll();
     await this.goals?.closeAll(APP_PAUSE.disconnect);

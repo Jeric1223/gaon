@@ -86,3 +86,29 @@ export function FileMenu({ paths, selected, onPick }: { paths: string[]; selecte
     </ul>
   );
 }
+
+/** 컴포저 위에 뜨는 #테이블 목록. 모양과 키보드 분담은 SlashMenu와 같다. */
+export function TableMenu({ items, selected, onPick }: { items: { label: string; kind: string }[]; selected: number; onPick: (label: string) => void }) {
+  return (
+    <ul className="slash-menu" role="listbox" aria-label="테이블">
+      {items.map((it, i) => (
+        <li
+          key={it.label}
+          role="option"
+          aria-selected={i === selected}
+          className={i === selected ? "on" : undefined}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            onPick(it.label);
+          }}
+          ref={(el) => {
+            if (i === selected) el?.scrollIntoView?.({ block: "nearest" });
+          }}
+        >
+          <span className="name">#{it.label}</span>
+          <span className="kind">{it.kind}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}

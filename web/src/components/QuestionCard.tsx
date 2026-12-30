@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { joinAnswer, type Question } from "../tools";
 
 /** 에이전트의 질문(AskUserQuestion). 질문마다 선택지를 고르거나 직접 입력해 답한다. */
 export function QuestionCard({ questions, stage, onAnswer }: { questions: Question[]; stage?: string; onAnswer: (answers: Record<string, string> | null) => void }) {
   const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
+  // 같은 질문 카드가 채팅과 "답할 것"에 함께 있어도 라디오 묶음이 섞이지 않게 한다.
+  const id = useId();
   const [typed, setTyped] = useState<string[]>(() => questions.map(() => ""));
   const answers = questions.map((q, i) => joinAnswer(picked[i]!, typed[i]!));
   const toggle = (i: number, label: string, multi?: boolean) =>
@@ -21,7 +23,7 @@ export function QuestionCard({ questions, stage, onAnswer }: { questions: Questi
             <label key={o.label} className="q-option">
               <input
                 type={q.multiSelect ? "checkbox" : "radio"}
-                name={`q${i}`}
+                name={`${id}q${i}`}
                 checked={picked[i]!.includes(o.label)}
                 onChange={() => toggle(i, o.label, q.multiSelect)}
               />

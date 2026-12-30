@@ -1,6 +1,9 @@
 // 실제 DB로 드라이버를 확인한다: GAON_DB_TEST=1 bun test ./server/db/driver.docker.test.ts (Docker 필요). 없으면 건너뛴다.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readTree, testDb } from "./catalog";
+import { refuseRead } from "./readGate";
+import { DbReader, READ_LIMITS } from "./reader";
+import { readSchema, renderSchema } from "./schema";
 import { DOCKER, PASSWORD, SERVERS, startDb, type TestDb } from "./docker.fixture";
 import type { DbSession } from "./driver";
 
@@ -199,6 +202,47 @@ for (const server of SERVERS) {
       ]);
       // 이름은 값으로 넘긴다.
       expect(await readTree(db.config, PASSWORD, { schema: "x' OR '1'='1" })).toEqual([]);
+    });
+
+    test("AI에게 줄 구조를 한 접속에서 읽는다: 기본 스키마와 글에 나온 스키마, 복합 기본 키", async () => {
+      const s = await session();
+      const base = my ? "app" : "public";
+      await s.execute("CREATE TABLE ai_pk (a int, b int, note varchar(10), PRIMARY KEY (a, b))", Infinity);
+      await s.execute(my ? "CREATE DATABASE ai_extra" : "CREATE SCHEMA ai_extra", Infinity);
+      await s.execute("CREATE TABLE ai_extra.ai_other (id int PRIMARY KEY)", Infinity);
+      const only = await readSchema(db.config, PASSWORD, { text: "ai_pk를 읽어 줘" });
+      expect(only.tables.map((t) => t.schema)).not.toContain("ai_extra");
+      expect(only.tables.find((t) => t.name === "ai_pk")!.columns).toMatchObject([{ name: "a", pk: true }, { name: "b", pk: true }, { name: "note" }]);
+      expect([...only.mentioned]).toEqual([`${base}.ai_pk`]);
+      const both = await readSchema(db.config, PASSWORD, { text: "ai_extra의 ai_other" });
+      expect(renderSchema(both).text).toContain("ai_extra.ai_other (id int");
+      expect(renderSchema(both).text).toContain(`${base}.ai_pk (a int`);
+    });
+
+    test("AI 조회: 허용하는 읽기는 실제로 돌고, 세션은 쓰기를 막으며, 멈추거나 시간이 넘으면 DB에 도는 쿼리가 남지 않는다", async () => {
+      const admin = await session();
+      await admin.execute("CREATE TABLE ai_read (a int PRIMARY KEY)", Infinity);
+      await admin.execute("INSERT INTO ai_read VALUES (1), (2)", Infinity);
+      const reader = new DbReader();
+      const reads = my
+        ? ["SELECT * FROM ai_read", "SHOW TABLES", "SHOW FULL COLUMNS FROM ai_read", "SHOW INDEX FROM ai_read", "SHOW CREATE TABLE ai_read", "DESC ai_read", "EXPLAIN SELECT * FROM ai_read"]
+        : ["SELECT * FROM ai_read", "SHOW search_path", "SHOW server_version", "EXPLAIN SELECT * FROM ai_read", "SELECT pg_size_pretty(pg_total_relation_size('ai_read'))"];
+      for (const sql of reads) {
+        expect(refuseRead(sql, server.kind)).toBeNull();
+        expect((await reader.query(db.config, PASSWORD, sql)).rows).toBeGreaterThan(0);
+      }
+      // 검사를 지나쳤다고 쳐도 읽기 전용 세션이 막는다. 접속 설정은 읽기 전용이 아니다.
+      expect(db.config.readOnly).toBe(false);
+      await expect(reader.query(db.config, PASSWORD, "DELETE FROM ai_read")).rejects.toThrow(/read.only/i);
+      const slow = my ? "SELECT SLEEP(30) AS ai_mark" : "SELECT pg_sleep(30) AS ai_mark";
+      const abort = new AbortController();
+      for (const [limits, stop] of [[READ_LIMITS, () => abort.abort()], [{ ...READ_LIMITS, ms: 1500 }, () => {}]] as const) {
+        const got = message(new DbReader(undefined, limits).query(db.config, PASSWORD, slow, abort.signal.aborted ? undefined : abort.signal));
+        expect(await until(async () => (await running(admin, "ai_mark")) === 1)).toBe(true);
+        stop();
+        expect(await got).toContain("취소했습니다");
+        expect(await until(async () => (await running(admin, "ai_mark")) === 0)).toBe(true);
+      }
     });
 
     test("DB가 연결을 끊으면 알린다: 쉬는 중에도, 도는 중에도", async () => {

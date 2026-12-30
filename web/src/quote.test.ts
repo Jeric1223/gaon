@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { quoteCode, quoteDiff } from "./quote";
+import { quoteCode, quoteDiff, quoteReply, quoteTerminal } from "./quote";
 
 test("편집기에서 고른 줄: 경로:줄 범위와 확장자 언어 코드 블록", () => {
   expect(quoteCode({ path: "src/a.ts", from: 3, to: 4, text: "const a = 1;\nconst b = 2;" })).toBe("`src/a.ts:3-4`\n```ts\nconst a = 1;\nconst b = 2;\n```");
@@ -28,4 +28,16 @@ test("selectedLines: 고른 줄 전체(다음 줄 맨 앞에서 끝나면 그 �
   expect(selectedLines(at(2, 5))).toEqual({ from: 2, to: 2, text: "bb" });
   expect(selectedLines(at(0, 4))).toEqual({ from: 1, to: 2, text: "a\nbb" });
   expect(selectedLines(at(6))).toEqual({ from: 3, to: 3, text: "ccc" });
+});
+
+test("터미널 글은 코드 블록으로, 길면 뒤쪽을 남기고 잘랐다고 적는다", () => {
+  expect(quoteTerminal("$ ls\n```x```")).toBe("````\n$ ls\n```x```\n````");
+  const long = quoteTerminal("a".repeat(5) + "b".repeat(20_000));
+  expect(long).toBe(`(앞부분 5자를 잘랐습니다)\n\`\`\`\n${"b".repeat(20_000)}\n\`\`\``);
+});
+
+test("고른 답은 줄마다 > 인용이고 4,000자까지다", () => {
+  expect(quoteReply("\n첫 줄\n\n  둘째 줄\n\n")).toBe("> 첫 줄\n>\n>   둘째 줄\n");
+  const long = quoteReply("가".repeat(4001));
+  expect(long).toBe(`> ${"가".repeat(4000)}\n> …(뒤를 잘랐습니다)\n`);
 });

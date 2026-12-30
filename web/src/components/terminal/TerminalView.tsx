@@ -8,6 +8,7 @@ import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
 import type { TermAgent, TermProfile } from "../../../../shared/protocol";
 import { useTerminals } from "../../terminal/store";
+import { useStore } from "../../store";
 import { useZoom, zoomKey } from "../../zoom";
 import { ZoomFlash } from "../ZoomFlash";
 import { RotateCw } from "lucide-react";
@@ -56,7 +57,14 @@ export function TerminalView({ workspaceId, termId, zoomId = termId, focused, ag
   const searchRef = useRef<SearchAddon | null>(null);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  const [copied, setCopied] = useState(false);
+  // 잠깐 보이는 안내("복사됨", 채팅에 넣지 못한 이유).
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const flash = (text: string, ms = 1200) => {
+    clearTimeout(toastTimer.current);
+    setToast(text);
+    toastTimer.current = setTimeout(() => setToast(null), ms);
+  };
   const zoomed = zoomKey("term", zoomId);
   const size = useZoom((s) => s.values[zoomed]);
   const sizeRef = useRef(size);
@@ -89,6 +97,13 @@ export function TerminalView({ workspaceId, termId, zoomId = termId, focused, ag
         setSearching(true);
         return false;
       }
+      // ⌘L: 선택(없으면 보이는 화면)을 채팅 입력창에. 한글 입력 상태에서도 되게 code로 본다.
+      if (e.type === "keydown" && e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && e.code === "KeyL") {
+        e.preventDefault();
+        const why = useStore.getState().terminalToChat(termId, workspaceId, contextText(term));
+        if (why) flash(why, 2500);
+        return false;
+      }
       return true;
     });
     term.open(host);
@@ -101,10 +116,7 @@ export function TerminalView({ workspaceId, termId, zoomId = termId, focused, ag
       // WebGL2가 없는 환경
     }
     const copy = (text: string) =>
-      void navigator.clipboard.writeText(text).then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1200);
-      });
+      void navigator.clipboard.writeText(text).then(() => flash("복사됨"));
     const onMenu = (e: MouseEvent) => {
       e.preventDefault();
       copy(contextText(term));
@@ -219,7 +231,7 @@ export function TerminalView({ workspaceId, termId, zoomId = termId, focused, ag
 
   return (
     <div className="term-wrap" data-zoom-term={zoomId} data-zoom-size={size}>
-      <div ref={hostRef} className="term-view" title="끌어서 선택하면 복사 · 우클릭: 선택(없으면 보이는 화면)을 복사" />
+      <div ref={hostRef} className="term-view" title="끌어서 선택하면 복사 · 우클릭: 선택(없으면 보이는 화면)을 복사 · ⌘L: 채팅 입력창에 넣기" />
       {searching && (
         <input
           className="term-search"
@@ -236,7 +248,7 @@ export function TerminalView({ workspaceId, termId, zoomId = termId, focused, ag
           }}
         />
       )}
-      {copied && <span className="term-toast">복사됨</span>}
+      {toast && <span className="term-toast" role="status">{toast}</span>}
       <ZoomFlash id={zoomed} />
       {exited && (
         <div className="term-exited" role="status">

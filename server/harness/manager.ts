@@ -1,3 +1,5 @@
+import type { DbSessionTools } from "../db/chat";
+import { DB_SERVER } from "../db/tools";
 import type { McpServerConfig, McpSdkServerConfigWithInstance, RewindFilesResult } from "@anthropic-ai/claude-agent-sdk";
 import {
   AgentSession,
@@ -50,6 +52,8 @@ export interface OpenSessionOptions {
   chief?: { tools(): McpSdkServerConfigWithInstance; allowed: string[]; systemPrompt: string };
   /** 세션별 누적 비용 기록. 이어 연 세션의 첫 턴 몫을 가려내는 데 쓴다. */
   costs?: SessionCosts;
+  /** 허용한 DB를 조회하는 도구. Claude 프로젝트 채팅에만 싣는다. */
+  db?: DbSessionTools;
 }
 
 /** 파일 체크포인트를 켜고, 내 메시지를 uuid가 붙은 채로 되돌려 받는다(replay-user-messages가 없으면 uuid를 알 수 없다). */
@@ -142,11 +146,15 @@ function gatewayList(o: Partial<Pick<OpenSessionOptions, "gateway" | "gateways">
  * Claude 세션에 싣는 MCP: 팩 게이트웨이와, 프로젝트 채팅이면 고른 개인 MCP(권한 모드를 그대로 따른다).
  * commit 도구가 있는 팩의 채팅에는 개인 MCP를 싣지 않는다. 같은 서버를 따로 등록해 뒀으면 앱의 승인 없이 부를 수 있다.
  */
-export function sessionMcp(o: Partial<Pick<OpenSessionOptions, "userMcp" | "mcp" | "gateway" | "gateways" | "judge" | "chatOnly" | "untrusted" | "chief">>): Record<string, McpServerConfig> {
+export function sessionMcp(o: Partial<Pick<OpenSessionOptions, "userMcp" | "mcp" | "gateway" | "gateways" | "judge" | "chatOnly" | "untrusted" | "chief" | "db">>): Record<string, McpServerConfig> {
   const commits = Object.values(o.mcp ?? {}).some((s) => Object.values(s.tools).includes("commit"));
   const user = o.judge || o.chatOnly || o.untrusted || o.chief || commits ? {} : o.userMcp;
-  return { ...user, ...Object.fromEntries(gatewayList(o).map((g) => [g.name, { type: "http" as const, url: g.url, headers: g.headers }])) };
+  // 개인 MCP와 이름이 겹치면 가온 것이 이긴다.
+  const db = sessionDb(o);
+  return { ...user, ...Object.fromEntries(gatewayList(o).map((g) => [g.name, { type: "http" as const, url: g.url, headers: g.headers }])), ...(db ? { [DB_SERVER]: db.tools() } : {}) };
 }
+/** 채팅의 DB 도구. 프로젝트 채팅에만 싣는다. */
+export const sessionDb = (o: Partial<Pick<OpenSessionOptions, "db" | "judge" | "chatOnly" | "untrusted" | "chief">>) => (o.judge || o.chatOnly || o.untrusted || o.chief ? undefined : o.db);
 /** 모든 곳에서 쓰는 스킬을 싣는 설정. 일반 채팅은 도구가 정해져 있어 Skill 도구를 더한다. 비서 세션과 믿지 않는 폴더에는 싣지 않는다. */
 export function sessionSkills(o: Partial<Pick<OpenSessionOptions, "sharedSkills" | "judge" | "chatOnly" | "untrusted" | "chief">>) {
   if (!o.sharedSkills || o.judge || o.chief || o.untrusted) return {};
@@ -312,7 +320,7 @@ function openClaude(o: OpenSessionOptions): ChatSession {
       options: {
         mcpServers: sessionMcp(o),
         strictMcpConfig: true,
-        allowedTools: gatewayList(o).flatMap((g) => g.allowedTools.map((t) => `mcp__${g.name}__${t}`)),
+        allowedTools: [...gatewayList(o).flatMap((g) => g.allowedTools.map((t) => `mcp__${g.name}__${t}`)), ...(sessionDb(o)?.allowed ?? [])],
         // 대화 중에 bypass로 바꿀 수 있으려면 시작할 때 허용해 둬야 한다. 시작 모드는 permissionMode가 정한다.
         allowDangerouslySkipPermissions: true,
         // 판단·일반 채팅은 파일을 고치지 않는다.

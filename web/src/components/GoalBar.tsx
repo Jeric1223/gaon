@@ -8,10 +8,9 @@ import { squadCosts } from "../squad";
 import { goalFinished, useDismissed } from "../dismissed";
 
 /** 판단 일지의 action(서버 runner.ts)을 화면의 말과 아이콘으로. */
-import { answerRule, ruleTarget } from "../rules";
+import { ruleTarget } from "../rules";
+import { GoalAsk } from "./GoalAsk";
 
-/** 서버(rules.ts)의 상한과 같다. */
-const MAX_RULE_TEXT = 1000;
 const ACTIONS: Record<string, { label: string; icon: typeof Send }> = {
   instruct: { label: "지시", icon: Send },
   done: { label: "완료 판단", icon: CircleCheck },
@@ -48,14 +47,8 @@ interface Props {
 
 /** 채팅 위의 목표 카드: 상태·목표·지금 하는 일, 펼치면 진행 타임라인과 목표 전문. */
 export function GoalBar({ goal, history = [], onAction, onReply, onRule, onAdd, squad }: Props) {
-  // 믿지 않는 worktree의 답은 규칙으로 저장하지 않는다(서버도 거절한다).
-  const learn = !goal.untrusted;
-  const [keep, setKeep] = useState(false);
-  /** 고친 규칙 글. 고치기 전에는 질문과 답을 따라간다. */
-  const [ruleText, setRuleText] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const closed = useDismissed((s) => goal.id in s.goals);
-  const [answer, setAnswer] = useState("");
   const [adding, setAdding] = useState(false);
   const [more, setMore] = useState("");
   const finished = goalFinished(goal);
@@ -133,31 +126,7 @@ export function GoalBar({ goal, history = [], onAction, onReply, onRule, onAdd, 
       {goal.status === "waiting-user" && (
         <div className="goal-ask">
           {goal.question ? (
-            <>
-              <p>{goal.question}</p>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!answer.trim()) return;
-                  const rule = learn && keep ? (ruleText ?? answerRule(goal.question!, answer.trim(), MAX_RULE_TEXT)).trim() : "";
-                  onReply(goal.id, answer.trim(), rule || undefined);
-                  setAnswer("");
-                  setKeep(false);
-                  setRuleText(null);
-                }}
-              >
-                <input aria-label="비서 질문에 답하기" value={answer} onChange={(e) => setAnswer(e.target.value)} />
-                <Button type="submit" size="xs" disabled={!answer.trim()}>답하기</Button>
-              </form>
-              {learn && (
-                <label className="goal-keep">
-                  <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> 다음에도 이렇게
-                </label>
-              )}
-              {learn && keep && (
-                <textarea aria-label="저장할 규칙" rows={3} maxLength={MAX_RULE_TEXT} value={ruleText ?? answerRule(goal.question, answer.trim(), MAX_RULE_TEXT)} onChange={(e) => setRuleText(e.target.value)} />
-              )}
-            </>
+            <GoalAsk goal={goal} onReply={onReply} />
           ) : (
             <p>아래 권한 요청에 답하면 이어서 진행합니다.</p>
           )}

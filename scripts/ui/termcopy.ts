@@ -53,4 +53,12 @@ export async function termcopyCheck(run: Run): Promise<void> {
   expect((await copied()) === "", "마우스를 받는 프로그램에서 그냥 끌면 프로그램에 전달됨");
   await drag(undefined, ALT);
   expect((await copied()).includes(MARK), "⌥를 누르고 끌면 선택해서 복사됨");
+
+  // ⌘L: 선택(없으면 보이는 화면)을 입력창에. 쓰던 글은 남기고 보내지 않는다.
+  await page.click(composer(0), "입력창");
+  await page.type("쓰던 글");
+  await click();
+  for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "l", code: "KeyL", windowsVirtualKeyCode: 76, modifiers: 4 });
+  await page.waitFor(`${composer(0)}.value.startsWith('쓰던 글\\n\\n\`\`\`\\n') && ${composer(0)}.value.includes(${JSON.stringify(MARK)}) && ${composer(0)}.value.endsWith('\`\`\`') && document.activeElement === ${composer(0)}`, "⌘L로 입력창에 넣기");
+  expect(await page.eval<boolean>(`!document.querySelector('.messages .msg.user')`), "⌘L은 보이는 화면을 코드 블록으로 쓰던 글 뒤에 넣고, 보내지 않음");
 }

@@ -5,8 +5,9 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs, savedChat } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView, UserMcpServer, ScopedSkill } from "../../shared/protocol";
+import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView, UserMcpServer, ScopedSkill, DbToolInfo } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
+import { quoteTerminal } from "./quote";
 import { chiefNotification, lastReport, newReports } from "./chiefNotice";
 import { goalAlert, goalMoving } from "../../shared/goalNotice";
 import { askNotificationPermission, goalNotificationFor, notificationFor, showNotification, windowFocused } from "./notify";
@@ -36,6 +37,8 @@ export interface Permission {
   input?: unknown;
   /** 이어달리기의 단계가 물었으면 그 단계 이름. */
   stage?: string;
+  /** 화면이 받은 순서(시각, ms). "답할 것"이 오래된 순으로 세운다. */
+  at: number;
 }
 export interface ChatMessage {
   role: "user" | "assistant" | "tool";
@@ -46,6 +49,8 @@ export interface ChatMessage {
   status?: "running" | "done" | "failed";
   toolId?: string;
   input?: unknown;
+  /** DB 도구의 접속 이름·행 수·시간. */
+  db?: DbToolInfo;
   /** 서브에이전트 도구일 때 그 안에서 부른 도구 수와 마지막 호출. */
   sub?: { count: number; last: { name: string; input?: unknown } };
   /** role이 user일 때, 파일을 이 메시지 전으로 되돌리는 데 쓰는 id. 없으면 되돌릴 기준이 없다. */
@@ -91,6 +96,8 @@ export interface ChatState {
   unread: boolean;
   /** 이 채팅의 하네스(claude·codex·gemini). 없으면 앱에서 고른 기본 하네스. */
   harness?: string;
+  /** 서버가 이 채팅의 AI에게 DB 도구를 실었다. #으로 테이블을 고를 수 있다. */
+  db?: true;
   /** 비서가 시작해 서버의 호스트가 돌리는 채팅. */
   hosted?: true;
   /** 이 채팅의 세션을 채팅 대신 Claude 터미널로 보고 있다. id는 서버 터미널 id, 세션은 sessionId. 그동안 서버에는 채팅이 없다. */
@@ -184,6 +191,8 @@ export interface State {
   revealed: number;
   /** chatKey → 그 채팅의 가장 최근 목표. */
   goals: Record<string, Goal>;
+  /** 답을 기다리는 목표(goalId)의 질문과 처음 본 순서. */
+  goalAsked: Record<string, { question: string; at: number }>;
   /** 워크스페이스별 목표 전체(지난 것 포함). */
   goalHistory: Record<string, Goal[]>;
   /** 워크스페이스별 분업(지난 것 포함). */
@@ -474,6 +483,20 @@ function goalChanges(s: State, m: Extract<ServerMsg, { type: "goal.update" | "go
   });
 }
 
+let lastArrival = 0;
+/** 받은 순서대로 늘 커지는 시각. 같은 ms에 온 것도 뒤에 붙는다. */
+const arrival = () => (lastArrival = Math.max(Date.now(), lastArrival + 1));
+
+/** 질문이 그대로면 처음 본 순서를 지키고, 새 질문이면 끝에 붙인다. */
+function withAsked(asked: State["goalAsked"], list: Goal[]): State["goalAsked"] {
+  const next = { ...asked };
+  for (const g of list) {
+    if (g.status !== "waiting-user" || !g.question) delete next[g.id];
+    else if (next[g.id]?.question !== g.question) next[g.id] = { question: g.question, at: arrival() };
+  }
+  return next;
+}
+
 /** 채팅마다 가장 나중에 만든 목표만 둔다. 늦게 온 옛 목표의 알림이 새 목표를 덮지 않는다. */
 function withGoals(s: State, list: Goal[]): State {
   const goals = { ...s.goals };
@@ -487,7 +510,7 @@ function withGoals(s: State, list: Goal[]): State {
     const before = goalHistory[g.workspaceId] ?? [];
     goalHistory[g.workspaceId] = before.some((x) => x.id === g.id) ? before.map((x) => (x.id === g.id ? g : x)) : [...before, g];
   }
-  return { ...s, goals, goalHistory };
+  return { ...s, goals, goalHistory, goalAsked: withAsked(s.goalAsked, list) };
 }
 
 export const initialState = (): State => ({
@@ -497,6 +520,7 @@ export const initialState = (): State => ({
   relayView: {},
   goalRules: null,
   goals: {},
+  goalAsked: {},
   goalHistory: {},
   squads: {},
   squadCompare: {},
@@ -648,7 +672,7 @@ function onChatEvent(c: ChatState, e: ChatEvent, at?: number): ChatState {
     const i = c.messages.findIndex((x) => x.role === "tool" && x.status === "running" && (e.id ? x.toolId === e.id : x.text === e.name));
     if (i < 0) return c;
     const messages = c.messages.slice();
-    messages[i] = { ...messages[i]!, status: e.status === "completed" ? "done" : "failed" };
+    messages[i] = { ...messages[i]!, status: e.status === "completed" ? "done" : "failed", ...(e.db ? { db: e.db } : {}) };
     return { ...c, messages };
   }
   if (e.type === "subtool") {
@@ -1063,6 +1087,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         // 건너뛴 이유는 채팅이 열린 뒤에도 남긴다.
         ...(setup?.state === "skipped" ? { setup } : {}),
         ...c,
+        db: m.db,
         ...openedSettings({ ...c, blank }, m, c.harness ?? s.harness),
         ...(sessionId && !m.fresh ? { sessionId } : {}),
         // 비서가 돌리는 채팅에 붙었다: 늘 Claude이고, 응답 중일 수 있다.
@@ -1074,7 +1099,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       }));
     case "permission.request": {
       const { id, tool, server, input, stage } = m;
-      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, pendingPermissions: [...c.pendingPermissions, { id, tool, server, input, ...(stage ? { stage } : {}) }] }));
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, pendingPermissions: [...c.pendingPermissions, { id, tool, server, input, at: arrival(), ...(stage ? { stage } : {}) }] }));
     }
     case "error":
       return { ...s, notice: { kind: "failed", message: m.message } };
@@ -1329,6 +1354,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "db.rows":
     case "db.error":
     case "db.lost":
+    case "db.ai.text":
+    case "db.ai.done":
+    case "db.ai.error":
+    case "db.access":
     case "db.notice":
       return s;
   }
@@ -1547,6 +1576,8 @@ interface Actions {
   takeGoalFor(key: string): void;
   /** 파일·diff에서 고른 코드를 활성 채팅 입력창에 붙이고 그 채팅 탭을 보여 준다(⌘L). */
   quoteToChat(text: string): void;
+  /** 터미널의 글을 그 워크스페이스의 지금 채팅 입력창에 넣는다. 못 넣으면 이유. */
+  terminalToChat(termId: string, workspaceId: string, text: string): string | undefined;
   getData(source: string): void;
   listFiles(dir: string): void;
   getEntry(entry: string, packId: string): void;
@@ -1616,6 +1647,10 @@ export const useStore = create<State & Actions>((set, get) => {
       case "db.error":
       case "db.lost":
       case "db.notice":
+      case "db.ai.text":
+      case "db.ai.done":
+      case "db.ai.error":
+      case "db.access":
         return routeDb(m);
     }
     if (m.type === "term.profile") return useTerminals.setState({ profile: m.profile });
@@ -2328,6 +2363,13 @@ export const useStore = create<State & Actions>((set, get) => {
       pasteIfTerminal();
       const layout = usePanes.getState().layouts[w.id];
       if (layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "chat", chatId: w.activeChat });
+    },
+    terminalToChat(termId, workspaceId, text) {
+      const w = activeWorkspaceView(get());
+      if (!w || w.id !== workspaceId || !w.chats.includes(w.activeChat)) return "넣을 채팅이 없습니다";
+      if (get().chats[chatKey(w.id, w.activeChat)]?.term?.id === termId) return "지금 채팅이 이 터미널이라 넣지 않았습니다";
+      if (!text.trim()) return "넣을 글이 없습니다";
+      get().quoteToChat(quoteTerminal(text));
     },
     commentsToChat() {
       const id = get().activeWorkspace;

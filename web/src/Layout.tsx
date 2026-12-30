@@ -10,6 +10,7 @@ import { FolderPicker } from "./components/FolderPicker";
 import { AppIcon } from "./components/AppIcon";
 import { PackMenu } from "./components/PackMenu";
 import { GitPanel } from "./components/GitPanel";
+import { InboxPanel } from "./components/InboxPanel";
 import { QuickOpen } from "./components/QuickOpen";
 import { RewindDialog } from "./components/Rewind";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
@@ -43,6 +44,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   const folder = activeWorkspace && !workspaces.find((w) => w.id === activeWorkspace)?.chat ? activeWorkspace : null;
   const showGit = panel === "git" && !!folder;
   const showFiles = panel === "files" && !!folder;
+  const showInbox = panel === "inbox";
   const openFile = useStore((s) => s.openFile);
   const terminalOpen = useTerminals((s) => s.open && !!activeWorkspace && !!s.layouts[activeWorkspace]);
   const toggleTerminal = useTerminals((s) => s.toggle);
@@ -98,6 +100,17 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
     return () => window.removeEventListener("keydown", onKey);
   }, [jumpOpen]);
 
+  // ⇧⌘J: 답할 것 패널. ⌘J(다음으로 볼 채팅)는 따로다.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || !e.shiftKey || e.ctrlKey || e.altKey || e.repeat || e.code !== "KeyJ" || document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      setPanel(useShellUi.getState().panel === "inbox" ? null : "inbox");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [setPanel]);
+
   const onResizeSidebar = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -119,7 +132,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
   };
 
   return (
-    <div className={cn("shell", (showGit || showFiles) && "with-side", sidebarHidden && "no-side")} style={{ "--side-w": `${sidebarWidth}px` } as CSSProperties}>
+    <div className={cn("shell", (showGit || showFiles || showInbox) && "with-side", sidebarHidden && "no-side")} style={{ "--side-w": `${sidebarWidth}px` } as CSSProperties}>
       <nav className="rail" aria-label={BRAND.name}>
         <div className="mark" role="img" aria-label={BRAND.name}>
           <AppIcon size={32} />
@@ -211,6 +224,11 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       {showFiles && (
         <ErrorBoundary name="파일 패널" className="git-panel" onClose={() => setPanel(null)}>
           <FilePanel onClose={() => setPanel(null)} />
+        </ErrorBoundary>
+      )}
+      {showInbox && (
+        <ErrorBoundary name="답할 것" className="git-panel" onClose={() => setPanel(null)}>
+          <InboxPanel onClose={() => setPanel(null)} />
         </ErrorBoundary>
       )}
       {/* 상태 표시줄은 맨 아래 한 줄 자리를 그대로 차지한다. */}

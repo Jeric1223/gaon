@@ -1,4 +1,5 @@
 import { Check, ChevronRight, LoaderCircle, X } from "lucide-react";
+import { openInDbTab } from "../db/toChat";
 import { type ChatMessage, activeWorkspaceView, chatKey, useStore } from "../store";
 import { diffExtras, lineDiff, toolDiff, toolLabel, chipSummary, workspacePath, type ToolDiff } from "../tools";
 
@@ -55,8 +56,37 @@ function ToolStatus({ status }: { status: NonNullable<ChatMessage["status"]> }) 
   return <Icon className={`tool-icon ${status}`} aria-label={status === "running" ? "실행 중" : status === "failed" ? "실패" : "끝남"} />;
 }
 
+const DB_LABEL: Record<string, string> = { list_connections: "DB 접속 목록", describe: "DB 구조 보기", query: "DB 조회", suggest_sql: "SQL 제안" };
+
+/** DB 도구 줄: 접속 이름·행 수·시간, SQL 보기, DB 탭에서 열기(실행하지 않는다). */
+function DbChip({ m }: { m: ChatMessage }) {
+  const workspaceId = useStore((s) => s.activeWorkspace);
+  const tool = toolLabel(m.text);
+  const sql = (m.input as { sql?: unknown } | undefined)?.sql;
+  const info = [m.db?.name, m.db?.rows === undefined ? undefined : `${m.db.rows}행${m.db.cut ? "(일부)" : ""}`, m.db?.ms === undefined ? undefined : m.db.ms < 1000 ? `${m.db.ms}ms` : `${(m.db.ms / 1000).toFixed(1)}초`].filter(Boolean).join(" · ");
+  return (
+    <div className="msg tool db-chip">
+      <ToolStatus status={m.status ?? "done"} />
+      <span className="tool-name">{DB_LABEL[tool] ?? tool}</span>
+      <span className="tool-summary">{info}</span>
+      {typeof sql === "string" && (
+        <>
+          {m.db && workspaceId && (
+            <button type="button" className="db-chip-open" onClick={() => openInDbTab(workspaceId, m.db!.connId, sql)}>DB 탭에서 열기</button>
+          )}
+          <details>
+            <summary>SQL 보기<ChevronRight className="tool-chev" aria-hidden /></summary>
+            <pre className="tool-input">{sql}</pre>
+          </details>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** 채팅 안의 도구 호출 한 줄. 입력이 있으면 펼쳐서 볼 수 있다. */
 export function ToolChip({ m }: { m: ChatMessage }) {
+  if (m.text.startsWith("mcp__gaon_db__")) return <DbChip m={m} />;
   const head = (
     <>
       <ToolStatus status={m.status ?? "done"} />

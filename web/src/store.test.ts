@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ChatEvent, Goal, ServerMsg, Squad } from "../../shared/protocol";
-import { activeConfirm, activePacks, activeTab, secretsOf, chatKey, chatStatus, entryKey, fileRootKey, fileRootOf, forkOpen, initialState, openFilePaths, reduce, reopenChats, selectChat, workspaceStatus, type LocalMsg } from "./store";
+import { activeConfirm, activePacks, activeTab, secretsOf, chatKey, chatStatus, entryKey, fileRootKey, fileRootOf, forkOpen, initialState, openFilePaths, reduce, reopenChats, selectChat, useStore, workspaceStatus, type LocalMsg } from "./store";
 import { initialLayout, splitPane } from "./panes/model";
 import { pickLayout } from "./layoutSave";
 
@@ -984,4 +984,29 @@ test("묶어서 저장 창: 닫았거나 다른 폴더의 창에 온 답은 버�
   expect(s.bundle).toMatchObject({ preview, error: "바뀌었습니다" });
   expect(reduce(s, { type: "local.bundle.back" }).bundle).toEqual({ workspaceId: "w", items });
   expect(reduce(s, { type: "bundle.saved", workspaceId: "w", name: "묶음" }).bundle!.saved).toBe("묶음");
+});
+
+test("DB 도구 줄은 끝날 때 접속 이름·행 수·시간을 받는다", () => {
+  const db = { connId: "c1", name: "로컬", rows: 2, ms: 5 };
+  const s = inW([ev({ type: "tool", id: "1", name: "mcp__gaon_db__query", status: "started", input: { sql: "SELECT 1" } }), ev({ type: "tool", id: "1", name: "", status: "completed", db })]);
+  expect(selectChat(s).messages).toMatchObject([{ role: "tool", status: "done", db }]);
+});
+
+test("터미널 글은 지금 채팅 입력창에 넣고, 넣을 채팅이 없거나 그 터미널 자신이면 이유를 돌려준다", () => {
+  const before = useStore.getState();
+  const to = (termId: string, workspaceId: string, text: string) => useStore.getState().terminalToChat(termId, workspaceId, text);
+  try {
+    useStore.setState(initialState());
+    expect(to("t1", "/w", "ls")).toBe("넣을 채팅이 없습니다");
+    useStore.setState(inW([{ type: "chat.ready", workspaceId: "/w", chatId: "main" }]));
+    expect(to("t1", "/other", "ls")).toBe("넣을 채팅이 없습니다");
+    expect(to("t1", "/w", " \n")).toBe("넣을 글이 없습니다");
+    expect(useStore.getState().composerFill).toBeNull();
+    expect(to("t1", "/w", "ls")).toBeUndefined();
+    expect(useStore.getState().composerFill?.text).toBe("```\nls\n```");
+    useStore.setState(reduce(useStore.getState(), { type: "local.chat.term", workspaceId: "/w", chatId: "main", term: { id: "t1", session: "s" } }));
+    expect(to("t1", "/w", "ls")).toContain("이 터미널");
+  } finally {
+    useStore.setState(before, true);
+  }
 });

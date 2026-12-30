@@ -55,6 +55,15 @@ export async function ask(prompt: string, maxTokens: number, model = "haiku"): P
   return r.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
 }
 
+/** ask와 같지만 답을 조각으로 받고 중간에 멈출 수 있다(도구 없음). */
+export async function askStream(prompt: string, o: { model: string; signal: AbortSignal; onText: (delta: string) => void }): Promise<string> {
+  client ??= new Yagami({ providers: [new ClaudeProvider()], syncHostConfig: false });
+  const r = await client.turn({ harness: "claude", model: o.model, text: prompt, signal: o.signal, onText: o.onText });
+  return r.text;
+}
+
+export const writeSql = (prompt: string, o: { signal: AbortSignal; onText: (delta: string) => void }): Promise<string> => askStream(prompt, { model: "sonnet", ...o });
+
 export const suggestCommitMessage = async (s: { diff: string; recent: string[] }): Promise<string> => cleanMessage(await ask(commitPrompt(s), 400));
 
 export const suggestPr = async (s: { commits: string; diff: string }) => splitPr(await ask(prPrompt(s), 1200));

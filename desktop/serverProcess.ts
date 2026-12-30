@@ -11,13 +11,14 @@ import { createPhoneService } from "../server/phone/service";
 import { createBotService } from "../server/bots/service";
 import { apnsSendFromEnv, createPush } from "../server/phone/push";
 import { Connection, type AppDeps } from "../server/connection";
+import { DbAccess } from "../server/db/access";
 import { DbConnectionStore, type ErasableSecretStore } from "../server/db/store";
 import { startGateway } from "../server/gateway/gateway";
 import { listHarnesses, openSession } from "../server/harness/manager";
 import { startServer } from "../server/index";
 import { applyLoginPath } from "../server/loginPath";
 import { listPacks } from "../server/packs/loader";
-import { suggestCommitMessage, suggestPr } from "../server/git/message";
+import { suggestCommitMessage, suggestPr, writeSql } from "../server/git/message";
 import { readItermProfile } from "../server/terminal/itermProfile";
 import { fetchClaudeUsage } from "../server/usage/claude";
 import { claudeHistory } from "../server/history/claude";
@@ -73,6 +74,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     termProfile: readItermProfile,
     commitMessage: suggestCommitMessage,
     goalRefiner: refineGoal,
+    sqlWriter: writeSql,
     prWriter: suggestPr,
     history: claudeHistory,
     goals,
@@ -87,6 +89,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     trust,
     setups,
     dbs,
+    dbAccess: new DbAccess(path.join(settingsDir, "db-access.json")),
     sharedSkills: new SharedSkills(path.join(settingsDir, "shared-skills")),
     userMcp: new UserMcpStore(path.join(settingsDir, "user-mcp.json")),
     hub,

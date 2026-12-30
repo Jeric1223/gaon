@@ -5,6 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { ConnectionDeps } from "../../server/connection";
+import { stripMentions } from "../../server/db/mentionBlock";
 import { stripIntro } from "../../server/history/claude";
 import type { TranscriptItem } from "../../shared/protocol";
 import { reply as perfReply } from "../perf/data";
@@ -127,6 +128,17 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
               yield { type: "tool", id: "t1", name: "Bash", status: "started", input };
               yield { type: "tool", id: "t1", name: "Bash", status: "completed" };
             }
+            // DB 조회 점검: 실제 DB 도구(가짜 DB)를 부르고 도구 줄로 보여 준다. 도구가 없으면 그렇게 답한다.
+            if (text.includes("[[db]]")) {
+              if (!o.db) yield { type: "text", text: "DB 도구가 없습니다. " };
+              else {
+                for (const [id, name, input] of [["db1", "query", { sql: "SELECT id, name FROM people" }], ["db2", "suggest_sql", { sql: "DELETE FROM people WHERE id = 1" }]] as const) {
+                  yield { type: "tool", id, name: `mcp__gaon_db__${name}`, status: "started", input };
+                  const r = await o.db.call(name, input);
+                  yield { type: "tool", id, name: "", status: r.isError ? "failed" : "completed", output: r.content.map((c) => c.text).join("\n") };
+                }
+              }
+            }
             // 규칙 점검: 같은 명령의 허가를 3번 잇따라 묻는다.
             if (text.includes("[[repeat]]")) {
               for (let i = 0; i < 3; i++) await o.askPermission({ tool: "Bash", input: { command: "bun test" } });
@@ -174,7 +186,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
       // 실제 기록 읽기처럼 첫 메시지 앞의 가온 안내문(strip)을 뺀다.
       read: async (_cwd, id, strip) => {
         const items = sessions.get(id);
-        return items ? { items: items.map((it) => (it.type === "user" ? { ...it, text: stripIntro(it.text, strip).trimStart() } : it)) } : null;
+        return items ? { items: items.map((it) => (it.type === "user" ? { ...it, text: stripMentions(stripIntro(it.text, strip).trimStart()) } : it)) } : null;
       },
       has: async (_cwd, id) => sessions.has(id),
     },

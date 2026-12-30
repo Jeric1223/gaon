@@ -133,6 +133,6 @@ test("하루 상한을 넘었으면 권한 요청을 비서에게 맡기지 않�
   await until(() => t.sent.length === 1);
   await t.limits.spend(2);
   const judged = t.judged();
-  expect(await t.runner.permission("/w", "a", { tool: "Read", input: { file_path: "/w/a" } })).toBeNull();
+  expect(await t.runner.permission("/w", "a", { tool: "Read", input: { file_path: "/w/a" } })).toEqual({ toPerson: "비용 상한에 닿음" });
   expect(t.judged()).toBe(judged);
 });

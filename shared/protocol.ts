@@ -772,7 +772,7 @@ export type ServerMsg =
   | { type: "squad.list"; workspaceId: string; squads: Squad[] }
   | ({ type: "accounts" } & Accounts)
   /** stage: 이어달리기 단계가 물었으면 그 단계 이름. */
-  | { type: "permission.request"; workspaceId: string; chatId: string; id: string; tool: string; server?: string; input?: unknown; stage?: string }
+  | { type: "permission.request"; workspaceId: string; chatId: string; id: string; tool: string; server?: string; input?: unknown; stage?: string; /** 목표의 비서가 답하지 않고 사람에게 넘긴 이유. */ why?: string }
   /** 권한 요청이 끝났다(맥이나 폰에서 답했거나, 채팅이 닫혔거나, 목표가 멈췄다). 다른 화면에 남은 카드를 치운다. */
   | { type: "permission.done"; workspaceId: string; chatId: string; id: string }
   /** 폰에만 알린다: 채팅 이름이 바뀌었다 / 채팅이 닫혔다. */

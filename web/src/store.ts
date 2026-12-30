@@ -36,6 +36,8 @@ export interface Permission {
   input?: unknown;
   /** 이어달리기의 단계가 물었으면 그 단계 이름. */
   stage?: string;
+  /** 목표의 비서가 답하지 않고 넘긴 이유. */
+  why?: string;
 }
 export interface ChatMessage {
   role: "user" | "assistant" | "tool";
@@ -1073,8 +1075,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         ...(m.worktree ? { worktree: { name: c.worktree?.name ?? m.worktree.branch.replace(/^gaon\//, ""), branch: m.worktree.branch, cwd: m.worktree.cwd } } : {}),
       }));
     case "permission.request": {
-      const { id, tool, server, input, stage } = m;
-      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, pendingPermissions: [...c.pendingPermissions, { id, tool, server, input, ...(stage ? { stage } : {}) }] }));
+      const { id, tool, server, input, stage, why } = m;
+      return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, pendingPermissions: [...c.pendingPermissions, { id, tool, server, input, ...(stage ? { stage } : {}), ...(why ? { why } : {}) }] }));
     }
     case "error":
       return { ...s, notice: { kind: "failed", message: m.message } };

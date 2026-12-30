@@ -251,7 +251,7 @@ interface PendingPermission {
   resolve: (reply: PermissionReply) => void;
   workspaceId: string;
   chatId: string;
-  req: { tool: string; server?: string; input?: unknown; stage?: string };
+  req: { tool: string; server?: string; input?: unknown; stage?: string; why?: string };
 }
 
 /** 화면의 답. allow면 id가 지금 내용과 같을 때만 실행한다. */
@@ -1335,7 +1335,9 @@ export class Connection {
         }
         const pending = this.permissions.get(msg.id);
         this.settle(msg.id, answers ? { allow: msg.allow, answers } : { allow: msg.allow });
-        if (pending) await this.goals?.answered(pending.workspaceId, pending.chatId, pending.req, msg.allow === true);
+        if (!pending) return;
+        const more = [...this.permissions.values()].some((p) => p.workspaceId === pending.workspaceId && p.chatId === pending.chatId);
+        await this.goals?.answered(pending.workspaceId, pending.chatId, pending.req, msg.allow === true, more);
         return;
       }
       case "term.open": {
@@ -2461,10 +2463,11 @@ export class Connection {
     await this.stages.interrupt(goal.id);
   }
 
-  private async askPermission(workspaceId: string, chatId: string, req: { tool: string; server?: string; input?: unknown; stage?: string }): Promise<PermissionReply> {
+  private async askPermission(workspaceId: string, chatId: string, req: PendingPermission["req"]): Promise<PermissionReply> {
     if (this.goals) {
       const answer = await this.goals.permission(workspaceId, chatId, req);
-      if (answer) return answer;
+      if (answer && "allow" in answer) return answer;
+      if (answer) req = { ...req, why: answer.toPerson };
       // 비서가 판단하는 사이에 채팅이 닫혔으면 묻지 않는다.
       if (!this.workspaces.get(workspaceId)?.chats.has(chatId)) return { allow: false };
     }

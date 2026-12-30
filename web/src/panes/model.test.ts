@@ -197,3 +197,9 @@ test("브라우저 칸을 둔 채 채팅을 옆에 보인다", () => {
   expect(showBeside(hidden, web, chat, "p3", "s2").panes.p2).toEqual({ tabs: [chat, { kind: "diff" }], active: 0 });
   expect(Object.keys(showBeside(hidden, web, chat, "p3", "s2").panes)).toEqual(["p1", "p2"]);
 });
+
+test("데이터베이스 탭은 여러 개를 열 수 있고 reconcile이 지우지 않는다", () => {
+  const a = { kind: "db", dbId: "db-1" } as const, b = { kind: "db", dbId: "db-2" } as const;
+  const l = reconcile(openTab(openTab(initialLayout(["main"]), "p1", a), "p1", b), ["main"], []);
+  expect(l.panes.p1!.tabs).toEqual([{ kind: "chat", chatId: "main" }, a, b]);
+});

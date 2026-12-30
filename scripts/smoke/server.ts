@@ -9,6 +9,7 @@ import type { SpawnPty } from "../../server/terminal/terminals";
 import { TrustStore } from "../../server/packs/trust";
 import { GoalStore, SquadStore } from "../../server/goal/store";
 import { SetupStore } from "../../server/worktreeSetup";
+import { UserMcpStore } from "../../server/userMcp";
 import { fakeDb } from "../../server/db/fake.fixture";
 import { DbConnectionStore } from "../../server/db/store";
 import { RuleStore } from "../../server/goal/rules";
@@ -140,6 +141,7 @@ async function main() {
     // 데이터베이스 점검용 가짜 DB. 진짜 DB에 붙지 않는다.
     dbs: new DbConnectionStore(vault, path.join(homedir(), BRAND.settingsDir, "db-connections.json")),
     openDb: fakeDb().open,
+    userMcp: new UserMcpStore(path.join(homedir(), BRAND.settingsDir, "user-mcp.json"), path.join(homedir(), ".claude.json")),
     startGateway: async () => {
       throw new Error("점검에서는 게이트웨이를 쓰지 않습니다");
     },

@@ -1,6 +1,6 @@
 import { CHIEF_MODELS, type ChiefModel } from "../../../shared/protocol";
 import { useState, type ReactNode, useEffect } from "react";
-import { ArrowLeft, Bot, Briefcase, CircleCheck, Database, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
+import { ArrowLeft, Bot, Briefcase, CircleCheck, Database, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Plug, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +28,7 @@ const SECTIONS = [
   { id: "appearance", title: "화면", icon: Palette },
   { id: "packs", title: "팩", icon: Package },
   { id: "secrets", title: "비밀값", icon: KeyRound },
+  { id: "mcp", title: "MCP", icon: Plug },
   { id: "database", title: "데이터베이스", icon: Database },
   { id: "chief", title: "비서", icon: Briefcase },
   { id: "account", title: "계정", icon: UserRound },
@@ -75,6 +76,7 @@ export function Settings({ onClose, initial = "agent" }: { onClose: () => void; 
           {active === "appearance" && <AppearanceSection />}
           {active === "packs" && <PacksSection />}
           {active === "secrets" && <SecretsSection />}
+          {active === "mcp" && <McpSection />}
           {active === "database" && <DatabaseSection />}
           {active === "chief" && <ChiefSection />}
           {active === "account" && <AccountSection />}
@@ -235,6 +237,23 @@ function ChatIconPreview({ place, size, opacity }: { place: ChatIcon; size: numb
       </div>
       <div className="absolute inset-x-8 bottom-2 h-12 rounded-lg border border-border bg-card" />
     </div>
+  );
+}
+
+function McpSection() {
+  const servers = useStore((s) => s.userMcp);
+  const connected = useStore((s) => s.connected);
+  useEffect(() => useStore.getState().loadUserMcp(), [connected]);
+  return (
+    <Section title="MCP" description="터미널의 claude에 등록한 개인 MCP 서버(사용자 범위) 중 가온의 프로젝트 채팅에서도 쓸 것을 고릅니다. 새 채팅이나 앱을 다시 켠 뒤부터 적용됩니다.">
+      <Group title="개인 MCP 서버">
+        {servers?.length === 0 && <Row label="등록한 서버가 없습니다" description="터미널에서 claude mcp add -s user 로 등록하면 여기에 보입니다." control={null} />}
+        {servers?.map((s) => (
+          <Row key={s.name} label={s.name} control={<Switch checked={s.on} onCheckedChange={(on) => useStore.getState().setUserMcp(s.name, on)} aria-label={s.name} />} />
+        ))}
+      </Group>
+      <p className="text-sm text-muted-foreground">켠 서버의 도구는 채팅의 권한 모드를 그대로 따릅니다. "전체 허용"이면 만들기·수정·삭제·주문도 묻지 않고 실행합니다. 승인이 필요한(commit) 도구가 든 팩을 붙인 채팅, 일반 채팅, 믿지 않는 worktree에서는 쓰지 않습니다.</p>
+    </Section>
   );
 }
 

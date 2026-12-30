@@ -5,7 +5,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs, savedChat } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView } from "../../shared/protocol";
+import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView, UserMcpServer } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { chiefNotification, lastReport, newReports } from "./chiefNotice";
 import { goalAlert, goalMoving } from "../../shared/goalNotice";
@@ -211,6 +211,8 @@ export interface State {
   goalRefined: Record<string, { id: string; text?: string; error?: string; relayHint?: RelayHint }>;
   /** 원격 터미널을 열 수 있는 ~/.ssh/config Host. 받기 전에는 null. */
   sshHosts: string[] | null;
+  /** 개인 MCP 서버. 아직 못 받았으면 null. */
+  userMcp: UserMcpServer[] | null;
   /** 봇 연결 상태(bots 응답). 받기 전에는 null. */
   bots: BotStatus[] | null;
   /** 워크스페이스별 worktree 준비 설정(worktree.setup 응답). */
@@ -532,6 +534,7 @@ export const initialState = (): State => ({
   gitIssues: {},
   goalRefined: {},
   sshHosts: null,
+  userMcp: null,
   bots: null,
   ports: {},
   historySearch: {},
@@ -1241,6 +1244,8 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, branches: { ...s.branches, [m.workspaceId]: m.list } };
     case "ssh.hosts":
       return { ...s, sshHosts: m.hosts };
+    case "mcp.user":
+      return { ...s, userMcp: m.servers };
     case "bots":
       return { ...s, bots: m.list };
     case "git.issues":
@@ -1379,6 +1384,8 @@ interface Actions {
   refineGoal(id: string, text: string): void;
   loadIssues(): void;
   loadSshHosts(): void;
+  loadUserMcp(): void;
+  setUserMcp(name: string, on: boolean): void;
   loadBots(): void;
   /** 봇 토큰은 비밀 저장소로만 보낸다. */
   setBotToken(platform: BotPlatform, value: string): void;
@@ -2055,6 +2062,13 @@ export const useStore = create<State & Actions>((set, get) => {
     refineGoal(id, text) {
       const w = activeWorkspaceView(get());
       if (w) socket?.send({ type: "goal.refine", workspaceId: w.id, id, text });
+    },
+    loadUserMcp() {
+      socket?.send({ type: "mcp.user.get" });
+    },
+    setUserMcp(name, on) {
+      const names = (get().userMcp ?? []).filter((s) => (s.name === name ? on : s.on)).map((s) => s.name);
+      socket?.send({ type: "mcp.user.set", names });
     },
     loadSshHosts() {
       socket?.send({ type: "ssh.hosts" });

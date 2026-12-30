@@ -14,6 +14,7 @@ import { type PaneLayout, type PaneTab, tabKey } from "./panes/model";
 import { usePanes } from "./panes/store";
 import { worktreeTabs } from "./worktreeRemove";
 import { bindTerminalSocket, routeTerminal, useTerminals } from "./terminal/store";
+import { bindDbSocket, dbConnected, routeDb, useDb } from "./db/store";
 import { bypassByDefault, defaultSettings } from "./chatDefaults";
 import { useDismissed } from "./dismissed";
 import { connectSocket } from "./ws";
@@ -1310,6 +1311,16 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     case "term.exit":
     case "term.profile":
       return s;
+    // 데이터베이스는 db/store가 따로 다룬다.
+    case "db.list":
+    case "db.form":
+    case "db.tree":
+    case "db.result":
+    case "db.rows":
+    case "db.error":
+    case "db.lost":
+    case "db.notice":
+      return s;
   }
 }
 
@@ -1375,6 +1386,8 @@ interface Actions {
   stopBot(platform: BotPlatform): void;
   /** 지금 칸에 이슈 칸반 탭을 연다. */
   openIssues(): void;
+  /** 데이터베이스 탭을 새로 연다. */
+  openDatabase(): void;
   /** workspaceId를 생략하면 지금 워크스페이스. */
   loadWorktreeSetup(): void;
   saveWorktreeSetup(command: string, files: string[]): void;
@@ -1580,6 +1593,17 @@ const toolWaits = new Map<string, { resolve(v: unknown): void; reject(e: Error):
 export const useStore = create<State & Actions>((set, get) => {
   const dispatch = (m: ServerMsg | LocalMsg) => {
     if (m.type === "term.data" || m.type === "term.exit") return routeTerminal(m);
+    switch (m.type) {
+      case "db.list":
+      case "db.form":
+      case "db.tree":
+      case "db.result":
+      case "db.rows":
+      case "db.error":
+      case "db.lost":
+      case "db.notice":
+        return routeDb(m);
+    }
     if (m.type === "term.profile") return useTerminals.setState({ profile: m.profile });
     if (m.type === "tool.result") {
       const w = toolWaits.get(m.requestId);
@@ -1593,6 +1617,7 @@ export const useStore = create<State & Actions>((set, get) => {
       if (kept) closedChats.set(m.workspaceId, kept);
     }
     if (m.type === "workspace.closed") useTerminals.getState().forgetWorkspace(m.workspaceId);
+    if (m.type === "workspace.closed") useDb.getState().suspend(Object.values(usePanes.getState().layouts[m.workspaceId]?.panes ?? {}).flatMap((p) => p.tabs.flatMap((t) => (t.kind === "db" ? [t.dbId] : []))));
     const before = get().chats;
     const reports = m.type === "chief.state" ? newReports(get().chief, m) : [];
     const goals = m.type === "goal.update" || m.type === "goal.list" ? goalChanges(get(), m) : [];
@@ -1701,6 +1726,7 @@ export const useStore = create<State & Actions>((set, get) => {
       if (socket) return;
       socket = connectSocket(dispatch, (connected) => {
         dispatch({ type: "local.connected", connected });
+        dbConnected(connected);
         if (connected) socket?.send({ type: "term.profile.get" });
         // 비서 화면을 열지 않아도 소식 알림과 안 읽은 수를 받는다.
         if (connected) socket?.send({ type: "chief.open" });
@@ -1708,6 +1734,7 @@ export const useStore = create<State & Actions>((set, get) => {
         if (connected && get().workspaces.length) restoreMsgs(pickLayout(get())).forEach((o) => socket?.send(o));
       });
       bindTerminalSocket(socket.send);
+      bindDbSocket(socket.send);
     },
     selectPackTab(tab) {
       const workspaceId = get().activeWorkspace;
@@ -2045,6 +2072,12 @@ export const useStore = create<State & Actions>((set, get) => {
       const w = activeWorkspaceView(get());
       const layout = w && usePanes.getState().layouts[w.id];
       if (w && layout) usePanes.getState().reveal(w.id, layout.focused, { kind: "issues" });
+    },
+    openDatabase() {
+      dispatch({ type: "local.chief", open: false });
+      const w = activeWorkspaceView(get());
+      const layout = w && usePanes.getState().layouts[w.id];
+      if (w && layout) usePanes.getState().openDb(w.id, layout.focused);
     },
     loadBranches() {
       const id = activeWorkspaceView(get())?.id;

@@ -1,4 +1,4 @@
-import { ChevronDown, Columns2, FileDiff, FileText, GitBranch, Globe, KanbanSquare, LayoutPanelTop, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, Columns2, Database, FileDiff, FileText, GitBranch, Globe, KanbanSquare, LayoutPanelTop, MessageSquare, Plus, Rows2, ShieldOff, SquareDashed, SquareTerminal, X } from "lucide-react";
 import { useShellUi } from "../../shellUi";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
 import { create } from "zustand";
@@ -27,6 +27,8 @@ import { WebAppIcon } from "../AppRail";
 import { allApps, useAppList } from "../../appList";
 import { useWebApps } from "../../webApps";
 import { IssueBoard } from "../IssueBoard";
+import { DatabaseTab } from "../db/DatabaseTab";
+import { busyOf, dbLabel, dbLabels, tabOf, useDb } from "../../db/store";
 import { packAccent } from "../../packAccent";
 import { harnessBadge } from "../../harness";
 import { AddMenu } from "./AddMenu";
@@ -65,6 +67,8 @@ export function PaneArea(actions: Actions) {
   const revealed = useStore((s) => s.revealed);
   const packs = useStore(activePacks);
   const packsLoaded = useStore((s) => (w ? !!s.packsLoaded[w.id] : false));
+  // DB 탭 이름은 고른 접속을 따른다. 바뀌면 탭 줄을 다시 그린다.
+  useDb(dbLabels);
   const layout = usePanes((s) => (w ? s.layouts[w.id] : undefined));
   // 채팅 위젯만 있는 팩 탭은 채팅 탭과 겹치므로 목록에서 뺀다.
   const tabs = useMemo(() => packs.flatMap((pack) => pack.manifest.tabs.filter((t) => !t.widgets.every((x) => x.type === "chat")).map((tab) => ({ pack, tab }))), [packs]);
@@ -119,7 +123,7 @@ export function PaneArea(actions: Actions) {
       const hit = l && closeTarget(l, workspaces.find((x) => x.id === w.id)?.chats.length ?? 0);
       if (!hit) return;
       const c = hit.tab.kind === "chat" ? chats[chatKey(w.id, hit.tab.chatId)] : undefined;
-      const status = c?.term ? "terminal" : chatStatus(c);
+      const status = hit.tab.kind === "db" ? (busyOf(tabOf(useDb.getState(), hit.tab.dbId)) ? "working" : "idle") : c?.term ? "terminal" : chatStatus(c);
       const warning = closeWarning(hit.tab, status);
       if (warning && !window.confirm(warning)) return;
       closePaneTab(w.id, hit.paneId, hit.tab);
@@ -190,12 +194,13 @@ function tabLabel(t: PaneTab, ctx: Ctx, chats: ReturnType<typeof useStore.getSta
   if (t.kind === "diff") return "모든 변경";
   if (t.kind === "web") return new URL(t.url).host;
   if (t.kind === "issues") return "이슈";
+  if (t.kind === "db") return dbLabel(useDb.getState(), t.dbId);
   if (t.kind === "app") return allApps(useAppList.getState()).find((a) => a.id === t.appId)?.name ?? "앱";
   const hit = ctx.tabs.find((x) => x.pack.id === t.packId && x.tab.id === t.tabId);
   return hit ? `${hit.pack.manifest.name} · ${hit.tab.title}` : t.tabId;
 }
 
-const TAB_ICON = { chat: MessageSquare, term: SquareTerminal, file: FileText, diff: FileDiff, web: Globe, app: Globe, issues: KanbanSquare, pack: LayoutPanelTop } as const;
+const TAB_ICON = { chat: MessageSquare, term: SquareTerminal, file: FileText, diff: FileDiff, web: Globe, app: Globe, issues: KanbanSquare, db: Database, pack: LayoutPanelTop } as const;
 
 /**
  * ⌃Tab 최근 탭 전환. ⌃를 누른 채 Tab(⇧Tab은 거꾸로)으로 고르고, ⌃를 떼면 그 탭으로 간다. Esc는 취소.
@@ -267,6 +272,7 @@ function closePaneTab(workspaceId: string, paneId: string, t: PaneTab) {
   if (t.kind === "term") useTerminals.getState().send({ type: "term.close", termId: t.termId });
   // 다른 칸에 같은 파일이 없으니 내용은 버린다. 초안은 남아 다시 열면 이어 쓴다.
   if (t.kind === "file") useStore.getState().forgetFile(t.path, t.worktree);
+  if (t.kind === "db") useDb.getState().close(t.dbId);
 }
 
 /** 칸을 나란히 놓는다(paneRects). 순서는 칸이 생긴 순서로 고정해, 나누거나 닫아도 남은 칸의 DOM을 옮기지 않는다. */
@@ -470,7 +476,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                     <SquareTerminal className="size-3.5 shrink-0" />
                     <StatusDot status={termActivity[t.kind === "term" ? t.termId : (c?.term?.id ?? "")] ?? "idle"} />
                   </>
-                ) : t.kind === "file" ? <FileText className="size-3.5 shrink-0" /> : t.kind === "diff" ? <FileDiff className="size-3.5 shrink-0" /> : t.kind === "web" ? <Globe className="size-3.5 shrink-0" /> : t.kind === "issues" ? <KanbanSquare className="size-3.5 shrink-0" /> : t.kind === "app" ? <AppTabIcon appId={t.appId} /> : accent && <Dot color={accent} />}
+                ) : t.kind === "file" ? <FileText className="size-3.5 shrink-0" /> : t.kind === "diff" ? <FileDiff className="size-3.5 shrink-0" /> : t.kind === "web" ? <Globe className="size-3.5 shrink-0" /> : t.kind === "issues" ? <KanbanSquare className="size-3.5 shrink-0" /> : t.kind === "db" ? <Database className="size-3.5 shrink-0" /> : t.kind === "app" ? <AppTabIcon appId={t.appId} /> : accent && <Dot color={accent} />}
                 <span className="truncate" title={t.kind === "file" ? (t.worktree ? `${t.worktree}: ${t.path}` : t.path) : undefined}>{labelOf(t)}</span>
                 {t.kind === "chat" && harnessBadge(c?.harness) && <span className="shrink-0 rounded bg-muted px-1 text-xs text-muted-foreground">{harnessBadge(c?.harness)}</span>}
                 {(t.kind === "term" ? t.settings : c?.settings)?.permissionMode === "bypassPermissions" && <ShieldOff className="size-3.5 shrink-0 text-destructive" role="img" aria-label="전체 허용: 도구를 묻지 않고 실행" />}
@@ -541,6 +547,8 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
           <AppSlot key={current.appId} appId={current.appId} />
         ) : current.kind === "issues" ? (
           <IssueBoard workspaceId={workspaceId} />
+        ) : current.kind === "db" ? (
+          <DatabaseTab key={current.dbId} tabId={current.dbId} />
         ) : current.kind === "term" ? (
           (() => {
             const view = <TerminalView key={current.termId} workspaceId={workspaceId} termId={current.termId} focused={focused} {...(current.ssh ? { ssh: current.ssh } : current.shell ? {} : { agent: { ...(current.session ? { session: current.session } : {}), ...(current.settings ? { settings: current.settings } : {}) } })} onClose={() => closePaneTab(workspaceId, paneId, current)} />;

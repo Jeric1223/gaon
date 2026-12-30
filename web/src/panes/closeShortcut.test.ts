@@ -32,4 +32,6 @@ test("끊기면 잃는 것이 있는 탭은 먼저 묻는다", () => {
   expect(closeWarning(chat, "done")).toBeNull();
   expect(closeWarning({ kind: "term", termId: "t1" }, "idle")).toContain("터미널");
   expect(closeWarning({ kind: "pack", packId: "a", tabId: "b" }, "idle")).toBeNull();
+  expect(closeWarning({ kind: "db", dbId: "d" }, "working")).toContain("쿼리");
+  expect(closeWarning({ kind: "db", dbId: "d" }, "idle")).toBeNull();
 });

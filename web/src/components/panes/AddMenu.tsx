@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Bot, ChevronRight, FileText, GitBranch, GitBranchPlus, Globe, History, MessageSquare, Package, Plus, Server, Settings, Sparkles, SquareTerminal, Wand2, type LucideIcon } from "lucide-react";
+import { Bot, ChevronRight, Database, FileText, GitBranch, GitBranchPlus, Globe, History, MessageSquare, Package, Plus, Server, Settings, Sparkles, SquareTerminal, Wand2, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/class-names";
 import { matches } from "../../addMenu";
 import { ago } from "../../ago";
@@ -106,6 +106,7 @@ export function AddMenu(props: Props) {
   const session = (x: (typeof sessions)[number], id: string, run: () => void): Row => ({ id: `${id}:${x.id}`, label: x.title, note: ago(x.updatedAt), run: () => act(run) });
   const others: Row[] = [
     { id: "chat", label: "새 채팅", icon: Plus, run: () => act(() => props.onNewChat()) },
+    { id: "db", label: "데이터베이스", icon: Database, run: () => act(() => panes.openDb(workspaceId, paneId)) },
     ...(chatSpace
       ? []
       : [

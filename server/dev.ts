@@ -6,6 +6,7 @@ import { BRAND } from "../shared/brand";
 import { Connection, type AppDeps } from "./connection";
 import { DeviceStore } from "./devices/store";
 import { createDevSecretStore } from "./devSecrets";
+import { DbConnectionStore } from "./db/store";
 import { startGateway } from "./gateway/gateway";
 import { listHarnesses, openSession } from "./harness/manager";
 import { listPacks } from "./packs/loader";
@@ -44,7 +45,7 @@ const packs = await listPacks([path.resolve("packs"), userPacksDir]);
 // 격리한 HOME으로 화면을 확인할 때는 키체인이 없어 security가 멈춘다. GAON_DEV_MEMORY_SECRETS=1이면 비밀값을 메모리에만 둔다.
 const memory = new Map<string, string>();
 const secrets = process.env.GAON_DEV_MEMORY_SECRETS
-  ? { get: async (k: string) => memory.get(k), set: async (k: string, v: string) => void memory.set(k, v) }
+  ? { get: async (k: string) => memory.get(k), set: async (k: string, v: string) => void memory.set(k, v), delete: async (k: string) => void memory.delete(k) }
   : createDevSecretStore();
 // 승인한 팩 지문은 워크스페이스 밖(~/.gaon)에 둔다. 연결마다 새로 만들지 않고 하나를 같이 쓴다.
 const setups = new SetupStore(path.join(homedir(), BRAND.settingsDir, "worktree-setup.json"));
@@ -59,6 +60,7 @@ const squads = new SquadStore(path.join(settingsDir, "squads.json"));
 const accounts = new AccountStore(settingsDir);
 const limits = new GoalLimits(path.join(settingsDir, "chief"));
 const projects = new ProjectStore(path.join(settingsDir, "chief", "projects.json"));
+const dbs = new DbConnectionStore(secrets, path.join(settingsDir, "db-connections.json"));
 // 봇 시험용: GAON_BOT_BASE_TELEGRAM 등으로 가짜 서버 주소를 줄 수 있다.
 const bots = createBotService({
   hub,
@@ -74,7 +76,7 @@ const phone = createPhoneService({
 await phone.start();
 
 // 창의 연결과 비서의 호스트 연결이 같은 것을 쓴다.
-const shared = { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, goalRefiner: refineGoal, prWriter: suggestPr, history: claudeHistory, goals, rules, limits, projects, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, setups, hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") };
+const shared = { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, goalRefiner: refineGoal, prWriter: suggestPr, history: claudeHistory, goals, rules, limits, projects, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, setups, dbs, hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") };
 // 호스트는 hub에 올리지 않는다(폰·봇의 대상이 아니다). 분업도 돌리지 않는다.
 const host = new ChiefHost((send) => new Connection(send, { ...shared, hub: undefined, planner: undefined, headless: true }), path.join(settingsDir, "chief", "hosted.json"));
 const chief = new ChiefService({

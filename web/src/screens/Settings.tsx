@@ -1,6 +1,6 @@
 import { CHIEF_MODELS, type ChiefModel } from "../../../shared/protocol";
 import { useState, type ReactNode, useEffect } from "react";
-import { ArrowLeft, Bot, Briefcase, CircleCheck, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
+import { ArrowLeft, Bot, Briefcase, CircleCheck, Database, ExternalLink, KeyRound, MessagesSquare, Monitor, Moon, Package, Palette, Smartphone, Wrench, UserRound, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,7 @@ import { safeHttpsUrl } from "../safeUrl";
 import { type ThemePref, useThemePref } from "../theme";
 import { activePacks, secretsOf, useStore } from "../store";
 import { ruleTarget } from "../rules";
+import { useDb } from "../db/store";
 import { CHAT_ICON_OPACITY, CHAT_ICON_SIZE, type ChatIcon, useShellUi } from "../shellUi";
 import { useChatDefaults } from "../chatDefaults";
 import { WorkModeSettings } from "../components/WorkModeSettings";
@@ -27,6 +28,7 @@ const SECTIONS = [
   { id: "appearance", title: "화면", icon: Palette },
   { id: "packs", title: "팩", icon: Package },
   { id: "secrets", title: "비밀값", icon: KeyRound },
+  { id: "database", title: "데이터베이스", icon: Database },
   { id: "chief", title: "비서", icon: Briefcase },
   { id: "account", title: "계정", icon: UserRound },
   { id: "phone", title: "폰", icon: Smartphone },
@@ -73,6 +75,7 @@ export function Settings({ onClose, initial = "agent" }: { onClose: () => void; 
           {active === "appearance" && <AppearanceSection />}
           {active === "packs" && <PacksSection />}
           {active === "secrets" && <SecretsSection />}
+          {active === "database" && <DatabaseSection />}
           {active === "chief" && <ChiefSection />}
           {active === "account" && <AccountSection />}
           {active === "phone" && <PhoneSection />}
@@ -232,6 +235,21 @@ function ChatIconPreview({ place, size, opacity }: { place: ChatIcon; size: numb
       </div>
       <div className="absolute inset-x-8 bottom-2 h-12 rounded-lg border border-border bg-card" />
     </div>
+  );
+}
+
+function DatabaseSection() {
+  const { confirmDanger, setConfirmDanger } = useDb();
+  return (
+    <Section title="데이터베이스" description="데이터베이스 탭에서 직접 실행하는 쿼리의 설정입니다. 접속은 탭에서 추가하고 고칩니다.">
+      <Group title="쿼리 실행">
+        <Row
+          label="위험한 쿼리 실행 전에 확인"
+          description="WHERE 없는 UPDATE·DELETE와 DROP·TRUNCATE를 실행하기 전에 묻습니다. 끄면 바로 실행합니다."
+          control={<Switch checked={confirmDanger} onCheckedChange={setConfirmDanger} aria-label="위험한 쿼리 실행 전에 확인" />}
+        />
+      </Group>
+    </Section>
   );
 }
 

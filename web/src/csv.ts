@@ -23,3 +23,9 @@ export function parseDelimited(text: string, sep: string, maxRows = Infinity): s
   if ((cell !== "" || row.length > 0) && rows.length < maxRows) rows.push([...row, cell]);
   return rows;
 }
+
+/** 행들을 CSV로(RFC 4180). NULL은 빈 칸, 빈 문자열은 ""로 적어 구분한다. */
+export function toCsv(columns: string[], rows: (string | null)[][]): string {
+  const cell = (v: string | null) => (v === null ? "" : v === "" || /[",\r\n]|^\s|\s$/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+  return [columns, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
+}

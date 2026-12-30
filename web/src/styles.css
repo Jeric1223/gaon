@@ -342,6 +342,55 @@ button.usage-chip:hover { background: var(--muted); color: var(--foreground); }
 .web-pane .web-pane-stage > * { flex: none; min-height: 0; }
 .web-pane-log { padding-block: 2px; }
 .web-pane-note { margin: 0; padding: 4px 8px; font-size: 12px; color: var(--muted-foreground); border-bottom: 1px solid var(--border); }
+/* 데이터베이스 탭 */
+.db-tab { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.db-head { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.db-head kbd { font: inherit; opacity: .7; }
+.db-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-caption); color: var(--muted-foreground); }
+.db-badge { flex: none; padding: 1px 6px; border-radius: var(--r-xs); background: var(--muted); font-size: var(--text-caption); }
+.db-alert { display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--muted); font-size: var(--text-body); }
+.db-body { flex: 1; min-height: 0; display: flex; }
+.db-tree { flex: 0 0 220px; min-width: 0; overflow: auto; padding-bottom: 8px; border-right: 1px solid var(--border); font-size: var(--text-body); }
+.db-tree-head { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 2px 4px 2px 8px; background: var(--background); font-size: var(--text-caption); color: var(--muted-foreground); }
+.db-tree ul { margin: 0; padding: 0; list-style: none; }
+.db-tree-row { display: flex; align-items: center; gap: 4px; width: 100%; height: 24px; padding-right: 8px; border: 0; background: none; color: inherit; text-align: left; }
+button.db-tree-row { cursor: pointer; }
+button.db-tree-row:hover { background: var(--muted); }
+button.db-tree-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.db-tree-row svg { flex: none; width: 13px; height: 13px; color: var(--muted-foreground); }
+.db-tree-row small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: var(--text-caption); color: var(--muted-foreground); }
+.db-tree-state, .db-tree-error { margin: 0; padding: 4px 8px; font-size: var(--text-caption); color: var(--muted-foreground); overflow-wrap: anywhere; }
+.db-tree-error, .db-error { color: var(--destructive); }
+.db-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.db-editor { flex: 0 0 auto; min-height: 60px; display: flex; flex-direction: column; overflow: hidden; }
+/* 자동완성 목록. CodeMirror의 기본색은 밝은 화면용이라 어두운 화면에서 글이 안 보인다. */
+.db-tab .db-editor .cm-tooltip { background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); border-radius: var(--r-xs); overflow: hidden; }
+.db-tab .db-editor .cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--accent); color: var(--accent-foreground); }
+.db-divider { flex: none; height: 5px; border-top: 1px solid var(--border); cursor: row-resize; }
+.db-results { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.db-empty { align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; font-size: var(--text-body); color: var(--muted-foreground); }
+.db-empty p { margin: 0; }
+.db-runs { flex: none; display: flex; gap: 4px; overflow-x: auto; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.db-runs button { flex: none; padding: 2px 8px; border: 0; border-radius: var(--r-xs); background: none; color: var(--muted-foreground); font: var(--text-caption) var(--font-mono); cursor: pointer; }
+.db-runs button[aria-pressed="true"] { background: var(--muted); color: var(--foreground); }
+.db-runs button[data-status="error"] { color: var(--destructive); }
+.db-output { flex: 1; min-height: 0; display: flex; }
+.db-message { flex: 1; margin: 0; padding: 12px; overflow: auto; font-size: var(--text-body); }
+pre.db-message { font-family: var(--font-mono); font-size: var(--text-code); white-space: pre-wrap; overflow-wrap: anywhere; }
+.db-grid { flex: 1; min-width: 0; overflow: auto; font: var(--text-code) / 23px var(--font-mono); }
+.db-grid:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.db-grid-head { position: sticky; top: 0; z-index: 2; background: var(--muted); font-weight: 600; }
+.db-grid-row { position: absolute; left: 0; }
+.db-grid-row:hover { background: var(--muted); }
+.db-grid-head > span, .db-grid-row > span { position: absolute; top: 0; height: 100%; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: pre; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.db-grid .db-grid-number { position: sticky; left: 0; z-index: 1; display: block; background: var(--muted); color: var(--muted-foreground); text-align: right; font-weight: 400; user-select: none; }
+.db-grid [data-null] { color: var(--muted-foreground); font-style: italic; }
+.db-status { flex: none; display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 2px 8px; border-top: 1px solid var(--border); font-size: var(--text-caption); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.db-status .db-error, .db-note { min-width: 0; overflow-wrap: anywhere; }
+.db-danger { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; max-height: 40vh; overflow: auto; }
+.db-danger pre { margin: 0; padding: 8px; max-height: 120px; overflow: auto; border-radius: var(--r-sm); background: var(--muted); font: var(--text-code) / 1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.db-danger p { margin: 4px 0 0; font-size: var(--text-body); color: var(--destructive); }
+
 .issue-board { height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .issue-board-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
 .issue-board-head small { flex: 1; color: var(--muted-foreground); }

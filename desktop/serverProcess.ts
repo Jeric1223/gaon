@@ -9,7 +9,8 @@ import { createPhoneService } from "../server/phone/service";
 import { createBotService } from "../server/bots/service";
 import { apnsSendFromEnv, createPush } from "../server/phone/push";
 import { Connection, type AppDeps } from "../server/connection";
-import { startGateway, type SecretStore } from "../server/gateway/gateway";
+import { DbConnectionStore, type ErasableSecretStore } from "../server/db/store";
+import { startGateway } from "../server/gateway/gateway";
 import { listHarnesses, openSession } from "../server/harness/manager";
 import { startServer } from "../server/index";
 import { applyLoginPath } from "../server/loginPath";
@@ -32,7 +33,7 @@ import { ProjectStore } from "../server/chief/projects";
 import { SetupStore } from "../server/worktreeSetup";
 
 /** 서버를 Electron 메인 프로세스 안에서 띄운다. 127.0.0.1의 임의 포트 + 매 실행마다 새 난수 토큰. */
-export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacksDir: string; secrets: SecretStore; onGoals: (moving: number) => void }) {
+export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacksDir: string; secrets: ErasableSecretStore; onGoals: (moving: number) => void }) {
   applyLoginPath();
   const packs = await listPacks([...opts.packsDirs, opts.userPacksDir]);
   const token = randomBytes(32).toString("hex");
@@ -49,6 +50,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   const accounts = new AccountStore(settingsDir);
   const limits = new GoalLimits(path.join(settingsDir, "chief"));
   const projects = new ProjectStore(path.join(settingsDir, "chief", "projects.json"));
+  const dbs = new DbConnectionStore(opts.secrets, path.join(settingsDir, "db-connections.json"));
   const bots = createBotService({ hub, secrets: opts.secrets });
   const phone = createPhoneService({
     hub,
@@ -82,6 +84,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     synth: createSynth(openSession),
     trust,
     setups,
+    dbs,
     hub,
     phone,
     bots,

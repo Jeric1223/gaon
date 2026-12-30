@@ -24,6 +24,7 @@ bun run test:fast   # 같은 테스트를 6개씩 동시에
 bun run smoke       # 임시 HOME·가짜 하네스로 앱을 띄워 점검(Chrome 필요)
 bun run check:ui    # 오류 화면·스크롤 동작 점검, 3개씩 동시에 돌리고 실패한 것만 혼자 한 번 더(Chrome 필요, inspect는 숨긴 Electron 창)
 bun run check:tray  # 임시 HOME의 Electron에서 메뉴 막대·창 닫기·종료 점검(창이 잠깐 뜬다)
+GAON_DB_TEST=1 bun test ./server/db/driver.docker.test.ts  # 임시 MySQL·MariaDB·PostgreSQL 컨테이너로 DB 드라이버 점검(Docker 필요, 없으면 건너뜀)
 bun run perf        # 긴 채팅의 입력·스트리밍 시간 측정(Chrome 필요)
 ```
 
@@ -49,6 +50,8 @@ Electron 바이너리 설치가 막혀 있으면 `node node_modules/electron/ins
 | electron-builder | ^26.18.0 | .dmg 패키징 |
 | @xterm/xterm (+ addon-fit·search·web-links·webgl) | 5.5.0 (addon-webgl 0.18.0) | 터미널 화면, WebGL 렌더링 |
 | SwiftTerm(iOS 앱) | 1.99.6 | 폰의 터미널 화면. vim·top·claude처럼 커서를 옮겨 그리는 프로그램을 보이려면 VT 해석기 전체가 필요해 직접 만들지 않았다. 웹뷰에 xterm.js를 올리는 것보다 한글 입력·선택·VoiceOver가 iOS 방식으로 된다. MIT. 1.18 이하는 Xcode의 Metal 도구를 따로 받아야 빌드되고, 그 뒤 판은 빌드 플러그인을 사람이 신뢰해 줘야 해서 `xcodebuild`가 막힌다. 그래서 소스를 고치지 않고 `ios/Vendor/SwiftTerm`에 두고 플러그인만 뺐다(플러그인이 만들던 두 파일은 `Generated/`에 있다) |
+| mysql2 | ^3.27.0 | MySQL·MariaDB 접속. 결과를 받다가 멈출 수 있어 500행만 받고 기다린다. MIT |
+| pg / pg-cursor | ^8.23.1 / ^2.22.1 | PostgreSQL 접속과 나눠 받기. pg만으로는 결과를 모두 메모리에 받는다. MIT |
 | uqr | 0.1.3 | 폰 연결 QR 만들기(의존성 없음. 링크에 일회용 비밀이 있어 외부 서비스를 쓰지 않는다) |
 | node-pty | 1.1.0 | 터미널 pty(네이티브 모듈, darwin prebuild 사용) |
 | typescript / tsx / concurrently | ^7.0.2 / ^4.23.15 / ^10.0.7 | 개발 도구 |

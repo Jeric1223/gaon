@@ -25,6 +25,7 @@ import { suggestCommitMessage, suggestPr, writeSql } from "./git/message";
 import { readItermProfile } from "./terminal/itermProfile";
 import { fetchClaudeUsage } from "./usage/claude";
 import { claudeHistory } from "./history/claude";
+import { UsageReader } from "./history/usage";
 import { createJudge } from "./goal/judge";
 import { refineGoal } from "./goal/refine";
 import { AccountStore } from "./accounts";
@@ -79,7 +80,7 @@ const phone = createPhoneService({
 await phone.start();
 
 // 창의 연결과 비서의 호스트 연결이 같은 것을 쓴다.
-const shared = { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, termProfile: readItermProfile, commitMessage: suggestCommitMessage, goalRefiner: refineGoal, sqlWriter: writeSql, dbAccess: new DbAccess(path.join(settingsDir, "db-access.json")), prWriter: suggestPr, history: claudeHistory, goals, rules, limits, projects, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, setups, dbs, sharedSkills: new SharedSkills(path.join(settingsDir, "shared-skills")), userMcp: new UserMcpStore(path.join(settingsDir, "user-mcp.json")), hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") };
+const shared = { packs, userPacksDir, secrets, harness: { list: listHarnesses, open: openSession }, startGateway, usage: fetchClaudeUsage, usageReader: new UsageReader(path.join(settingsDir, "usage-cache.json")), termProfile: readItermProfile, commitMessage: suggestCommitMessage, goalRefiner: refineGoal, sqlWriter: writeSql, dbAccess: new DbAccess(path.join(settingsDir, "db-access.json")), prWriter: suggestPr, history: claudeHistory, goals, rules, limits, projects, accounts, judge: createJudge(openSession), squads, planner: createPlanner(openSession), synth: createSynth(openSession), trust, setups, dbs, sharedSkills: new SharedSkills(path.join(settingsDir, "shared-skills")), userMcp: new UserMcpStore(path.join(settingsDir, "user-mcp.json")), hub, phone, bots, worktreeRoot: path.join(settingsDir, "worktrees") };
 // 호스트는 hub에 올리지 않는다(폰·봇의 대상이 아니다). 분업도 돌리지 않는다.
 const host = new ChiefHost((send) => new Connection(send, { ...shared, hub: undefined, planner: undefined, headless: true }), path.join(settingsDir, "chief", "hosted.json"));
 const chief = new ChiefService({

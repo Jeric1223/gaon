@@ -68,7 +68,7 @@ interface Opts {
   root?: string;
   strip?: string;
 }
-const rootOf = (o: Opts) => o.root ?? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude"), "projects");
+export const rootOf = (o: Opts) => o.root ?? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude"), "projects");
 const ID = /^[0-9a-f-]{36}$/;
 // 목록은 앞부분만 읽는다(긴 세션은 수십 MB). 제목·첫 질문은 대개 여기 있다.
 const HEAD_BYTES = 128 * 1024;

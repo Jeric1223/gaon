@@ -22,6 +22,7 @@ import { suggestCommitMessage, suggestPr, writeSql } from "../server/git/message
 import { readItermProfile } from "../server/terminal/itermProfile";
 import { fetchClaudeUsage } from "../server/usage/claude";
 import { claudeHistory } from "../server/history/claude";
+import { UsageReader } from "../server/history/usage";
 import { createJudge } from "../server/goal/judge";
 import { refineGoal } from "../server/goal/refine";
 import { AccountStore } from "../server/accounts";
@@ -71,6 +72,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     harness: { list: listHarnesses, open: openSession },
     startGateway,
     usage: fetchClaudeUsage,
+    usageReader: new UsageReader(path.join(settingsDir, "usage-cache.json")),
     termProfile: readItermProfile,
     commitMessage: suggestCommitMessage,
     goalRefiner: refineGoal,

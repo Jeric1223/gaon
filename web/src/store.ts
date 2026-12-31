@@ -320,6 +320,8 @@ export interface State {
   notice: { kind: NoticeKind; message: string } | null;
   /** 마지막으로 받은 Claude 요금제 사용량과 받은 시각(ms). 조회할 수 없으면 null. */
   usage: { claude: UsageLimits; at: number } | null;
+  /** 사용량 분석의 진행과 결과. 창을 닫으면 비운다. */
+  usageStats: Extract<ServerMsg, { type: "usage.stats" }> | null;
   limits: Extract<ServerMsg, { type: "limits" }> | null;
   /** 마지막 file.create의 답. */
   fileCreate: Extract<ServerMsg, { type: "file.create" }> | null;
@@ -414,6 +416,7 @@ export type LocalMsg =
   | { type: "local.permission.answered"; id: string }
   | { type: "local.notice.dismiss"; chatId?: string }
   | { type: "local.chief"; open: boolean }
+  | { type: "local.usageStats.clear" }
   | { type: "local.board"; open: boolean }
   | { type: "local.chiefShown"; shown: boolean }
   | { type: "local.revealed" }
@@ -568,6 +571,7 @@ export const initialState = (): State => ({
   chats: {},
   notice: null,
   usage: null,
+  usageStats: null,
   limits: null,
   settingsRequest: null,
   fileCreate: null,
@@ -1165,6 +1169,10 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return { ...s, chiefDraft: m.text };
     case "projects":
       return { ...s, projects: m.list };
+    case "usage.stats":
+      return { ...s, usageStats: m };
+    case "local.usageStats.clear":
+      return { ...s, usageStats: null };
     case "usage":
       return { ...s, usage: { claude: m.claude, at: Date.now() } };
     case "stats":
@@ -1650,6 +1658,8 @@ interface Actions {
   clearBrowse(): void;
   /** 사용량을 다시 묻는다. 서버가 간격을 제한하므로 자주 불러도 된다. */
   refreshUsage(): void;
+  readUsageStats(days: 7 | 30 | 90): void;
+  stopUsageStats(): void;
   loadChiefSettings(): void;
   /** 비서 화면을 열거나 닫는다. */
   showChief(open: boolean): void;
@@ -2498,6 +2508,14 @@ export const useStore = create<State & Actions>((set, get) => {
     listBrowse: (dir) => socket?.send({ type: "fs.list", path: dir }),
     clearBrowse: () => dispatch({ type: "local.browse.clear" }),
     refreshUsage: () => socket?.send({ type: "usage.get" }),
+    readUsageStats: (days) => {
+      dispatch({ type: "local.usageStats.clear" });
+      socket?.send({ type: "usage.stats", days });
+    },
+    stopUsageStats: () => {
+      socket?.send({ type: "usage.stats.stop" });
+      dispatch({ type: "local.usageStats.clear" });
+    },
     showChief(open) {
       dispatch({ type: "local.chief", open });
       if (open) socket?.send({ type: "chief.open" });

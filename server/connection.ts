@@ -67,6 +67,7 @@ import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
 import { phoneChanges, phoneDiff } from "./phone/changes";
 import { forMac, toolDetail } from "./phone/view";
+import { topGoals, type UsageReader } from "./history/usage";
 import { boardCards, PrCache } from "./board";
 import { parseTranscript } from "./history/claude";
 import { finishSteps, runParser, type Wait } from "./history/runlog";
@@ -110,6 +111,8 @@ export interface ConnectionDeps {
   spawnPty?: SpawnPty;
   /** Claude 요금제 사용량 조회. 없으면 usage.get을 무시한다. */
   usage?: () => Promise<UsageLimits | null>;
+  /** 사용량 분석(기록 읽기). 없으면 usage.stats를 쓸 수 없다. */
+  usageReader?: UsageReader;
   /** 한도 자동 재개가 보는 시계. 테스트가 바꾼다. */
   clock?: Clock;
   /** 터미널 모양(iTerm 프로필). 없으면 term.profile.get에 null을 보낸다. */
@@ -317,6 +320,7 @@ export class Connection {
   /** 실행 기록을 읽은 곳(폴더·세션). 도는 중에는 덧붙은 줄만 읽는다. */
   /** 작업 보드의 PR. 보드를 읽을 때만 묻는다. */
   private prs = new PrCache();
+  private usageAbort?: AbortController;
   private runParsers = new Map<string, { parser: ReturnType<typeof runParser>; next: number }>();
   private openedAt = new Map<string, number>();
   /** 채팅 이름(맥에서 붙인 것과 첫 메시지에서 뽑은 것)과 마지막으로 글이 오간 시각. 기록은 앞이 잘리므로 따로 둔다. */
@@ -342,7 +346,7 @@ export class Connection {
       // 비서 채팅(headless)의 소식은 창의 Connection을 다시 거치므로 거기서 덜어 낸다.
       rawSend(deps.headless ? m : forMac(m));
       // chat.tool은 물은 창의 답이다. observe를 거치면 폰에도 간다(폰이 물으면 observe만 부른다).
-      if (m.type !== "chat.tool" && m.type !== "runlog" && m.type !== "runlog.result" && m.type !== "board") this.observe(m);
+      if (m.type !== "chat.tool" && m.type !== "runlog" && m.type !== "runlog.result" && m.type !== "board" && m.type !== "usage.stats") this.observe(m);
     };
     if (deps.hub) {
       const reg = deps.hub.register({ snapshot: () => this.phoneSnapshot(), extras: () => this.phoneExtras(), handle: (msg, origin) => this.handle(msg, origin) });
@@ -1509,6 +1513,18 @@ export class Connection {
         this.send({ type: "accounts", ...accounts.state() });
         return;
       }
+      case "usage.stats": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        const { days } = msg;
+        if (days !== 7 && days !== 30 && days !== 90) throw new Error("기간은 7·30·90일입니다");
+        this.usageAbort?.abort();
+        // 읽는 동안 다른 메시지를 받아야 해서 기다리지 않는다.
+        void this.usageStats(days, (this.usageAbort = new AbortController()).signal);
+        return;
+      }
+      case "usage.stats.stop":
+        this.usageAbort?.abort();
+        return;
       case "usage.get": {
         const claude = await this.deps.usage?.();
         if (claude) this.send({ type: "usage", claude });
@@ -1934,6 +1950,29 @@ export class Connection {
     chat.settings = { ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), ...(permissionMode ? { permissionMode } : {}) };
     if (Object.keys(chat.settings).length) chat.session.configure?.(chat.settings);
     this.send({ type: "chat.settings", workspaceId, chatId, harness: chat.harness, settings: chat.settings });
+  }
+
+  private async usageStats(days: number, signal: AbortSignal): Promise<void> {
+    try {
+      const { usageReader } = this.deps;
+      if (!usageReader) throw new Error("사용량 분석을 쓸 수 없는 서버입니다");
+      const [projects, goals] = await Promise.all([this.deps.projects?.list(), this.deps.goals?.all()]);
+      let told = 0;
+      const stats = await usageReader.read({
+        days,
+        projects: (projects ?? []).map((p) => p.path),
+        worktreeRoot: this.deps.worktreeRoot,
+        signal,
+        onProgress: (done, total) => {
+          if (Date.now() - told < 200) return;
+          told = Date.now();
+          this.send({ type: "usage.stats", days, progress: { done, total } });
+        },
+      });
+      if (!signal.aborted) this.send({ type: "usage.stats", days, stats: { ...stats, goals: topGoals(goals ?? [], days, Date.now()) } });
+    } catch (e) {
+      if (!signal.aborted) this.send({ type: "usage.stats", days, error: e instanceof Error ? e.message : String(e) });
+    }
   }
 
   /** 끝난 분업의 하위 작업 하나를 비교하거나 합친다. 합치는 길은 사용자가 보낸 squad.merge 하나뿐이다. */
@@ -2804,6 +2843,7 @@ export class Connection {
 
   /** ws가 끊길 때와 앱이 끝날 때 둘 다 부른다. 나중에 부른 쪽도 같은 정리를 기다린다. */
   close(): Promise<void> {
+    this.usageAbort?.abort();
     return (this.closing ??= this.shutdown());
   }
 

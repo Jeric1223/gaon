@@ -442,6 +442,34 @@ export interface BundlePreview {
   fingerprint: string;
 }
 
+export interface UsageTokens {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+export interface UsageRow {
+  name: string;
+  costUsd: number;
+  tokens: UsageTokens;
+}
+/** 고른 기간의 사용량. 비용은 Claude Code가 기록에 적은 계산값이다. */
+export interface UsageStats {
+  days: number;
+  costUsd: number;
+  tokens: UsageTokens;
+  sessions: number;
+  /** 비용을 다 알 수 없는 세션 수. */
+  unknown: number;
+  /** 기간의 날짜마다 하나. name은 YYYY-MM-DD. */
+  daily: UsageRow[];
+  /** name은 프로젝트 폴더. */
+  projects: UsageRow[];
+  models: UsageRow[];
+  /** 비용이 큰 목표. 목표 기록에 적힌 비용이다. */
+  goals: { id: string; title: string; project: string; costUsd: number }[];
+}
+
 export type ClientMsg =
   | { type: "ping" }
   /** 폰 연결용 일회용 링크를 만든다(서버가 폰 접속 포트를 연다). terminal이면 이 링크로 붙는 폰이 셸을 쓸 수 있다. 응답은 phone.pair. */
@@ -552,6 +580,9 @@ export type ClientMsg =
   | { type: "term.profile.get" }
   /** Claude 요금제 사용량 조회. 서버가 조회 간격을 제한하므로 자주 보내도 된다. */
   | { type: "usage.get" }
+  /** 사용량 분석. 기록을 읽어 usage.stats로 진행과 결과를 보낸다. stop은 읽기를 멈춘다. */
+  | { type: "usage.stats"; days: 7 | 30 | 90 }
+  | { type: "usage.stats.stop" }
   /** 앱 전체 CPU·메모리(상태 표시줄). 응답은 stats. */
   | { type: "stats.get" }
   | { type: "account.list" }
@@ -880,6 +911,7 @@ export type ServerMsg =
   | { type: "term.profile"; profile: TermProfile | null }
   /** usage.get 응답. 로그인 전·API 키 사용이라 조회할 수 없으면 보내지 않는다. */
   | { type: "usage"; claude: UsageLimits }
+  | { type: "usage.stats"; days: number; progress?: { done: number; total: number }; stats?: UsageStats; error?: string }
   /** cpu: 앱 프로세스 트리의 CPU 합(%, 코어 하나 = 100). memMb: 메모리(RSS) 합. */
   | { type: "stats"; cpu: number; memMb: number }
   | { type: "history"; workspaceId: string; sessions: SessionSummary[] }

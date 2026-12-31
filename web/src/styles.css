@@ -46,10 +46,10 @@
   /* 글자 단계: 본문 13 위로 16·20·24(비율 1.2 이상). 11은 보조 글자, 12는 고정폭 코드 전용(글꼴이 커 보여 따로 둔다). */
   --text-caption: 11px; --text-code: 12px; --text-body: 13px; --text-title: 16px; --text-heading: 20px; --text-display: 24px;
   /* 둥글기: 직접값 대신 이 다섯 단계와 원(999px·50%)만 쓴다. */
-  --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: var(--radius); --r-xl: 14px; --r-full: 999px;
+  --r-xs: 6px; --r-sm: 8px; --r-md: 10px; --r-lg: var(--radius); --r-xl: 18px; --r-full: 999px;
   /* 움직임: 짧고 끝이 부드럽게. 줄이기 설정이면 아래 미디어 쿼리가 끈다. */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1); --dur-fast: 150ms; --dur: 200ms;
-  --radius: 0.625rem; --app-header-height: 36px; --tab-row-height: 32px; --chat-max: 46rem;
+  --radius: 0.875rem; --app-header-height: 36px; --tab-row-height: 32px; --chat-max: 46rem;
   --font-sans: "Geist", "Pretendard Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
   /* 색상각과 바탕에 물드는 정도. 내 테마(mytheme/)가 이 둘과 --gaon만 덮어쓴다. */
@@ -69,6 +69,7 @@
   --term-black: #24292f; --term-red: #c4242b; --term-green: #1b7a3a; --term-yellow: #8f6100; --term-blue: #0b57b8; --term-magenta: #8344d4; --term-cyan: #13757d; --term-white: #6b7480; --term-brightBlack: #5a636e; --term-brightRed: #a3141f; --term-brightGreen: #12612b; --term-brightYellow: #744d00; --term-brightBlue: #0a60cf; --term-brightMagenta: #6b35b3; --term-brightCyan: #0f5f66; --term-brightWhite: #8a939d;
   /* 상태색은 글자로도 쓰여 흰 바탕 대비 4.5:1 이상인 단계로 둔다(ok 5.0, bad 4.8, warn 5.2). */
   --ok: #15803d; --bad: #dc2626; --warn: #c2410c;
+  --lane: var(--secondary); --shadow-card: 0 1px 2px rgb(20 28 60 / .06), 0 2px 8px -4px rgb(20 28 60 / .1);
   --shadow-panel: 0 0 0 1px var(--border), 0 1px 2px rgb(20 28 60 / .05), 0 6px 16px -8px rgb(20 28 60 / .1);
   --bubble: color-mix(in oklab, var(--gaon) 7%, var(--secondary));
   --shadow-floating: 0 10px 24px rgb(0 0 0 / 0.18); --shadow-dialog: 0 16px 40px -8px rgb(0 0 0 / 0.28), 0 3px 8px rgb(0 0 0 / 0.12);
@@ -96,6 +97,7 @@
   /* 터미널 ANSI 16색(xterm 기본값은 어두운 바탕용이라 라이트에서 노랑 등이 안 읽힌다). */
   --term-black: #4b525c; --term-red: #f87a70; --term-green: #45b85c; --term-yellow: #d6a02c; --term-blue: #5ea8fb; --term-magenta: #bd8efb; --term-cyan: #3fc2cc; --term-white: #b4bcc6; --term-brightBlack: #7d858f; --term-brightRed: #ffa39a; --term-brightGreen: #5fd174; --term-brightYellow: #e6b84a; --term-brightBlue: #80c1ff; --term-brightMagenta: #d5adff; --term-brightCyan: #5cd3db; --term-brightWhite: #eef3f8;
   --ok: #4ade80; --bad: #f87171; --warn: #fb923c;
+  --lane: color-mix(in oklab, var(--foreground) 3%, var(--background)); --shadow-card: 0 1px 2px rgb(0 0 0 / .35), 0 4px 12px -6px rgb(0 0 0 / .5);
   --shadow-panel: 0 0 0 1px rgb(255 255 255 / .06), 0 2px 10px rgb(0 0 0 / .35);
   --bubble: color-mix(in oklab, var(--gaon) 12%, var(--secondary));
   --edge-floating: rgb(255 255 255 / 0.12); --shadow-menu: 0 12px 32px rgb(0 0 0 / 0.45);
@@ -924,18 +926,40 @@ main { position: relative; }
 .board-head b { font-size: var(--text-title); }
 .board-head .spacer { flex: 1; }
 .board-loading { padding: 8px 16px; color: var(--muted-foreground); }
-.board-columns { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(5, minmax(180px, 1fr)); gap: 10px; padding: 12px; overflow: auto; }
-.board-columns > section { display: flex; flex-direction: column; min-height: 0; }
-.board-columns h2 { margin: 0 0 8px; font-size: var(--text-caption); font-weight: 600; }
-.board-columns h2 small { color: var(--muted-foreground); }
-.board-columns ul { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
-.board-card { flex: none; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); padding: 8px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; font-size: var(--text-caption); }
-button.board-open { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; height: auto; padding: 0; border: 0; background: transparent; color: var(--foreground); text-align: left; cursor: pointer; }
-button.board-open b { font-weight: 500; overflow-wrap: anywhere; }
+.board-columns { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(6, minmax(170px, 1fr)); gap: 10px; padding: 12px; overflow: auto; }
+/* 열은 옅게 물든 둥근 바닥, 카드는 그 위에 뜬 면. */
+.board-columns > section { display: flex; flex-direction: column; min-height: 0; gap: 8px; padding: 10px 8px 8px; border-radius: var(--r-xl); background: var(--lane); border: 1px solid transparent; transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+.board-columns > section.can { border: 1px dashed color-mix(in oklab, var(--gaon) 55%, transparent); }
+.board-columns > section.over { background: color-mix(in oklab, var(--gaon) 12%, var(--lane)); border-style: solid; }
+.board-columns > section.cannot { opacity: .6; }
+.board-columns h2 { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 4px; font-size: var(--text-body); font-weight: 600; }
+.board-columns h2 small { color: var(--muted-foreground); font-weight: 400; }
+.board-columns [data-column="running"] h2 svg { color: var(--warn); }
+.board-columns [data-column="waiting"] h2 svg { color: var(--bad); }
+.board-columns [data-column="review"] h2 svg, .board-columns [data-column="done"] h2 svg { color: var(--ok); }
+.board-columns [data-column="scheduled"] h2 svg { color: var(--gaon); }
+.board-columns ul { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 1px; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.board-hint { margin: 0; padding: 0 4px; font-size: var(--text-caption); color: var(--muted-foreground); }
+.board-card { flex: none; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); box-shadow: var(--shadow-card); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; font-size: var(--text-caption); }
+.board-card[draggable="true"] { cursor: grab; }
+.board-card:hover { border-color: var(--input); }
+.board-card.dragging { opacity: .45; }
+.board-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-height: 20px; }
+.board-project { display: inline-block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 8px; border-radius: var(--r-full); background: oklch(0.65 0.14 var(--chip) / .16); color: color-mix(in oklab, oklch(0.62 0.15 var(--chip)) 55%, var(--foreground)); }
+button.board-open { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; height: auto; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--foreground); text-align: left; cursor: inherit; }
+button.board-open b { font-size: var(--text-body); font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 button.board-open span { color: var(--muted-foreground); overflow-wrap: anywhere; }
+.board-doing { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.board-meta { font-variant-numeric: tabular-nums; }
 .board-missing { margin: 0; color: var(--bad); }
 .board-pr { display: inline-flex; align-items: center; gap: 4px; }
 .board-pr.pass { color: var(--ok); } .board-pr.fail { color: var(--bad); } .board-pr.pending { color: var(--warn); }
+.board-add { display: flex; flex-direction: column; gap: 6px; }
+.board-add textarea:where(:not([data-slot])) { width: 100%; resize: none; border-radius: var(--r-lg); background: var(--card); padding: 8px 12px; font-size: var(--text-body); }
+.board-add-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.board-add-row select { min-width: 0; }
+.board-add-empty { margin: 0; padding: 0 4px; font-size: var(--text-caption); color: var(--muted-foreground); }
+.board-start .goal-start { border: 0; padding: 0; max-height: 70vh; font-size: var(--text-body); }
 .chief-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--chief-edge); background: var(--background); }
 .chief-head b { font-size: var(--text-title); }
 .chief-head div { display: flex; flex-direction: column; min-width: 0; }

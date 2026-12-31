@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { APP_PAUSE } from "../../shared/goalNotice";
-import type { Goal, GoalStatus, Squad } from "../../shared/protocol";
+import type { Goal, GoalStatus, Squad, Todo } from "../../shared/protocol";
 
 /** id가 있는 항목 목록을 JSON 파일에 둔다. file이 없으면 메모리에만 둔다(테스트용). revive는 읽을 때 한 번 고친다. */
 class JsonStore<T extends { id: string }> {
@@ -41,6 +41,19 @@ class JsonStore<T extends { id: string }> {
     if (i < 0) items.push(item);
     else items[i] = item;
     this.changed(items);
+    await this.flush(items);
+  }
+
+  /** 목록의 순서를 바꾸거나 빼는 저장소가 쓴다. edit은 배열을 그 자리에서 고친다. */
+  protected async update<R>(edit: (items: T[]) => R): Promise<R> {
+    const items = await this.load();
+    const out = edit(items);
+    this.changed(items);
+    await this.flush(items);
+    return out;
+  }
+
+  private async flush(items: T[]): Promise<void> {
     const file = this.file;
     if (!file) return;
     this.writing = this.writing
@@ -88,6 +101,36 @@ export class SquadStore extends JsonStore<Squad> {
       if (s.status === "planning") return { ...s, status: "failed", pauseReason: "앱 재시작으로 나누기가 끊김" };
       if (s.status !== "running" && s.status !== "judging") return s;
       return { ...s, status: "paused", pauseReason: "앱 재시작", tasks: s.tasks.map((t) => (t.status === "running" ? { ...t, status: "paused" } : t)) };
+    });
+  }
+}
+
+/** 보드의 할 일. 배열의 순서를 그대로 보여 준다. */
+export class TodoStore extends JsonStore<Todo> {
+  constructor(file?: string) {
+    super(file, (t) => t);
+  }
+
+  /** 꺼내며 지운다. 두 창이 같은 할 일을 끌어도 한 번만 시작한다. */
+  take(id: string): Promise<{ todo: Todo; at: number } | undefined> {
+    return this.update((items) => {
+      const at = items.findIndex((t) => t.id === id);
+      return at < 0 ? undefined : { todo: items.splice(at, 1)[0]!, at };
+    });
+  }
+
+  /** 시작하지 못한 할 일을 있던 자리에 되돌린다. */
+  restore({ todo, at }: { todo: Todo; at: number }): Promise<void> {
+    return this.update((items) => void items.splice(at, 0, todo));
+  }
+
+  move(id: string, before?: string): Promise<void> {
+    return this.update((items) => {
+      const from = items.findIndex((t) => t.id === id);
+      if (from < 0 || id === before) return;
+      const [todo] = items.splice(from, 1);
+      const to = items.findIndex((t) => t.id === before);
+      items.splice(to < 0 ? items.length : to, 0, todo!);
     });
   }
 }

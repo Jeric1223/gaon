@@ -7,7 +7,7 @@ import { Connection, type ConnectionDeps } from "../../server/connection";
 import { startServer } from "../../server/index";
 import type { SpawnPty } from "../../server/terminal/terminals";
 import { TrustStore } from "../../server/packs/trust";
-import { GoalStore, SquadStore } from "../../server/goal/store";
+import { GoalStore, SquadStore, TodoStore } from "../../server/goal/store";
 import { SetupStore } from "../../server/worktreeSetup";
 import { UserMcpStore } from "../../server/userMcp";
 import { SharedSkills } from "../../server/skills/shared";
@@ -59,6 +59,7 @@ async function main() {
   const setups = new SetupStore(path.join(homedir(), BRAND.settingsDir, "worktree-setup.json"));
   const goals = new GoalStore();
   const squads = new SquadStore();
+  const todos = new TodoStore();
   const limits = new GoalLimits(path.join(homedir(), BRAND.settingsDir, "chief"));
   const projects = new ProjectStore(path.join(homedir(), BRAND.settingsDir, "chief", "projects.json"));
   const hub = new Hub();
@@ -173,6 +174,7 @@ async function main() {
     },
     goalRefiner: async (t) => `## 목표\n${t} (다듬음)\n<<run:relay>> 점검용 이유`,
     squads,
+    todos,
     limits,
     projects,
     // "[[more]]" 목표는 한 번 더 시킨다(비용 상한에 걸려 멈추는 것을 볼 때).

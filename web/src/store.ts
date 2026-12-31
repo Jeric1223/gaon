@@ -1668,6 +1668,14 @@ interface Actions {
   readBoard(): void;
   /** 보드의 카드에서 그 목표의 채팅으로 간다. 닫힌 프로젝트면 열고 간다. */
   openCard(card: { workspaceId: string; chatId?: string; goalId?: string }): void;
+  /** 보드의 할 일. move는 before 앞으로(없으면 맨 뒤로). */
+  todo(msg: { type: "todo.add"; workspaceId: string; text: string } | { type: "todo.remove"; id: string } | { type: "todo.move"; id: string; before?: string }): void;
+  /** 보드에서 일시정지·재개·중단. 재개는 목표의 채팅이 이 창에 있어야 해서, 없으면 먼저 연다. */
+  moveGoal(card: { workspaceId: string; chatId?: string; goalId?: string }, action: "pause" | "resume" | "stop"): void;
+  /** 보드를 닫지 않고 그 프로젝트를 앞에 둔다(없으면 연다). */
+  focusWorkspace(dir: string): void;
+  /** 앞에 둔 프로젝트의 새 채팅에서 목표를 시작한다. todoId를 주면 시작한 뒤 그 할 일을 지운다. */
+  startFromBoard(start: GoalStart, todoId?: string): void;
   /** 보드에서 분업 비교 창을 열기 전에 그 프로젝트를 연다. */
   ensureWorkspace(dir: string): void;
   /** 비서 화면이 그려졌거나 사라졌다. */
@@ -1805,6 +1813,12 @@ export const useStore = create<State & Actions>((set, get) => {
         socket?.send({ type: "chat.send", text: first, workspaceId: m.workspaceId, chatId: m.chatId });
       }
     }
+    if (m.type === "chat.ready") {
+      const key = chatKey(m.workspaceId, m.chatId);
+      const run = whenReady.get(key);
+      whenReady.delete(key);
+      run?.();
+    }
     if (m.type === "workspace.ready") {
       useTerminals.getState().workspaceReady(m.workspaceId);
       const saved = savedChats.get(m.dir);
@@ -1844,7 +1858,9 @@ export const useStore = create<State & Actions>((set, get) => {
     }
   };
   /** 보드에서 누른 카드. 그 폴더가 열린 뒤에 간다. */
-  let pendingCard: { workspaceId: string; chatId?: string; goalId?: string } | null = null;
+  let pendingCard: { workspaceId: string; chatId?: string; goalId?: string; /** 그 채팅에 간 뒤에 할 일. */ then?: () => void } | null = null;
+  /** 서버는 메시지를 동시에 처리한다. 막 연 채팅에 보낼 것은 chat.ready를 받은 뒤에 보낸다. */
+  const whenReady = new Map<string, () => void>();
   const showCard = () => {
     const card = pendingCard;
     const w = card && get().workspaces.find((x) => x.id === card.workspaceId);
@@ -1855,7 +1871,9 @@ export const useStore = create<State & Actions>((set, get) => {
     // 새로 연 폴더의 기본 채팅은 아직 목록에 없을 수 있다.
     if (w.chats.includes(card.chatId)) get().revealChat(w.id, card.chatId);
     else if (card.chatId !== DEFAULT_CHAT && !get().reopenChat(card.chatId))
-      dispatch({ type: "error", message: card.goalId ? "그 목표의 채팅 탭은 닫혀 있습니다. 프로젝트만 열었습니다." : "그 채팅은 이 창에 없습니다(다른 창에서 응답 중일 수 있습니다). 프로젝트만 열었습니다." });
+      return dispatch({ type: "error", message: card.goalId ? "그 목표의 채팅 탭은 닫혀 있습니다. 프로젝트만 열었습니다." : "그 채팅은 이 창에 없습니다(다른 창에서 응답 중일 수 있습니다). 프로젝트만 열었습니다." });
+    // 여기까지 왔고 then이 있으면 그 채팅은 방금 여는 중이다.
+    if (card.then) whenReady.set(chatKey(w.id, card.chatId), card.then);
   };
   /** 보고 있는 채팅이 터미널이면 입력창이 없으니, 입력창에 넣을 글을 터미널에 붙여 넣는다(보내지는 않는다). */
   // 붙여넣기 표시를 끝내는 문자가 글에 섞여 있으면 뒤가 키 입력으로 읽힌다.
@@ -2546,6 +2564,41 @@ export const useStore = create<State & Actions>((set, get) => {
       pendingCard = { workspaceId, ...(chatId ? { chatId } : {}), ...(goalId ? { goalId } : {}) };
       if (get().workspaces.some((w) => w.id === workspaceId)) showCard();
       else socket?.send({ type: "workspace.open", dir: workspaceId });
+    },
+    todo(msg) {
+      socket?.send(msg);
+      socket?.send({ type: "board.read" });
+    },
+    moveGoal(card, action) {
+      const { goalId, workspaceId, chatId } = card;
+      if (!goalId) return;
+      const send = () => {
+        socket?.send({ type: `goal.${action}`, goalId });
+        socket?.send({ type: "board.read" });
+      };
+      if (action !== "resume" || get().workspaces.some((w) => w.id === workspaceId && chatId && w.chats.includes(chatId))) return send();
+      // 비서의 채팅은 서버가 깨워서 재개한다. 나머지는 탭을 열거나 되살린 뒤에 재개한다.
+      if (chatId?.startsWith("chief-")) return send();
+      dispatch({ type: "local.board", open: false });
+      pendingCard = { workspaceId, ...(chatId ? { chatId } : {}), goalId, then: send };
+      if (get().workspaces.some((w) => w.id === workspaceId)) showCard();
+      else socket?.send({ type: "workspace.open", dir: workspaceId });
+    },
+    startFromBoard(start, todoId) {
+      const chatId = get().newChat();
+      if (!chatId) return;
+      // newChat은 보드를 닫는다. 카드가 옮겨지는 것을 보이게 다시 연다.
+      dispatch({ type: "local.board", open: true });
+      const workspaceId = get().activeWorkspace!;
+      askNotificationPermission();
+      whenReady.set(chatKey(workspaceId, chatId), () => {
+        socket?.send({ type: "goal.start", ...start, workspaceId, chatId, ...(todoId ? { todoId } : {}) });
+        socket?.send({ type: "board.read" });
+      });
+    },
+    focusWorkspace(dir) {
+      if (get().workspaces.some((w) => w.id === dir)) dispatch({ type: "local.workspace.select", id: dir });
+      else socket?.send({ type: "workspace.open", dir });
     },
     ensureWorkspace(dir) {
       if (!get().workspaces.some((w) => w.id === dir)) socket?.send({ type: "workspace.open", dir });

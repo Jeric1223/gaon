@@ -35,6 +35,9 @@ export interface HubMember {
   /** 작업 보드의 진행 중 열. */
   busyChats?(): BusyChat[];
   handle(msg: ClientMsg, origin?: "phone"): Promise<void>;
+  /** 이 연결의 실행기가 그 목표를 돌리고 있다. */
+  drivesGoal?(goalId: string): boolean;
+  controlGoal?(goalId: string, action: "pause" | "stop"): Promise<void>;
 }
 export interface HubEvent {
   connId: string;
@@ -80,6 +83,11 @@ export class Hub {
     if (!term && !changes && !PHONE_EVENTS.has(msg.type)) return;
     const out = forPhone(msg);
     for (const [fn, o] of this.listeners) if ((!term || o.terminal) && (!changes || o.changes)) fn({ connId, msg: out });
+  }
+
+  /** except가 아닌 연결 중 그 목표를 돌리고 있는 것. */
+  goalDriver(goalId: string, except?: string): HubMember | undefined {
+    return [...this.members].find(([id, m]) => id !== except && m.drivesGoal?.(goalId))?.[1];
   }
 
   busyChats(): BusyChat[] {

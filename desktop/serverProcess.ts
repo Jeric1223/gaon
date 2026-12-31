@@ -27,7 +27,7 @@ import { createJudge } from "../server/goal/judge";
 import { refineGoal } from "../server/goal/refine";
 import { AccountStore } from "../server/accounts";
 import { createPlanner, createSynth } from "../server/goal/squadJudge";
-import { GoalStore, SquadStore } from "../server/goal/store";
+import { GoalStore, SquadStore, TodoStore } from "../server/goal/store";
 import { TrustStore } from "../server/packs/trust";
 import { RuleStore } from "../server/goal/rules";
 import { GoalLimits } from "../server/chief/limits";
@@ -51,6 +51,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
   goals.watchMoving(opts.onGoals);
   const rules = new RuleStore(path.join(settingsDir, "goal-rules.json"));
   const squads = new SquadStore(path.join(settingsDir, "squads.json"));
+  const todos = new TodoStore(path.join(settingsDir, "todos.json"));
   const accounts = new AccountStore(settingsDir);
   const limits = new GoalLimits(path.join(settingsDir, "chief"));
   const projects = new ProjectStore(path.join(settingsDir, "chief", "projects.json"));
@@ -86,6 +87,7 @@ export async function startEmbeddedServer(opts: { packsDirs: string[]; userPacks
     accounts,
     judge: createJudge(openSession),
     squads,
+    todos,
     planner: createPlanner(openSession),
     synth: createSynth(openSession),
     trust,

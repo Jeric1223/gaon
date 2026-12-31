@@ -60,7 +60,7 @@ async function check(): Promise<void> {
 
   expect(strict(win.webContents) && (await js<boolean>(NONE)), "앱 창: 화면에 Node가 없고 격리·sandbox가 켜짐");
   const bridge = await js<string>(`Object.keys(window.gaon).sort().join()`);
-  expect(bridge === "handoffCancel,handoffPick,handoffWiden,inspectCancel,inspectPick,onAppOpen,onHandoffSelection,onPageLog,onReveal,onZoom,openLogs,pickFolder,readPageLog,setDockIcon,setStatus,setTray,showWindow,webview", `앱 창이 받는 다리는 정한 것뿐(${bridge})`);
+  expect(bridge === "chromeBookmarks,handoffCancel,handoffPick,handoffWiden,inspectCancel,inspectPick,onAppOpen,onHandoffSelection,onPageLog,onReveal,onZoom,openLogs,pickFolder,readPageLog,setDockIcon,setStatus,setTray,showWindow,webview", `앱 창이 받는 다리는 정한 것뿐(${bridge})`);
 
   /** 화면이 webview에 풀어 달라고 한 것을 모두 적어 붙인다. */
   const add = (src: string, partition: string) =>

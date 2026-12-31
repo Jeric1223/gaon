@@ -175,6 +175,12 @@ export class GoalRunner {
     }
   }
 
+  /** 이 실행기의 루프가 지금 그 목표를 돌리고 있다(작업 턴·판단·완료 검사). */
+  drives(id: string): boolean {
+    const r = this.runs.get(id);
+    return !!r && (!!r.turn || r.judging.size > 0 || !!r.check);
+  }
+
   /** 이 목표가 시킨 작업 턴이 아직 돌고 있는지(일시정지해도 도는 턴은 끝까지 간다). */
   inTurn(id: string): boolean {
     return !!this.runs.get(id)?.turn;
@@ -684,6 +690,7 @@ export class GoalRunner {
             if (run.gen !== gen) return;
             // 이어달리기는 되돌아가면 새 채팅이 열린다. 가끔만 실패하는 검사로 그러지 않게 한 번 더 돌린다.
             if (goal.relay && check && !check.ok) check = await verify();
+            if (run.check?.signal === signal) run.check = undefined;
             if (run.gen !== gen) return;
             if ((!check || check.ok) && goal.added !== added) continue;
             if (!check || check.ok) return await this.finish(goal);

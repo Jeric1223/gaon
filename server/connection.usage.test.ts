@@ -44,6 +44,7 @@ test("사용량 분석", async () => {
   await until(1);
   expect(results()[0]).toMatchObject({ days: 7, costUsd: 2, sessions: 1, unknown: 0, goals: [{ title: "큰 목표", costUsd: 1.5 }] });
   expect(events.length).toBe(before);
+  expect(sent.find((m) => m.type === "usage.stats")).toEqual({ type: "usage.stats", days: 7, progress: { done: 0, total: 1 } });
 
   await c.handle({ type: "usage.stats", days: 7 });
   await c.handle({ type: "usage.stats.stop" });

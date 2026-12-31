@@ -78,7 +78,7 @@ test("바뀐 파일만 다시 읽고, 캐시에는 대화 내용이 없고, 깨�
   expect(scanned.slice(2)).toEqual(["a.jsonl"]);
   expect(await readFile(cache, "utf8")).not.toContain("비밀대화내용");
 
-  for (const broken of ["{", JSON.stringify({ version: 1, files: { x: { size: "1" } } })]) {
+  for (const broken of ["{", JSON.stringify({ version: 1, files: { x: { size: "1" } } }), JSON.stringify({ version: 1, files: { x: { size: 1, mtimeMs: 1, last: 1, cwd: 5, states: [], messages: [] } } })]) {
     await writeFile(cache, broken);
     scanned.length = 0;
     expect((await read(7, reader)).costUsd).toBe(4);

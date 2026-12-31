@@ -216,7 +216,7 @@ export function projectNamer(projects: string[], worktreeRoot?: string): (cwd: s
 const number = (v: unknown) => typeof v === "number" && Number.isFinite(v);
 const tokens = (v: Partial<UsageTokens> | undefined) => !!v && number(v.input) && number(v.output) && number(v.cacheRead) && number(v.cacheWrite);
 const valid = (f: FileUsage) =>
-  !!f && number(f.size) && number(f.mtimeMs) && number(f.last) &&
+  !!f && number(f.size) && number(f.mtimeMs) && number(f.last) && (f.cwd === undefined || typeof f.cwd === "string") &&
   Array.isArray(f.states) && f.states.every((s) => number(s?.start) && number(s.at) && number(s.total) && !!s.models && Object.values(s.models).every((m) => tokens(m) && number(m.costUsd))) &&
   Array.isArray(f.messages) && f.messages.every((m) => typeof m?.id === "string" && typeof m.model === "string" && number(m.at) && tokens(m));
 

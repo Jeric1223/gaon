@@ -101,7 +101,7 @@ function Report({ stats }: { stats: Stats }) {
             <tr>
               <th>비용이 큰 목표</th>
               <th>프로젝트</th>
-              <th>비용</th>
+              <th title="목표에 저장된 Claude Code의 비용. 다른 표의 세션 기록과 따로 셉니다.">비용(목표 기록)</th>
             </tr>
           </thead>
           <tbody>

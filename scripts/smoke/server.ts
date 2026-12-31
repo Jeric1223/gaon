@@ -147,8 +147,6 @@ async function main() {
     dbs: new DbConnectionStore(vault, path.join(homedir(), BRAND.settingsDir, "db-connections.json")),
     openDb: fakeDb().open,
     dbAccess: new DbAccess(path.join(homedir(), BRAND.settingsDir, "db-access.json")),
-    // 사용량 점검: 칩이 떠야 창을 열 수 있다.
-    ...(process.env.GAON_SMOKE_USAGE === "1" ? { usage: async () => ({ fiveHour: 10 }) } : {}),
     usageReader: new UsageReader(path.join(homedir(), BRAND.settingsDir, "usage-cache.json")),
     sharedSkills: new SharedSkills(path.join(homedir(), BRAND.settingsDir, "shared-skills")),
     userMcp: new UserMcpStore(path.join(homedir(), BRAND.settingsDir, "user-mcp.json"), path.join(homedir(), ".claude.json")),

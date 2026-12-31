@@ -745,9 +745,9 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
               <GitFork />
             </Button>
           )}
-          {(usage || cost) && (
-            <button data-slot="usage-chip" className={`usage-chip ${usage?.level ?? ""}`} title={usage ? `${usage.title}\n눌러서 자세히` : "이 채팅 비용"} aria-label={`사용량 ${usage?.title.replaceAll("\n", ", ") ?? ""}`} onClick={() => setUsageOpen(true)}>
-              {usage?.label ?? `$${cost!.toFixed(2)}`}
+          {(usage || cost || harness === "claude") && (
+            <button data-slot="usage-chip" className={`usage-chip ${usage?.level ?? ""}`} title={usage ? `${usage.title}\n눌러서 자세히` : "눌러서 자세히"} aria-label={`사용량 ${usage?.title.replaceAll("\n", ", ") ?? ""}`} onClick={() => setUsageOpen(true)}>
+              {usage?.label ?? (cost ? `$${cost.toFixed(2)}` : "사용량")}
             </button>
           )}
           {harness === "claude" && (messages.length > 0 || goal?.relay) && (

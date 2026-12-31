@@ -20,7 +20,7 @@ const record = (daysAgo: number, total: number, start: number, cwd: string, mode
 };
 
 export async function usageCheck(run: Run): Promise<void> {
-  const page = await openApp(run, { serverEnv: { GAON_SMOKE_USAGE: "1", GAON_SMOKE_BOARD: "1" }, initScript: SENT });
+  const page = await openApp(run, { serverEnv: { GAON_SMOKE_BOARD: "1" }, initScript: SENT });
   await page.waitFor(composer(0), "입력창", 20_000);
   // 분석은 창을 열 때 읽으므로 지금 만들어 두면 된다.
   const dir = path.join(run.dir, "home", ".claude", "projects", "-work");
@@ -32,6 +32,9 @@ export async function usageCheck(run: Run): Promise<void> {
   await put("old", record(40, 10, 3, "/work/shop", "opus-x"));
   await put("unknown", [{ type: "assistant", timestamp: new Date().toISOString(), cwd: "/work/blog", message: { id: "m1", model: "haiku-x", usage: { input_tokens: 5, output_tokens: 5 } } }]);
 
+  expect(await page.eval<boolean>(`!window.__sent.includes('usage.stats')`), "창을 열기 전에는 읽지 않음");
+  // 요금제 사용률도 이 채팅의 비용도 없지만 지난 기록은 볼 수 있어야 한다.
+  expect(await page.eval<boolean>(`document.querySelector('[data-slot="usage-chip"]')?.textContent === '사용량'`), "사용률과 비용이 없어도 칩이 있음");
   await page.click(`document.querySelector('[data-slot="usage-chip"]')`, "사용량 칩");
   await page.click(byText("자세히"), "자세히");
   await page.waitFor(`${text}.includes('$5.00')`, "30일 합계");

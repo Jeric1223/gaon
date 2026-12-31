@@ -109,6 +109,15 @@ function fakeRunLog(prompt: string): string {
   ].join("\n");
 }
 
+/** "[[runlog-live]]": 도는 중에 늘어나는 기록. i번째 도구 호출과 결과. */
+const liveStep = (i: number) =>
+  [
+    { type: "assistant", timestamp: new Date().toISOString(), message: { content: [{ type: "tool_use", id: `live${i}`, name: "Bash", input: { command: `step ${i}` } }] } },
+    { type: "user", timestamp: new Date().toISOString(), message: { content: [{ type: "tool_result", tool_use_id: `live${i}`, content: "ok" }] } },
+  ]
+    .map((l) => JSON.stringify(l))
+    .join("\n") + "\n";
+
 /** seed: 이어 열 수 있게 미리 넣어 두는 세션(id → 기록). */
 export function createFake(reply: string = REPLY, seed: Record<string, TranscriptItem[]> = {}, opts: { codex?: boolean; /** 모델·권한 선택칸을 띄운다. */ options?: boolean } = {}): Pick<ConnectionDeps, "harness" | "history"> {
   const sessions = new Map<string, TranscriptItem[]>(Object.entries(seed));
@@ -128,6 +137,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
         // 중단하면 "[[stream]]" 답이 거기서 끝난다.
         let stopped = false;
         return {
+          sessionId: () => id,
           async *send(text) {
             stopped = false;
             const items = sessions.get(id) ?? [];
@@ -151,6 +161,13 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
               items.push({ type: "tool", name: "Bash", status: "completed", input });
               yield { type: "tool", id: "t1", name: "Bash", status: "started", input };
               yield { type: "tool", id: "t1", name: "Bash", status: "completed" };
+            }
+            if (text.includes("[[runlog-live]]")) {
+              runLogs.set(id, Array.from({ length: 60 }, (_, i) => liveStep(i)).join(""));
+              for (let i = 60; i < 200 && !stopped; i++) {
+                await sleep(700);
+                runLogs.set(id, runLogs.get(id)! + liveStep(i));
+              }
             }
             if (text.includes("[[runlog]]")) runLogs.set(id, fakeRunLog("[[runlog]] 해 줘"));
             if (text.includes("[[toolout]]")) {

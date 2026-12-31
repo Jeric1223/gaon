@@ -8,8 +8,13 @@ const rows = `[...document.querySelectorAll('.runlog-row')]`;
 const row = (word: string) => `${rows}.find((r) => r.textContent.includes(${JSON.stringify(word)}))`;
 const detail = `document.querySelector('.runlog-detail')?.textContent ?? ''`;
 
+const FAKE_CLIPBOARD = `Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => void (window.__copied = t) } });`;
+const list = `document.querySelector('.runlog-list')`;
+const atBottom = `${list}.scrollHeight - ${list}.scrollTop - ${list}.clientHeight <= 2`;
+const toolButton = (label: string) => `[...${box}.querySelectorAll('.runlog-tools button')].find((b) => b.textContent === '${label}')`;
+
 export async function runlogCheck(run: Run): Promise<void> {
-  const page = await openApp(run);
+  const page = await openApp(run, { initScript: FAKE_CLIPBOARD });
   await page.waitFor(composer(0), "입력창", 20_000);
   await say(page, 0, "[[runlog]] 해 줘");
   await page.waitFor(idle(0), "답 끝");
@@ -43,6 +48,42 @@ export async function runlogCheck(run: Run): Promise<void> {
   await page.type("긴명령");
   await page.waitFor(`${rows}.length === 1 && ${row("긴명령낱말")}`, "검색 결과");
   expect(true, "검색과 필터");
+
+  await page.click(toolButton("선택 해제"), "선택 해제");
+  await page.click(toolButton("보이는 것 복사"), "보이는 것 복사");
+  await page.waitFor(`window.__copied?.includes('긴명령낱말') && !window.__copied.includes('false') && window.__copied.includes('(40.0초)')`, "거른 것만 복사");
+  await page.click(`${box}.querySelector('input[aria-label="실행 기록 검색"]')`, "검색칸");
+  await page.eval(`${box}.querySelector('input[aria-label="실행 기록 검색"]').select()`);
+  await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+  await page.click(row("false"), "실패 단계 고르기");
+  await page.click(toolButton("고른 단계 복사"), "고른 단계 복사");
+  await page.waitFor(`window.__copied?.includes('false') && !window.__copied.includes('긴명령낱말')`, "고른 단계만 복사");
+  expect(true, "복사: 거른 것, 고른 단계");
   const shot = (await page.send("Page.captureScreenshot", {})) as { data: string };
   if (process.env.GAON_UI_SHOT) await Bun.write(process.env.GAON_UI_SHOT, Buffer.from(shot.data, "base64"));
+
+  // 도는 중: 늘어나고, 맨 아래를 볼 때만 따라간다. 창을 닫고 새 턴을 보낸다.
+  await page.click(`${box}.querySelector('[data-slot="dialog-close"]')`, "창 닫기");
+  await page.waitFor(`!${box}`, "창이 닫힘");
+  await page.click(composer(0), "입력창");
+  await page.type("[[runlog-live]] 해 줘");
+  await page.enter();
+  await page.waitFor(`document.querySelector('[aria-label="중단"]')`, "응답 중");
+  await page.click(`document.querySelector('[aria-label="실행 기록"]')`, "실행 기록 열기");
+  await page.waitFor(`${row("step 59")} && ${list}.scrollHeight > ${list}.clientHeight`, "넘치는 목록");
+  await page.waitFor(atBottom, "맨 아래에서 시작");
+  const count = () => page.eval<number>(`${rows}.length`);
+  let before = await count();
+  await page.waitFor(`${rows}.length > ${before} && ${atBottom}`, "늘어나면 따라감", 8000);
+  expect(true, "도는 중에 이어 늘어나고 맨 아래를 따라감");
+  await page.eval(`void (${list}.scrollTop = 0)`);
+  await new Promise((r) => setTimeout(r, 200));
+  before = await count();
+  await page.waitFor(`${rows}.length > ${before}`, "위에서도 늘어남", 8000);
+  expect((await page.eval<number>(`${list}.scrollTop`)) === 0, "위로 올려 두면 끌어내리지 않음");
+  await page.eval(`void (${list}.scrollTop = ${list}.scrollHeight)`);
+  await new Promise((r) => setTimeout(r, 200));
+  before = await count();
+  await page.waitFor(`${rows}.length > ${before} && ${atBottom}`, "다시 따라감", 8000);
+  expect(true, "맨 아래로 돌아오면 다시 따라감");
 }

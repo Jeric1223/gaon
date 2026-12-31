@@ -61,9 +61,16 @@ async function setup(opts: { ask?: boolean; start?: ChiefDeps["start"] } = {}) {
           else await new Promise(() => {});
           await new Promise(() => {});
         },
+        sessionId: () => "hosted-session",
         interrupt: async () => {},
         close: async () => {},
       }),
+    },
+    history: {
+      list: async () => [],
+      read: async () => null,
+      raw: async (_cwd, id) =>
+        id !== "hosted-session" ? null : { from: 0, next: 0, text: [{ type: "assistant", message: { content: [{ type: "tool_use", id: "w1", name: "Bash", input: {} }] } }, { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w1", content: "비서 기록 결과" }] } }].map((l) => JSON.stringify(l)).join("\n") },
     },
     startGateway: async () => {
       throw new Error("안 씀");
@@ -353,4 +360,22 @@ test("비서가 돌린 채팅의 도구 결과는 물은 창에만 간다", asyn
   await a.c.handle({ type: "chat.tool", workspaceId: shop, chatId: goal!.chatId, id: "w1" });
   expect(a.all("chat.tool")).toEqual([{ type: "chat.tool", workspaceId: shop, chatId: goal!.chatId, id: "w1", name: "Bash", output: "비서 채팅 결과" }]);
   expect(b.all("chat.tool")).toEqual([]);
+});
+
+test("비서가 돌린 채팅의 실행 기록과 결과도 물은 창에만 간다", async () => {
+  const t = await setup();
+  const a = t.window();
+  const b = t.window();
+  await a.c.handle({ type: "workspace.open", dir: shop });
+  await b.c.handle({ type: "workspace.open", dir: shop });
+  const d = await t.draft();
+  await a.c.handle({ type: "chief.draft.start", draftId: d.id, content: t.content() });
+  await until(() => a.all("chat.event").some((m) => m.event.type === "tool" && m.event.status === "completed"));
+  const [goal] = await t.goals.all();
+  const at = { workspaceId: shop, chatId: goal!.chatId };
+  await a.c.handle({ type: "runlog.read", ...at, goalId: goal!.id });
+  expect(a.all("runlog").at(-1)!.sections).toEqual([{ steps: [expect.objectContaining({ kind: "tool", id: "w1", done: true })] }]);
+  await a.c.handle({ type: "runlog.result", ...at, id: "w1" });
+  expect(a.all("runlog.result")).toEqual([{ type: "runlog.result", ...at, id: "w1", name: "Bash", output: "비서 기록 결과" }]);
+  expect([...b.all("runlog"), ...b.all("runlog.result"), ...a.all("error")]).toEqual([]);
 });

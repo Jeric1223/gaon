@@ -1,7 +1,7 @@
 // 실행 기록 창: 단계와 시간 막대, 묶기, 고른 단계의 결과, 검색·필터·↑↓, 팩 결과 숨김.
 import { openApp } from "../smoke/app";
 import type { Run } from "../smoke/run";
-import { composer, expect, idle, say } from "./common";
+import { composer, expect, idle, pane, say } from "./common";
 
 const box = `document.querySelector('.runlog')`;
 const rows = `[...document.querySelectorAll('.runlog-row')]`;
@@ -14,7 +14,7 @@ const atBottom = `${list}.scrollHeight - ${list}.scrollTop - ${list}.clientHeigh
 const toolButton = (label: string) => `[...${box}.querySelectorAll('.runlog-tools button')].find((b) => b.textContent === '${label}')`;
 
 export async function runlogCheck(run: Run): Promise<void> {
-  const page = await openApp(run, { initScript: FAKE_CLIPBOARD });
+  const page = await openApp(run, { initScript: FAKE_CLIPBOARD, serverEnv: { GAON_SMOKE_CODEX: "1" } });
   await page.waitFor(composer(0), "입력창", 20_000);
   await say(page, 0, "[[runlog]] 해 줘");
   await page.waitFor(idle(0), "답 끝");
@@ -86,4 +86,40 @@ export async function runlogCheck(run: Run): Promise<void> {
   before = await count();
   await page.waitFor(`${rows}.length > ${before} && ${atBottom}`, "다시 따라감", 8000);
   expect(true, "맨 아래로 돌아오면 다시 따라감");
+
+  // 승인 카드를 띄운 도구는 대기를 따로 보인다.
+  await page.click(`${box}.querySelector('[data-slot="dialog-close"]')`, "창 닫기");
+  await page.waitFor(`!${box}`, "창이 닫힘");
+  await page.click(`document.querySelector('[aria-label="중단"]')`, "중단");
+  await page.waitFor(idle(0), "멈춤", 15_000);
+  await page.click(composer(0), "입력창");
+  await page.type("[[runlog-wait]] 해 줘");
+  await page.enter();
+  const allow = `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '이번 한 번 허용')`;
+  await page.waitFor(allow, "승인 카드");
+  await new Promise((r) => setTimeout(r, 1200));
+  await page.click(allow, "허용");
+  await page.waitFor(idle(0), "답 끝");
+  await page.click(`document.querySelector('[aria-label="실행 기록"]')`, "실행 기록 열기");
+  await page.waitFor(`${row("승인낱말")} && !!${box}.querySelector('.runlog-bar button.wait')`, "대기 막대");
+  await page.click(row("승인낱말"), "승인한 단계");
+  await page.waitFor(`(${detail}).includes('승인·답 대기') && !(${detail}).includes('섞였을 수 있음')`, "대기 시간");
+  expect(true, "승인 대기를 도구 시간과 따로 표시");
+
+  // 다시 연 채팅의 지난 기록은 대기를 알 수 없다.
+  await page.reload();
+  await page.waitFor(`${composer(0)} && document.querySelector('[aria-label="실행 기록"]:not([disabled])')`, "다시 연 채팅", 20_000);
+  await page.click(`document.querySelector('[aria-label="실행 기록"]')`, "실행 기록 열기");
+  await page.waitFor(`${row("승인낱말")} && ${box}.textContent.includes('승인 대기가 섞였을 수 있음')`, "알 수 없음 표시");
+  expect(true, "지난 기록은 승인 대기가 섞였을 수 있다고 적음");
+  await page.click(`${box}.querySelector('[data-slot="dialog-close"]')`, "창 닫기");
+  await page.waitFor(`!${box}`, "창이 닫힘");
+
+  // 다른 에이전트의 채팅에는 버튼이 없다.
+  await page.click(`document.querySelector('[aria-label="탭 추가"]')`, "탭 추가");
+  await page.click(`[...document.querySelectorAll('[role="option"]')].find((i) => i.textContent.includes('Codex'))`, "Codex 항목");
+  await page.waitFor(`${composer(0)} && !${pane(0)}.querySelector('.msg.user')`, "Codex 입력창");
+  await say(page, 0, "안녕");
+  await page.waitFor(`${idle(0)} && ${pane(0)}.querySelector('.msg.assistant')`, "Codex 답");
+  expect(await page.eval<boolean>(`!${pane(0)}.querySelector('[aria-label="실행 기록"]')`), "Codex 채팅에는 실행 기록이 없음");
 }

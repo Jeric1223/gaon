@@ -178,9 +178,32 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
                 { name: "mcp__gateway-fin__get_balance", input: {}, output: "잔고비밀낱말" },
               ];
               for (const [i, c] of calls.entries()) {
+                // 새로고침한 뒤에도 지난 대화에서 다시 물을 수 있게 기록에 남긴다.
+                items.push({ type: "tool", id: `o${i}`, name: c.name, status: "started", ...(c.input ? { input: c.input } : {}) }, { type: "tool", id: `o${i}`, name: "", status: c.failed ? "failed" : "completed", output: c.output });
                 yield { type: "tool", id: `o${i}`, name: c.name, status: "started", ...(c.input ? { input: c.input } : {}) };
                 yield { type: "tool", id: `o${i}`, name: "", status: c.failed ? "failed" : "completed", output: c.output };
               }
+            }
+            // 도는 중인 도구: 잠시 뒤에 끝난다.
+            if (text.includes("[[toolout-slow]]")) {
+              yield { type: "tool", id: "slow", name: "Bash", status: "started", input: { command: "sleep" } };
+              await sleep(2500);
+              items.push({ type: "tool", id: "slow", name: "Bash", status: "completed", output: "늦은결과낱말" });
+              yield { type: "tool", id: "slow", name: "", status: "completed", output: "늦은결과낱말" };
+            }
+            // 기록에서 밀려난 도구: 서버가 갖는 500개를 넘겨 앞의 도구를 밀어낸다.
+            if (text.includes("[[toolout-gone]]")) {
+              yield { type: "tool", id: "gone", name: "Bash", status: "started", input: { command: "gone" } };
+              yield { type: "tool", id: "gone", name: "", status: "completed", output: "밀려난결과낱말" };
+              for (let i = 0; i < 500; i++) yield { type: "text", text: "." };
+            }
+            // 승인 카드를 띄운 도구의 실행 기록.
+            if (text.includes("[[runlog-wait]]")) {
+              const input = { command: "승인낱말" };
+              const stamp = () => new Date().toISOString();
+              const asked = stamp();
+              await o.askPermission({ tool: "Bash", input });
+              runLogs.set(id, [{ type: "assistant", timestamp: asked, message: { content: [{ type: "tool_use", id: "w", name: "Bash", input }] } }, { type: "user", timestamp: stamp(), message: { content: [{ type: "tool_result", tool_use_id: "w", content: "ok" }] } }].map((l) => JSON.stringify(l)).join("\n") + "\n");
             }
             // DB 조회 점검: 실제 DB 도구(가짜 DB)를 부르고 도구 줄로 보여 준다. 도구가 없으면 그렇게 답한다.
             if (text.includes("[[db]]")) {

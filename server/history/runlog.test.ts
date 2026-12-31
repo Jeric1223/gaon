@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { projectDirName, rawClaudeSession } from "./claude";
+import { toolDetail } from "../phone/view";
+import { parseTranscript, projectDirName, rawClaudeSession } from "./claude";
 import { finishSteps, parseRunLog, runParser } from "./runlog";
 
 const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString();
@@ -76,4 +77,9 @@ test("덧붙은 줄만 이어 읽고, 쓰는 중인 마지막 줄은 다음에 �
   expect((await rawClaudeSession("/w", id, 999_999, { root }))!.from).toBe(0);
   expect(await rawClaudeSession("/w", "../etc", 0, { root })).toBeNull();
   await rm(root, { recursive: true, force: true });
+});
+
+test("이어 연 채팅의 지난 대화에도 도구 id와 결과가 남아 펼쳐 물을 수 있다", () => {
+  const { items } = parseTranscript([line("assistant", 1, [use("a", "Bash", { command: "ls" })]), line("user", 2, [result("a", { content: "지난 결과" })])].join("\n"));
+  expect(toolDetail(items, "a")).toEqual({ name: "Bash", input: { command: "ls" }, output: "지난 결과" });
 });

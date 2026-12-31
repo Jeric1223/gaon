@@ -1,32 +1,15 @@
 // 작업 보드: 모든 프로젝트의 목표·분업과 응답 중인 채팅. 상태는 실제로 도는 일에서 나오고, 끌어서 바꾸지 않는다.
 import { useEffect, useState } from "react";
 import { ExternalLink, X } from "lucide-react";
-import { goalMoving } from "../../../shared/goalNotice";
 import type { BoardCard } from "../../../shared/protocol";
 import { arrange, COLUMNS } from "../board";
 import { ChiefCompareDialog, SquadCompareDialog } from "../components/SquadCompareDialog";
 import { Button } from "../components/ui/button";
 import { duration } from "../runlog";
-import { chatKey, useStore } from "../store";
+import { useStore } from "../store";
 
 const POLL = 2000;
 const CI = { pass: "CI 통과", fail: "CI 실패", pending: "CI 진행 중" };
-
-/** 목표 없이 응답 중인 채팅. 창이 이미 아는 것이라 서버에 묻지 않는다. */
-function useChatCards(cards: BoardCard[]): BoardCard[] {
-  const workspaces = useStore((s) => s.workspaces);
-  const chats = useStore((s) => s.chats);
-  const goals = useStore((s) => s.goals);
-  return workspaces.flatMap((w) =>
-    w.chats.flatMap((chatId) => {
-      const key = chatKey(w.id, chatId);
-      const c = chats[key];
-      if (!c?.streaming || goalMoving(goals[key]) || cards.some((x) => x.column === "running" && x.workspaceId === w.id && x.chatId === chatId)) return [];
-      const since = [...c.messages].reverse().find((m) => m.role === "user")?.at ?? Date.now();
-      return [{ id: `chat:${key}`, column: "running" as const, workspaceId: w.id, chatId, project: w.chat ? "일반 채팅" : (w.dir.split("/").pop() ?? w.dir), title: c.title ?? "채팅", doing: "응답 중", costUsd: c.cost ?? 0, createdAt: since, updatedAt: since }];
-    }),
-  );
-}
 
 export function Board() {
   const board = useStore((s) => s.board);
@@ -35,6 +18,8 @@ export function Board() {
   const squads = useStore((s) => s.squads);
   const workspaces = useStore((s) => s.workspaces);
   const chief = useStore((s) => s.chief);
+  // 이 창의 채팅이 응답을 시작하거나 끝내면 다음 차례를 기다리지 않고 읽는다.
+  const streaming = useStore((s) => Object.keys(s.chats).filter((k) => s.chats[k]!.streaming).join());
   const { readBoard, showBoard, openCard, ensureWorkspace } = useStore.getState();
   // 열려 있는 동안만 읽는다(PR 조회도 이때만 돈다). 목표가 바뀌거나 다시 붙으면 바로 다시 읽는다.
   useEffect(() => {
@@ -42,12 +27,11 @@ export function Board() {
     readBoard();
     const timer = setInterval(readBoard, POLL);
     return () => clearInterval(timer);
-  }, [connected, goals, squads, readBoard]);
+  }, [connected, goals, squads, streaming, readBoard]);
 
   const [project, setProject] = useState("");
   const [review, setReview] = useState<BoardCard>();
-  const chatCards = useChatCards(board ?? []);
-  const cards = [...(board ?? []), ...chatCards];
+  const cards = board ?? [];
   const columns = arrange(cards, project);
   const projects = [...new Map(cards.map((c) => [c.workspaceId, c.project]))];
 

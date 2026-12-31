@@ -1,3 +1,4 @@
+import type { BusyChat } from "../board";
 import { randomUUID } from "node:crypto";
 import type { ClientMsg, Goal, PhoneAgent, PhoneWorkspace, ServerMsg } from "../../shared/protocol";
 import { phoneCommand, type PhoneAllow } from "./command";
@@ -31,6 +32,8 @@ export interface HubMember {
   snapshot(): PhoneWorkspace[];
   /** 새 채팅에서 고를 에이전트와, 이 연결이 아는 목표. */
   extras?(): { agents: PhoneAgent[]; goals: Goal[] };
+  /** 작업 보드의 진행 중 열. */
+  busyChats?(): BusyChat[];
   handle(msg: ClientMsg, origin?: "phone"): Promise<void>;
 }
 export interface HubEvent {
@@ -77,6 +80,10 @@ export class Hub {
     if (!term && !changes && !PHONE_EVENTS.has(msg.type)) return;
     const out = forPhone(msg);
     for (const [fn, o] of this.listeners) if ((!term || o.terminal) && (!changes || o.changes)) fn({ connId, msg: out });
+  }
+
+  busyChats(): BusyChat[] {
+    return [...this.members.values()].flatMap((m) => m.busyChats?.() ?? []);
   }
 
   snapshot(): { connId: string; workspaces: PhoneWorkspace[]; agents?: PhoneAgent[]; goals?: Goal[] }[] {

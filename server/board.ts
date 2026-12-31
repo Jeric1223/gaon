@@ -5,7 +5,21 @@ import type { BoardCard, BoardColumn, BoardPr, ChiefState, Goal, Project, Squad,
 import { oneLine } from "./chief/projects";
 import { lookupPr, type PullRequest } from "./git/pr";
 
+/** 지금 응답 중인 채팅. 어느 창의 것이든 그 연결이 알려 준다. */
+export interface BusyChat {
+  workspaceId: string;
+  chatId: string;
+  project: string;
+  title: string;
+  /** 채팅이 도는 폴더(worktree면 그 경로). */
+  cwd: string;
+  /** 앱을 켠 뒤 이 채팅에 쓴 비용. */
+  costUsd: number;
+  since: number;
+}
+
 export interface BoardSources {
+  chats?: BusyChat[];
   goals: Goal[];
   squads: Squad[];
   /** 비서가 시작해 끝난 worktree 목표(비교·합치기 대상). */
@@ -32,7 +46,7 @@ function doing(g: Goal): string | undefined {
   return g.log.at(-1)?.note;
 }
 
-export async function boardCards({ goals, squads, compares, projects, pr }: BoardSources): Promise<BoardCard[]> {
+export async function boardCards({ goals, squads, compares, projects, chats, pr }: BoardSources): Promise<BoardCard[]> {
   const known = new Map<string, Promise<boolean>>();
   const there = (dir: string) => known.get(dir) ?? known.set(dir, exists(dir)).get(dir)!;
   const name = (dir: string) => projects.find((p) => p.path === dir)?.name ?? path.basename(dir);
@@ -85,6 +99,14 @@ export async function boardCards({ goals, squads, compares, projects, pr }: Boar
       ...((await there(s.workspaceId)) ? {} : { missing: true as const }),
     });
   }
+  // 목표가 도는 채팅은 목표 카드가 이미 대신한다.
+  const covered = new Set(cards.flatMap((c) => (c.chatId && (c.column === "running" || c.column === "waiting") ? [`${c.workspaceId}\n${c.chatId}`] : [])));
+  for (const c of chats ?? []) {
+    const key = `${c.workspaceId}\n${c.chatId}`;
+    if (covered.has(key)) continue;
+    const found = (await there(c.cwd)) ? pr?.(c.cwd) : undefined;
+    cards.push({ id: `chat:${key}`, column: "running", workspaceId: c.workspaceId, chatId: c.chatId, project: c.project, title: oneLine(c.title), doing: "응답 중", costUsd: c.costUsd, createdAt: c.since, updatedAt: c.since, ...(found ? { pr: found } : {}) });
+  }
   return cards;
 }
 
@@ -93,12 +115,15 @@ const summary = ({ number, url, checks }: PullRequest): BoardPr => {
   return { number, url, ...(ci ? { ci } : {}) };
 };
 
+const IDLE = 5000;
+
 /** 폴더의 지금 가지 PR. 부른 때에는 아는 것만 돌려주고 뒤에서 채운다. 동시에 max개까지, ttl 동안 기억한다. */
 export class PrCache {
   private got = new Map<string, { at: number; pr?: BoardPr }>();
   private wanted = new Set<string>();
   private queue: string[] = [];
   private active = 0;
+  private asked = new Map<string, number>();
 
   constructor(
     private lookup: (cwd: string) => Promise<{ pr: PullRequest | null }> = lookupPr,
@@ -108,6 +133,7 @@ export class PrCache {
   ) {}
 
   peek(cwd: string): BoardPr | undefined {
+    this.asked.set(cwd, this.now());
     const hit = this.got.get(cwd);
     if ((!hit || this.now() - hit.at >= this.ttl) && !this.wanted.has(cwd)) {
       this.wanted.add(cwd);
@@ -120,6 +146,11 @@ export class PrCache {
   private pump(): void {
     while (this.active < this.max && this.queue.length) {
       const cwd = this.queue.shift()!;
+      // 보드가 닫혀 더 묻지 않는 폴더는 조회하지 않는다.
+      if (this.now() - this.asked.get(cwd)! > IDLE) {
+        this.wanted.delete(cwd);
+        continue;
+      }
       this.active++;
       void this.lookup(cwd)
         .then(({ pr }) => (pr ? summary(pr) : undefined), () => undefined)

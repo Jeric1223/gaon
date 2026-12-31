@@ -1582,7 +1582,8 @@ interface Actions {
   renameChat(chatId: string, title: string): void;
   closeChat(chatId: string): void;
   /** 지금 워크스페이스에서 방금 닫은 채팅 탭을 되살린다(⇧⌘T). */
-  reopenChat(): void;
+  /** chatId를 주면 그 닫은 채팅을, 없으면 마지막에 닫은 것을 다시 연다. 되살렸으면 true. */
+  reopenChat(chatId?: string): boolean;
   /** 보고 있는 채팅의 설정을 바꾼다. 다음 턴부터 적용된다. */
   configureChat(settings: ChatSettings, chatId?: string): void;
   setSecret(name: string, value: string, packId: string): void;
@@ -1843,7 +1844,7 @@ export const useStore = create<State & Actions>((set, get) => {
     }
   };
   /** 보드에서 누른 카드. 그 폴더가 열린 뒤에 간다. */
-  let pendingCard: { workspaceId: string; chatId?: string } | null = null;
+  let pendingCard: { workspaceId: string; chatId?: string; goalId?: string } | null = null;
   const showCard = () => {
     const card = pendingCard;
     const w = card && get().workspaces.find((x) => x.id === card.workspaceId);
@@ -1853,7 +1854,8 @@ export const useStore = create<State & Actions>((set, get) => {
     if (!card.chatId) return;
     // 새로 연 폴더의 기본 채팅은 아직 목록에 없을 수 있다.
     if (w.chats.includes(card.chatId)) get().revealChat(w.id, card.chatId);
-    else if (card.chatId !== DEFAULT_CHAT) dispatch({ type: "error", message: "그 목표의 채팅 탭은 닫혀 있습니다. 프로젝트만 열었습니다." });
+    else if (card.chatId !== DEFAULT_CHAT && !get().reopenChat(card.chatId))
+      dispatch({ type: "error", message: card.goalId ? "그 목표의 채팅 탭은 닫혀 있습니다. 프로젝트만 열었습니다." : "그 채팅은 이 창에 없습니다(다른 창에서 응답 중일 수 있습니다). 프로젝트만 열었습니다." });
   };
   /** 보고 있는 채팅이 터미널이면 입력창이 없으니, 입력창에 넣을 글을 터미널에 붙여 넣는다(보내지는 않는다). */
   // 붙여넣기 표시를 끝내는 문자가 글에 섞여 있으면 뒤가 키 입력으로 읽힌다.
@@ -2301,19 +2303,21 @@ export const useStore = create<State & Actions>((set, get) => {
       socket?.send({ type: "chat.close", workspaceId: w.id, chatId });
       dispatch({ type: "local.chat.closed", workspaceId: w.id, chatId });
     },
-    reopenChat() {
+    reopenChat(chatId) {
       const w = activeWorkspaceView(get());
       const stack = w && closedChats.get(w.id);
-      const saved = stack?.at(-1);
+      const at = chatId === undefined ? (stack?.length ?? 0) - 1 : (stack?.map((c) => c.id).lastIndexOf(chatId) ?? -1);
+      const saved = stack?.[at];
       const harness = saved?.harness ?? get().harness;
-      if (!w || !stack || !saved || !harness) return;
-      stack.pop();
+      if (!w || !stack || !saved || !harness) return false;
+      stack.splice(at, 1);
       // 마지막 탭을 닫으면 기본 채팅이 그 자리를 채운다. 같은 id가 이미 열려 있으면 새 id로 연다.
       let id = saved.id;
       while (w.chats.includes(id)) id = `c${++chatSeq}`;
       dispatch({ type: "local.chats.restore", workspaceId: w.id, list: [{ ...saved, id }], active: id });
       reopenChats(get(), w.id, harness).filter((o) => o.chatId === id).forEach((o) => socket?.send(o));
       dispatch({ type: "local.revealed" });
+      return true;
     },
     configureChat(settings, chatId) {
       const w = activeWorkspaceView(get());
@@ -2539,7 +2543,7 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.board", open: false });
       // 비서가 돌리는 채팅은 서버가 폴더까지 열어 보여 준다.
       if (chatId?.startsWith("chief-") && goalId) return void socket?.send({ type: "chief.goal.chat", goalId });
-      pendingCard = { workspaceId, ...(chatId ? { chatId } : {}) };
+      pendingCard = { workspaceId, ...(chatId ? { chatId } : {}), ...(goalId ? { goalId } : {}) };
       if (get().workspaces.some((w) => w.id === workspaceId)) showCard();
       else socket?.send({ type: "workspace.open", dir: workspaceId });
     },

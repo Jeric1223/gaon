@@ -12,7 +12,7 @@ const card = (id: string) => `document.querySelector('[data-card="${id}"]')`;
 const inColumn = (col: string, id: string) => `!!${column(col)}?.querySelector('[data-card="${id}"]')`;
 const open = `[...document.querySelectorAll('aside.side button')].find((b) => b.textContent.trim() === '작업 보드')`;
 const select = `document.querySelector('select[aria-label="프로젝트"]')`;
-const SOCKETS = `(() => { const Real = WebSocket; window.__sockets = []; window.WebSocket = class extends Real { constructor(...a) { super(...a); window.__sockets.push(this); } }; })()`;
+const SOCKETS = `(() => { const Real = WebSocket; window.__sockets = []; window.__sent = []; window.WebSocket = class extends Real { constructor(...a) { super(...a); window.__sockets.push(this); } send(d) { window.__sent.push(JSON.parse(d).type); super.send(d); } }; })()`;
 
 const pick = (page: Page, name: string) =>
   page.eval(`(() => { const el = ${select}; el.value = [...el.options].find((o) => o.textContent === ${JSON.stringify(name)}).value; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
@@ -33,7 +33,7 @@ export async function boardCheck(run: Run): Promise<void> {
   const places = [["scheduled", "scheduled"], ["running", "running"], ["waiting", "waiting"], ["waiting", "paused"], ["review", "review"], ["done", "failed"], ["done", "done21"]] as const;
   for (const [col, id] of places) expect(await page.eval<boolean>(inColumn(col, id)), `${id} 카드는 ${col} 열`);
   expect(await page.eval<boolean>(`${column("done")}.querySelectorAll('[data-card]').length === 20 && !${card("done0")}`), "끝 열은 최근 20개");
-  expect(await page.eval<boolean>(`${card("running")}.textContent.includes('board-alpha') && ${card("waiting")}.textContent.includes('board-beta') && ${card("waiting")}.textContent.includes('어느 결제사를 쓸까요?') && ${card("paused")}.textContent.includes('사용량 한도') && ${card("running")}.textContent.includes('$0.50')`), "프로젝트·이유·비용");
+  expect(await page.eval<boolean>(`${card("running")}.textContent.includes('board-alpha') && ${card("waiting")}.textContent.includes('board-beta') && ${card("waiting")}.textContent.includes('어느 결제사를 쓸까요?') && ${card("paused")}.textContent.includes('사용량 한도') && ${card("running")}.textContent.includes('$0.50') && ${card("running")}.textContent.includes('1시간 0분')`), "프로젝트·이유·비용·지난 시간");
   await page.waitFor(`${card("review")}.textContent.includes('PR #12 · CI 통과')`, "PR 번호와 CI");
   expect(await page.eval<boolean>(`!${card("running")}.querySelector('.board-pr') && !!${card("scheduled")}`), "gh가 실패해도 보드는 그대로");
   expect(await page.eval<boolean>(`${card("gone")}.textContent.includes('폴더가 없어 열 수 없습니다') && ${card("gone")}.querySelector('.board-open').disabled`), "없어진 폴더의 카드는 열 수 없음");
@@ -73,4 +73,33 @@ export async function boardCheck(run: Run): Promise<void> {
   await page.click(open, "작업 보드 열기");
   await page.waitFor(`${column("running")} && !${chat}`, "응답이 끝나면 빠짐", 15_000);
   expect(true, "상태가 바뀌면 바로 옮겨짐");
+
+  // 탭을 닫은 목표의 카드를 누르면 그 채팅 탭을 되살린다.
+  const tabs = `document.querySelectorAll('.pane [role="tab"], [role="tab"]')`;
+  await page.click(`document.querySelector('[aria-label="작업 보드 닫기"]')`, "보드 닫기");
+  await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "t", code: "KeyT", windowsVirtualKeyCode: 84, modifiers: 4 });
+  await page.waitFor(`${tabs}.length >= 2 && ${composer(0)} && !document.querySelector('.pane-body').textContent.includes('[[stream]]')`, "새 탭");
+  await page.click(composer(0), "입력창");
+  await page.type("/goal 닫을 탭의 목표");
+  await page.enter();
+  await page.click(`[...document.querySelectorAll('.goal-start button')].find((b) => b.textContent.trim() === '시작')`, "목표 시작");
+  await page.waitFor(`document.querySelector('.goal-bar')?.textContent.includes('완료')`, "목표 완료", 20_000);
+  const count = await page.eval<number>(`${tabs}.length`);
+  await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "w", code: "KeyW", windowsVirtualKeyCode: 87, modifiers: 4 });
+  await page.waitFor(`${tabs}.length === ${count - 1}`, "탭 닫기");
+  await page.click(open, "작업 보드 열기");
+  const closed = `[...(${column("done")}?.querySelectorAll('[data-card]') ?? [])].find((c) => c.textContent.includes('닫을 탭의 목표'))`;
+  await page.waitFor(closed, "끝난 목표 카드");
+  await page.click(`${closed}.querySelector('.board-open')`, "닫은 탭의 카드");
+  await page.waitFor(`!${board} && ${tabs}.length === ${count} && document.querySelector('.pane-body').textContent.includes('닫을 탭의 목표')`, "닫은 탭을 되살림");
+  expect(true, "닫은 채팅 탭은 되살려서 감");
+  await page.click(open, "작업 보드 열기");
+  await page.waitFor(card("waiting"), "카드");
+
+  // 닫은 뒤에는 읽지 않는다(PR 조회도 이때만 돈다).
+  await page.click(`document.querySelector('[aria-label="작업 보드 닫기"]')`, "보드 닫기");
+  await page.waitFor(`!${board}`, "닫힘");
+  await page.eval(`void (window.__sent.length = 0)`);
+  await new Promise((r) => setTimeout(r, 2500));
+  expect(await page.eval<boolean>(`!window.__sent.includes('board.read')`), "닫은 뒤에는 보드를 읽지 않음");
 }

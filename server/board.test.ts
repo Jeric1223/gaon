@@ -84,3 +84,35 @@ test("PR은 동시에 3개까지 묻고 잠시 기억한다. gh가 실패해도 
   expect(card).toMatchObject({ id: "g", column: "running" });
   expect(card).not.toHaveProperty("pr");
 });
+
+test("응답 중인 채팅은 진행 중에 보이고, 목표가 도는 채팅은 목표 카드만 보인다. worktree 채팅에는 PR을 묻는다", async () => {
+  const chat = (chatId: string, cwd = a) => ({ workspaceId: a, chatId, project: "a", title: chatId, cwd, costUsd: 0.2, since: 5 });
+  const asked: string[] = [];
+  const out = await cards({ goals: [goal("g", "running", { chatId: "busy-goal" })], chats: [chat("busy-goal"), chat("free", wt)], pr: (cwd) => (asked.push(cwd), cwd === wt ? { number: 3, url: "https://x/3" } : undefined) });
+  expect(out.map((c) => [c.id, c.column])).toEqual([["g", "running"], [`chat:${a}\nfree`, "running"]]);
+  expect(out[1]).toMatchObject({ doing: "응답 중", costUsd: 0.2, createdAt: 5, pr: { number: 3 } });
+});
+
+test("보드가 닫혀 더 묻지 않는 폴더는 대기열에서 버린다", async () => {
+  let now = 0;
+  const looked: string[] = [];
+  const release: (() => void)[] = [];
+  const cache = new PrCache(
+    async (cwd) => {
+      looked.push(cwd);
+      await new Promise<void>((r) => release.push(r));
+      return { pr: null };
+    },
+    () => now,
+  );
+  for (const d of ["/1", "/2", "/3", "/4", "/5"]) cache.peek(d);
+  now = 10_000;
+  while (release.length) {
+    release.shift()!();
+    await Bun.sleep(1);
+  }
+  expect(looked).toEqual(["/1", "/2", "/3"]);
+  // 다시 열면 다시 묻는다.
+  cache.peek("/4");
+  expect(looked.at(-1)).toBe("/4");
+});

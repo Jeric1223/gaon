@@ -29,7 +29,7 @@ import { activeWorkspaceView, chatKey, relayKey, selectChat, useStore } from "..
 import { currentModel, effortKey, stepEffort } from "../effort";
 import { modesOf, useWorkModes } from "../workModes";
 import { draftFor, recall, saveDraft } from "../promptHistory";
-import { ESC_WINDOW_MS, escStop } from "../chatKeys";
+import { ESC_WINDOW_MS, escStop, takeQueued } from "../chatKeys";
 import { activityLabel, elapsedLabel } from "../activity";
 import { usageView } from "../usage";
 import { UsageDialog } from "../components/UsageDialog";
@@ -676,6 +676,17 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
               const effort = stepEffort(currentModel(options?.models ?? [], settings).model, settings.effort, dir);
               if (effort) configureChat({ ...settings, effort }, chatId);
               return;
+            }
+            // 입력창과 첨부가 비었으면 ↑는 지난 프롬프트보다 대기 메시지를 먼저 꺼낸다.
+            if (e.key === "ArrowUp" && !e.nativeEvent.isComposing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.currentTarget.value && !attachments.length) {
+              const queued = takeQueued(queue);
+              if (queued) {
+                e.preventDefault();
+                unqueueChat(queued.index, chatId);
+                edit(queued.text);
+                setAttachments(queued.attachments);
+                return;
+              }
             }
             // 커서가 첫 줄이면 ↑, 고르는 중이고 마지막 줄이면 ↓로 보낸 프롬프트를 오간다.
             if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.nativeEvent.isComposing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {

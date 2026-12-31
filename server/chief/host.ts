@@ -237,6 +237,14 @@ export class ChiefHost {
         await forward();
         return true;
       }
+      case "chat.tool": {
+        // 단계 대화는 그 창이 세션 기록에서 읽는다(relay.read와 같다).
+        if (origin === "phone" || msg.goalId !== undefined || typeof msg.id !== "string") return false;
+        const chat = owned(msg.workspaceId, msg.chatId);
+        if (!chat) return false;
+        deliver(screen, this.conn.toolAnswer(chat.workspaceId, chat.chatId, msg.id), chat.workspaceId);
+        return true;
+      }
       case "chat.close": {
         const chat = owned(msg.workspaceId, msg.chatId);
         if (!chat) return false;

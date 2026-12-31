@@ -245,6 +245,8 @@ input, textarea { caret-color: var(--gaon); }
 .msg.tool[open] > summary .tool-chev { transform: rotate(90deg); }
 .tool-summary { font-family: var(--font-mono); font-size: var(--text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; max-width: calc(100% - 120px); vertical-align: bottom; }
 .tool-input { max-height: 240px; overflow: auto; margin: 6px 0 0; padding: 8px; border-radius: var(--r-sm); background: var(--muted); white-space: pre-wrap; word-break: break-all; }
+.tool-output.failed { color: var(--bad); }
+.tool-note { margin: 6px 0 0; }
 .diff { margin-top: 6px; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; font-family: var(--font-mono); font-size: var(--text-code); }
 .diff-path { padding: 4px 8px; background: var(--muted); color: var(--muted-foreground); border-bottom: 1px solid var(--border); word-break: break-all; }
 .diff-path-link { display: block; width: 100%; text-align: left; font: inherit; border-top: 0; border-left: 0; border-right: 0; cursor: pointer; }

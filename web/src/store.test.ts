@@ -1010,3 +1010,20 @@ test("터미널 글은 지금 채팅 입력창에 넣고, 넣을 채팅이 없�
     useStore.setState(before, true);
   }
 });
+
+test("chat.tool 답은 그 도구 줄에만 결과를 붙인다(채팅과 단계 대화)", () => {
+  const call: ChatEvent = { type: "tool", id: "t", name: "Bash", status: "started" };
+  const at = { type: "chat.tool" as const, workspaceId: "/w", chatId: "main", id: "t" };
+  let s = inW([ev(call), ev({ ...call, id: "u" })]);
+  const results = () => selectChat(s).messages.map((m) => m.result);
+  s = reduce(s, { ...at, name: "Bash", output: "파일들" });
+  expect(results()).toEqual([{ output: "파일들" }, undefined]);
+  s = reduce(s, at);
+  expect(results()[0]).toEqual({ missing: true });
+  s = reduce(s, { ...at, name: "mcp__gateway__x", hidden: true });
+  expect(results()[0]).toEqual({ hidden: true });
+  s = reduce(s, { type: "relay.log", workspaceId: "/w", goalId: "g", run: 1, items: [call] });
+  s = reduce(s, { ...at, goalId: "g", run: 1, name: "Bash", output: "단계 결과" });
+  expect(s.relayLogs["g:1"]!.messages[0]!.result).toEqual({ output: "단계 결과" });
+  expect(results()[0]).toEqual({ hidden: true });
+});

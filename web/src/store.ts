@@ -53,6 +53,8 @@ export interface ChatMessage {
   input?: unknown;
   /** DB 도구의 접속 이름·행 수·시간. */
   db?: DbToolInfo;
+  /** 펼쳐서 물어본 결과. missing은 서버 기록에서 밀려난 것. */
+  result?: { output?: string; hidden?: true; missing?: true };
   /** 서브에이전트 도구일 때 그 안에서 부른 도구 수와 마지막 호출. */
   sub?: { count: number; last: { name: string; input?: unknown } };
   /** role이 user일 때, 파일을 이 메시지 전으로 되돌리는 데 쓰는 id. 없으면 되돌릴 기준이 없다. */
@@ -1342,9 +1344,20 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     // 폰이 에이전트나 모델을 정했다.
     case "chat.settings":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, harness: m.harness, settings: m.settings }));
+    case "chat.tool": {
+      const result = m.name === undefined ? { missing: true as const } : { ...(m.output === undefined ? {} : { output: m.output }), ...(m.hidden ? { hidden: true as const } : {}) };
+      const put = (c: ChatState): ChatState => ({ ...c, messages: c.messages.map((x) => (x.role === "tool" && x.toolId === m.id ? { ...x, result } : x)) });
+      if (m.goalId !== undefined && m.run !== undefined) {
+        const key = relayKey(m.goalId, m.run);
+        const log = s.relayLogs[key];
+        return log ? { ...s, relayLogs: { ...s.relayLogs, [key]: put(log) } } : s;
+      }
+      const key = chatKey(m.workspaceId, m.chatId);
+      const chat = s.chats[key];
+      return chat ? { ...s, chats: { ...s.chats, [key]: put(chat) } } : s;
+    }
     // 폰에만 가는 알림이다.
     case "chat.title":
-    case "chat.tool":
     case "chat.closed":
     case "changes":
     case "changes.diff":
@@ -1578,6 +1591,8 @@ interface Actions {
   openRewind(workspaceId: string, chatId: string, uuid: string, blocked?: string): void;
   /** 그 단계 대화를 채팅 자리에 읽기 전용으로 연다. */
   openRelayRun(key: string, workspaceId: string, goalId: string, run: number): void;
+  /** 펼친 도구 줄의 결과를 묻는다. */
+  askTool(scope: { workspaceId: string; chatId: string; goalId?: string; run?: number }, id: string): void;
   answerRuleOffer(goalId: string, offerId: string, accept: boolean): void;
   loadRules(): void;
   setRule(id: string, enabled: boolean): void;
@@ -2374,6 +2389,7 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.relay.view", key, view: { goalId, run } });
       socket?.send({ type: "relay.read", workspaceId, goalId, run });
     },
+    askTool: (scope, id) => socket?.send({ type: "chat.tool", ...scope, id }),
     closeRelayRun: (key) => dispatch({ type: "local.relay.view", key, view: null }),
     takeComposerFill: () => dispatch({ type: "local.composerFill.taken" }),
     fillComposer(text) {

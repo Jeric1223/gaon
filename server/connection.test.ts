@@ -1135,3 +1135,33 @@ test("goal.refine: 폰이 부탁한 답은 맥 화면에 보내지 않는다", a
   await Bun.sleep(0);
   expect(last(sent, "goal.refine")).toBeUndefined();
 });
+
+test("이어 연 채팅의 도구 결과를 주되 팩·DB 결과는 싣지 않고, 기록에서 밀려난 것은 이름 없이 답한다", async () => {
+  const call = (id: string, name: string, output: string): ChatEvent[] => [
+    { type: "tool", id, name, status: "started" },
+    { type: "tool", id, name: "", status: "completed", output },
+  ];
+  const items: ChatEvent[] = [
+    ...call("old", "Bash", "옛 결과"),
+    ...Array.from({ length: 495 }, (): ChatEvent => ({ type: "text", text: "." })),
+    ...call("sh", "Bash", "파일들"),
+    ...call("none", "Bash", ""),
+    ...call("pack", "mcp__gateway-fin__get_balance", "잔고 100원"),
+    ...call("db", "mcp__gaon_db__query", "비밀 행"),
+  ];
+  const { c, sent } = setup({ history: { list: async () => [], read: async () => ({ items }) } });
+  const dir = await open(c);
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: dir, chatId: "c9", resume: "s1" });
+  const ask = async (id: string) => {
+    await c.handle({ type: "chat.tool", workspaceId: dir, chatId: "c9", id });
+    return last(sent, "chat.tool");
+  };
+  const at = { type: "chat.tool", workspaceId: dir, chatId: "c9" };
+  expect(await ask("sh")).toEqual({ ...at, id: "sh", name: "Bash", output: "파일들" } as ServerMsg);
+  expect(await ask("none")).toEqual({ ...at, id: "none", name: "Bash", output: "" } as ServerMsg);
+  expect(await ask("pack")).toEqual({ ...at, id: "pack", name: "mcp__gateway-fin__get_balance", hidden: true } as ServerMsg);
+  expect(await ask("db")).toEqual({ ...at, id: "db", name: "mcp__gaon_db__query", hidden: true } as ServerMsg);
+  expect(await ask("old")).toEqual({ ...at, id: "old" } as ServerMsg);
+  await c.handle({ type: "chat.tool", workspaceId: dir, chatId: "c9", id: 3 } as never);
+  expect(last(sent, "error")).toMatchObject({ message: "도구가 올바르지 않습니다" });
+});

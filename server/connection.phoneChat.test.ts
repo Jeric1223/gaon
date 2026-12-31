@@ -199,3 +199,12 @@ test("원격 제어를 허용한 폰은 목표를 시작하고, 실패는 그 �
   expect(t.mac.some((m) => m.type === "error")).toBe(false);
   await t.c.close();
 });
+
+test("맥이 물으면 결과는 맥 창에만 온다", async () => {
+  const t = await setup();
+  await t.c.handle({ type: "chat.send", text: "해 줘" });
+  const before = t.phone.length;
+  await t.c.handle({ type: "chat.tool", workspaceId: t.dir, chatId: "main", id: "t1" });
+  expect(t.mac.at(-1)).toEqual({ type: "chat.tool", workspaceId: t.dir, chatId: "main", id: "t1", name: "Bash", input: { command: "ls" }, output: "결과글" });
+  expect(t.phone).toHaveLength(before);
+});

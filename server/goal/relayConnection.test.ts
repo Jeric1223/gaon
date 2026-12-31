@@ -276,6 +276,20 @@ test("다시 켠 뒤 재개하면 하던 단계의 세션을 잇는다", async (
   expect(log.items!.at(-1)).toMatchObject({ type: "text", text: `${before.relay!.runs[0]!.sessionId}의 답` });
 });
 
+test("단계 대화의 도구 결과는 그 회차의 기록에서 준다", async () => {
+  const { before, b } = await restart(true);
+  const sessionId = before.relay!.runs[0]!.sessionId!;
+  b.records.set(sessionId, [
+    { type: "tool", id: "x", name: "Bash", status: "started" },
+    { type: "tool", id: "x", name: "", status: "completed", output: "단계 결과" },
+  ]);
+  const at = { type: "chat.tool" as const, workspaceId: tmp, chatId: "main", id: "x", goalId: before.id };
+  await b.c.handle({ ...at, run: 0 });
+  expect(b.sent.filter((m) => m.type === "chat.tool").at(-1)).toEqual({ ...at, run: 0, name: "Bash", output: "단계 결과" });
+  await b.c.handle({ ...at, run: 99 });
+  expect(b.errors().at(-1)).toBe("없는 단계입니다");
+});
+
 test("세션 기록이 없으면 받았던 바통으로 그 단계를 새로 연다", async () => {
   const { before, b } = await restart(false);
   const session = b.stageSessions()[0]!;

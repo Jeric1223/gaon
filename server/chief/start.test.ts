@@ -55,6 +55,8 @@ async function setup(opts: { ask?: boolean; start?: ChiefDeps["start"] } = {}) {
       open: (o) => ({
         async *send(text): AsyncGenerator<ChatEvent> {
           worked.push({ cwd: o.cwd, text });
+          yield { type: "tool", id: "w1", name: "Bash", status: "started" };
+          yield { type: "tool", id: "w1", name: "", status: "completed", output: "비서 채팅 결과" };
           if (opts.ask) answers.push((await o.askPermission({ tool: "Bash", input: { command: "ls" } })).allow);
           else await new Promise(() => {});
           await new Promise(() => {});
@@ -336,4 +338,19 @@ test("호스트에서는 채팅 소식만 나가고, 호스트의 Connection은 
   // 창의 연결은 붙은 팩을 읽어 알리고, 호스트의 연결은 읽지 않는다.
   expect(await open()).toEqual(["pack"]);
   expect(await open(true)).toEqual([]);
+});
+
+test("비서가 돌린 채팅의 도구 결과는 물은 창에만 간다", async () => {
+  const t = await setup();
+  const a = t.window();
+  const b = t.window();
+  await a.c.handle({ type: "workspace.open", dir: shop });
+  await b.c.handle({ type: "workspace.open", dir: shop });
+  const d = await t.draft();
+  await a.c.handle({ type: "chief.draft.start", draftId: d.id, content: t.content() });
+  await until(() => a.all("chat.event").some((m) => m.event.type === "tool" && m.event.status === "completed"));
+  const [goal] = await t.goals.all();
+  await a.c.handle({ type: "chat.tool", workspaceId: shop, chatId: goal!.chatId, id: "w1" });
+  expect(a.all("chat.tool")).toEqual([{ type: "chat.tool", workspaceId: shop, chatId: goal!.chatId, id: "w1", name: "Bash", output: "비서 채팅 결과" }]);
+  expect(b.all("chat.tool")).toEqual([]);
 });

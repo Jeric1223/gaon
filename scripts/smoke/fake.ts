@@ -131,6 +131,18 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
               yield { type: "tool", id: "t1", name: "Bash", status: "started", input };
               yield { type: "tool", id: "t1", name: "Bash", status: "completed" };
             }
+            if (text.includes("[[toolout]]")) {
+              const calls = [
+                { name: "Bash", input: { command: "ls" }, output: "성공결과낱말" },
+                { name: "Bash", input: { command: "false" }, output: "실패결과낱말", failed: true },
+                { name: "TodoRead", output: "" },
+                { name: "mcp__gateway-fin__get_balance", input: {}, output: "잔고비밀낱말" },
+              ];
+              for (const [i, c] of calls.entries()) {
+                yield { type: "tool", id: `o${i}`, name: c.name, status: "started", ...(c.input ? { input: c.input } : {}) };
+                yield { type: "tool", id: `o${i}`, name: "", status: c.failed ? "failed" : "completed", output: c.output };
+              }
+            }
             // DB 조회 점검: 실제 DB 도구(가짜 DB)를 부르고 도구 줄로 보여 준다. 도구가 없으면 그렇게 답한다.
             if (text.includes("[[db]]")) {
               if (!o.db) yield { type: "text", text: "DB 도구가 없습니다. " };

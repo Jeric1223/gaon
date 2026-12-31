@@ -12,6 +12,7 @@ import { ChatFind } from "../components/ChatFind";
 import { ChatRail } from "../components/ChatRail";
 import { isFindKey } from "../panes/findShortcut";
 import { RewindContext } from "../components/Rewind";
+import { ToolScope } from "../components/ToolChip";
 import { rewindBlock } from "../rewind";
 import { PermissionCard } from "../components/PermissionCard";
 import { ContextRing, SessionControls } from "../components/SessionControls";
@@ -245,6 +246,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const viewLog = view ? s.relayLogs[relayKey(view.goalId, view.run)] : undefined;
   const viewRun = view ? relayGoal!.relay!.runs[view.run] : undefined;
   const shown = view ? (viewLog?.messages ?? []) : messages;
+  const toolScope = useMemo(() => (w ? { workspaceId: w.id, chatId: rewindChat, ...(view ? { goalId: view.goalId, run: view.run } : {}) } : null), [w?.id, rewindChat, view?.goalId, view?.run]);
   // 맨 아래를 보고 있을 때만 새 글을 따라간다. 위로 올려 읽는 중이면 그대로 두고 "맨 아래로" 버튼을 보인다.
   const list = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -518,17 +520,19 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             </div>
           )}
           {setup && <SetupCard key={setup.ask?.id} setup={setup} onRetry={() => s.retrySetup(chatId)} onAnswer={(id, allow) => s.answerSetup(id, allow, chatId)} />}
-          {view ? (
-            <>
-              <MessageList key={viewKey} messages={shown} />
-              {!viewLog && <p role="status" className="text-xs text-muted-foreground">단계 대화를 읽는 중…</p>}
-              {viewLog?.notice && <div className={`notice ${viewLog.notice.kind}`}><pre>{viewLog.notice.message}</pre></div>}
-            </>
-          ) : (
-            <RewindContext value={rewindContext}>
-              <MessageList messages={messages} />
-            </RewindContext>
-          )}
+          <ToolScope value={toolScope}>
+            {view ? (
+              <>
+                <MessageList key={viewKey} messages={shown} />
+                {!viewLog && <p role="status" className="text-xs text-muted-foreground">단계 대화를 읽는 중…</p>}
+                {viewLog?.notice && <div className={`notice ${viewLog.notice.kind}`}><pre>{viewLog.notice.message}</pre></div>}
+              </>
+            ) : (
+              <RewindContext value={rewindContext}>
+                <MessageList messages={messages} />
+              </RewindContext>
+            )}
+          </ToolScope>
           {pendingPermissions.map((p) => {
             const questions = p.tool === "AskUserQuestion" ? parseQuestions(p.input) : null;
             return questions ? (

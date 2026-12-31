@@ -80,7 +80,7 @@ export type ChatEvent =
   /** 이번 턴에 보낸 내 메시지의 uuid. 파일을 이 메시지 전으로 되돌릴 때 쓴다(Claude). */
   | { type: "checkpoint"; uuid: string }
   /** id가 있으면 같은 id의 started와 completed/failed가 짝이다. 완료 이벤트의 name은 비어 있을 수 있다. */
-  | { type: "tool"; id?: string; name: string; status: "started" | "completed" | "failed"; input?: unknown; /** 끝난 도구의 결과(앞부분). 서버가 기록에만 두고, 폰이 chat.tool로 물을 때만 보낸다. */ output?: string; /** DB 도구의 접속 이름·행 수·시간(맥 화면에만). */ db?: DbToolInfo }
+  | { type: "tool"; id?: string; name: string; status: "started" | "completed" | "failed"; input?: unknown; /** 끝난 도구의 결과(앞부분). 서버가 기록에만 두고, 화면이 chat.tool로 물을 때만 보낸다. */ output?: string; /** DB 도구의 접속 이름·행 수·시간(맥 화면에만). */ db?: DbToolInfo }
   /** 서브에이전트(Task/Agent 도구) 안에서 부른 도구. parent는 그 Task 도구의 id. */
   | { type: "subtool"; parent: string; name: string; input?: unknown }
   /** 턴이 끝날 때 지금 대화가 차지한 토큰. window를 모르면 생략. */
@@ -465,8 +465,8 @@ export type ClientMsg =
   | { type: "chat.close"; workspaceId?: string; chatId?: string }
   /** settings는 원하는 전체 설정(부분 갱신 아님). */
   | { type: "chat.configure"; settings: ChatSettings; workspaceId?: string; chatId?: string }
-  /** 폰: 도구 줄을 눌러 입력과 결과를 본다. */
-  | { type: "chat.tool"; workspaceId: string; chatId: string; id: string }
+  /** 도구 줄을 눌러 입력과 결과를 본다. goalId·run은 맥이 이어달리기 단계 대화의 도구를 물을 때. */
+  | { type: "chat.tool"; workspaceId: string; chatId: string; id: string; goalId?: string; run?: number }
   /** answers: AskUserQuestion 같은 질문 도구에 대한 답(질문 → 고른 라벨). */
   | { type: "permission.answer"; id: string; allow: boolean; answers?: Record<string, string> }
   /** termId는 웹이 정한다. 이미 떠 있는 셸이면 크기만 맞추고 지난 출력을 replay로 돌려준다. */
@@ -716,8 +716,8 @@ export type ServerMsg =
   | { type: "changes.diff"; workspaceId: string; chatId?: string; path: string; diff: FileDiff | null; error?: string }
   /** 채팅에 사용자 글이 들어왔다. from = "phone"이면 폰에서 보낸 것(이 화면은 모르는 글). */
   | { type: "chat.user"; workspaceId: string; chatId: string; text: string; from?: "phone"; /** 폰에서 보낸 사진(맥 화면에만). 폰에는 장수만 간다. */ images?: ChatImage[]; imageCount?: number; /** 폰이 붙인 번호. 그 폰은 이것으로 보낸 메시지가 들어갔는지 안다. */ sendId?: string }
-  /** 폰에만. 도구 하나의 입력과 결과. hidden이면 팩 데이터라 맥에서만 본다. name이 없으면 기록에 없는 도구. */
-  | { type: "chat.tool"; workspaceId: string; chatId: string; id: string; name?: string; input?: unknown; output?: string; hidden?: true }
+  /** 물은 화면(맥 창 또는 폰)에만. 도구 하나의 입력과 결과. hidden이면 팩·DB 데이터라 결과를 싣지 않는다. name이 없으면 기록에 없는 도구. */
+  | { type: "chat.tool"; workspaceId: string; chatId: string; id: string; goalId?: string; run?: number; name?: string; input?: unknown; output?: string; hidden?: true }
   /** 폰이 채팅의 에이전트나 모델을 정했다. 맥 화면과 다른 폰이 따라간다. */
   | { type: "chat.settings"; workspaceId: string; chatId: string; harness: string; settings: ChatSettings }
   | { type: "packs"; list: PackSummary[] }

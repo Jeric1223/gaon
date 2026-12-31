@@ -327,7 +327,8 @@ export class Connection {
     this.send = (m) => {
       // 비서 채팅(headless)의 소식은 창의 Connection을 다시 거치므로 거기서 덜어 낸다.
       rawSend(deps.headless ? m : forMac(m));
-      this.observe(m);
+      // chat.tool은 물은 창의 답이다. observe를 거치면 폰에도 간다(폰이 물으면 observe만 부른다).
+      if (m.type !== "chat.tool") this.observe(m);
     };
     if (deps.hub) {
       const reg = deps.hub.register({ snapshot: () => this.phoneSnapshot(), extras: () => this.phoneExtras(), handle: (msg, origin) => this.handle(msg, origin) });
@@ -1198,8 +1199,7 @@ export class Connection {
       }
       case "relay.read": {
         const w = this.requireWorkspace(msg.workspaceId);
-        const goal = typeof msg.goalId === "string" ? await this.goals?.find(msg.goalId).catch(() => undefined) : undefined;
-        if (!goal?.relay || goal.workspaceId !== w.id || !Number.isInteger(msg.run) || !goal.relay.runs[msg.run]) throw new Error("없는 단계입니다");
+        const goal = await this.stageGoal(w.id, msg.goalId, msg.run);
         const items = await this.stages.log(goal, msg.run);
         this.send({ type: "relay.log", workspaceId: w.id, goalId: goal.id, run: msg.run, ...(items ? { items } : { error: "이 단계의 대화 기록이 없습니다" }) });
         return;
@@ -1356,8 +1356,18 @@ export class Connection {
       }
       case "chat.tool": {
         const w = this.requireWorkspace(msg.workspaceId);
-        const detail = toolDetail(this.transcripts.get(this.tkey(w.id, msg.chatId)) ?? [], msg.id);
-        this.observe({ type: "chat.tool", workspaceId: w.id, chatId: msg.chatId, id: msg.id, ...detail });
+        if (typeof msg.id !== "string") throw new Error("도구가 올바르지 않습니다");
+        if (origin === "phone") {
+          this.observe(this.toolAnswer(w.id, msg.chatId, msg.id));
+          return;
+        }
+        if (msg.goalId === undefined) {
+          this.send(this.toolAnswer(w.id, msg.chatId, msg.id));
+          return;
+        }
+        const goal = await this.stageGoal(w.id, msg.goalId, msg.run);
+        const items = (await this.stages.log(goal, msg.run!)) ?? [];
+        this.send({ type: "chat.tool", workspaceId: w.id, chatId: msg.chatId, id: msg.id, goalId: goal.id, run: msg.run, ...toolDetail(items, msg.id) });
         return;
       }
       case "permission.answer": {
@@ -2511,6 +2521,18 @@ export class Connection {
       () => ({}), // 장부를 못 읽으면 spent 쪽의 error가 알린다.
     );
     this.send({ type: "limits", ...settings, ...spent, ...left });
+  }
+
+  /** 이 워크스페이스의 이어달리기 목표와 그 회차가 맞는지 본다. */
+  private async stageGoal(workspaceId: string, goalId: unknown, run: unknown): Promise<Goal> {
+    const goal = typeof goalId === "string" ? await this.goals?.find(goalId).catch(() => undefined) : undefined;
+    if (!goal?.relay || goal.workspaceId !== workspaceId || !Number.isInteger(run) || !goal.relay.runs[run as number]) throw new Error("없는 단계입니다");
+    return goal;
+  }
+
+  /** 채팅 기록에서 도구 하나의 입력과 결과. */
+  toolAnswer(workspaceId: string, chatId: string, id: string): ServerMsg {
+    return { type: "chat.tool", workspaceId, chatId, id, ...toolDetail(this.transcripts.get(this.tkey(workspaceId, chatId)) ?? [], id) };
   }
 
   private lastReply(workspaceId: string, chatId: string): string {

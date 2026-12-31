@@ -331,6 +331,17 @@ test("질문 응답(answers)은 세션까지 그대로 전달하고, 문자열 �
   expect(await p).toEqual({ allow: true, answers: { "어느 쪽?": "A" } });
 });
 
+test("중단하면 그 채팅이 기다리던 권한 요청을 거절하고 카드를 걷는다", async () => {
+  const { c, sent, calls } = setup();
+  const dir = await open(c, "p");
+  await c.handle({ type: "chat.open", harness: "claude" });
+  const p = calls.opened[0]!.askPermission({ tool: "Bash", input: { cmd: "ls" } });
+  const req = last(sent, "permission.request") as Extract<ServerMsg, { type: "permission.request" }>;
+  await c.handle({ type: "chat.interrupt", workspaceId: dir, chatId: "main" });
+  expect(await p).toEqual({ allow: false });
+  expect(last(sent, "permission.done")).toMatchObject({ id: req.id });
+});
+
 test("알 수 없는 권한 id 응답은 무시한다", async () => {
   const { c } = setup();
   await c.handle({ type: "permission.answer", id: "nope", allow: true });

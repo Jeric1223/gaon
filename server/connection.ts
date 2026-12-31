@@ -1304,6 +1304,10 @@ export class Connection {
         const stopped = w.chats.get(msg.chatId ?? DEFAULT_CHAT);
         if (stopped) stopped.interrupted = true;
         stopped?.db?.reader.stopAll();
+        // 멈춘 턴이 기다리던 권한·질문은 거절한다. 두면 카드가 다음 턴까지 남는다.
+        for (const [id, p] of this.permissions) {
+          if (p.workspaceId === w.id && p.chatId === (msg.chatId ?? DEFAULT_CHAT)) this.settle(id, { allow: false });
+        }
         await stopped?.session.interrupt();
         return;
       }

@@ -5,7 +5,7 @@ import { useZoom, zoomKey } from "../zoom";
 import { AppIcon } from "../components/AppIcon";
 import { useShellUi } from "../shellUi";
 import { ZoomFlash } from "../components/ZoomFlash";
-import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X, Target } from "lucide-react";
+import { ArrowDown, ArrowUp, GitFork, Paperclip, SendHorizontal, Square, X, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MessageList } from "../components/MessageList";
 import { ChatFind } from "../components/ChatFind";
@@ -88,8 +88,8 @@ function findTarget(chat: HTMLElement, target: Element): boolean {
 /** chatId를 주면 그 채팅을, 안 주면 활성 채팅을 그린다(패널마다 다른 채팅을 띄우기 위함). */
 export function Chat({ chatId }: { chatId?: string } = {}) {
   const s = useStore();
-  const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
-  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost, setup, withheld, outside } = selectChat(s, chatId);
+  const { sendChat, queueChat, unqueueChat, sendQueuedNow, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
+  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, sendingNow, worktree, sessionId, cost, setup, withheld, outside } = selectChat(s, chatId);
   const [usageOpen, setUsageOpen] = useState(false);
   // 이미 열려 있으면 그대로 둔다(toggle은 닫아 버린다).
   const openTerminal = (workspaceId: string) => {
@@ -595,6 +595,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             {queue.map((q, i) => (
               <li key={i}>
                 <span>{q.images ? `[이미지 ${q.images.length}장] ` : ""}{q.text}</span>
+                <Button variant="ghost" size="icon-xs" aria-label="바로 보내기" tooltip={streaming ? "지금 응답을 멈추고 보냅니다" : "지금 보냅니다"} disabled={!chatReady || !!sendingNow} onClick={() => sendQueuedNow(i, chatId)}><SendHorizontal /></Button>
                 <Button variant="ghost" size="icon-xs" aria-label="대기열에서 빼기" onClick={() => unqueueChat(i, chatId)}><X /></Button>
               </li>
             ))}

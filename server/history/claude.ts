@@ -22,7 +22,7 @@ type Line = {
   message?: { content?: unknown };
 };
 
-const userText = (content: unknown) =>
+export const userText = (content: unknown) =>
   typeof content === "string"
     ? content
     : Array.isArray(content)
@@ -144,10 +144,31 @@ export async function hasClaudeSession(cwd: string, id: string, o: Opts = {}): P
   return stat(path.join(rootOf(o), projectDirName(cwd), `${id}.jsonl`)).then(() => true, () => false);
 }
 
+/**
+ * 세션 기록 원문의 from 바이트부터 마지막 줄바꿈까지(실행 기록용, 기록은 덧붙기만 한다). 파일이 from보다 짧으면 처음부터 읽는다.
+ * 돌려주는 from은 실제로 읽은 시작, next는 다음에 이어 읽을 곳. id가 세션 id 형식이 아니거나 파일이 없으면 null.
+ */
+export async function rawClaudeSession(cwd: string, id: string, from = 0, o: Opts = {}): Promise<{ text: string; from: number; next: number } | null> {
+  if (!ID.test(id)) return null;
+  const fh = await open(path.join(rootOf(o), projectDirName(cwd), `${id}.jsonl`), "r").catch(() => null);
+  if (!fh) return null;
+  try {
+    const { size } = await fh.stat();
+    const start = size < from ? 0 : from;
+    const buf = Buffer.alloc(size - start);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, start);
+    const end = buf.subarray(0, bytesRead).lastIndexOf(10) + 1;
+    return { text: buf.toString("utf8", 0, end), from: start, next: start + end };
+  } finally {
+    await fh.close();
+  }
+}
+
 /** Connection deps.history에 그대로 넘기는 묶음. */
 export const claudeHistory = {
   list: (cwd: string, strip: string) => listClaudeSessions(cwd, { strip }),
   read: (cwd: string, id: string, strip: string) => readClaudeSession(cwd, id, { strip }),
   search: (cwd: string, query: string, strip: string) => searchClaudeSessions(cwd, query, { strip }),
   has: (cwd: string, id: string) => hasClaudeSession(cwd, id),
+  raw: (cwd: string, id: string, from: number) => rawClaudeSession(cwd, id, from),
 };

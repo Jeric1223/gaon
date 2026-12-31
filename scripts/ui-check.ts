@@ -1,4 +1,4 @@
-// `bun run check:ui [pane outside scroll waiting modes relay rules logs render rewind ship setup squad inspect split guard webpane chief notice phone termcopy chatcopy wtmenu addmenu panezoom groupdrag permdefault goaldismiss goal wsorder theme dock webapps tools db usermcp skillscope inbox queue toolout]`: 화면 동작을 실제 Chrome에서 확인한다. 여러 개면 3개씩 동시에 돌리고 실패한 것만 혼자 다시 돌린다(Chrome 필요, inspect·guard·dock·webapps는 숨긴 Electron 창. 모델은 부르지 않는다).
+// `bun run check:ui [pane outside scroll waiting modes relay rules logs render rewind ship setup squad inspect split guard webpane chief notice phone termcopy chatcopy wtmenu addmenu panezoom groupdrag permdefault goaldismiss goal wsorder theme dock webapps tools db usermcp skillscope inbox queue toolout runlog]`: 화면 동작을 실제 Chrome에서 확인한다. 여러 개면 3개씩 동시에 돌리고 실패한 것만 혼자 다시 돌린다(Chrome 필요, inspect·guard·dock·webapps는 숨긴 Electron 창. 모델은 부르지 않는다).
 import { type ChildProcess, spawn } from "node:child_process";
 import { withRun } from "./smoke/run";
 import { outsideCheck, paneCheck } from "./ui/boundary";
@@ -30,6 +30,7 @@ import { groupdragCheck, wsorderCheck } from "./ui/groupdrag";
 import { permdefaultCheck } from "./ui/permdefault";
 import { relayCheck } from "./ui/relay";
 import { rulesCheck } from "./ui/rules";
+import { runlogCheck } from "./ui/runlog";
 import { goaldismissCheck } from "./ui/goaldismiss";
 import { shipCheck } from "./ui/ship";
 import { splitCheck } from "./ui/split";
@@ -42,7 +43,7 @@ import { modesCheck } from "./ui/modes";
 import { webappsCheck } from "./ui/webapps";
 import { webpaneCheck } from "./ui/webpane";
 
-const CHECKS = { pane: paneCheck, outside: outsideCheck, scroll: scrollCheck, waiting: waitingCheck, modes: modesCheck, relay: relayCheck, rules: rulesCheck, logs: logsCheck, render: renderCheck, rewind: rewindCheck, ship: shipCheck, setup: setupCheck, squad: squadCheck, inspect: inspectCheck, split: splitCheck, guard: guardCheck, webpane: webpaneCheck, webapps: webappsCheck, chief: chiefCheck, notice: noticeCheck, phone: phoneCheck, termcopy: termcopyCheck, chatcopy: chatcopyCheck, find: findCheck, reopen: reopenCheck, wtmenu: wtmenuCheck, addmenu: addmenuCheck, panezoom: panezoomCheck, groupdrag: groupdragCheck, wsorder: wsorderCheck, permdefault: permdefaultCheck, goaldismiss: goaldismissCheck, goal: goalCheck, theme: themeCheck, dock: dockCheck, tools: toolsCheck, db: dbCheck, usermcp: usermcpCheck, skillscope: skillscopeCheck, inbox: inboxCheck, queue: queueCheck, toolout: tooloutCheck };
+const CHECKS = { pane: paneCheck, outside: outsideCheck, scroll: scrollCheck, waiting: waitingCheck, modes: modesCheck, relay: relayCheck, rules: rulesCheck, logs: logsCheck, render: renderCheck, rewind: rewindCheck, ship: shipCheck, setup: setupCheck, squad: squadCheck, inspect: inspectCheck, split: splitCheck, guard: guardCheck, webpane: webpaneCheck, webapps: webappsCheck, chief: chiefCheck, notice: noticeCheck, phone: phoneCheck, termcopy: termcopyCheck, chatcopy: chatcopyCheck, find: findCheck, reopen: reopenCheck, wtmenu: wtmenuCheck, addmenu: addmenuCheck, panezoom: panezoomCheck, groupdrag: groupdragCheck, wsorder: wsorderCheck, permdefault: permdefaultCheck, goaldismiss: goaldismissCheck, goal: goalCheck, theme: themeCheck, dock: dockCheck, tools: toolsCheck, db: dbCheck, usermcp: usermcpCheck, skillscope: skillscopeCheck, inbox: inboxCheck, queue: queueCheck, toolout: tooloutCheck, runlog: runlogCheck };
 /** 창 초점을 쓰는 점검이 있어 Electron 창은 한 번에 하나만 띄운다. */
 const ELECTRON = new Set(["inspect", "guard", "webapps", "panezoom", "dock"]);
 const WORKERS = 3;

@@ -5,7 +5,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs, savedChat } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView, UserMcpServer, ScopedSkill, DbToolInfo } from "../../shared/protocol";
+import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, RunSection, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView, UserMcpServer, ScopedSkill, DbToolInfo } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { quoteTerminal } from "./quote";
 import { chiefNotification, lastReport, newReports } from "./chiefNotice";
@@ -160,6 +160,9 @@ export interface RewindDialogState {
 
 export interface State {
   rewind: RewindDialogState | null;
+  /** 읽은 실행 기록(chatKey)과 고른 단계의 결과(chatKey\n회차\n도구 id). */
+  runLogs: Record<string, RunSection[]>;
+  runResults: Record<string, { output?: string; hidden?: true; missing?: true }>;
   /** 읽은 단계 대화(relayKey). 읽기 전용이라 메시지와 알림만 쓴다. */
   relayLogs: Record<string, ChatState>;
   /** 채팅 자리에 보고 있는 단계(키는 chatKey). */
@@ -526,6 +529,8 @@ export const initialState = (): State => ({
   revealed: 0,
   rewind: null,
   relayLogs: {},
+  runLogs: {},
+  runResults: {},
   relayView: {},
   goalRules: null,
   goals: {},
@@ -849,7 +854,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, sendingNow: undefined, pendingPermissions: [], setup: undefined, stale: true as const } : c]),
       );
       // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
-      return { ...s, connected: false, chats, chief: s.chief && { ...s.chief, busy: false }, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {}, squadCompare: {}, chiefCompare: {}, relayLogs: {}, relayView: {} };
+      return { ...s, connected: false, chats, chief: s.chief && { ...s.chief, busy: false }, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {}, squadCompare: {}, chiefCompare: {}, relayLogs: {}, relayView: {}, runLogs: {}, runResults: {} };
     }
     case "local.rewind.open":
       return { ...s, rewind: { workspaceId: m.workspaceId, chatId: m.chatId, uuid: m.uuid, ...(m.blocked ? { result: { state: "error" as const, message: m.blocked } } : {}) } };
@@ -1328,6 +1333,12 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       const log = m.items ? m.items.reduce(replay, EMPTY_CHAT) : { ...EMPTY_CHAT, notice: { kind: "failed" as const, message: m.error ?? "" } };
       return { ...s, relayLogs: { ...s.relayLogs, [relayKey(m.goalId, m.run)]: log } };
     }
+    case "runlog":
+      return { ...s, runLogs: { ...s.runLogs, [chatKey(m.workspaceId, m.chatId)]: m.sections } };
+    case "runlog.result": {
+      const result = m.name === undefined ? { missing: true as const } : { ...(m.output === undefined ? {} : { output: m.output }), ...(m.hidden ? { hidden: true as const } : {}) };
+      return { ...s, runResults: { ...s.runResults, [`${chatKey(m.workspaceId, m.chatId)}\n${m.run ?? 0}\n${m.id}`]: result } };
+    }
     case "relay.item": {
       // 아직 읽지 않은 회차는 열 때 통째로 받는다.
       const key = relayKey(m.goalId, m.run);
@@ -1591,6 +1602,8 @@ interface Actions {
   openRewind(workspaceId: string, chatId: string, uuid: string, blocked?: string): void;
   /** 그 단계 대화를 채팅 자리에 읽기 전용으로 연다. */
   openRelayRun(key: string, workspaceId: string, goalId: string, run: number): void;
+  readRunLog(workspaceId: string, chatId: string, goalId?: string): void;
+  readRunResult(workspaceId: string, chatId: string, id: string, goalId?: string, run?: number): void;
   /** 펼친 도구 줄의 결과를 묻는다. */
   askTool(scope: { workspaceId: string; chatId: string; goalId?: string; run?: number }, id: string): void;
   answerRuleOffer(goalId: string, offerId: string, accept: boolean): void;
@@ -2389,6 +2402,8 @@ export const useStore = create<State & Actions>((set, get) => {
       dispatch({ type: "local.relay.view", key, view: { goalId, run } });
       socket?.send({ type: "relay.read", workspaceId, goalId, run });
     },
+    readRunLog: (workspaceId, chatId, goalId) => socket?.send({ type: "runlog.read", workspaceId, chatId, ...(goalId ? { goalId } : {}) }),
+    readRunResult: (workspaceId, chatId, id, goalId, run) => socket?.send({ type: "runlog.result", workspaceId, chatId, id, ...(goalId ? { goalId } : {}), ...(run === undefined ? {} : { run }) }),
     askTool: (scope, id) => socket?.send({ type: "chat.tool", ...scope, id }),
     closeRelayRun: (key) => dispatch({ type: "local.relay.view", key, view: null }),
     takeComposerFill: () => dispatch({ type: "local.composerFill.taken" }),

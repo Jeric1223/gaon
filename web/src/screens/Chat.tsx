@@ -5,7 +5,7 @@ import { useZoom, zoomKey } from "../zoom";
 import { AppIcon } from "../components/AppIcon";
 import { useShellUi } from "../shellUi";
 import { ZoomFlash } from "../components/ZoomFlash";
-import { ArrowDown, ArrowUp, GitFork, Paperclip, SendHorizontal, Square, X, Target } from "lucide-react";
+import { ArrowDown, ArrowUp, GitFork, ListTree, Paperclip, SendHorizontal, Square, X, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MessageList } from "../components/MessageList";
 import { ChatFind } from "../components/ChatFind";
@@ -13,6 +13,8 @@ import { ChatRail } from "../components/ChatRail";
 import { isFindKey } from "../panes/findShortcut";
 import { RewindContext } from "../components/Rewind";
 import { ToolScope } from "../components/ToolChip";
+import { RunLog } from "../components/RunLog";
+import { goalMoving } from "../../../shared/goalNotice";
 import { rewindBlock } from "../rewind";
 import { PermissionCard } from "../components/PermissionCard";
 import { ContextRing, SessionControls } from "../components/SessionControls";
@@ -93,6 +95,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   const { sendChat, queueChat, unqueueChat, sendQueuedNow, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
   const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, sendingNow, worktree, sessionId, cost, setup, withheld, outside } = selectChat(s, chatId);
   const [usageOpen, setUsageOpen] = useState(false);
+  const [runLogOpen, setRunLogOpen] = useState(false);
   // 이미 열려 있으면 그대로 둔다(toggle은 닫아 버린다).
   const openTerminal = (workspaceId: string) => {
     const t = useTerminals.getState();
@@ -747,6 +750,12 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
               {usage?.label ?? `$${cost!.toFixed(2)}`}
             </button>
           )}
+          {harness === "claude" && (messages.length > 0 || goal?.relay) && (
+            <Button variant="ghost-muted" size="icon-xs" aria-label="실행 기록" tooltip="실행 기록: 단계별 시간과 결과" disabled={!chatReady} onClick={() => setRunLogOpen(true)}>
+              <ListTree />
+            </Button>
+          )}
+          {runLogOpen && w && <RunLog workspaceId={w.id} chatId={rewindChat} goalId={goal?.relay ? goal.id : undefined} running={streaming || goalMoving(goal)} onClose={() => setRunLogOpen(false)} />}
           <UsageDialog open={usageOpen} onOpenChange={setUsageOpen} limits={s.usage?.claude} cost={cost} />
           {context && <ContextRing tokens={context.tokens} window={context.window} />}
           {streaming

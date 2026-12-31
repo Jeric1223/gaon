@@ -97,6 +97,12 @@ export class Stages {
     }
   }
 
+  /** 열려 있는 회차의 세션 id. 첫 턴이 끝나기 전에는 목표에 아직 적히지 않는다. */
+  sessionId(goalId: string, run: number): string | undefined {
+    const stage = this.live.get(goalId);
+    return stage?.run === run ? stage.session.sessionId?.() : undefined;
+  }
+
   busy(goalId: string): boolean {
     return !!this.live.get(goalId)?.turn;
   }

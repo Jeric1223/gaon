@@ -1,0 +1,48 @@
+// 실행 기록 창: 단계와 시간 막대, 묶기, 고른 단계의 결과, 검색·필터·↑↓, 팩 결과 숨김.
+import { openApp } from "../smoke/app";
+import type { Run } from "../smoke/run";
+import { composer, expect, idle, say } from "./common";
+
+const box = `document.querySelector('.runlog')`;
+const rows = `[...document.querySelectorAll('.runlog-row')]`;
+const row = (word: string) => `${rows}.find((r) => r.textContent.includes(${JSON.stringify(word)}))`;
+const detail = `document.querySelector('.runlog-detail')?.textContent ?? ''`;
+
+export async function runlogCheck(run: Run): Promise<void> {
+  const page = await openApp(run);
+  await page.waitFor(composer(0), "입력창", 20_000);
+  await say(page, 0, "[[runlog]] 해 줘");
+  await page.waitFor(idle(0), "답 끝");
+  await page.click(`document.querySelector('[aria-label="실행 기록"]')`, "실행 기록 열기");
+  await page.waitFor(row("긴명령낱말"), "단계 목록");
+  const head = await page.eval<string>(`${box}.textContent`);
+  expect(head.includes("명령 2개") && head.includes("실패 1개") && head.includes("걸린 시간 45.0초"), "요약");
+  expect(head.includes("승인 대기가 섞였을 수 있음") === false && head.includes("마쳤습니다"), "방금 연 채팅은 대기를 앎, 잘린 줄은 건너뜀");
+  expect(!head.includes("긴결과낱말"), "목록에는 결과를 싣지 않음");
+  expect(await page.eval<boolean>(`!${row("r2.ts")} && !!${row("3번 펼치기")}`), "Read 3번은 한 줄");
+  await page.click(row("3번 펼치기"), "묶음 펼치기");
+  await page.waitFor(row("r2.ts"), "펼친 묶음");
+  await page.click(row("긴명령낱말"), "Bash 단계");
+  await page.waitFor(`(${detail}).includes('긴결과낱말')`, "고른 단계의 결과");
+  expect(true, "고른 단계의 입력과 결과");
+  await page.click(row("get_balance"), "팩 도구 단계");
+  await page.waitFor(`(${detail}).includes('팩·DB 도구의 결과는 숨깁니다')`, "팩 결과 숨김");
+  expect(!(await page.eval<boolean>(`document.body.textContent.includes('잔고비밀낱말')`)), "팩 결과가 화면에 없음");
+  await page.click(row("get_balance"), "팩 도구 단계");
+  await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 });
+  await page.waitFor(`document.querySelector('.runlog-row.on')?.textContent.includes('false')`, "↑로 앞 단계");
+  expect(true, "↑↓ 이동");
+  // 가장 긴 도구 칸(Bash 40초)을 누른다.
+  await page.click(`[...document.querySelectorAll('.runlog-bar button.tool')].sort((a, b) => b.offsetWidth - a.offsetWidth)[0]`, "도구 막대");
+  await page.waitFor(`document.querySelector('.runlog-row.on')?.textContent.includes('긴명령낱말')`, "막대에서 단계로");
+  expect(await page.eval<boolean>(`[...document.querySelectorAll('.runlog-bar button')].every((b) => b.getBoundingClientRect().width >= 4)`), "막대의 최소 폭");
+  await page.click(`[...${box}.querySelectorAll('.runlog-tools button')].find((b) => b.textContent === '실패')`, "실패 필터");
+  await page.waitFor(`${rows}.length === 1 && ${row("false")}`, "실패만");
+  await page.click(`[...${box}.querySelectorAll('.runlog-tools button')].find((b) => b.textContent === '전체')`, "전체");
+  await page.click(`${box}.querySelector('input[aria-label="실행 기록 검색"]')`, "검색칸");
+  await page.type("긴명령");
+  await page.waitFor(`${rows}.length === 1 && ${row("긴명령낱말")}`, "검색 결과");
+  expect(true, "검색과 필터");
+  const shot = (await page.send("Page.captureScreenshot", {})) as { data: string };
+  if (process.env.GAON_UI_SHOT) await Bun.write(process.env.GAON_UI_SHOT, Buffer.from(shot.data, "base64"));
+}

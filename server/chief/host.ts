@@ -245,6 +245,15 @@ export class ChiefHost {
         deliver(screen, this.conn.toolAnswer(chat.workspaceId, chat.chatId, msg.id), chat.workspaceId);
         return true;
       }
+      case "runlog.read":
+      case "runlog.result": {
+        if (origin === "phone") return false;
+        const chat = owned(msg.workspaceId, msg.chatId);
+        if (!chat) return false;
+        await this.wake(chat);
+        deliver(screen, await this.conn.runlogAnswer(chat.workspaceId, { ...msg, workspaceId: chat.workspaceId }), chat.workspaceId);
+        return true;
+      }
       case "chat.close": {
         const chat = owned(msg.workspaceId, msg.chatId);
         if (!chat) return false;

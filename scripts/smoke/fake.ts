@@ -89,10 +89,31 @@ async function* perfStream(): AsyncGenerator<string> {
   }
 }
 
+/** "[[runlog]]": Claude Code의 세션 기록 모양. 겹친 도구, 묶일 Read 3번, 실패, 팩 도구, 잘린 줄이 있다. */
+function fakeRunLog(prompt: string): string {
+  const t0 = Date.now();
+  const line = (type: "user" | "assistant", s: number, content: unknown) => JSON.stringify({ type, timestamp: new Date(t0 + s * 1000).toISOString(), message: { content } });
+  const use = (id: string, name: string, input: object, s = 1) => line("assistant", s, [{ type: "tool_use", id, name, input }]);
+  const done = (id: string, s: number, content: string, is_error?: true) => line("user", s, [{ type: "tool_result", tool_use_id: id, content, ...(is_error ? { is_error } : {}) }]);
+  return [
+    line("user", 0, prompt),
+    ...["r1", "r2", "r3"].flatMap((id, i) => [use(id, "Read", { file_path: `/x/${id}.ts` }), done(id, 2 + i, "내용")]),
+    use("sh", "Bash", { command: "긴명령낱말" }),
+    use("bad", "Bash", { command: "false" }),
+    done("bad", 8, "실패결과낱말", true),
+    done("sh", 41, "긴결과낱말"),
+    use("pk", "mcp__gateway-fin__get_balance", {}, 42),
+    done("pk", 43, "잔고비밀낱말"),
+    line("assistant", 45, [{ type: "text", text: "마쳤습니다" }]),
+    '{"type":"assistant","message":{"con',
+  ].join("\n");
+}
+
 /** seed: 이어 열 수 있게 미리 넣어 두는 세션(id → 기록). */
 export function createFake(reply: string = REPLY, seed: Record<string, TranscriptItem[]> = {}, opts: { codex?: boolean; /** 모델·권한 선택칸을 띄운다. */ options?: boolean } = {}): Pick<ConnectionDeps, "harness" | "history"> {
   const sessions = new Map<string, TranscriptItem[]>(Object.entries(seed));
   let seq = 0;
+  const runLogs = new Map<string, string>();
   // 화면 점검의 되돌리기: uuid → 미리보기 결과와 실행할 일.
   // left: 실행한 뒤에도 남는(건너뛴) 파일.
   const rewinds = new Map<string, { files: string[]; apply?: () => void; left?: string[]; applied?: true; fail?: true }>();
@@ -131,6 +152,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
               yield { type: "tool", id: "t1", name: "Bash", status: "started", input };
               yield { type: "tool", id: "t1", name: "Bash", status: "completed" };
             }
+            if (text.includes("[[runlog]]")) runLogs.set(id, fakeRunLog("[[runlog]] 해 줘"));
             if (text.includes("[[toolout]]")) {
               const calls = [
                 { name: "Bash", input: { command: "ls" }, output: "성공결과낱말" },
@@ -206,6 +228,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
         return items ? { items: items.map((it) => (it.type === "user" ? { ...it, text: stripMentions(stripIntro(it.text, strip).trimStart()) } : it)) } : null;
       },
       has: async (_cwd, id) => sessions.has(id),
+      raw: async (_cwd, id) => (runLogs.has(id) ? { text: runLogs.get(id)!, from: 0, next: 0 } : null),
     },
   };
 }

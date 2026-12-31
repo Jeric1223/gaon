@@ -56,7 +56,7 @@ import { readSshConfig, sshCommand, sshHosts } from "./terminal/ssh";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack, PackManifest } from "../shared/pack";
-import type { GoalStart, Goal, PhoneAgent, PhoneChat, ChatImage, ChatSettings, ModelOption, ClientMsg, HarnessInfo, PhoneWorkspace, RelayHint, ServerMsg, SetupAsk, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView, PermissionMode } from "../shared/protocol";
+import type { GoalStart, Goal, PhoneAgent, PhoneChat, ChatImage, ChatSettings, ModelOption, ClientMsg, HarnessInfo, PhoneWorkspace, RelayHint, RunSection, RunStep, ServerMsg, SetupAsk, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView, PermissionMode } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
@@ -67,6 +67,8 @@ import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
 import { phoneChanges, phoneDiff } from "./phone/changes";
 import { forMac, toolDetail } from "./phone/view";
+import { parseTranscript } from "./history/claude";
+import { finishSteps, runParser, type Wait } from "./history/runlog";
 import type { Hub } from "./phone/hub";
 import type { PhoneService } from "./phone/service";
 import type { BotService } from "./bots/service";
@@ -131,6 +133,8 @@ export interface ConnectionDeps {
     read(cwd: string, id: string, strip: string): Promise<{ items: TranscriptItem[] } | null>;
     /** 내용 검색. 없으면 빈 결과. */
     search?(cwd: string, query: string, strip: string): Promise<SessionHit[]>;
+    /** 세션 기록 원문의 from 바이트부터(실행 기록). */
+    raw?(cwd: string, id: string, from: number): Promise<{ text: string; from: number; next: number } | null>;
     /** 세션 기록이 있는가. 없으면 늘 없다고 본다. */
     has?(cwd: string, id: string): Promise<boolean>;
   };
@@ -229,6 +233,8 @@ interface Chat {
   /** 이번 응답을 사용자가 멈췄다. */
   interrupted?: boolean;
   harness: string;
+  /** 지난 세션 id(이어 연 것, 또는 마지막 턴의 것). */
+  sessionId?: string;
   /** 마지막으로 정한 설정. 폰이 모델만 바꿀 때 권한 모드를 그대로 두려고 기억한다. */
   settings: ChatSettings;
   /** 사용자에게 보여 준 되돌리기 미리보기. 같은 것을 확인했을 때만 실행한다. */
@@ -305,6 +311,11 @@ export class Connection {
   /** 여는 중인 터미널(termId → 끝나면 풀린다). */
   private termOpening = new Map<string, Promise<void>>();
   private transcripts = new Map<string, TranscriptItem[]>();
+  /** 채팅별 승인·질문 대기(실행 기록)와 그것을 보기 시작한 때. 창이 다시 붙으면 처음부터다. */
+  private waits = new Map<string, Wait[]>();
+  /** 실행 기록을 읽은 곳(폴더·세션). 도는 중에는 덧붙은 줄만 읽는다. */
+  private runParsers = new Map<string, { parser: ReturnType<typeof runParser>; next: number }>();
+  private openedAt = new Map<string, number>();
   /** 채팅 이름(맥에서 붙인 것과 첫 메시지에서 뽑은 것)과 마지막으로 글이 오간 시각. 기록은 앞이 잘리므로 따로 둔다. */
   /** 하네스가 알려 준 모델 목록과, 화면에 알린 목표. 폰이 나중에 붙어도 볼 수 있게 둔다. */
   private models = new Map<string, ModelOption[]>();
@@ -328,7 +339,7 @@ export class Connection {
       // 비서 채팅(headless)의 소식은 창의 Connection을 다시 거치므로 거기서 덜어 낸다.
       rawSend(deps.headless ? m : forMac(m));
       // chat.tool은 물은 창의 답이다. observe를 거치면 폰에도 간다(폰이 물으면 observe만 부른다).
-      if (m.type !== "chat.tool") this.observe(m);
+      if (m.type !== "chat.tool" && m.type !== "runlog" && m.type !== "runlog.result") this.observe(m);
     };
     if (deps.hub) {
       const reg = deps.hub.register({ snapshot: () => this.phoneSnapshot(), extras: () => this.phoneExtras(), handle: (msg, origin) => this.handle(msg, origin) });
@@ -1370,6 +1381,13 @@ export class Connection {
         this.send({ type: "chat.tool", workspaceId: w.id, chatId: msg.chatId, id: msg.id, goalId: goal.id, run: msg.run, ...toolDetail(items, msg.id) });
         return;
       }
+      case "runlog.read":
+      case "runlog.result": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        this.send(await this.runlogAnswer(w.id, msg));
+        return;
+      }
       case "permission.answer": {
         const { answers } = msg;
         if (answers !== undefined && (typeof answers !== "object" || answers === null || Object.values(answers).some((v) => typeof v !== "string"))) {
@@ -1869,8 +1887,10 @@ export class Connection {
       ...(fork ? { fork } : {}),
     });
     // 이어 연 세션은 처음 열 때 이미 안내문을 받았다.
-    const opened: Chat = { session, options, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly, harness, settings: {}, ...(db ? { db } : {}) };
+    const opened: Chat = { session, options, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly, harness, settings: {}, ...(db ? { db } : {}), ...(resume ? { sessionId: resume } : {}) };
     w.chats.set(chatId, opened);
+    this.waits.delete(this.tkey(w.id, chatId));
+    this.openedAt.set(this.tkey(w.id, chatId), Date.now());
     if (resume) {
       const past = await this.deps.history?.read(cwd, resume, MAKER_INSTRUCTION);
       if (past) this.send({ type: "chat.transcript", workspaceId: w.id, chatId, items: past.items });
@@ -2073,6 +2093,7 @@ export class Connection {
         if (event.type === "text") reply += event.text;
         if (event.type === "done" || event.type === "error") result.costUsd = event.costUsd;
         if (event.type === "error") result.error = event.kind;
+        if ((event.type === "done" || event.type === "error") && event.sessionId) chat.sessionId = event.sessionId;
         this.send({ type: "chat.event", workspaceId: w.id, chatId, event });
       }
       for (const m of parseMarkers(reply)) this.send({ type: "maker.suggest", skill: m.skillSuggest, pack: m.packDraft });
@@ -2535,6 +2556,59 @@ export class Connection {
     return { type: "chat.tool", workspaceId, chatId, id, ...toolDetail(this.transcripts.get(this.tkey(workspaceId, chatId)) ?? [], id) };
   }
 
+  /** 실행 기록 요청의 답. 비서가 돌리는 채팅은 호스트가 부른다. */
+  async runlogAnswer(workspaceId: string, msg: Extract<ClientMsg, { type: "runlog.read" | "runlog.result" }>): Promise<ServerMsg> {
+    const { chatId } = msg;
+    const chat = this.workspaces.get(workspaceId)?.chats.get(chatId);
+    if (!chat) throw new Error("채팅이 열려 있지 않습니다");
+    if (chat.harness !== "claude") throw new Error("실행 기록은 Claude 채팅에서만 볼 수 있습니다");
+    const history = this.deps.history;
+    if (!history?.raw) throw new Error("실행 기록을 읽을 수 없는 서버입니다");
+    const goal = typeof msg.goalId === "string" ? await this.goals?.find(msg.goalId).catch(() => undefined) : undefined;
+    const relay = goal && goal.workspaceId === workspaceId && goal.chatId === chatId ? goal.relay : undefined;
+    const own = chat.session.sessionId?.() ?? chat.sessionId;
+    // 회차마다의 기록 위치. 이어달리기가 아니면 이 채팅의 세션 하나.
+    const sources = relay
+      ? relay.runs.map((r, i) => ({ label: `${relay.stages[r.stage]!.name} ${r.round}회차`, cwd: goal!.cwd, id: this.stages.sessionId(goal!.id, i) ?? r.sessionId }))
+      : [{ label: undefined, cwd: chat.cwd, id: own }];
+    if (msg.type === "runlog.result") {
+      if (typeof msg.id !== "string") throw new Error("도구가 올바르지 않습니다");
+      const source = sources[msg.run ?? 0];
+      if (!source) throw new Error("없는 단계입니다");
+      // 그 도구의 줄만 파싱한다(긴 세션은 수백 MB).
+      const whole = source.id ? await history.raw(source.cwd, source.id, 0) : null;
+      const found = whole && toolDetail(parseTranscript(whole.text.split("\n").filter((l) => l.includes(msg.id)).join("\n")).items, msg.id);
+      const { input: _, ...detail } = found ?? {};
+      return { type: "runlog.result", workspaceId, chatId, id: msg.id, ...(msg.run === undefined ? {} : { run: msg.run }), ...detail };
+    }
+    const k = this.tkey(workspaceId, chatId);
+    const sections: RunSection[] = [];
+    for (const source of sources) {
+      const steps = source.id ? await this.runSteps(source.cwd, source.id) : null;
+      const label = source.label === undefined ? {} : { label: source.label };
+      sections.push(steps === null ? { ...label, missing: true, steps: [] } : { ...label, steps: finishSteps(steps, this.waits.get(k), this.openedAt.get(k)) });
+    }
+    return { type: "runlog", workspaceId, chatId, sections };
+  }
+
+  private async runSteps(cwd: string, id: string): Promise<RunStep[] | null> {
+    const key = `${cwd}\0${id}`;
+    const from = this.runParsers.get(key)?.next ?? 0;
+    const read = await this.deps.history!.raw!(cwd, id, from);
+    if (!read) return null;
+    let entry = this.runParsers.get(key);
+    if (!entry || read.from === 0) {
+      entry = { parser: runParser(MAKER_INSTRUCTION), next: 0 };
+      this.runParsers.delete(key);
+      this.runParsers.set(key, entry);
+      // 큰 기록을 여럿 쥐지 않게 오래된 것부터 버린다.
+      for (const old of this.runParsers.keys()) if (this.runParsers.size > 8) this.runParsers.delete(old);
+    } else if (read.from !== entry.next) return entry.parser.steps; // 겹쳐 온 요청이 이미 읽었다.
+    entry.parser.feed(read.text);
+    entry.next = read.next;
+    return entry.parser.steps;
+  }
+
   private lastReply(workspaceId: string, chatId: string): string {
     const items = this.transcripts.get(this.tkey(workspaceId, chatId)) ?? [];
     const from = items.map((i) => i.type).lastIndexOf("user") + 1;
@@ -2576,7 +2650,19 @@ export class Connection {
     await this.stages.interrupt(goal.id);
   }
 
+  /** 묻고 답받기까지를 적는다(비서가 판단하는 시간 포함). */
   private async askPermission(workspaceId: string, chatId: string, req: PendingPermission["req"]): Promise<PermissionReply> {
+    const k = this.tkey(workspaceId, chatId);
+    const wait: Wait = { tool: req.tool, input: JSON.stringify(req.input), at: Date.now() };
+    this.waits.set(k, [...(this.waits.get(k) ?? []), wait].slice(-MAX_TRANSCRIPT_ITEMS));
+    try {
+      return await this.decidePermission(workspaceId, chatId, req);
+    } finally {
+      wait.end = Date.now();
+    }
+  }
+
+  private async decidePermission(workspaceId: string, chatId: string, req: PendingPermission["req"]): Promise<PermissionReply> {
     if (this.goals) {
       const answer = await this.goals.permission(workspaceId, chatId, req);
       if (answer && "allow" in answer) return answer;

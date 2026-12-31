@@ -1165,3 +1165,47 @@ test("이어 연 채팅의 도구 결과를 주되 팩·DB 결과는 싣지 않�
   await c.handle({ type: "chat.tool", workspaceId: dir, chatId: "c9", id: 3 } as never);
   expect(last(sent, "error")).toMatchObject({ message: "도구가 올바르지 않습니다" });
 });
+
+test("실행 기록은 채팅의 세션 기록을 읽고, 물어본 승인 대기를 붙이며, 결과는 고른 것만 팩을 숨겨 준다", async () => {
+  const t0 = Date.now() + 1000;
+  const at = (s: number) => new Date(t0 + s * 1000).toISOString();
+  const use = (id: string, name: string, input: object) => ({ type: "tool_use", id, name, input });
+  const jsonl = [
+    { type: "assistant", timestamp: at(0), message: { content: [use("a", "Bash", { command: "ls" }), use("p", "mcp__gateway-fin__get_balance", {})] } },
+    { type: "user", timestamp: at(9), message: { content: [{ type: "tool_result", tool_use_id: "a", content: "파일들" }, { type: "tool_result", tool_use_id: "p", content: "잔고 100원" }] } },
+  ].map((l) => JSON.stringify(l)).join("\n");
+  const read: string[] = [];
+  let ask: OpenSessionOptions["askPermission"] | undefined;
+  const { c, sent } = setup({
+    history: { list: async () => [], read: async () => ({ items: [] }), raw: async (_cwd, id) => (read.push(id), id === "s1" ? { text: jsonl, from: 0, next: 0 } : null) },
+    harness: {
+      list: () => [{ id: "claude", label: "Claude", installed: true, loginCommand: "", installHint: "" }],
+      open: (o) => {
+        ask = o.askPermission;
+        return { async *send(): AsyncGenerator<ChatEvent> {}, interrupt: async () => {}, close: async () => {} };
+      },
+    },
+  });
+  const dir = await open(c);
+  await c.handle({ type: "chat.open", harness: "claude", workspaceId: dir, chatId: "c9", resume: "s1" });
+  const answered = ask!({ tool: "Bash", input: { command: "ls" } });
+  await Bun.sleep(5);
+  await c.handle({ type: "permission.answer", id: (last(sent, "permission.request") as Extract<ServerMsg, { type: "permission.request" }>).id, allow: true });
+  await answered;
+
+  await c.handle({ type: "runlog.read", workspaceId: dir, chatId: "c9" });
+  const log = last(sent, "runlog") as Extract<ServerMsg, { type: "runlog" }>;
+  expect(read).toEqual(["s1"]);
+  expect(log.sections).toHaveLength(1);
+  expect(log.sections[0]!.steps.map((s) => [s.id, s.done, s.waitKnown, !!s.wait])).toEqual([["a", true, true, true], ["p", true, true, false]]);
+  expect(JSON.stringify(log)).not.toContain("파일들");
+  expect(JSON.stringify(log)).not.toContain("잔고 100원");
+
+  const base = { type: "runlog.result" as const, workspaceId: dir, chatId: "c9" };
+  await c.handle({ ...base, id: "a" });
+  expect(last(sent, "runlog.result")).toEqual({ ...base, id: "a", name: "Bash", output: "파일들" });
+  await c.handle({ ...base, id: "p" });
+  expect(last(sent, "runlog.result")).toEqual({ ...base, id: "p", name: "mcp__gateway-fin__get_balance", hidden: true });
+  await c.handle({ ...base, id: "a", run: 7 });
+  expect(last(sent, "error")).toMatchObject({ message: "없는 단계입니다" });
+});

@@ -65,14 +65,14 @@ const paragraphs = (label: string, n: number) => Array.from({ length: n }, (_, i
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** 화면 점검이 보낸 글의 표시에 따라 답을 바꾼다. 표시가 없으면 reply 하나. */
-async function* answer(prompt: string, reply: string): AsyncGenerator<string> {
+async function* answer(prompt: string, reply: string, stopped: () => boolean): AsyncGenerator<string> {
   if (prompt.includes("[[perf]]")) return yield* perfStream();
   if (prompt.includes("[[crash]]")) return yield "[[crash]] 답";
   if (prompt.includes("[[long]]")) return yield paragraphs("긴 답", 80);
   if (prompt.includes("[[stream]]")) {
     // 첫 조각 전에 화면을 올려 둘 틈을 준다.
     await sleep(700);
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 40 && !stopped(); i++) {
       yield paragraphs(`조각 ${i + 1}`, 2);
       await sleep(80);
     }
@@ -104,8 +104,11 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
       ],
       open: (o) => {
         const id = o.resume ?? `smoke-${++seq}`;
+        // 중단하면 "[[stream]]" 답이 거기서 끝난다.
+        let stopped = false;
         return {
           async *send(text) {
+            stopped = false;
             const items = sessions.get(id) ?? [];
             sessions.set(id, items);
             // 실제처럼 Codex에는 되돌릴 기준이 없다.
@@ -151,7 +154,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
                 o.askPermission({ tool: "AskUserQuestion", input: { questions: [{ question: "어느 쪽으로 할까요?", options: [{ label: "첫째" }, { label: "둘째" }] }] } }),
               ]);
             }
-            for await (const chunk of answer(text, reply)) {
+            for await (const chunk of answer(text, reply, () => stopped)) {
               items.push({ type: "text", text: chunk });
               yield { type: "text", text: chunk };
             }
@@ -175,7 +178,9 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
                 },
               }),
           ...(opts.options ? { options: async () => ({ models: [{ id: "default", label: "기본", efforts: [] }, { id: "opus", label: "Opus", efforts: ["low", "medium", "high"] }, { id: "sonnet", label: "Sonnet", efforts: ["low", "medium", "high"] }], permissionModes: ["default" as const, "acceptEdits" as const, "plan" as const, "bypassPermissions" as const] }), configure: () => {} } : {}),
-          interrupt: async () => {},
+          interrupt: async () => {
+            stopped = true;
+          },
           close: async () => {},
         };
       },

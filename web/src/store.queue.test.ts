@@ -57,3 +57,45 @@ test("실패한 턴 뒤에는 대기열의 다음 메시지를 보내지 않는�
   expect(selectChat(useStore.getState()).queue).toEqual([{ text: "두 번째" }]);
   expect(selectChat(useStore.getState())).toMatchObject({ streaming: false, notice: { kind: "limit" } });
 });
+
+// "바로 보내기": 맨 앞으로 옮겨 중단하고, 턴이 끝나면 한 번만 보낸다.
+const event = (e: Extract<ServerMsg, { type: "chat.event" }>["event"]) => receive({ type: "chat.event", workspaceId: "/now", chatId: "main", event: e });
+const out = () => sent.flatMap((m) => (m.type === "chat.send" ? [m.text] : m.type === "chat.interrupt" ? ["(중단)"] : []));
+const queued = () => selectChat(useStore.getState()).queue.map((q) => q.text);
+
+/** 위 테스트와 스토어·소켓을 같이 쓰므로 다른 워크스페이스에서 본다. */
+const openNow = () => {
+  receive({ type: "workspace.ready", dir: "/now", workspaceId: "/now" });
+  receive({ type: "chat.ready", workspaceId: "/now", chatId: "main" });
+};
+
+test("고른 메시지만 앞으로 와서 나가고, 연달아 눌러도 중단은 한 번이며 사라지지 않는다", () => {
+  openNow();
+  const s = useStore.getState();
+  s.sendChat("처음");
+  for (const t of ["a", "b", "c"]) s.queueChat(t);
+  sent.length = 0;
+
+  s.sendQueuedNow(2);
+  s.sendQueuedNow(2);
+  s.sendQueuedNow(0);
+  expect(out()).toEqual(["(중단)"]);
+  expect(queued()).toEqual(["c", "a", "b"]);
+
+  event({ type: "done" });
+  expect(out()).toEqual(["(중단)", "c"]);
+  expect(queued()).toEqual(["a", "b"]);
+});
+
+test("중단이 오류로 끝나면 대기열에 남고, 멈춰 있을 때 누르면 바로 보낸다", () => {
+  const s = useStore.getState();
+  sent.length = 0;
+  s.sendQueuedNow(1);
+  event({ type: "error", kind: "failed", message: "x" });
+  expect(out()).toEqual(["(중단)"]);
+  expect(queued()).toEqual(["b", "a"]);
+
+  s.sendQueuedNow(0);
+  expect(out()).toEqual(["(중단)", "b"]);
+  expect(queued()).toEqual(["a"]);
+});

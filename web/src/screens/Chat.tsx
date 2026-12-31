@@ -1,14 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SetupCard } from "../components/SetupCard";
 import { bottomLabel, nextPinned } from "../stickToBottom";
 import { useZoom, zoomKey } from "../zoom";
 import { AppIcon } from "../components/AppIcon";
 import { useShellUi } from "../shellUi";
 import { ZoomFlash } from "../components/ZoomFlash";
-import { ArrowDown, ArrowUp, GitFork, Paperclip, Square, X, Target } from "lucide-react";
+import { ArrowDown, ArrowUp, GitFork, Paperclip, SendHorizontal, Square, X, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MessageList } from "../components/MessageList";
 import { ChatFind } from "../components/ChatFind";
+import { ChatRail } from "../components/ChatRail";
 import { isFindKey } from "../panes/findShortcut";
 import { RewindContext } from "../components/Rewind";
 import { rewindBlock } from "../rewind";
@@ -29,6 +30,7 @@ import { activeWorkspaceView, chatKey, relayKey, selectChat, useStore } from "..
 import { currentModel, effortKey, stepEffort } from "../effort";
 import { modesOf, useWorkModes } from "../workModes";
 import { draftFor, recall, saveDraft } from "../promptHistory";
+import { ESC_WINDOW_MS, escStop, takeQueued } from "../chatKeys";
 import { activityLabel, elapsedLabel } from "../activity";
 import { usageView } from "../usage";
 import { UsageDialog } from "../components/UsageDialog";
@@ -87,8 +89,8 @@ function findTarget(chat: HTMLElement, target: Element): boolean {
 /** chatId를 주면 그 채팅을, 안 주면 활성 채팅을 그린다(패널마다 다른 채팅을 띄우기 위함). */
 export function Chat({ chatId }: { chatId?: string } = {}) {
   const s = useStore();
-  const { sendChat, queueChat, unqueueChat, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
-  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, worktree, sessionId, cost, setup, withheld, outside } = selectChat(s, chatId);
+  const { sendChat, queueChat, unqueueChat, sendQueuedNow, interrupt, answerPermission, configureChat, refreshUsage, connected } = s;
+  const { messages, streaming, pendingPermissions, ready: chatReady, options, settings, context, queue, sendingNow, worktree, sessionId, cost, setup, withheld, outside } = selectChat(s, chatId);
   const [usageOpen, setUsageOpen] = useState(false);
   // 이미 열려 있으면 그대로 둔다(toggle은 닫아 버린다).
   const openTerminal = (workspaceId: string) => {
@@ -260,6 +262,11 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     lastTop.current = el.scrollTop;
     setAway(!pinned.current);
   };
+  // 보낸 말 눈금으로 옮긴 뒤에는 읽는 중으로 본다. ChatRail이 memo라 같은 함수를 넘긴다.
+  const onRailMove = useCallback(() => {
+    pinned.current = false;
+    setAway(true);
+  }, []);
   // 답을 기다리는 첫 질문·권한 카드가 화면 안에 있는지. 읽던 위치는 옮기지 않고 아래 버튼의 글만 바꾼다.
   const [requestSeen, setRequestSeen] = useState(true);
   const firstRequest = pendingPermissions[0]?.id;
@@ -413,6 +420,25 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     setAttachError(null);
     edit("");
   };
+  // 응답 중 Esc 두 번이면 중단 단추와 같다. 값은 첫 번째를 누른 때(안내를 보이는 동안만).
+  const [escAt, setEscAt] = useState(0);
+  useEffect(() => setEscAt(0), [draftKey, streaming]);
+  useEffect(() => {
+    if (!escAt) return;
+    const t = setTimeout(() => setEscAt(0), ESC_WINDOW_MS);
+    return () => clearTimeout(t);
+  }, [escAt]);
+  const onEsc = (e: React.KeyboardEvent) => {
+    const target = e.target as Element;
+    // 초점이 이 채팅의 입력창이나 대화일 때만. 단계 보기의 Esc는 원래 채팅으로 돌아가는 것이다.
+    if (!streaming || view || (target !== textarea.current && !list.current?.contains(target)) || document.querySelector('[role="dialog"]')) return;
+    const now = Date.now();
+    const act = escStop({ key: e.key, isComposing: e.nativeEvent.isComposing, defaultPrevented: e.defaultPrevented, repeat: e.repeat }, escAt, now);
+    if (!act) return;
+    e.preventDefault();
+    setEscAt(act === "arm" ? now : 0);
+    if (act === "stop") interrupt(chatId);
+  };
   const submit = () => {
     const g = harness === "claude" ? goalQuery(text.trim()) : null;
     if (g !== null) {
@@ -436,6 +462,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     <section
       ref={section}
       className={`chat${dragging ? " dragging" : ""}${relayGoal ? " relay" : ""}`}
+      onKeyDown={onEsc}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -471,58 +498,61 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
       {/* 높이 0인 자리에 둬 목표 카드·입력창에 가리지 않고 배치도 밀지 않는다. */}
       {chatIcon === "top-left" && <div className="chat-icon top-left" style={chatIconStyle}><AppIcon size={chatIconSize} /></div>}
       {/* 대화를 눌러도 초점이 여기 머물러야 ⌘+가 이 채팅에 간다. */}
-      <div className="messages outline-none" ref={list} onScroll={onScroll} onMouseDown={copySelection} tabIndex={-1} data-zoom-chat={draftKey} style={scale}>
-        {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}
-        {!view && messages.length === 0 && !streaming && (
-          <div className="chat-empty">
-            <p className="title">무엇을 할까요?</p>
-            {w && <p className="dir" title={w.dir}>{w.chat ? "파일을 건드리지 않는 대화 전용 채팅" : w.dir}</p>}
-            {worktree && <p className="dir">worktree · {worktree.branch ?? "준비 중"} (다른 채팅의 변경과 섞이지 않습니다)</p>}
-            <ul>
-              <li><kbd>/</kbd> 명령·스킬</li>
-              {harness === "claude" && <li><kbd>/resume</kbd> 지난 세션 이어하기</li>}
-              {!w?.chat && <li><kbd>@</kbd> 파일 붙이기</li>}
-              {selectChat(s, chatId).db && <li><kbd>#</kbd> DB 테이블 구조 함께 보내기</li>}
-              <li><kbd>↑</kbd> 보낸 프롬프트 다시</li>
-              <li>이미지는 끌어다 놓기</li>
-              <li><kbd>⌘/</kbd> 단축키 모두 보기</li>
-            </ul>
-          </div>
-        )}
-        {setup && <SetupCard key={setup.ask?.id} setup={setup} onRetry={() => s.retrySetup(chatId)} onAnswer={(id, allow) => s.answerSetup(id, allow, chatId)} />}
-        {view ? (
-          <>
-            <MessageList key={viewKey} messages={shown} />
-            {!viewLog && <p role="status" className="text-xs text-muted-foreground">단계 대화를 읽는 중…</p>}
-            {viewLog?.notice && <div className={`notice ${viewLog.notice.kind}`}><pre>{viewLog.notice.message}</pre></div>}
-          </>
-        ) : (
-          <RewindContext value={rewindContext}>
-            <MessageList messages={messages} />
-          </RewindContext>
-        )}
-        {pendingPermissions.map((p) => {
-          const questions = p.tool === "AskUserQuestion" ? parseQuestions(p.input) : null;
-          return questions ? (
-            <QuestionCard key={p.id} questions={questions} stage={p.stage} why={p.why} onAnswer={(a) => answerPermission(p.id, a !== null, a ?? undefined)} />
+      <div className="messages-wrap">
+        <div className="messages outline-none" ref={list} onScroll={onScroll} onMouseDown={copySelection} tabIndex={-1} data-zoom-chat={draftKey} style={scale}>
+          {/* 빈 채팅: 어느 폴더에서 일하는지와 입력창에서 쓸 수 있는 것을 알려 준다. */}
+          {!view && messages.length === 0 && !streaming && (
+            <div className="chat-empty">
+              <p className="title">무엇을 할까요?</p>
+              {w && <p className="dir" title={w.dir}>{w.chat ? "파일을 건드리지 않는 대화 전용 채팅" : w.dir}</p>}
+              {worktree && <p className="dir">worktree · {worktree.branch ?? "준비 중"} (다른 채팅의 변경과 섞이지 않습니다)</p>}
+              <ul>
+                <li><kbd>/</kbd> 명령·스킬</li>
+                {harness === "claude" && <li><kbd>/resume</kbd> 지난 세션 이어하기</li>}
+                {!w?.chat && <li><kbd>@</kbd> 파일 붙이기</li>}
+                {selectChat(s, chatId).db && <li><kbd>#</kbd> DB 테이블 구조 함께 보내기</li>}
+                <li><kbd>↑</kbd> 보낸 프롬프트 다시</li>
+                <li>이미지는 끌어다 놓기</li>
+                <li><kbd>⌘/</kbd> 단축키 모두 보기</li>
+              </ul>
+            </div>
+          )}
+          {setup && <SetupCard key={setup.ask?.id} setup={setup} onRetry={() => s.retrySetup(chatId)} onAnswer={(id, allow) => s.answerSetup(id, allow, chatId)} />}
+          {view ? (
+            <>
+              <MessageList key={viewKey} messages={shown} />
+              {!viewLog && <p role="status" className="text-xs text-muted-foreground">단계 대화를 읽는 중…</p>}
+              {viewLog?.notice && <div className={`notice ${viewLog.notice.kind}`}><pre>{viewLog.notice.message}</pre></div>}
+            </>
           ) : (
-            <PermissionCard key={p.id} p={p} onAnswer={(allow) => answerPermission(p.id, allow)} />
-          );
-        })}
-        {notice && (
-          <div className={`notice ${notice.kind}`}>
-            <Button variant="ghost" size="icon-xs" className="notice-close" aria-label="안내 닫기" onClick={() => s.dismissNotice(chatId)}><X /></Button>
-            <b>{NOTICE_TITLE[notice.kind]}</b>
-            <pre>{notice.message}</pre>
-            {/* 다음에 할 일 하나: 한도는 사용량을, 나머지(로그인·설치·실패)는 명령을 칠 터미널을 연다. 안전 검사 거절은 고칠 행동이 없다. */}
-            {notice.kind === "limit" ? (
-              <Button size="sm" variant="outline" className="notice-action" onClick={() => setUsageOpen(true)}>사용량 보기</Button>
-            ) : notice.kind !== "refused" && w ? (
-              <Button size="sm" variant="outline" className="notice-action" onClick={() => openTerminal(w.id)}>터미널 열기</Button>
-            ) : null}
-          </div>
-        )}
-        {streaming && <Activity label={activityLabel(messages, pendingPermissions.length)} />}
+            <RewindContext value={rewindContext}>
+              <MessageList messages={messages} />
+            </RewindContext>
+          )}
+          {pendingPermissions.map((p) => {
+            const questions = p.tool === "AskUserQuestion" ? parseQuestions(p.input) : null;
+            return questions ? (
+              <QuestionCard key={p.id} questions={questions} stage={p.stage} why={p.why} onAnswer={(a) => answerPermission(p.id, a !== null, a ?? undefined)} />
+            ) : (
+              <PermissionCard key={p.id} p={p} onAnswer={(allow) => answerPermission(p.id, allow)} />
+            );
+          })}
+          {notice && (
+            <div className={`notice ${notice.kind}`}>
+              <Button variant="ghost" size="icon-xs" className="notice-close" aria-label="안내 닫기" onClick={() => s.dismissNotice(chatId)}><X /></Button>
+              <b>{NOTICE_TITLE[notice.kind]}</b>
+              <pre>{notice.message}</pre>
+              {/* 다음에 할 일 하나: 한도는 사용량을, 나머지(로그인·설치·실패)는 명령을 칠 터미널을 연다. 안전 검사 거절은 고칠 행동이 없다. */}
+              {notice.kind === "limit" ? (
+                <Button size="sm" variant="outline" className="notice-action" onClick={() => setUsageOpen(true)}>사용량 보기</Button>
+              ) : notice.kind !== "refused" && w ? (
+                <Button size="sm" variant="outline" className="notice-action" onClick={() => openTerminal(w.id)}>터미널 열기</Button>
+              ) : null}
+            </div>
+          )}
+          {streaming && <Activity label={activityLabel(messages, pendingPermissions.length)} />}
+        </div>
+        <ChatRail key={draftKey + viewKey} list={list} messages={shown} onMove={onRailMove} />
       </div>
       {copied && (
         <div className="relative z-10 h-0">
@@ -535,6 +565,11 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
           <Button variant="outline" size="sm" className="absolute bottom-2 right-3 rounded-full bg-background shadow-panel" onMouseDown={(e) => e.preventDefault()} onClick={askSelection}>
             이 부분 묻기 <kbd>⌘L</kbd>
           </Button>
+        </div>
+      )}
+      {escAt > 0 && (
+        <div className="relative z-10 h-0">
+          <span className="term-toast" role="status">Esc를 한 번 더 누르면 중단</span>
         </div>
       )}
       {away && (
@@ -569,6 +604,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
             {queue.map((q, i) => (
               <li key={i}>
                 <span>{q.images ? `[이미지 ${q.images.length}장] ` : ""}{q.text}</span>
+                <Button variant="ghost" size="icon-xs" aria-label="바로 보내기" tooltip={streaming ? "지금 응답을 멈추고 보냅니다" : "지금 보냅니다"} disabled={!chatReady || !!sendingNow} onClick={() => sendQueuedNow(i, chatId)}><SendHorizontal /></Button>
                 <Button variant="ghost" size="icon-xs" aria-label="대기열에서 빼기" onClick={() => unqueueChat(i, chatId)}><X /></Button>
               </li>
             ))}
@@ -650,6 +686,17 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
               const effort = stepEffort(currentModel(options?.models ?? [], settings).model, settings.effort, dir);
               if (effort) configureChat({ ...settings, effort }, chatId);
               return;
+            }
+            // 입력창과 첨부가 비었으면 ↑는 지난 프롬프트보다 대기 메시지를 먼저 꺼낸다.
+            if (e.key === "ArrowUp" && !e.nativeEvent.isComposing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.currentTarget.value && !attachments.length) {
+              const queued = takeQueued(queue);
+              if (queued) {
+                e.preventDefault();
+                unqueueChat(queued.index, chatId);
+                edit(queued.text);
+                setAttachments(queued.attachments);
+                return;
+              }
             }
             // 커서가 첫 줄이면 ↑, 고르는 중이고 마지막 줄이면 ↓로 보낸 프롬프트를 오간다.
             if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.nativeEvent.isComposing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {

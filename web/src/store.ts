@@ -94,6 +94,8 @@ export interface ChatState {
   context: { tokens: number; window?: number } | null;
   /** 응답 중에 입력한 메시지. 응답이 끝나면(done) 하나씩 보낸다. */
   queue: QueuedMsg[];
+  /** "바로 보내기"로 중단을 보내고 끝나기를 기다리는 중. 그동안 또 중단을 보내면 새로 보낸 턴이 멈출 수 있다. */
+  sendingNow?: true;
   /** 안 보고 있을 때 응답이 끝났다. 그 채팅을 열면 지운다. */
   unread: boolean;
   /** 이 채팅의 하네스(claude·codex·gemini). 없으면 앱에서 고른 기본 하네스. */
@@ -433,6 +435,7 @@ export type LocalMsg =
   | { type: "local.queue.remove"; workspaceId: string; chatId: string; index: number }
   /** 대기열 맨 앞을 사용자 메시지로 옮긴다. 실제 전송은 스토어 액션이 한다. */
   | { type: "local.queue.send"; workspaceId: string; chatId: string }
+  | { type: "local.queue.now"; workspaceId: string; chatId: string; index: number }
   | { type: "local.approval.close" }
   | { type: "local.suggestion.dismiss" }
   | { type: "local.packSkipped.dismiss" }
@@ -699,6 +702,7 @@ function onChatEvent(c: ChatState, e: ChatEvent, at?: number): ChatState {
   }
   if (e.type === "context") return { ...c, context: e.window ? { tokens: e.tokens, window: e.window } : { tokens: e.tokens } };
   const cost = e.costUsd ? { cost: (c.cost ?? 0) + e.costUsd } : {};
+  c = { ...c, sendingNow: undefined };
   if (e.type === "done") return { ...c, streaming: false, ...cost, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };
   return { ...c, streaming: false, ...cost, notice: { kind: e.kind, message: e.message }, ...(e.sessionId ? { sessionId: e.sessionId } : {}) };
 }
@@ -840,7 +844,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       if (m.connected) return { ...s, connected: true };
       // 서버는 연결마다 세션을 따로 쥐어서, 끊기면 진행 중인 응답과 승인 요청이 모두 사라진다.
       const chats = Object.fromEntries(
-        Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, pendingPermissions: [], setup: undefined, stale: true as const } : c]),
+        Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, sendingNow: undefined, pendingPermissions: [], setup: undefined, stale: true as const } : c]),
       );
       // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
       return { ...s, connected: false, chats, chief: s.chief && { ...s.chief, busy: false }, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {}, squadCompare: {}, chiefCompare: {}, relayLogs: {}, relayView: {} };
@@ -922,6 +926,12 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, queue: [...c.queue, { text: m.text, ...(m.images?.length ? { images: m.images } : {}) }] }));
     case "local.queue.remove":
       return withChat(s, m.workspaceId, m.chatId, (c) => ({ ...c, queue: c.queue.filter((_, i) => i !== m.index) }));
+    case "local.queue.now":
+      return withChat(s, m.workspaceId, m.chatId, (c) => {
+        const picked = c.queue[m.index];
+        if (!picked) return c;
+        return { ...c, queue: [picked, ...c.queue.filter((_, i) => i !== m.index)], ...(c.streaming ? { sendingNow: true as const } : {}) };
+      });
     case "local.queue.send":
       return withChat(s, m.workspaceId, m.chatId, (c) =>
         c.queue.length ? { ...c, streaming: true, queue: c.queue.slice(1), messages: [...c.messages, userMsg(c.queue[0]!.text, c.queue[0]!.images)] } : c,
@@ -1540,6 +1550,8 @@ interface Actions {
   /** 직접 고른 가지의 준비를 실행할지 답한다. id는 화면에 보인 물음의 것. */
   answerSetup(id: string, allow: boolean, chatId?: string): void;
   unqueueChat(index: number, chatId?: string): void;
+  /** 대기 메시지를 맨 앞으로 옮겨 곧바로 보낸다. 응답 중이면 중단하고, 끝나면 자동 전송이 보낸다. */
+  sendQueuedNow(index: number, chatId?: string): void;
   interrupt(chatId?: string): void;
   /** answers: 질문 도구에 대한 답(질문 → 답). */
   answerPermission(id: string, allow: boolean, answers?: Record<string, string>): void;
@@ -1645,6 +1657,13 @@ let toolSeq = 0;
 const toolWaits = new Map<string, { resolve(v: unknown): void; reject(e: Error): void }>();
 
 export const useStore = create<State & Actions>((set, get) => {
+  /** 대기열의 첫 메시지를 보낸다. 비어 있으면 아무것도 하지 않는다. */
+  const sendNext = (workspaceId: string, chatId: string) => {
+    const next = get().chats[chatKey(workspaceId, chatId)]?.queue[0];
+    if (next === undefined) return;
+    dispatch({ type: "local.queue.send", workspaceId, chatId });
+    socket?.send({ type: "chat.send", text: next.text, ...(next.images ? { images: next.images } : {}), workspaceId, chatId });
+  };
   const dispatch = (m: ServerMsg | LocalMsg) => {
     if (m.type === "term.data" || m.type === "term.exit") return routeTerminal(m);
     switch (m.type) {
@@ -1762,10 +1781,7 @@ export const useStore = create<State & Actions>((set, get) => {
       socket?.send({ type: "usage.get" });
       // 에이전트가 고쳤을 수 있으니 열린 파일 탭을 다시 읽는다.
       for (const msg of reloadFileMsgs(m.workspaceId, usePanes.getState().layouts[m.workspaceId])) socket?.send(msg);
-      const next = get().chats[chatKey(m.workspaceId, m.chatId)]?.queue[0];
-      if (next === undefined) return;
-      dispatch({ type: "local.queue.send", workspaceId: m.workspaceId, chatId: m.chatId });
-      socket?.send({ type: "chat.send", text: next.text, ...(next.images ? { images: next.images } : {}), workspaceId: m.workspaceId, chatId: m.chatId });
+      sendNext(m.workspaceId, m.chatId);
     }
   };
   /** 보고 있는 채팅이 터미널이면 입력창이 없으니, 입력창에 넣을 글을 터미널에 붙여 넣는다(보내지는 않는다). */
@@ -2265,6 +2281,17 @@ export const useStore = create<State & Actions>((set, get) => {
     unqueueChat(index, chatId) {
       const w = activeWorkspaceView(get());
       if (w) dispatch({ type: "local.queue.remove", workspaceId: w.id, chatId: chatId ?? w.activeChat, index });
+    },
+    sendQueuedNow(index, chatId) {
+      const w = activeWorkspaceView(get());
+      if (!w) return;
+      const id = chatId ?? w.activeChat;
+      const chat = get().chats[chatKey(w.id, id)];
+      if (!chat?.queue[index] || chat.sendingNow) return;
+      dispatch({ type: "local.queue.now", workspaceId: w.id, chatId: id, index });
+      // 오류로 끝나 대기열이 멈춘 채팅은 중단할 것 없이 바로 보낸다.
+      if (chat.streaming) socket?.send({ type: "chat.interrupt", workspaceId: w.id, chatId: id });
+      else sendNext(w.id, id);
     },
     interrupt(chatId) {
       const w = activeWorkspaceView(get());

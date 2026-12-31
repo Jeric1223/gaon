@@ -2038,6 +2038,7 @@ export class Connection {
     const turn = { cwd: chat.cwd };
     activeTurns.add(turn);
     const endDb = chat.db?.begin(origin === "phone" || !!remoteGoal);
+    let end: Extract<ServerMsg, { type: "chat.event" }>["event"] | undefined;
     try {
       const packIds = [...w.packs].filter(([, s]) => s.pack).map(([k]) => k);
       // 일반 채팅(대화 전용)은 파일을 쓰지 못한다.
@@ -2063,7 +2064,9 @@ export class Connection {
         if (event.type === "text") reply += event.text;
         if (event.type === "done" || event.type === "error") result.costUsd = event.costUsd;
         if (event.type === "error") result.error = event.kind;
-        this.send({ type: "chat.event", workspaceId: w.id, chatId, event });
+        // 끝 이벤트는 busy를 푼 뒤에 보낸다. 받자마자 다음 글을 보내는 화면(대기열)이 거절당하지 않게.
+        if (event.type === "done" || event.type === "error") end = event;
+        else this.send({ type: "chat.event", workspaceId: w.id, chatId, event });
       }
       for (const m of parseMarkers(reply)) this.send({ type: "maker.suggest", skill: m.skillSuggest, pack: m.packDraft });
       result.reply = reply;
@@ -2076,6 +2079,8 @@ export class Connection {
       endDb?.();
       chat.busy = false;
       activeTurns.delete(turn);
+      // 그사이 닫은 채팅에 보내면 화면에 탭이 되살아난다.
+      if (end && w.chats.get(chatId) === chat) this.send({ type: "chat.event", workspaceId: w.id, chatId, event: end });
     }
   }
 

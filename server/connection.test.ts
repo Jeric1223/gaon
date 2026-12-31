@@ -342,6 +342,25 @@ test("중단하면 그 채팅이 기다리던 권한 요청을 거절하고 카�
   expect(last(sent, "permission.done")).toMatchObject({ id: req.id });
 });
 
+test("done을 받자마자 보낸 다음 메시지를 거절하지 않는다", async () => {
+  const { c, sent } = setup();
+  const dir = await open(c, "p");
+  await c.handle({ type: "chat.open", harness: "claude" });
+  const send = (text: string) => c.handle({ type: "chat.send", text, workspaceId: dir, chatId: "main" });
+  // 화면의 대기열은 done을 받는 즉시 다음 것을 보낸다.
+  const push = sent.push.bind(sent);
+  let next: Promise<void> | undefined;
+  sent.push = (...m) => {
+    const n = push(...m);
+    if (!next && m[0]!.type === "chat.event" && m[0]!.event.type === "done") next = send("둘");
+    return n;
+  };
+  await send("하나");
+  await next;
+  expect(sent.filter((m) => m.type === "error")).toEqual([]);
+  expect(sent.flatMap((m) => (m.type === "chat.event" && m.event.type === "text" ? [m.event.text] : [])).at(-1)).toEndWith("둘");
+});
+
 test("알 수 없는 권한 id 응답은 무시한다", async () => {
   const { c } = setup();
   await c.handle({ type: "permission.answer", id: "nope", allow: true });

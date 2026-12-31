@@ -47,6 +47,8 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
+      # 일부 테스트는 진짜 claude CLI를 가짜 API에 붙여 돌린다(로그인·과금 없음). 앱에는 넣지 않는다.
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358
       - run: bun run typecheck
       - run: bun run test:fast
       - run: bun run build:app --publish never

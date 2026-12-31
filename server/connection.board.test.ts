@@ -6,7 +6,7 @@ import path from "node:path";
 import type { ChatEvent, Goal, ServerMsg } from "../shared/protocol";
 import { ProjectStore } from "./chief/projects";
 import { Connection } from "./connection";
-import { GoalStore, SquadStore } from "./goal/store";
+import { GoalStore, SquadStore, TodoStore } from "./goal/store";
 import { Hub, type HubEvent } from "./phone/hub";
 
 let tmp: string;
@@ -93,4 +93,40 @@ test("다른 창에서 응답 중인 채팅도 진행 중에 보인다", async (
   expect(await read()).toEqual([]);
   await a.close();
   await b.close();
+});
+
+test("할 일은 적은 순서로 보이고 옮기고 지운다. 모르는 폴더와 폰은 거부한다", async () => {
+  const sent: ServerMsg[] = [];
+  const projects = new ProjectStore();
+  await projects.touch(tmp);
+  const c = new Connection((m) => sent.push(m), {
+    packs: [],
+    secrets: { get: async () => undefined, set: async () => {} },
+    harness: { list: () => [], open: () => { throw new Error("안 씀"); } },
+    startGateway: async () => { throw new Error("안 씀"); },
+    projects,
+    todos: new TodoStore(),
+  });
+  const board = async () => {
+    await c.handle({ type: "board.read" });
+    return sent.flatMap((m) => (m.type === "board" ? [m.cards] : [])).at(-1)!;
+  };
+  await c.handle({ type: "todo.add", workspaceId: tmp, text: "하나" });
+  await c.handle({ type: "todo.add", workspaceId: tmp, text: "둘" });
+  const [one, two] = await board();
+  expect([one, two].map((x) => [x!.column, x!.todo, x!.text])).toEqual([["todo", true, "하나"], ["todo", true, "둘"]]);
+
+  await c.handle({ type: "todo.move", id: two!.id, before: one!.id });
+  expect((await board()).map((x) => x.text)).toEqual(["둘", "하나"]);
+  await c.handle({ type: "todo.remove", id: two!.id });
+  expect((await board()).map((x) => x.text)).toEqual(["하나"]);
+
+  await c.handle({ type: "todo.add", workspaceId: path.join(tmp, "nowhere"), text: "x" });
+  expect(sent.at(-1)).toMatchObject({ type: "error", message: expect.stringContaining("프로젝트가 올바르지") });
+  await c.handle({ type: "todo.add", workspaceId: tmp, text: "  " });
+  expect(sent.at(-1)).toMatchObject({ type: "error" });
+  await c.handle({ type: "todo.remove", id: one!.id }, "phone");
+  expect(sent.at(-1)).toMatchObject({ type: "error", message: expect.stringContaining("폰에서 쓸 수 없는") });
+  expect(await board()).toHaveLength(1);
+  await c.close();
 });

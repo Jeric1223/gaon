@@ -107,14 +107,21 @@ export type RewindView =
   | { state: "error"; message: string };
 
 /** 지난 대화 기록 한 줄. 사용자 글이거나 채팅 이벤트. */
-export type BoardColumn = "scheduled" | "running" | "waiting" | "review" | "done";
+export type BoardColumn = "todo" | "scheduled" | "running" | "waiting" | "review" | "done";
 export interface BoardPr {
   number: number;
   url: string;
   /** 체크가 없으면 없다. */
   ci?: "pass" | "fail" | "pending";
 }
-/** 작업 보드의 카드. 목표 하나, 또는 아직 하위 목표가 없는 분업 하나. */
+/** 보드의 "할 일": 적어 두기만 하고 아직 시작하지 않은 글. 목록의 순서가 곧 우선순위다. */
+export interface Todo {
+  id: string;
+  workspaceId: string;
+  text: string;
+  createdAt: number;
+}
+/** 작업 보드의 카드. 할 일 하나, 목표 하나, 또는 아직 하위 목표가 없는 분업 하나. */
 export interface BoardCard {
   id: string;
   goalId?: string;
@@ -132,6 +139,14 @@ export interface BoardCard {
   /** 프로젝트 폴더가 없어졌다. */
   missing?: true;
   pr?: BoardPr;
+  /** 목표 카드의 상태. 끌어서 할 수 있는 동작을 정한다. */
+  status?: GoalStatus;
+  /** 할 일 카드. */
+  todo?: true;
+  /** 분업의 하위 작업. 따로 다시 시작하지 않는다. */
+  squad?: true;
+  /** 새 목표로 시작할 수 있는 카드(할 일, 실패·중단)의 전체 글. */
+  text?: string;
   /** 검토 카드에서 여는 비교·합치기 창. */
   review?: { kind: "chief"; target: string } | { kind: "squad"; squadId: string; task: SquadTask };
 }
@@ -553,6 +568,10 @@ export type ClientMsg =
   | { type: "chat.configure"; settings: ChatSettings; workspaceId?: string; chatId?: string }
   /** 작업 보드의 모든 카드. 응답은 board(물은 창에만). */
   | { type: "board.read" }
+  /** 보드의 할 일. 맥에서만 쓴다. move는 before 앞으로(없으면 맨 뒤로) 옮긴다. */
+  | { type: "todo.add"; workspaceId: string; text: string }
+  | { type: "todo.remove"; id: string }
+  | { type: "todo.move"; id: string; before?: string }
   /** 실행 기록. goalId가 이어달리기 목표면 회차마다 보낸다. 응답은 runlog(물은 창에만). */
   | { type: "runlog.read"; workspaceId: string; chatId: string; goalId?: string }
   /** 실행 기록에서 고른 단계의 결과. run은 이어달리기 회차. */
@@ -594,7 +613,8 @@ export type ClientMsg =
   | { type: "account.remove"; name: string }
   /** 워크스페이스 폴더의 지난 Claude 세션 목록. */
   | { type: "history.list"; workspaceId: string }
-  | ({ type: "goal.start"; workspaceId: string; chatId: string } & GoalStart)
+  /** todoId: 보드의 할 일에서 시작하면 그 항목. 시작에 성공하면 지운다. */
+  | ({ type: "goal.start"; workspaceId: string; chatId: string; todoId?: string } & GoalStart)
   /** 비서 대화를 보고, 이후의 변화를 받는다. 응답은 chief.state. */
   | { type: "chief.open" }
   /** 이 번호의 소식까지 읽었다. */

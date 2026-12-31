@@ -37,7 +37,7 @@ export async function boardCheck(run: Run): Promise<void> {
   await page.waitFor(`${card("review")}.textContent.includes('PR #12 · CI 통과')`, "PR 번호와 CI");
   expect(await page.eval<boolean>(`!${card("running")}.querySelector('.board-pr') && !!${card("scheduled")}`), "gh가 실패해도 보드는 그대로");
   expect(await page.eval<boolean>(`${card("gone")}.textContent.includes('폴더가 없어 열 수 없습니다') && ${card("gone")}.querySelector('.board-open').disabled`), "없어진 폴더의 카드는 열 수 없음");
-  expect(await page.eval<boolean>(`document.querySelector('.main-work').inert && !${board}.querySelector('[draggable="true"]')`), "뒤 화면은 잠기고 끌기는 없음");
+  expect(await page.eval<boolean>(`document.querySelector('.main-work').inert`), "뒤 화면은 잠김");
 
   await pick(page, "board-alpha");
   await page.waitFor(`${card("running")} && !${card("waiting")} && !${card("review")}`, "프로젝트로 거르기");

@@ -1,7 +1,7 @@
 // 작업 보드: 모든 프로젝트의 목표·분업을 카드로 모은다. 합친 기록이 남는 것(비서 목표·분업 하위 작업)만 "검토"에 둔다.
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import type { BoardCard, BoardColumn, BoardPr, ChiefState, Goal, Project, Squad, SquadTask } from "../shared/protocol";
+import type { BoardCard, BoardColumn, BoardPr, ChiefState, Goal, Project, Squad, SquadTask, Todo } from "../shared/protocol";
 import { oneLine } from "./chief/projects";
 import { lookupPr, type PullRequest } from "./git/pr";
 
@@ -20,6 +20,7 @@ export interface BusyChat {
 
 export interface BoardSources {
   chats?: BusyChat[];
+  todos?: Todo[];
   goals: Goal[];
   squads: Squad[];
   /** 비서가 시작해 끝난 worktree 목표(비교·합치기 대상). */
@@ -46,12 +47,16 @@ function doing(g: Goal): string | undefined {
   return g.log.at(-1)?.note;
 }
 
-export async function boardCards({ goals, squads, compares, projects, chats, pr }: BoardSources): Promise<BoardCard[]> {
+export async function boardCards({ goals, squads, compares, projects, chats, todos, pr }: BoardSources): Promise<BoardCard[]> {
   const known = new Map<string, Promise<boolean>>();
   const there = (dir: string) => known.get(dir) ?? known.set(dir, exists(dir)).get(dir)!;
   const name = (dir: string) => projects.find((p) => p.path === dir)?.name ?? path.basename(dir);
   const tasks = new Map(squads.flatMap((s) => s.tasks.flatMap((t) => (t.goalId ? [[t.goalId, { squad: s, task: t }] as const] : []))));
   const cards: BoardCard[] = [];
+  for (const t of todos ?? []) {
+    const gone = !(await there(t.workspaceId));
+    cards.push({ id: t.id, todo: true, column: "todo", workspaceId: t.workspaceId, project: name(t.workspaceId), title: oneLine(t.text), text: t.text, costUsd: 0, createdAt: t.createdAt, updatedAt: t.createdAt, ...(gone ? { missing: true as const } : {}) });
+  }
   for (const g of goals) {
     const own = tasks.get(g.id);
     const compare = compares[g.id];
@@ -65,6 +70,8 @@ export async function boardCards({ goals, squads, compares, projects, chats, pr 
     cards.push({
       id: g.id,
       goalId: g.id,
+      status: g.status,
+      ...(own ? { squad: true as const } : g.status === "failed" || g.status === "stopped" ? { text: g.text } : {}),
       column,
       workspaceId: g.workspaceId,
       chatId: g.chatId,

@@ -31,7 +31,7 @@ import { Stages, type StageOrigin } from "./goal/stages";
 import { byChief, GoalRunner, type TurnResult } from "./goal/runner";
 import type { Clock } from "./goal/limitResume";
 import { type Planner, SetupFailed, SquadRunner, type Synth } from "./goal/squad";
-import { GoalStore, SquadStore } from "./goal/store";
+import { GoalStore, SquadStore, TodoStore } from "./goal/store";
 import { APP_PAUSE, USER_PAUSE } from "../shared/goalNotice";
 import { runCheck } from "./goal/verify";
 import { exec } from "./git/status";
@@ -186,6 +186,8 @@ export interface ConnectionDeps {
   headless?: true;
   /** 분업(목표를 하위 작업으로 나눠 동시에 돌리기). judge와 셋 다 있을 때만 쓴다. */
   squads?: SquadStore;
+  /** 보드의 할 일. 없으면 이 연결의 메모리에만 둔다. */
+  todos?: TodoStore;
   planner?: Planner;
   synth?: Synth;
 }
@@ -291,6 +293,7 @@ const TELL_PHONE = new Set<ClientMsg["type"]>(["chat.send", "chat.open", "chat.c
 const PHONE_AGENTS = ["claude", "codex"];
 
 const MAX_REFINE_CHARS = 8000;
+const MAX_TODO_CHARS = 20_000;
 
 /** 분업 하위 작업의 채팅 id. */
 const squadChat = (squad: { id: string }, task: { name: string }) => `sq-${squad.id.slice(0, 6)}-${task.name}`;
@@ -309,6 +312,7 @@ export class Connection {
   private rules: RuleStore;
   private dbAccess: DbAccess;
   private setups: SetupStore;
+  private todos: TodoStore;
   /** 준비 중인 채팅(tkey → 취소). 채팅·폴더를 닫으면 명령을 끝낸다. */
   private opening = new Map<string, AbortController>();
   /** 준비에 실패한 채팅의 다시 열기(tkey → 같은 조건의 openChat). */
@@ -355,13 +359,14 @@ export class Connection {
       if (m.type !== "chat.tool" && m.type !== "runlog" && m.type !== "runlog.result" && m.type !== "board" && m.type !== "usage.stats") this.observe(m);
     };
     if (deps.hub) {
-      const reg = deps.hub.register({ snapshot: () => this.phoneSnapshot(), busyChats: () => this.busyChats(), extras: () => this.phoneExtras(), handle: (msg, origin) => this.handle(msg, origin) });
+      const reg = deps.hub.register({ snapshot: () => this.phoneSnapshot(), busyChats: () => this.busyChats(), drivesGoal: (id) => !!this.goals?.drives(id), controlGoal: (id, action) => this.controlGoal(id, action), extras: () => this.phoneExtras(), handle: (msg, origin) => this.handle(msg, origin) });
       this.hubId = reg.id;
       this.unregister = reg.unregister;
     }
     this.prs = deps.gh ? new PrCache((cwd) => lookupPr(cwd, deps.gh)) : sharedPrs;
     this.trust = deps.trust ?? new TrustStore();
     this.setups = deps.setups ?? new SetupStore();
+    this.todos = deps.todos ?? new TodoStore();
     this.rules = deps.rules ?? new RuleStore();
     this.dbAccess = deps.dbAccess ?? new DbAccess();
     this.stages = new Stages({
@@ -1210,11 +1215,19 @@ export class Connection {
         if (!chat) throw new Error("채팅이 열려 있지 않습니다");
         if (chat.busy) throw new Error("응답이 끝난 뒤에 목표를 시작해 주세요");
         // phone은 서버만 정한다.
-        const { type: _, workspaceId: __, relay, phone: _p, ...start } = msg as typeof msg & { phone?: unknown };
+        const { type: _, workspaceId: __, relay, phone: _p, todoId, ...start } = msg as typeof msg & { phone?: unknown };
         if (relay !== undefined) {
           Object.assign(start, { relay: this.checkRelay(chat, relay) });
         }
-        await this.goals.start({ ...start, workspaceId: w.id, cwd: chat.cwd, lastReply: this.lastReply(w.id, msg.chatId), ...(origin === "phone" ? { phone: true as const } : {}) });
+        if (todoId !== undefined && (origin === "phone" || typeof todoId !== "string")) throw new Error("할 일이 올바르지 않습니다");
+        const taken = todoId === undefined ? undefined : await this.todos.take(todoId);
+        if (todoId !== undefined && !taken) throw new Error("이미 시작했거나 지운 할 일입니다");
+        try {
+          await this.goals.start({ ...start, workspaceId: w.id, cwd: chat.cwd, lastReply: this.lastReply(w.id, msg.chatId), ...(origin === "phone" ? { phone: true as const } : {}) });
+        } catch (e) {
+          if (taken) await this.todos.restore(taken);
+          throw e;
+        }
         return;
       }
       case "limits.get":
@@ -1405,10 +1418,28 @@ export class Connection {
         this.send({ type: "chat.tool", workspaceId: w.id, chatId: msg.chatId, id: msg.id, goalId: goal.id, run: msg.run, ...toolDetail(items, msg.id) });
         return;
       }
+      case "todo.add": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        const { workspaceId, text } = msg;
+        if (typeof workspaceId !== "string" || typeof text !== "string" || !text.trim() || text.length > MAX_TODO_CHARS) throw new Error("할 일이 올바르지 않습니다");
+        // 아무 경로나 받지 않는다: 열려 있거나 등록된 프로젝트만.
+        const known = this.workspaces.has(workspaceId) || !!(await this.deps.projects?.list())?.some((p) => p.path === workspaceId);
+        if (!known || workspaceId === this.chatDir()) throw new Error("할 일을 둘 프로젝트가 올바르지 않습니다");
+        await this.todos.put({ id: randomUUID(), workspaceId, text: text.trim(), createdAt: Date.now() });
+        return;
+      }
+      case "todo.remove":
+      case "todo.move": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        if (typeof msg.id !== "string" || (msg.type === "todo.move" && msg.before !== undefined && typeof msg.before !== "string")) throw new Error("할 일이 올바르지 않습니다");
+        if (msg.type === "todo.remove") await this.todos.take(msg.id);
+        else await this.todos.move(msg.id, msg.before);
+        return;
+      }
       case "board.read": {
         if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
         const [goals, squads, chief, projects] = await Promise.all([this.deps.goals?.all(), this.deps.squads?.all(), this.deps.chief?.state(), this.deps.projects?.list()]);
-        this.send({ type: "board", cards: await boardCards({ goals: goals ?? [], squads: squads ?? [], compares: chief?.compares ?? {}, projects: projects ?? [], chats: this.deps.hub?.busyChats() ?? this.busyChats(), pr: (cwd) => this.prs.peek(cwd) }) });
+        this.send({ type: "board", cards: await boardCards({ todos: await this.todos.all(), goals: goals ?? [], squads: squads ?? [], compares: chief?.compares ?? {}, projects: projects ?? [], chats: this.deps.hub?.busyChats() ?? this.busyChats(), pr: (cwd) => this.prs.peek(cwd) }) });
         return;
       }
       case "runlog.read":
@@ -2505,6 +2536,9 @@ export class Connection {
   /** 목표의 일시정지·재개·중단. 화면의 단추와 비서의 명령이 같은 길을 쓴다. 못 하면 던진다. */
   async controlGoal(goalId: string, action: "pause" | "resume" | "stop"): Promise<void> {
     if (!this.goals) return;
+    // 다른 창이 돌리는 목표는 그 창이 멈춰야 루프와 턴이 함께 선다.
+    const other = action !== "resume" && !this.goals.drives(goalId) ? this.deps.hub?.goalDriver(goalId, this.hubId) : undefined;
+    if (other) return other.controlGoal!(goalId, action as "pause" | "stop");
     if (action === "pause") return this.goals.pause(goalId, USER_PAUSE.pause);
     const goal = await this.goals.find(goalId);
     const chat = () => this.workspaces.get(goal.workspaceId)?.chats.get(goal.chatId);

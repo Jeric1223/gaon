@@ -6,7 +6,8 @@ import type { ChatEvent, Goal, ServerMsg } from "../../shared/protocol";
 import { Connection, type ConnectionDeps } from "../connection";
 import type { OpenSessionOptions } from "../harness/manager";
 import type { Decision, JudgeInput } from "./judge";
-import { GoalStore } from "./store";
+import { Hub } from "../phone/hub";
+import { GoalStore, TodoStore } from "./store";
 
 let tmp: string;
 beforeEach(async () => void (tmp = await mkdtemp(path.join(tmpdir(), "goalc-"))));
@@ -18,7 +19,7 @@ const until = async (cond: () => boolean) => {
 };
 
 /** hold가 참이면 턴이 interrupt나 release까지 끝나지 않는다. */
-function setup(decisions: Decision[], hold = false) {
+function setup(decisions: Decision[], hold = false, more: Partial<ConnectionDeps> = {}) {
   const sent: ServerMsg[] = [];
   const opened: OpenSessionOptions[] = [];
   const texts: string[] = [];
@@ -53,6 +54,7 @@ function setup(decisions: Decision[], hold = false) {
       return { decision, costUsd: 0.1 };
     },
     chatDir: path.join(tmp, "chats"),
+    ...more,
   };
   const c = new Connection((m) => sent.push(m), deps);
   const goal = (): Goal | undefined => sent.flatMap((m) => (m.type === "goal.update" ? [m.goal] : [])).at(-1);
@@ -290,4 +292,36 @@ test("goal.add는 도는 목표를 멈추지 않고 추가분을 화면에 알�
   expect(t.goal()).toMatchObject({ status: "deciding", added: ["문서도"] });
   await t.c.handle({ type: "goal.add", goalId: t.goal()!.id, text: " " });
   expect(t.sent.at(-1)).toMatchObject({ type: "error" });
+});
+
+test("다른 창이 돌리는 목표를 멈추면 그 창의 턴이 끊긴다", async () => {
+  const hub = new Hub();
+  const goals = new GoalStore();
+  const a = setup([go], true, { hub, goals });
+  const b = setup([], false, { hub, goals });
+  await a.open();
+  await a.start();
+  await until(() => a.texts.length === 1);
+  await b.c.handle({ type: "goal.stop", goalId: a.goal()!.id });
+  expect([a.interrupted(), b.interrupted(), (await goals.all())[0]!.status]).toEqual([1, 0, "stopped"]);
+  await a.c.close();
+  await b.c.close();
+});
+
+test("할 일에서 시작하면 그 항목을 지우고, 시작하지 못하면 되돌린다", async () => {
+  const todos = new TodoStore();
+  await todos.put({ id: "t1", workspaceId: tmp, text: "목표", createdAt: 1 });
+  const t = setup([go], true, { todos });
+  await t.open();
+  const start = (todoId: string, maxUsd?: number) => t.c.handle({ type: "goal.start", workspaceId: tmp, chatId: "main", text: "목표", todoId, ...(maxUsd ? { maxUsd } : {}) });
+
+  await t.c.handle({ type: "goal.start", workspaceId: tmp, chatId: "main", text: "  ", todoId: "t1" });
+  expect(t.sent.at(-1)).toMatchObject({ type: "error" });
+  expect((await todos.all()).map((x) => x.id)).toEqual(["t1"]);
+
+  await start("t1");
+  expect(await todos.all()).toEqual([]);
+  await start("t1");
+  expect(t.sent.at(-1)).toMatchObject({ type: "error" });
+  await t.c.close();
 });

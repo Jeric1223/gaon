@@ -425,7 +425,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
       >
         <PackChips ctx={ctx} onPick={(t) => reveal(workspaceId, paneId, t)} />
         {/* 탭이 아닌 빈 자리 위에서는 맨 끝에 놓는다. 탭 위에서는 탭의 onDragOver가 자리를 정한다. */}
-        <div ref={stripRef} className="tab-strip flex min-w-0 flex-1 self-stretch overflow-x-auto" role="tablist" onDragOver={() => dragging && setInsertAt(pane.tabs.length)} onWheel={(e) => { if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }}>
+        <div ref={stripRef} className="tab-strip flex min-w-0 flex-1 items-center gap-0.5 self-stretch overflow-x-auto px-1.5" role="tablist" onDragOver={() => dragging && setInsertAt(pane.tabs.length)} onWheel={(e) => { if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }}>
         {pane.tabs.map((t, i) => {
           const on = i === pane.active;
           const c = t.kind === "chat" ? chats[chatKey(workspaceId, t.chatId)] : undefined;
@@ -457,16 +457,16 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
                 closeAny(t);
               }}
               className={cn(
-                "group/tab relative flex h-full max-w-56 shrink-0 items-center border-x text-sm transition-colors",
-                on ? "border-border bg-background text-foreground" : "border-transparent text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
+                "group/tab relative flex h-[26px] max-w-56 shrink-0 items-center rounded-md text-sm transition-colors",
+                on ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
               )}
             >
               {showMarker(i) && <span className="tab-insert left" />}
               {i === pane.tabs.length - 1 && showMarker(i + 1) && <span className="tab-insert right" />}
-              {/* 선택된 탭 위 줄: 팩 탭은 팩 대표색, 그 밖에는 이 칸에 포커스가 있을 때만 가온 색. */}
+              {/* 선택된 탭 아래 짧은 줄: 팩 탭은 팩 대표색, 그 밖에는 이 칸에 포커스가 있을 때만 가온 색. */}
               {on && (
                 <span
-                  className="pointer-events-none absolute inset-x-0 top-0 h-0.5"
+                  className="pointer-events-none absolute inset-x-2.5 bottom-0 h-0.5 rounded-full"
                   style={{ background: accent ?? (focused ? "var(--gaon)" : "var(--border)") }}
                 />
               )}
@@ -491,7 +491,7 @@ function PaneLeaf({ paneId, ctx }: { paneId: string; ctx: Ctx }) {
               {closable && (
                 <button
                   className={cn(
-                    "mr-1.5 flex size-5 shrink-0 items-center justify-center rounded border-0 bg-transparent p-0 text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/tab:opacity-100",
+                    "mr-1 flex size-5 shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/tab:opacity-100",
                     on ? "opacity-70" : "opacity-0",
                   )}
                   aria-label={`${labelOf(t)} 닫기`}

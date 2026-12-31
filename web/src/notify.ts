@@ -1,7 +1,7 @@
 import { goalAlert, goalMoving, goalNeedsUser } from "../../shared/goalNotice";
 import type { Goal, ServerMsg } from "../../shared/protocol";
 import { byChief, chiefReports } from "./chiefNotice";
-import { chatKey, chatStatus, isVisibleChat, type State } from "./store";
+import { chatKey, chatStatus, isVisibleChat, type State, covered } from "./store";
 import { turnSummary } from "./turnSummary";
 
 export interface ChatNotification {
@@ -54,7 +54,7 @@ export function goalNotificationFor(g: Goal, before: Goal | undefined, s: State,
   if (byChief(g.chatId, s.chats[chatKey(g.workspaceId, g.chatId)]?.hosted)) return null;
   const title = goalAlert(before, g);
   // 비서 화면이 채팅을 덮고 있으면 보고 있는 것이 아니다.
-  if (!title || (focused && !s.chiefOpen && isVisibleChat(s, g.workspaceId, g.chatId))) return null;
+  if (!title || (focused && !covered(s) && isVisibleChat(s, g.workspaceId, g.chatId))) return null;
   const why = g.status === "waiting-user" ? g.question : g.status === "paused" || g.status === "failed" ? g.pauseReason : undefined;
   const body = [firstLine(why, 120), firstLine(g.text, 100), whereOf(s, g.workspaceId, g.chatId)].filter(Boolean).join("\n");
   return { title, body, workspaceId: g.workspaceId, chatId: g.chatId, tag: `${g.id}\n${g.status}\n${g.updatedAt}` };

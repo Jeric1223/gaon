@@ -28,6 +28,7 @@ import { Hub } from "../../server/phone/hub";
 import { createPhoneService } from "../../server/phone/service";
 import { BRAND } from "../../shared/brand";
 import { history } from "../perf/data";
+import { seedBoard } from "./board";
 import { createFake, REPLY } from "./fake";
 
 /** 점검에서는 진짜 claude나 셸을 띄우지 않는다. 한 줄을 찍고, 죽이면 끝난다. */
@@ -60,6 +61,7 @@ async function main() {
   const limits = new GoalLimits(path.join(homedir(), BRAND.settingsDir, "chief"));
   const projects = new ProjectStore(path.join(homedir(), BRAND.settingsDir, "chief", "projects.json"));
   const hub = new Hub();
+  if (process.env.GAON_SMOKE_BOARD === "1") await seedBoard(goals, squads, projects);
   // 폰 연결은 이 컴퓨터 안에서만, 빈 포트로 연다(실행 중인 가온의 7778과 겹치지 않게).
   const phone = createPhoneService({ hub, devices: new DeviceStore(path.join(homedir(), BRAND.settingsDir)), port: 0, host: "127.0.0.1", addresses: () => ["127.0.0.1"] });
   // 비서 점검용 가짜 모델: 실제 읽기 도구를 부르고 읽은 것을 그대로 옮겨 답한다.

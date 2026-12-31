@@ -5,7 +5,7 @@ import { localUrl, ownPorts } from "./localUrl";
 import { type SavedChat, type SavedChats, loadLayout, pickLayout, restoreMsgs, savedChat } from "./layoutSave";
 import type { PackConfirmation, SkillDraft } from "../../shared/maker";
 import type { PackManifest } from "../../shared/pack";
-import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, RunSection, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView, UserMcpServer, ScopedSkill, DbToolInfo } from "../../shared/protocol";
+import type { BundleItem, BundlePreview, TranscriptItem, GoalRule, ChiefModel, ChiefState, GoalDraftContent, GoalLimitSettings, Project, ApprovalView, ChatImage, CommandInfo, ChatEvent, ChatSettings, BoardCard, ClientMsg, FileDiff, FileView, ImageDiff, GitStatus, HarnessInfo, ModelOption, PackDiff, PackSummary, PermissionMode, RelayHint, RunSection, ServerMsg, SetupAsk, SquadCompare, SquadSeen, SquadOptions, SessionHit, SessionSummary, SourceData, UsageLimits, Goal, GoalStart, Accounts, Squad, IssueCard, BotPlatform, BotStatus, PhoneDevice, RewindView, UserMcpServer, ScopedSkill, DbToolInfo } from "../../shared/protocol";
 import { composeReview, type DiffComment } from "./review";
 import { quoteTerminal } from "./quote";
 import { chiefNotification, lastReport, newReports } from "./chiefNotice";
@@ -136,6 +136,8 @@ export interface WorkspaceView {
 
 export const DEFAULT_CHAT = "main";
 const EMPTY_CHAT: ChatState = { requested: false, ready: false, streaming: false, messages: [], pendingPermissions: [], notice: null, options: null, settings: {}, context: null, queue: [], unread: false };
+/** 비서 화면이나 작업 보드가 작업 화면을 덮고 있다. */
+export const covered = (s: Pick<State, "chiefOpen" | "boardOpen">) => s.chiefOpen || s.boardOpen;
 export const chatKey = (workspaceId: string, chatId: string) => `${workspaceId}\n${chatId}`;
 export const relayKey = (goalId: string, run: number) => `${goalId}:${run}`;
 
@@ -326,6 +328,10 @@ export interface State {
   /** 총괄 비서 대화(서버가 주인)와 그 화면을 보고 있는지, 쓰던 글. */
   chief: ChiefState | null;
   chiefOpen: boolean;
+  /** 작업 보드가 열려 있다. 비서 화면과 함께 열리지 않는다. */
+  boardOpen: boolean;
+  /** 마지막으로 받은 보드. 끊기면 비운다. */
+  board: BoardCard[] | null;
   /** 비서 화면이 실제로 그려져 있다(설정 화면이 덮으면 false). */
   chiefShown: boolean;
   chiefDraft: string;
@@ -408,6 +414,7 @@ export type LocalMsg =
   | { type: "local.permission.answered"; id: string }
   | { type: "local.notice.dismiss"; chatId?: string }
   | { type: "local.chief"; open: boolean }
+  | { type: "local.board"; open: boolean }
   | { type: "local.chiefShown"; shown: boolean }
   | { type: "local.revealed" }
   | { type: "local.chiefDraft"; text: string }
@@ -552,6 +559,8 @@ export const initialState = (): State => ({
   workspaces: [],
   chief: null,
   chiefOpen: false,
+  boardOpen: false,
+  board: null,
   chiefShown: false,
   chiefDraft: "",
   chiefConfirm: {},
@@ -854,7 +863,7 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
         Object.entries(s.chats).map(([k, c]) => [k, c.ready || c.requested ? { ...c, ready: false, streaming: false, sendingNow: undefined, pendingPermissions: [], setup: undefined, stale: true as const } : c]),
       );
       // 끊긴 연결에서 보낸 push의 답은 오지 않는다.
-      return { ...s, connected: false, chats, chief: s.chief && { ...s.chief, busy: false }, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {}, squadCompare: {}, chiefCompare: {}, relayLogs: {}, relayView: {}, runLogs: {}, runResults: {} };
+      return { ...s, connected: false, chats, chief: s.chief && { ...s.chief, busy: false }, rewind: null, pushBox: {}, prBox: {}, ciBox: {}, reviewBox: {}, worktreeSetup: {}, squadCompare: {}, chiefCompare: {}, relayLogs: {}, relayView: {}, runLogs: {}, runResults: {}, board: null };
     }
     case "local.rewind.open":
       return { ...s, rewind: { workspaceId: m.workspaceId, chatId: m.chatId, uuid: m.uuid, ...(m.blocked ? { result: { state: "error" as const, message: m.blocked } } : {}) } };
@@ -1141,11 +1150,15 @@ export function reduce(s: State, m: ServerMsg | LocalMsg): State {
     // 비서 대화에서 누른 목표의 채팅으로 간다.
     case "chief.chat": {
       if (!s.workspaces.some((w) => w.id === m.workspaceId && w.chats.includes(m.chatId))) return s;
-      const at = reduce(reduce({ ...s, chiefOpen: false }, { type: "local.workspace.select", id: m.workspaceId }), { type: "local.chat.select", workspaceId: m.workspaceId, chatId: m.chatId });
+      const at = reduce(reduce({ ...s, chiefOpen: false, boardOpen: false }, { type: "local.workspace.select", id: m.workspaceId }), { type: "local.chat.select", workspaceId: m.workspaceId, chatId: m.chatId });
       return at;
     }
     case "local.chief":
-      return { ...s, chiefOpen: m.open };
+      return { ...s, chiefOpen: m.open, boardOpen: false };
+    case "local.board":
+      return { ...s, boardOpen: m.open, chiefOpen: m.open ? false : s.chiefOpen };
+    case "board":
+      return { ...s, board: m.cards };
     case "local.chiefShown":
       return { ...s, chiefShown: m.shown };
     case "local.chiefDraft":
@@ -1640,6 +1653,12 @@ interface Actions {
   loadChiefSettings(): void;
   /** 비서 화면을 열거나 닫는다. */
   showChief(open: boolean): void;
+  showBoard(open: boolean): void;
+  readBoard(): void;
+  /** 보드의 카드에서 그 목표의 채팅으로 간다. 닫힌 프로젝트면 열고 간다. */
+  openCard(card: { workspaceId: string; chatId?: string; goalId?: string }): void;
+  /** 보드에서 분업 비교 창을 열기 전에 그 프로젝트를 연다. */
+  ensureWorkspace(dir: string): void;
   /** 비서 화면이 그려졌거나 사라졌다. */
   chiefShow(shown: boolean): void;
   /** 지금까지 온 비서 소식을 읽은 것으로 한다. */
@@ -1786,6 +1805,7 @@ export const useStore = create<State & Actions>((set, get) => {
       }
       const { harness } = get();
       if (harness) reopenChats(get(), m.workspaceId, harness).forEach((o) => socket?.send(o));
+      showCard();
     }
     if (m.type === "chat.event" || m.type === "permission.request" || goals.length) {
       const focused = windowFocused();
@@ -1811,6 +1831,19 @@ export const useStore = create<State & Actions>((set, get) => {
       for (const msg of reloadFileMsgs(m.workspaceId, usePanes.getState().layouts[m.workspaceId])) socket?.send(msg);
       sendNext(m.workspaceId, m.chatId);
     }
+  };
+  /** 보드에서 누른 카드. 그 폴더가 열린 뒤에 간다. */
+  let pendingCard: { workspaceId: string; chatId?: string } | null = null;
+  const showCard = () => {
+    const card = pendingCard;
+    const w = card && get().workspaces.find((x) => x.id === card.workspaceId);
+    if (!card || !w) return;
+    pendingCard = null;
+    dispatch({ type: "local.workspace.select", id: w.id });
+    if (!card.chatId) return;
+    // 새로 연 폴더의 기본 채팅은 아직 목록에 없을 수 있다.
+    if (w.chats.includes(card.chatId)) get().revealChat(w.id, card.chatId);
+    else if (card.chatId !== DEFAULT_CHAT) dispatch({ type: "error", message: "그 목표의 채팅 탭은 닫혀 있습니다. 프로젝트만 열었습니다." });
   };
   /** 보고 있는 채팅이 터미널이면 입력창이 없으니, 입력창에 넣을 글을 터미널에 붙여 넣는다(보내지는 않는다). */
   // 붙여넣기 표시를 끝내는 문자가 글에 섞여 있으면 뒤가 키 입력으로 읽힌다.
@@ -2482,6 +2515,19 @@ export const useStore = create<State & Actions>((set, get) => {
     cancelDraft: (draftId) => socket?.send({ type: "chief.draft.cancel", draftId }),
     sendReply: (replyId) => socket?.send({ type: "chief.reply.send", replyId }),
     sendControl: (controlId) => socket?.send({ type: "chief.control.send", controlId }),
+    showBoard: (open) => dispatch({ type: "local.board", open }),
+    readBoard: () => socket?.send({ type: "board.read" }),
+    openCard({ workspaceId, chatId, goalId }) {
+      dispatch({ type: "local.board", open: false });
+      // 비서가 돌리는 채팅은 서버가 폴더까지 열어 보여 준다.
+      if (chatId?.startsWith("chief-") && goalId) return void socket?.send({ type: "chief.goal.chat", goalId });
+      pendingCard = { workspaceId, ...(chatId ? { chatId } : {}) };
+      if (get().workspaces.some((w) => w.id === workspaceId)) showCard();
+      else socket?.send({ type: "workspace.open", dir: workspaceId });
+    },
+    ensureWorkspace(dir) {
+      if (!get().workspaces.some((w) => w.id === dir)) socket?.send({ type: "workspace.open", dir });
+    },
     openGoalChat: (goalId) => socket?.send({ type: "chief.goal.chat", goalId }),
     loadChiefSettings() {
       socket?.send({ type: "chief.open" });

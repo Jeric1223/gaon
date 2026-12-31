@@ -107,6 +107,35 @@ export type RewindView =
   | { state: "error"; message: string };
 
 /** 지난 대화 기록 한 줄. 사용자 글이거나 채팅 이벤트. */
+export type BoardColumn = "scheduled" | "running" | "waiting" | "review" | "done";
+export interface BoardPr {
+  number: number;
+  url: string;
+  /** 체크가 없으면 없다. */
+  ci?: "pass" | "fail" | "pending";
+}
+/** 작업 보드의 카드. 목표 하나, 또는 아직 하위 목표가 없는 분업 하나. */
+export interface BoardCard {
+  id: string;
+  goalId?: string;
+  column: BoardColumn;
+  workspaceId: string;
+  chatId?: string;
+  project: string;
+  title: string;
+  /** 지금 하는 일이나 멈춘 이유. */
+  doing?: string;
+  costUsd: number;
+  costUnknown?: true;
+  createdAt: number;
+  updatedAt: number;
+  /** 프로젝트 폴더가 없어졌다. */
+  missing?: true;
+  pr?: BoardPr;
+  /** 검토 카드에서 여는 비교·합치기 창. */
+  review?: { kind: "chief"; target: string } | { kind: "squad"; squadId: string; task: SquadTask };
+}
+
 /** 실행 기록의 한 단계. 시각(ms)은 기록에 있을 때만 있다. */
 export interface RunStep {
   kind: "user" | "text" | "tool";
@@ -494,6 +523,8 @@ export type ClientMsg =
   | { type: "chat.close"; workspaceId?: string; chatId?: string }
   /** settings는 원하는 전체 설정(부분 갱신 아님). */
   | { type: "chat.configure"; settings: ChatSettings; workspaceId?: string; chatId?: string }
+  /** 작업 보드의 모든 카드. 응답은 board(물은 창에만). */
+  | { type: "board.read" }
   /** 실행 기록. goalId가 이어달리기 목표면 회차마다 보낸다. 응답은 runlog(물은 창에만). */
   | { type: "runlog.read"; workspaceId: string; chatId: string; goalId?: string }
   /** 실행 기록에서 고른 단계의 결과. run은 이어달리기 회차. */
@@ -749,6 +780,7 @@ export type ServerMsg =
   | { type: "changes.diff"; workspaceId: string; chatId?: string; path: string; diff: FileDiff | null; error?: string }
   /** 채팅에 사용자 글이 들어왔다. from = "phone"이면 폰에서 보낸 것(이 화면은 모르는 글). */
   | { type: "chat.user"; workspaceId: string; chatId: string; text: string; from?: "phone"; /** 폰에서 보낸 사진(맥 화면에만). 폰에는 장수만 간다. */ images?: ChatImage[]; imageCount?: number; /** 폰이 붙인 번호. 그 폰은 이것으로 보낸 메시지가 들어갔는지 안다. */ sendId?: string }
+  | { type: "board"; cards: BoardCard[] }
   | { type: "runlog"; workspaceId: string; chatId: string; sections: RunSection[] }
   /** name이 없으면 호출 기록이 없어 결과를 보이지 않는다. */
   | { type: "runlog.result"; workspaceId: string; chatId: string; id: string; run?: number; name?: string; output?: string; hidden?: true }

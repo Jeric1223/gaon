@@ -29,7 +29,7 @@ import { RelayMap } from "../components/RelayMap";
 import { GoalHistory } from "../components/GoalHistory";
 import { FileMenu, SessionMenu, SlashMenu, TableMenu } from "../components/SlashMenu";
 import { latestTodos, parseQuestions } from "../tools";
-import { activeWorkspaceView, chatKey, relayKey, selectChat, useStore } from "../store";
+import { activeWorkspaceView, chatKey, relayKey, selectChat, useStore, covered } from "../store";
 import { currentModel, effortKey, stepEffort } from "../effort";
 import { modesOf, useWorkModes } from "../workModes";
 import { draftFor, recall, saveDraft } from "../promptHistory";
@@ -298,7 +298,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
   useEffect(() => setFind(0), [draftKey]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!isFindKey(e) || useStore.getState().chiefOpen || document.querySelector('[role="dialog"]')) return;
+      if (!isFindKey(e) || covered(useStore.getState()) || document.querySelector('[role="dialog"]')) return;
       if (!section.current || !findTarget(section.current, e.target as Element)) return;
       e.preventDefault();
       setFind((n) => n + 1);

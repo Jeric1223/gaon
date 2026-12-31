@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
-import { Briefcase, FolderTree, GitBranch, PanelLeft, Settings as SettingsIcon, SquareTerminal } from "lucide-react";
+import { Briefcase, FolderTree, GitBranch, PanelLeft, SquareKanban, Settings as SettingsIcon, SquareTerminal } from "lucide-react";
 import { BRAND } from "../../shared/brand";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/class-names";
@@ -23,6 +23,7 @@ import { QuickCommandDialog } from "./components/terminal/QuickCommands";
 import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { AppRail } from "./components/AppRail";
+import { Board } from "./screens/Board";
 import { Chief } from "./screens/Chief";
 import { hasNativeFolderPicker, pickFolderNative } from "./pickFolder";
 import { fileRootOf, useStore } from "./store";
@@ -35,7 +36,7 @@ import { useWebApps } from "./webApps";
 const RAIL_PRESSED = "aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs";
 
 export function Layout({ children, onOpenSettings }: { children: ReactNode; onOpenSettings: () => void }) {
-  const { connected, notice, workspaces, activeWorkspace, openWorkspace, chiefOpen, showChief, chief } = useStore();
+  const { connected, notice, workspaces, activeWorkspace, openWorkspace, chiefOpen, showChief, chief, boardOpen, showBoard } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -166,6 +167,10 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
           비서
           {!!chief?.unread && <span className="chief-unread" aria-label={`안 읽은 소식 ${chief.unread}개`}>{chief.unread}</span>}
         </button>
+        <button className={cn("item chief-link", boardOpen && "on")} aria-pressed={boardOpen} onClick={() => showBoard(true)}>
+          <SquareKanban size={14} aria-hidden />
+          작업 보드
+        </button>
         <ErrorBoundary name="사이드바">
           <WorkspaceList onAdd={() => void onAdd()} />
         </ErrorBoundary>
@@ -202,7 +207,7 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
       </aside>
       <main>
         {/* 비서 화면을 보는 동안에도 아래 화면은 그대로 두되, 키보드가 닿지 않게 한다. */}
-        <div className="main-work" inert={chiefOpen}>
+        <div className="main-work" inert={chiefOpen || boardOpen}>
           <ErrorBoundary key={activeWorkspace ?? ""} name="작업 화면" className="flex-1">
             {children}
           </ErrorBoundary>
@@ -210,6 +215,11 @@ export function Layout({ children, onOpenSettings }: { children: ReactNode; onOp
             <TerminalPanel />
           </ErrorBoundary>
         </div>
+        {boardOpen && (
+          <ErrorBoundary name="작업 보드" className="board-screen" onClose={() => showBoard(false)}>
+            <Board />
+          </ErrorBoundary>
+        )}
         {chiefOpen && (
           <ErrorBoundary name="비서" className="chief" onClose={() => showChief(false)}>
             <Chief />

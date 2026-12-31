@@ -13,7 +13,7 @@ import { usePanes } from "../../panes/store";
 import { shortcutFor } from "../../panes/shortcuts";
 import { jumpToAttention } from "../../attention";
 import { closeTarget, closeWarning, isCloseTabKey } from "../../panes/closeShortcut";
-import { activePacks, activeWorkspaceView, chatKey, chatStatus, fileRootKey, useStore } from "../../store";
+import { activePacks, activeWorkspaceView, chatKey, chatStatus, fileRootKey, useStore, covered } from "../../store";
 import { useTerminals } from "../../terminal/store";
 import { TerminalView } from "../terminal/TerminalView";
 import { StatusDot } from "../StatusDot";
@@ -117,7 +117,7 @@ export function PaneArea(actions: Actions) {
       if (!isCloseTabKey(e)) return;
       e.preventDefault();
       // 대화상자나 비서 화면이 떠 있으면 뒤의 탭을 닫지 않는다. 하단 터미널 패널의 ⌘W는 패널 몫이다.
-      if (useStore.getState().chiefOpen || document.querySelector('[role="dialog"]') || (e.target as Element | null)?.closest?.(".term-panel")) return;
+      if (covered(useStore.getState()) || document.querySelector('[role="dialog"]') || (e.target as Element | null)?.closest?.(".term-panel")) return;
       const l = usePanes.getState().layouts[w.id];
       const { workspaces, chats } = useStore.getState();
       const hit = l && closeTarget(l, workspaces.find((x) => x.id === w.id)?.chats.length ?? 0);
@@ -145,7 +145,7 @@ export function PaneArea(actions: Actions) {
       const s = useStore.getState();
       if (hit.type === "new-chat") return s.newChat();
       // 비서 화면 뒤에서는 되살리지 않는다.
-      if (hit.type === "reopen-chat") return s.chiefOpen ? undefined : s.reopenChat();
+      if (hit.type === "reopen-chat") return covered(s) ? undefined : s.reopenChat();
       if (hit.type === "next-attention") return void jumpToAttention();
       if (hit.type === "workspace") {
         const target = s.workspaces.filter((x) => !x.chat)[hit.index];
@@ -153,7 +153,7 @@ export function PaneArea(actions: Actions) {
       }
       const l = usePanes.getState().layouts[w.id];
       // 보이지 않는 칸은 나누지 않는다.
-      if (l && !s.chiefOpen) usePanes.getState().split(w.id, l.focused, hit.direction);
+      if (l && !covered(s)) usePanes.getState().split(w.id, l.focused, hit.direction);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -165,7 +165,7 @@ export function PaneArea(actions: Actions) {
     const onKey = (e: KeyboardEvent) => {
       const hit = shortcutFor(e);
       if (hit?.type !== "new-shell" && hit?.type !== "new-browser" && hit?.type !== "new-markdown") return;
-      if (useStore.getState().chiefOpen || document.querySelector('[role="dialog"]') || (e.target as Element | null)?.closest?.(".term-panel")) return;
+      if (covered(useStore.getState()) || document.querySelector('[role="dialog"]') || (e.target as Element | null)?.closest?.(".term-panel")) return;
       // 일반 채팅에는 폴더가 없다.
       if (w.chat && hit.type !== "new-browser") return;
       e.preventDefault();

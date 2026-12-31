@@ -906,6 +906,23 @@ main { position: relative; }
 .app-failure { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; text-align: center; background: var(--background); }
 /* 총괄 비서: 둥글고 말랑한 대화 화면. 색은 가온 색과 중립색만 섞어 라이트·다크를 함께 따른다. */
 .chief { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; min-height: 0; background: color-mix(in oklab, var(--gaon) 3%, var(--background)); --chief-soft: color-mix(in oklab, var(--gaon) 9%, var(--background)); --chief-edge: color-mix(in oklab, var(--gaon) 22%, var(--border)); }
+.board-screen { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; min-height: 0; background: var(--background); }
+.board-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.board-head b { font-size: var(--text-title); }
+.board-head .spacer { flex: 1; }
+.board-loading { padding: 8px 16px; color: var(--muted-foreground); }
+.board-columns { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(5, minmax(180px, 1fr)); gap: 10px; padding: 12px; overflow: auto; }
+.board-columns > section { display: flex; flex-direction: column; min-height: 0; }
+.board-columns h2 { margin: 0 0 8px; font-size: var(--text-caption); font-weight: 600; }
+.board-columns h2 small { color: var(--muted-foreground); }
+.board-columns ul { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.board-card { flex: none; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); padding: 8px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; font-size: var(--text-caption); }
+button.board-open { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; height: auto; padding: 0; border: 0; background: transparent; color: var(--foreground); text-align: left; cursor: pointer; }
+button.board-open b { font-weight: 500; overflow-wrap: anywhere; }
+button.board-open span { color: var(--muted-foreground); overflow-wrap: anywhere; }
+.board-missing { margin: 0; color: var(--bad); }
+.board-pr { display: inline-flex; align-items: center; gap: 4px; }
+.board-pr.pass { color: var(--ok); } .board-pr.fail { color: var(--bad); } .board-pr.pending { color: var(--warn); }
 .chief-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--chief-edge); background: var(--background); }
 .chief-head b { font-size: var(--text-title); }
 .chief-head div { display: flex; flex-direction: column; min-width: 0; }

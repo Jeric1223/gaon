@@ -67,6 +67,7 @@ import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
 import { phoneChanges, phoneDiff } from "./phone/changes";
 import { forMac, toolDetail } from "./phone/view";
+import { boardCards, PrCache } from "./board";
 import { parseTranscript } from "./history/claude";
 import { finishSteps, runParser, type Wait } from "./history/runlog";
 import type { Hub } from "./phone/hub";
@@ -314,6 +315,8 @@ export class Connection {
   /** 채팅별 승인·질문 대기(실행 기록)와 그것을 보기 시작한 때. 창이 다시 붙으면 처음부터다. */
   private waits = new Map<string, Wait[]>();
   /** 실행 기록을 읽은 곳(폴더·세션). 도는 중에는 덧붙은 줄만 읽는다. */
+  /** 작업 보드의 PR. 보드를 읽을 때만 묻는다. */
+  private prs = new PrCache();
   private runParsers = new Map<string, { parser: ReturnType<typeof runParser>; next: number }>();
   private openedAt = new Map<string, number>();
   /** 채팅 이름(맥에서 붙인 것과 첫 메시지에서 뽑은 것)과 마지막으로 글이 오간 시각. 기록은 앞이 잘리므로 따로 둔다. */
@@ -339,7 +342,7 @@ export class Connection {
       // 비서 채팅(headless)의 소식은 창의 Connection을 다시 거치므로 거기서 덜어 낸다.
       rawSend(deps.headless ? m : forMac(m));
       // chat.tool은 물은 창의 답이다. observe를 거치면 폰에도 간다(폰이 물으면 observe만 부른다).
-      if (m.type !== "chat.tool" && m.type !== "runlog" && m.type !== "runlog.result") this.observe(m);
+      if (m.type !== "chat.tool" && m.type !== "runlog" && m.type !== "runlog.result" && m.type !== "board") this.observe(m);
     };
     if (deps.hub) {
       const reg = deps.hub.register({ snapshot: () => this.phoneSnapshot(), extras: () => this.phoneExtras(), handle: (msg, origin) => this.handle(msg, origin) });
@@ -1379,6 +1382,12 @@ export class Connection {
         const goal = await this.stageGoal(w.id, msg.goalId, msg.run);
         const items = (await this.stages.log(goal, msg.run!)) ?? [];
         this.send({ type: "chat.tool", workspaceId: w.id, chatId: msg.chatId, id: msg.id, goalId: goal.id, run: msg.run, ...toolDetail(items, msg.id) });
+        return;
+      }
+      case "board.read": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        const [goals, squads, chief, projects] = await Promise.all([this.deps.goals?.all(), this.deps.squads?.all(), this.deps.chief?.state(), this.deps.projects?.list()]);
+        this.send({ type: "board", cards: await boardCards({ goals: goals ?? [], squads: squads ?? [], compares: chief?.compares ?? {}, projects: projects ?? [], pr: (cwd) => this.prs.peek(cwd) }) });
         return;
       }
       case "runlog.read":

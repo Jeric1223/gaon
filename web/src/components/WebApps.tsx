@@ -9,7 +9,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { HandoffDialog } from "./HandoffDialog";
 import { useHandoff } from "../handoff";
 import { usePanes } from "../panes/store";
-import { activeWorkspaceView, useStore } from "../store";
+import { activeWorkspaceView, useStore, covered } from "../store";
 import { BookmarksBar } from "./BookmarksBar";
 import { allApps, openPreloads, useAppList } from "../appList";
 import { appUrl, openInWeb, useWebApps, type AppDef } from "../webApps";
@@ -36,7 +36,7 @@ function focusAppPane(appId: string) {
 function AppFrame({ app }: { app: AppDef }) {
   const slot = useWebApps((s) => s.slots[app.id]);
   const dragging = useWebApps((s) => s.dragging);
-  const chiefOpen = useStore((s) => s.chiefOpen);
+  const chiefOpen = useStore(covered);
   // 칸을 나누거나 옮기면 크기는 그대로인 채 자리만 바뀔 수 있다.
   const layouts = usePanes((s) => s.layouts);
   const [rect, setRect] = useState({ left: 0, top: 0, width: 0, height: 0 });

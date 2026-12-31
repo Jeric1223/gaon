@@ -86,7 +86,7 @@ function setup(decisions: Decision[], o: { goals?: GoalStore; records?: Map<stri
         };
       },
     },
-    history: { list: async () => [], has: async (_c, id) => records.has(id), read: async (_c, id) => (records.has(id) ? { items: records.get(id)! } : null) },
+    history: { list: async () => [], has: async (_c, id) => records.has(id), read: async (_c, id) => (records.has(id) ? { items: records.get(id)! } : null), raw: async (_c, id) => (!records.has(id) ? null : { from: 0, next: 0, text: records.get(id)!.map((it) => (it.type === "user" || it.type === "text" ? JSON.stringify({ type: it.type === "user" ? "user" : "assistant", message: { content: it.text } }) : "")).join("\n") }) },
     startGateway: async () => {
       throw new Error("안 씀");
     },
@@ -274,6 +274,31 @@ test("다시 켠 뒤 재개하면 하던 단계의 세션을 잇는다", async (
   await b.c.handle({ type: "relay.read", workspaceId: tmp, goalId: before.id, run: 0 });
   const log = b.sent.filter((m) => m.type === "relay.log").at(-1) as Extract<ServerMsg, { type: "relay.log" }>;
   expect(log.items!.at(-1)).toMatchObject({ type: "text", text: `${before.relay!.runs[0]!.sessionId}의 답` });
+});
+
+test("단계 대화의 도구 결과는 그 회차의 기록에서 준다", async () => {
+  const { before, b } = await restart(true);
+  const sessionId = before.relay!.runs[0]!.sessionId!;
+  b.records.set(sessionId, [
+    { type: "tool", id: "x", name: "Bash", status: "started" },
+    { type: "tool", id: "x", name: "", status: "completed", output: "단계 결과" },
+  ]);
+  const at = { type: "chat.tool" as const, workspaceId: tmp, chatId: "main", id: "x", goalId: before.id };
+  await b.c.handle({ ...at, run: 0 });
+  expect(b.sent.filter((m) => m.type === "chat.tool").at(-1)).toEqual({ ...at, run: 0, name: "Bash", output: "단계 결과" });
+  await b.c.handle({ ...at, run: 99 });
+  expect(b.errors().at(-1)).toBe("없는 단계입니다");
+});
+
+test("이어달리기 실행 기록은 회차마다 나눠 주고, 기록이 없는 회차는 없다고 한다", async () => {
+  const { before, b } = await restart(true);
+  b.records.delete(before.relay!.runs[0]!.sessionId!);
+  await b.c.handle({ type: "runlog.read", workspaceId: tmp, chatId: "main", goalId: before.id });
+  const log = b.sent.filter((m) => m.type === "runlog").at(-1) as Extract<ServerMsg, { type: "runlog" }>;
+  expect(log.sections.map((s) => s.label)).toEqual(["계획 1회차", "구현 1회차", "검증 1회차"]);
+  expect(log.sections[0]).toEqual({ label: "계획 1회차", missing: true, steps: [] });
+  expect(log.sections[1]!.steps.map((s) => s.kind)).toContain("text");
+  expect(log.sections[2]!.missing).toBeUndefined();
 });
 
 test("세션 기록이 없으면 받았던 바통으로 그 단계를 새로 연다", async () => {

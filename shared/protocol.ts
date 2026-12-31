@@ -80,7 +80,7 @@ export type ChatEvent =
   /** 이번 턴에 보낸 내 메시지의 uuid. 파일을 이 메시지 전으로 되돌릴 때 쓴다(Claude). */
   | { type: "checkpoint"; uuid: string }
   /** id가 있으면 같은 id의 started와 completed/failed가 짝이다. 완료 이벤트의 name은 비어 있을 수 있다. */
-  | { type: "tool"; id?: string; name: string; status: "started" | "completed" | "failed"; input?: unknown; /** 끝난 도구의 결과(앞부분). 서버가 기록에만 두고, 폰이 chat.tool로 물을 때만 보낸다. */ output?: string; /** DB 도구의 접속 이름·행 수·시간(맥 화면에만). */ db?: DbToolInfo }
+  | { type: "tool"; id?: string; name: string; status: "started" | "completed" | "failed"; input?: unknown; /** 끝난 도구의 결과(앞부분). 서버가 기록에만 두고, 화면이 chat.tool로 물을 때만 보낸다. */ output?: string; /** DB 도구의 접속 이름·행 수·시간(맥 화면에만). */ db?: DbToolInfo }
   /** 서브에이전트(Task/Agent 도구) 안에서 부른 도구. parent는 그 Task 도구의 id. */
   | { type: "subtool"; parent: string; name: string; input?: unknown }
   /** 턴이 끝날 때 지금 대화가 차지한 토큰. window를 모르면 생략. */
@@ -107,6 +107,64 @@ export type RewindView =
   | { state: "error"; message: string };
 
 /** 지난 대화 기록 한 줄. 사용자 글이거나 채팅 이벤트. */
+export type BoardColumn = "scheduled" | "running" | "waiting" | "review" | "done";
+export interface BoardPr {
+  number: number;
+  url: string;
+  /** 체크가 없으면 없다. */
+  ci?: "pass" | "fail" | "pending";
+}
+/** 작업 보드의 카드. 목표 하나, 또는 아직 하위 목표가 없는 분업 하나. */
+export interface BoardCard {
+  id: string;
+  goalId?: string;
+  column: BoardColumn;
+  workspaceId: string;
+  chatId?: string;
+  project: string;
+  title: string;
+  /** 지금 하는 일이나 멈춘 이유. */
+  doing?: string;
+  costUsd: number;
+  costUnknown?: true;
+  createdAt: number;
+  updatedAt: number;
+  /** 프로젝트 폴더가 없어졌다. */
+  missing?: true;
+  pr?: BoardPr;
+  /** 검토 카드에서 여는 비교·합치기 창. */
+  review?: { kind: "chief"; target: string } | { kind: "squad"; squadId: string; task: SquadTask };
+}
+
+/** 실행 기록의 한 단계. 시각(ms)은 기록에 있을 때만 있다. */
+export interface RunStep {
+  kind: "user" | "text" | "tool";
+  text?: string;
+  /** 이하 도구만. */
+  id?: string;
+  name?: string;
+  input?: unknown;
+  at?: number;
+  end?: number;
+  /** 결과가 있다. 없으면 도는 중이거나 결과가 남지 않았다. */
+  done?: true;
+  failed?: true;
+  /** 호출 없이 결과만 있다. */
+  orphan?: true;
+  /** 승인·질문 대기를 안다(wait가 없으면 기다리지 않은 것). 없으면 도구 시간에 섞였을 수 있다. */
+  waitKnown?: true;
+  wait?: { at: number; end?: number };
+  file?: string;
+  added?: number;
+  removed?: number;
+}
+/** 채팅이면 하나, 이어달리기면 회차마다 하나. missing은 기록 파일이 없는 것. */
+export interface RunSection {
+  label?: string;
+  missing?: true;
+  steps: RunStep[];
+}
+
 export type TranscriptItem = { type: "user"; text: string; uuid?: string; /** 같이 보낸 사진 수. */ imageCount?: number } | ChatEvent;
 /** 이어 열 수 있는 지난 세션. updatedAt은 epoch ms. */
 export interface SessionSummary {
@@ -384,6 +442,34 @@ export interface BundlePreview {
   fingerprint: string;
 }
 
+export interface UsageTokens {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+export interface UsageRow {
+  name: string;
+  costUsd: number;
+  tokens: UsageTokens;
+}
+/** 고른 기간의 사용량. 비용은 Claude Code가 기록에 적은 계산값이다. */
+export interface UsageStats {
+  days: number;
+  costUsd: number;
+  tokens: UsageTokens;
+  sessions: number;
+  /** 비용을 다 알 수 없는 세션 수. */
+  unknown: number;
+  /** 기간의 날짜마다 하나. name은 YYYY-MM-DD. */
+  daily: UsageRow[];
+  /** name은 프로젝트 폴더. */
+  projects: UsageRow[];
+  models: UsageRow[];
+  /** 비용이 큰 목표. 목표 기록에 적힌 비용이다. */
+  goals: { id: string; title: string; project: string; costUsd: number }[];
+}
+
 export type ClientMsg =
   | { type: "ping" }
   /** 폰 연결용 일회용 링크를 만든다(서버가 폰 접속 포트를 연다). terminal이면 이 링크로 붙는 폰이 셸을 쓸 수 있다. 응답은 phone.pair. */
@@ -465,8 +551,14 @@ export type ClientMsg =
   | { type: "chat.close"; workspaceId?: string; chatId?: string }
   /** settings는 원하는 전체 설정(부분 갱신 아님). */
   | { type: "chat.configure"; settings: ChatSettings; workspaceId?: string; chatId?: string }
-  /** 폰: 도구 줄을 눌러 입력과 결과를 본다. */
-  | { type: "chat.tool"; workspaceId: string; chatId: string; id: string }
+  /** 작업 보드의 모든 카드. 응답은 board(물은 창에만). */
+  | { type: "board.read" }
+  /** 실행 기록. goalId가 이어달리기 목표면 회차마다 보낸다. 응답은 runlog(물은 창에만). */
+  | { type: "runlog.read"; workspaceId: string; chatId: string; goalId?: string }
+  /** 실행 기록에서 고른 단계의 결과. run은 이어달리기 회차. */
+  | { type: "runlog.result"; workspaceId: string; chatId: string; id: string; goalId?: string; run?: number }
+  /** 도구 줄을 눌러 입력과 결과를 본다. goalId·run은 맥이 이어달리기 단계 대화의 도구를 물을 때. */
+  | { type: "chat.tool"; workspaceId: string; chatId: string; id: string; goalId?: string; run?: number }
   /** answers: AskUserQuestion 같은 질문 도구에 대한 답(질문 → 고른 라벨). */
   | { type: "permission.answer"; id: string; allow: boolean; answers?: Record<string, string> }
   /** termId는 웹이 정한다. 이미 떠 있는 셸이면 크기만 맞추고 지난 출력을 replay로 돌려준다. */
@@ -488,6 +580,9 @@ export type ClientMsg =
   | { type: "term.profile.get" }
   /** Claude 요금제 사용량 조회. 서버가 조회 간격을 제한하므로 자주 보내도 된다. */
   | { type: "usage.get" }
+  /** 사용량 분석. 기록을 읽어 usage.stats로 진행과 결과를 보낸다. stop은 읽기를 멈춘다. */
+  | { type: "usage.stats"; days: 7 | 30 | 90 }
+  | { type: "usage.stats.stop" }
   /** 앱 전체 CPU·메모리(상태 표시줄). 응답은 stats. */
   | { type: "stats.get" }
   | { type: "account.list" }
@@ -716,8 +811,12 @@ export type ServerMsg =
   | { type: "changes.diff"; workspaceId: string; chatId?: string; path: string; diff: FileDiff | null; error?: string }
   /** 채팅에 사용자 글이 들어왔다. from = "phone"이면 폰에서 보낸 것(이 화면은 모르는 글). */
   | { type: "chat.user"; workspaceId: string; chatId: string; text: string; from?: "phone"; /** 폰에서 보낸 사진(맥 화면에만). 폰에는 장수만 간다. */ images?: ChatImage[]; imageCount?: number; /** 폰이 붙인 번호. 그 폰은 이것으로 보낸 메시지가 들어갔는지 안다. */ sendId?: string }
-  /** 폰에만. 도구 하나의 입력과 결과. hidden이면 팩 데이터라 맥에서만 본다. name이 없으면 기록에 없는 도구. */
-  | { type: "chat.tool"; workspaceId: string; chatId: string; id: string; name?: string; input?: unknown; output?: string; hidden?: true }
+  | { type: "board"; cards: BoardCard[] }
+  | { type: "runlog"; workspaceId: string; chatId: string; sections: RunSection[] }
+  /** name이 없으면 호출 기록이 없어 결과를 보이지 않는다. */
+  | { type: "runlog.result"; workspaceId: string; chatId: string; id: string; run?: number; name?: string; output?: string; hidden?: true }
+  /** 물은 화면(맥 창 또는 폰)에만. 도구 하나의 입력과 결과. hidden이면 팩·DB 데이터라 결과를 싣지 않는다. name이 없으면 기록에 없는 도구. */
+  | { type: "chat.tool"; workspaceId: string; chatId: string; id: string; goalId?: string; run?: number; name?: string; input?: unknown; output?: string; hidden?: true }
   /** 폰이 채팅의 에이전트나 모델을 정했다. 맥 화면과 다른 폰이 따라간다. */
   | { type: "chat.settings"; workspaceId: string; chatId: string; harness: string; settings: ChatSettings }
   | { type: "packs"; list: PackSummary[] }
@@ -812,6 +911,7 @@ export type ServerMsg =
   | { type: "term.profile"; profile: TermProfile | null }
   /** usage.get 응답. 로그인 전·API 키 사용이라 조회할 수 없으면 보내지 않는다. */
   | { type: "usage"; claude: UsageLimits }
+  | { type: "usage.stats"; days: number; progress?: { done: number; total: number }; stats?: UsageStats; error?: string }
   /** cpu: 앱 프로세스 트리의 CPU 합(%, 코어 하나 = 100). memMb: 메모리(RSS) 합. */
   | { type: "stats"; cpu: number; memMb: number }
   | { type: "history"; workspaceId: string; sessions: SessionSummary[] }

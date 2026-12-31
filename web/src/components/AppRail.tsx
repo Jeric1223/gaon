@@ -6,7 +6,7 @@ import { Input } from "./ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "./ui/popover";
 import { allApps, NAME_MAX, useAppList } from "../appList";
 import { usePanes } from "../panes/store";
-import { activeWorkspaceView, useStore } from "../store";
+import { activeWorkspaceView, useStore, covered } from "../store";
 import { appUrl, useWebApps, type AppDef, type AppId } from "../webApps";
 
 const ICONS: Record<string, typeof Globe> = { jira: SquareKanban, bitbucket: GitPullRequest, confluence: BookOpen, chat: MessageCircle, music: Music, web: Globe };
@@ -34,7 +34,7 @@ export function AppRail({ pressedClass }: { pressedClass: string }) {
   const layout = usePanes((s) => (workspaceId ? s.layouts[workspaceId] : undefined));
   // 지금 어느 칸에 보이는 앱.
   const shown = Object.values(layout?.panes ?? {}).map((p) => p.tabs[p.active]).flatMap((t) => (t?.kind === "app" ? [t.appId] : []));
-  const chiefOpen = useStore((s) => s.chiefOpen);
+  const chiefOpen = useStore(covered);
   const list = useAppList();
   const apps = allApps(list).filter((a) => !list.hidden.includes(a.id));
   return (

@@ -89,10 +89,40 @@ async function* perfStream(): AsyncGenerator<string> {
   }
 }
 
+/** "[[runlog]]": Claude Code의 세션 기록 모양. 겹친 도구, 묶일 Read 3번, 실패, 팩 도구, 잘린 줄이 있다. */
+function fakeRunLog(prompt: string): string {
+  const t0 = Date.now();
+  const line = (type: "user" | "assistant", s: number, content: unknown) => JSON.stringify({ type, timestamp: new Date(t0 + s * 1000).toISOString(), message: { content } });
+  const use = (id: string, name: string, input: object, s = 1) => line("assistant", s, [{ type: "tool_use", id, name, input }]);
+  const done = (id: string, s: number, content: string, is_error?: true) => line("user", s, [{ type: "tool_result", tool_use_id: id, content, ...(is_error ? { is_error } : {}) }]);
+  return [
+    line("user", 0, prompt),
+    ...["r1", "r2", "r3"].flatMap((id, i) => [use(id, "Read", { file_path: `/x/${id}.ts` }), done(id, 2 + i, "내용")]),
+    use("sh", "Bash", { command: "긴명령낱말" }),
+    use("bad", "Bash", { command: "false" }),
+    done("bad", 8, "실패결과낱말", true),
+    done("sh", 41, "긴결과낱말"),
+    use("pk", "mcp__gateway-fin__get_balance", {}, 42),
+    done("pk", 43, "잔고비밀낱말"),
+    line("assistant", 45, [{ type: "text", text: "마쳤습니다" }]),
+    '{"type":"assistant","message":{"con',
+  ].join("\n");
+}
+
+/** "[[runlog-live]]": 도는 중에 늘어나는 기록. i번째 도구 호출과 결과. */
+const liveStep = (i: number) =>
+  [
+    { type: "assistant", timestamp: new Date().toISOString(), message: { content: [{ type: "tool_use", id: `live${i}`, name: "Bash", input: { command: `step ${i}` } }] } },
+    { type: "user", timestamp: new Date().toISOString(), message: { content: [{ type: "tool_result", tool_use_id: `live${i}`, content: "ok" }] } },
+  ]
+    .map((l) => JSON.stringify(l))
+    .join("\n") + "\n";
+
 /** seed: 이어 열 수 있게 미리 넣어 두는 세션(id → 기록). */
 export function createFake(reply: string = REPLY, seed: Record<string, TranscriptItem[]> = {}, opts: { codex?: boolean; /** 모델·권한 선택칸을 띄운다. */ options?: boolean } = {}): Pick<ConnectionDeps, "harness" | "history"> {
   const sessions = new Map<string, TranscriptItem[]>(Object.entries(seed));
   let seq = 0;
+  const runLogs = new Map<string, string>();
   // 화면 점검의 되돌리기: uuid → 미리보기 결과와 실행할 일.
   // left: 실행한 뒤에도 남는(건너뛴) 파일.
   const rewinds = new Map<string, { files: string[]; apply?: () => void; left?: string[]; applied?: true; fail?: true }>();
@@ -107,6 +137,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
         // 중단하면 "[[stream]]" 답이 거기서 끝난다.
         let stopped = false;
         return {
+          sessionId: () => id,
           async *send(text) {
             stopped = false;
             const items = sessions.get(id) ?? [];
@@ -130,6 +161,49 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
               items.push({ type: "tool", name: "Bash", status: "completed", input });
               yield { type: "tool", id: "t1", name: "Bash", status: "started", input };
               yield { type: "tool", id: "t1", name: "Bash", status: "completed" };
+            }
+            if (text.includes("[[runlog-live]]")) {
+              runLogs.set(id, Array.from({ length: 60 }, (_, i) => liveStep(i)).join(""));
+              for (let i = 60; i < 200 && !stopped; i++) {
+                await sleep(700);
+                runLogs.set(id, runLogs.get(id)! + liveStep(i));
+              }
+            }
+            if (text.includes("[[runlog]]")) runLogs.set(id, fakeRunLog("[[runlog]] 해 줘"));
+            if (text.includes("[[toolout]]")) {
+              const calls = [
+                { name: "Bash", input: { command: "ls" }, output: "성공결과낱말" },
+                { name: "Bash", input: { command: "false" }, output: "실패결과낱말", failed: true },
+                { name: "TodoRead", output: "" },
+                { name: "mcp__gateway-fin__get_balance", input: {}, output: "잔고비밀낱말" },
+              ];
+              for (const [i, c] of calls.entries()) {
+                // 새로고침한 뒤에도 지난 대화에서 다시 물을 수 있게 기록에 남긴다.
+                items.push({ type: "tool", id: `o${i}`, name: c.name, status: "started", ...(c.input ? { input: c.input } : {}) }, { type: "tool", id: `o${i}`, name: "", status: c.failed ? "failed" : "completed", output: c.output });
+                yield { type: "tool", id: `o${i}`, name: c.name, status: "started", ...(c.input ? { input: c.input } : {}) };
+                yield { type: "tool", id: `o${i}`, name: "", status: c.failed ? "failed" : "completed", output: c.output };
+              }
+            }
+            // 도는 중인 도구: 잠시 뒤에 끝난다.
+            if (text.includes("[[toolout-slow]]")) {
+              yield { type: "tool", id: "slow", name: "Bash", status: "started", input: { command: "sleep" } };
+              await sleep(2500);
+              items.push({ type: "tool", id: "slow", name: "Bash", status: "completed", output: "늦은결과낱말" });
+              yield { type: "tool", id: "slow", name: "", status: "completed", output: "늦은결과낱말" };
+            }
+            // 기록에서 밀려난 도구: 서버가 갖는 500개를 넘겨 앞의 도구를 밀어낸다.
+            if (text.includes("[[toolout-gone]]")) {
+              yield { type: "tool", id: "gone", name: "Bash", status: "started", input: { command: "gone" } };
+              yield { type: "tool", id: "gone", name: "", status: "completed", output: "밀려난결과낱말" };
+              for (let i = 0; i < 500; i++) yield { type: "text", text: "." };
+            }
+            // 승인 카드를 띄운 도구의 실행 기록.
+            if (text.includes("[[runlog-wait]]")) {
+              const input = { command: "승인낱말" };
+              const stamp = () => new Date().toISOString();
+              const asked = stamp();
+              await o.askPermission({ tool: "Bash", input });
+              runLogs.set(id, [{ type: "assistant", timestamp: asked, message: { content: [{ type: "tool_use", id: "w", name: "Bash", input }] } }, { type: "user", timestamp: stamp(), message: { content: [{ type: "tool_result", tool_use_id: "w", content: "ok" }] } }].map((l) => JSON.stringify(l)).join("\n") + "\n");
             }
             // DB 조회 점검: 실제 DB 도구(가짜 DB)를 부르고 도구 줄로 보여 준다. 도구가 없으면 그렇게 답한다.
             if (text.includes("[[db]]")) {
@@ -194,6 +268,7 @@ export function createFake(reply: string = REPLY, seed: Record<string, Transcrip
         return items ? { items: items.map((it) => (it.type === "user" ? { ...it, text: stripMentions(stripIntro(it.text, strip).trimStart()) } : it)) } : null;
       },
       has: async (_cwd, id) => sessions.has(id),
+      raw: async (_cwd, id) => (runLogs.has(id) ? { text: runLogs.get(id)!, from: 0, next: 0 } : null),
     },
   };
 }

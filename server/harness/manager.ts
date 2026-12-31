@@ -126,6 +126,8 @@ export interface ChatOptions {
 
 export interface ChatSession {
   send(text: string, images?: ChatImage[]): AsyncGenerator<ChatEvent, void, undefined>;
+  /** 지금 세션 id(첫 턴이 도는 중에도). 모르면 undefined. */
+  sessionId?(): string | undefined;
   interrupt(): Promise<void>;
   close(): Promise<void>;
   /** 거부된 세션처럼 고를 것이 없으면 없다. */
@@ -436,6 +438,7 @@ function openClaude(o: OpenSessionOptions): ChatSession {
         if (!closed) yield toErrorEvent(e);
       }
     },
+    sessionId: () => session.sessionId ?? known,
     interrupt: () => {
       interrupted = true;
       return session.interrupt();
@@ -518,6 +521,7 @@ function openEngine(o: OpenSessionOptions, id: string): ChatSession {
           yield toErrorEvent(e);
         }
       },
+      sessionId: () => s.id,
       interrupt: () => s.interrupt(),
       close: () => s.close(),
       async options() {

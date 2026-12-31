@@ -1,4 +1,5 @@
 import { Check, ChevronRight, LoaderCircle, X } from "lucide-react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { openInDbTab } from "../db/toChat";
 import { type ChatMessage, activeWorkspaceView, chatKey, useStore } from "../store";
 import { diffExtras, lineDiff, toolDiff, toolLabel, chipSummary, workspacePath, type ToolDiff } from "../tools";
@@ -84,15 +85,38 @@ function DbChip({ m }: { m: ChatMessage }) {
   );
 }
 
-/** 채팅 안의 도구 호출 한 줄. 입력이 있으면 펼쳐서 볼 수 있다. */
+/** 결과를 물을 곳. goalId·run은 이어달리기 단계 대화. 주지 않으면 결과를 보이지 않는다. */
+export const ToolScope = createContext<{ workspaceId: string; chatId: string; goalId?: string; run?: number } | null>(null);
+
+/** 펼친 도구 줄의 결과. 펼쳤을 때만 서버에 묻는다(목록에는 싣지 않는다). */
+function ToolResult({ m }: { m: ChatMessage }) {
+  const scope = useContext(ToolScope);
+  const askTool = useStore((s) => s.askTool);
+  const connected = useStore((s) => s.connected);
+  const running = m.status === "running";
+  const asked = !!m.result;
+  useEffect(() => {
+    if (scope && m.toolId && connected && !running && !asked) askTool(scope, m.toolId);
+  }, [scope, m.toolId, connected, running, asked, askTool]);
+  const r = m.result;
+  const note = running ? "끝나면 결과가 보입니다" : !r ? "결과를 읽는 중…" : r.missing ? "기록이 남아 있지 않습니다" : r.hidden ? "팩·DB 도구의 결과는 숨깁니다" : !r.output ? "결과 없음" : null;
+  if (note) return <p className="tool-note">{note}</p>;
+  return <pre className={`tool-input tool-output ${m.status === "failed" ? "failed" : ""}`} aria-label="결과">{r!.output}</pre>;
+}
+
+/** 채팅 안의 도구 호출 한 줄. 펼치면 입력과 결과를 본다. */
 export function ToolChip({ m }: { m: ChatMessage }) {
+  const scope = useContext(ToolScope);
+  const [open, setOpen] = useState(false);
   if (m.text.startsWith("mcp__gaon_db__")) return <DbChip m={m} />;
+  const askable = !!scope && !!m.toolId;
+  const expandable = askable || m.input !== undefined;
   const head = (
     <>
       <ToolStatus status={m.status ?? "done"} />
       <span className="tool-name">{toolLabel(m.text)}</span>
       <span className="tool-summary">{chipSummary(m.text, m.input)}</span>
-      {m.input !== undefined && <ChevronRight className="tool-chev" aria-hidden />}
+      {expandable && <ChevronRight className="tool-chev" aria-hidden />}
       {m.sub && (
         <div className="tool-sub">
           ↳ 도구 {m.sub.count}개 · {toolLabel(m.sub.last.name)} {chipSummary(m.sub.last.name, m.sub.last.input)}
@@ -100,11 +124,12 @@ export function ToolChip({ m }: { m: ChatMessage }) {
       )}
     </>
   );
-  if (m.input === undefined) return <div className="msg tool">{head}</div>;
+  if (!expandable) return <div className="msg tool">{head}</div>;
   return (
-    <details className="msg tool">
+    <details className="msg tool" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>{head}</summary>
-      <ToolInput name={m.text} input={m.input} />
+      {m.input !== undefined && <ToolInput name={m.text} input={m.input} />}
+      {open && askable && <ToolResult m={m} />}
     </details>
   );
 }

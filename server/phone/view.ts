@@ -45,7 +45,7 @@ export function forPhone(m: ServerMsg): ServerMsg {
 
 export const snapshotForPhone = (list: PhoneWorkspace[]): PhoneWorkspace[] => list.map((w) => ({ ...w, chats: w.chats.map((c) => ({ ...c, items: c.items.map(event) })) }));
 
-/** 맥 화면은 도구 결과를 그리지 않으므로 싣지 않는다. */
+/** 맥 화면의 목록에는 도구 결과를 싣지 않는다. 펼친 것만 chat.tool로 받는다. */
 export function forMac(m: ServerMsg): ServerMsg {
   const strip = <T extends ChatEvent | TranscriptItem>(e: T): T => {
     if (e.type !== "tool" || e.output === undefined) return e;

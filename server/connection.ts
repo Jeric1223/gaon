@@ -56,7 +56,7 @@ import { readSshConfig, sshCommand, sshHosts } from "./terminal/ssh";
 import path from "node:path";
 import { BRAND } from "../shared/brand";
 import type { LoadedPack, PackManifest } from "../shared/pack";
-import type { GoalStart, Goal, PhoneAgent, PhoneChat, ChatImage, ChatSettings, ModelOption, ClientMsg, HarnessInfo, PhoneWorkspace, RelayHint, ServerMsg, SetupAsk, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView, PermissionMode } from "../shared/protocol";
+import type { GoalStart, Goal, PhoneAgent, PhoneChat, ChatImage, ChatSettings, ModelOption, ClientMsg, HarnessInfo, PhoneWorkspace, RelayHint, RunSection, RunStep, ServerMsg, SetupAsk, SessionHit, SessionSummary, TermProfile, TranscriptItem, UsageLimits, RewindView, PermissionMode } from "../shared/protocol";
 import { ApprovalQueue } from "./approvals/queue";
 import { SpendLedger } from "./approvals/spend";
 import type { GatewayInfo, SecretStore } from "./gateway/gateway";
@@ -67,6 +67,10 @@ import { inspectMcpExposure } from "./harness/exposure";
 import { PERMISSION_MODES, type ChatSession, type OpenSessionOptions, type PermissionReply } from "./harness/manager";
 import { phoneChanges, phoneDiff } from "./phone/changes";
 import { forMac, toolDetail } from "./phone/view";
+import { topGoals, type UsageReader } from "./history/usage";
+import { boardCards, type BusyChat, PrCache } from "./board";
+import { parseTranscript } from "./history/claude";
+import { finishSteps, runParser, type Wait } from "./history/runlog";
 import type { Hub } from "./phone/hub";
 import type { PhoneService } from "./phone/service";
 import type { BotService } from "./bots/service";
@@ -107,6 +111,8 @@ export interface ConnectionDeps {
   spawnPty?: SpawnPty;
   /** Claude 요금제 사용량 조회. 없으면 usage.get을 무시한다. */
   usage?: () => Promise<UsageLimits | null>;
+  /** 사용량 분석(기록 읽기). 없으면 usage.stats를 쓸 수 없다. */
+  usageReader?: UsageReader;
   /** 한도 자동 재개가 보는 시계. 테스트가 바꾼다. */
   clock?: Clock;
   /** 터미널 모양(iTerm 프로필). 없으면 term.profile.get에 null을 보낸다. */
@@ -131,6 +137,8 @@ export interface ConnectionDeps {
     read(cwd: string, id: string, strip: string): Promise<{ items: TranscriptItem[] } | null>;
     /** 내용 검색. 없으면 빈 결과. */
     search?(cwd: string, query: string, strip: string): Promise<SessionHit[]>;
+    /** 세션 기록 원문의 from 바이트부터(실행 기록). */
+    raw?(cwd: string, id: string, from: number): Promise<{ text: string; from: number; next: number } | null>;
     /** 세션 기록이 있는가. 없으면 늘 없다고 본다. */
     has?(cwd: string, id: string): Promise<boolean>;
   };
@@ -215,6 +223,9 @@ interface Pool {
   queue: ApprovalQueue;
 }
 /** 채팅 하나: 세션과 붙은 팩마다의 게이트웨이·승인 대기열. */
+/** 창이 여럿이어도 PR 조회의 동시 수와 기억은 하나다. */
+const sharedPrs = new PrCache();
+
 interface Chat {
   session: ChatSession;
   /** 이 채팅을 연 값. 이어달리기의 단계 세션이 폴더·게이트웨이·신뢰 여부를 그대로 물려받는다. */
@@ -225,10 +236,15 @@ interface Chat {
   /** 주문 한도 장부. 팩이 달라도 같은 폴더의 한도를 같이 센다. */
   spend?: SpendLedger;
   busy: boolean;
+  /** 이번 응답을 시작한 시각과, 앱을 켠 뒤 쓴 비용(작업 보드). */
+  busySince?: number;
+  costUsd?: number;
   instructed: boolean;
   /** 이번 응답을 사용자가 멈췄다. */
   interrupted?: boolean;
   harness: string;
+  /** 지난 세션 id(이어 연 것, 또는 마지막 턴의 것). */
+  sessionId?: string;
   /** 마지막으로 정한 설정. 폰이 모델만 바꿀 때 권한 모드를 그대로 두려고 기억한다. */
   settings: ChatSettings;
   /** 사용자에게 보여 준 되돌리기 미리보기. 같은 것을 확인했을 때만 실행한다. */
@@ -305,6 +321,14 @@ export class Connection {
   /** 여는 중인 터미널(termId → 끝나면 풀린다). */
   private termOpening = new Map<string, Promise<void>>();
   private transcripts = new Map<string, TranscriptItem[]>();
+  /** 채팅별 승인·질문 대기(실행 기록)와 그것을 보기 시작한 때. 창이 다시 붙으면 처음부터다. */
+  private waits = new Map<string, Wait[]>();
+  /** 실행 기록을 읽은 곳(폴더·세션). 도는 중에는 덧붙은 줄만 읽는다. */
+  /** 작업 보드의 PR. 보드를 읽을 때만 묻는다. */
+  private prs: PrCache;
+  private usageAbort?: AbortController;
+  private runParsers = new Map<string, { parser: ReturnType<typeof runParser>; next: number }>();
+  private openedAt = new Map<string, number>();
   /** 채팅 이름(맥에서 붙인 것과 첫 메시지에서 뽑은 것)과 마지막으로 글이 오간 시각. 기록은 앞이 잘리므로 따로 둔다. */
   /** 하네스가 알려 준 모델 목록과, 화면에 알린 목표. 폰이 나중에 붙어도 볼 수 있게 둔다. */
   private models = new Map<string, ModelOption[]>();
@@ -327,13 +351,15 @@ export class Connection {
     this.send = (m) => {
       // 비서 채팅(headless)의 소식은 창의 Connection을 다시 거치므로 거기서 덜어 낸다.
       rawSend(deps.headless ? m : forMac(m));
-      this.observe(m);
+      // chat.tool은 물은 창의 답이다. observe를 거치면 폰에도 간다(폰이 물으면 observe만 부른다).
+      if (m.type !== "chat.tool" && m.type !== "runlog" && m.type !== "runlog.result" && m.type !== "board" && m.type !== "usage.stats") this.observe(m);
     };
     if (deps.hub) {
-      const reg = deps.hub.register({ snapshot: () => this.phoneSnapshot(), extras: () => this.phoneExtras(), handle: (msg, origin) => this.handle(msg, origin) });
+      const reg = deps.hub.register({ snapshot: () => this.phoneSnapshot(), busyChats: () => this.busyChats(), extras: () => this.phoneExtras(), handle: (msg, origin) => this.handle(msg, origin) });
       this.hubId = reg.id;
       this.unregister = reg.unregister;
     }
+    this.prs = deps.gh ? new PrCache((cwd) => lookupPr(cwd, deps.gh)) : sharedPrs;
     this.trust = deps.trust ?? new TrustStore();
     this.setups = deps.setups ?? new SetupStore();
     this.rules = deps.rules ?? new RuleStore();
@@ -462,6 +488,16 @@ export class Connection {
   }
 
   /** 폰에 보여 줄 이 연결의 워크스페이스·채팅 상태. */
+  private busyChats(): BusyChat[] {
+    return [...this.workspaces].flatMap(([workspaceId, w]) =>
+      [...w.chats].flatMap(([chatId, chat]) => {
+        if (!chat.busy) return [];
+        const project = w.ws.dir === this.chatDir() ? "일반 채팅" : path.basename(w.ws.dir);
+        return [{ workspaceId, chatId, project, title: this.phoneInfo(workspaceId, chatId).title ?? "채팅", cwd: chat.cwd, costUsd: chat.costUsd ?? 0, since: chat.busySince ?? Date.now() }];
+      }),
+    );
+  }
+
   private phoneSnapshot(): PhoneWorkspace[] {
     return [...this.workspaces].map(([id, w]) => ({
       workspaceId: id,
@@ -1198,8 +1234,7 @@ export class Connection {
       }
       case "relay.read": {
         const w = this.requireWorkspace(msg.workspaceId);
-        const goal = typeof msg.goalId === "string" ? await this.goals?.find(msg.goalId).catch(() => undefined) : undefined;
-        if (!goal?.relay || goal.workspaceId !== w.id || !Number.isInteger(msg.run) || !goal.relay.runs[msg.run]) throw new Error("없는 단계입니다");
+        const goal = await this.stageGoal(w.id, msg.goalId, msg.run);
         const items = await this.stages.log(goal, msg.run);
         this.send({ type: "relay.log", workspaceId: w.id, goalId: goal.id, run: msg.run, ...(items ? { items } : { error: "이 단계의 대화 기록이 없습니다" }) });
         return;
@@ -1356,8 +1391,31 @@ export class Connection {
       }
       case "chat.tool": {
         const w = this.requireWorkspace(msg.workspaceId);
-        const detail = toolDetail(this.transcripts.get(this.tkey(w.id, msg.chatId)) ?? [], msg.id);
-        this.observe({ type: "chat.tool", workspaceId: w.id, chatId: msg.chatId, id: msg.id, ...detail });
+        if (typeof msg.id !== "string") throw new Error("도구가 올바르지 않습니다");
+        if (origin === "phone") {
+          this.observe(this.toolAnswer(w.id, msg.chatId, msg.id));
+          return;
+        }
+        if (msg.goalId === undefined) {
+          this.send(this.toolAnswer(w.id, msg.chatId, msg.id));
+          return;
+        }
+        const goal = await this.stageGoal(w.id, msg.goalId, msg.run);
+        const items = (await this.stages.log(goal, msg.run!)) ?? [];
+        this.send({ type: "chat.tool", workspaceId: w.id, chatId: msg.chatId, id: msg.id, goalId: goal.id, run: msg.run, ...toolDetail(items, msg.id) });
+        return;
+      }
+      case "board.read": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        const [goals, squads, chief, projects] = await Promise.all([this.deps.goals?.all(), this.deps.squads?.all(), this.deps.chief?.state(), this.deps.projects?.list()]);
+        this.send({ type: "board", cards: await boardCards({ goals: goals ?? [], squads: squads ?? [], compares: chief?.compares ?? {}, projects: projects ?? [], chats: this.deps.hub?.busyChats() ?? this.busyChats(), pr: (cwd) => this.prs.peek(cwd) }) });
+        return;
+      }
+      case "runlog.read":
+      case "runlog.result": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        const w = this.requireWorkspace(msg.workspaceId);
+        this.send(await this.runlogAnswer(w.id, msg));
         return;
       }
       case "permission.answer": {
@@ -1472,6 +1530,18 @@ export class Connection {
         this.send({ type: "accounts", ...accounts.state() });
         return;
       }
+      case "usage.stats": {
+        if (origin === "phone") throw new Error("폰에서 쓸 수 없는 명령입니다");
+        const { days } = msg;
+        if (days !== 7 && days !== 30 && days !== 90) throw new Error("기간은 7·30·90일입니다");
+        this.usageAbort?.abort();
+        // 읽는 동안 다른 메시지를 받아야 해서 기다리지 않는다.
+        void this.usageStats(days, (this.usageAbort = new AbortController()).signal);
+        return;
+      }
+      case "usage.stats.stop":
+        this.usageAbort?.abort();
+        return;
       case "usage.get": {
         const claude = await this.deps.usage?.();
         if (claude) this.send({ type: "usage", claude });
@@ -1859,8 +1929,10 @@ export class Connection {
       ...(fork ? { fork } : {}),
     });
     // 이어 연 세션은 처음 열 때 이미 안내문을 받았다.
-    const opened: Chat = { session, options, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly, harness, settings: {}, ...(db ? { db } : {}) };
+    const opened: Chat = { session, options, cwd, pools, spend, busy: false, instructed: !!resume || chatOnly, harness, settings: {}, ...(db ? { db } : {}), ...(resume ? { sessionId: resume } : {}) };
     w.chats.set(chatId, opened);
+    this.waits.delete(this.tkey(w.id, chatId));
+    this.openedAt.set(this.tkey(w.id, chatId), Date.now());
     if (resume) {
       const past = await this.deps.history?.read(cwd, resume, MAKER_INSTRUCTION);
       if (past) this.send({ type: "chat.transcript", workspaceId: w.id, chatId, items: past.items });
@@ -1895,6 +1967,29 @@ export class Connection {
     chat.settings = { ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), ...(permissionMode ? { permissionMode } : {}) };
     if (Object.keys(chat.settings).length) chat.session.configure?.(chat.settings);
     this.send({ type: "chat.settings", workspaceId, chatId, harness: chat.harness, settings: chat.settings });
+  }
+
+  private async usageStats(days: number, signal: AbortSignal): Promise<void> {
+    try {
+      const { usageReader } = this.deps;
+      if (!usageReader) throw new Error("사용량 분석을 쓸 수 없는 서버입니다");
+      const [projects, goals] = await Promise.all([this.deps.projects?.list(), this.deps.goals?.all()]);
+      let told = 0;
+      const stats = await usageReader.read({
+        days,
+        projects: (projects ?? []).map((p) => p.path),
+        worktreeRoot: this.deps.worktreeRoot,
+        signal,
+        onProgress: (done, total) => {
+          if (Date.now() - told < 200) return;
+          told = Date.now();
+          this.send({ type: "usage.stats", days, progress: { done, total } });
+        },
+      });
+      if (!signal.aborted) this.send({ type: "usage.stats", days, stats: { ...stats, goals: topGoals(goals ?? [], days, Date.now()) } });
+    } catch (e) {
+      if (!signal.aborted) this.send({ type: "usage.stats", days, error: e instanceof Error ? e.message : String(e) });
+    }
   }
 
   /** 끝난 분업의 하위 작업 하나를 비교하거나 합친다. 합치는 길은 사용자가 보낸 squad.merge 하나뿐이다. */
@@ -2031,6 +2126,7 @@ export class Connection {
       return { reply: "", error: "failed" };
     }
     chat.busy = true;
+    chat.busySince = Date.now();
     chat.rewindPreview = undefined;
     chat.interrupted = false;
     // 파일 시각이 조금 이르게 찍히는 것까지 이번 턴으로 본다.
@@ -2063,7 +2159,9 @@ export class Connection {
       for await (const event of chat.session.send(text, images)) {
         if (event.type === "text") reply += event.text;
         if (event.type === "done" || event.type === "error") result.costUsd = event.costUsd;
+        if (event.type === "done" || event.type === "error") chat.costUsd = (chat.costUsd ?? 0) + (event.costUsd ?? 0);
         if (event.type === "error") result.error = event.kind;
+        if ((event.type === "done" || event.type === "error") && event.sessionId) chat.sessionId = event.sessionId;
         // 끝 이벤트는 busy를 푼 뒤에 보낸다. 받자마자 다음 글을 보내는 화면(대기열)이 거절당하지 않게.
         if (event.type === "done" || event.type === "error") end = event;
         else this.send({ type: "chat.event", workspaceId: w.id, chatId, event });
@@ -2518,6 +2616,71 @@ export class Connection {
     this.send({ type: "limits", ...settings, ...spent, ...left });
   }
 
+  /** 이 워크스페이스의 이어달리기 목표와 그 회차가 맞는지 본다. */
+  private async stageGoal(workspaceId: string, goalId: unknown, run: unknown): Promise<Goal> {
+    const goal = typeof goalId === "string" ? await this.goals?.find(goalId).catch(() => undefined) : undefined;
+    if (!goal?.relay || goal.workspaceId !== workspaceId || !Number.isInteger(run) || !goal.relay.runs[run as number]) throw new Error("없는 단계입니다");
+    return goal;
+  }
+
+  /** 채팅 기록에서 도구 하나의 입력과 결과. */
+  toolAnswer(workspaceId: string, chatId: string, id: string): ServerMsg {
+    return { type: "chat.tool", workspaceId, chatId, id, ...toolDetail(this.transcripts.get(this.tkey(workspaceId, chatId)) ?? [], id) };
+  }
+
+  /** 실행 기록 요청의 답. 비서가 돌리는 채팅은 호스트가 부른다. */
+  async runlogAnswer(workspaceId: string, msg: Extract<ClientMsg, { type: "runlog.read" | "runlog.result" }>): Promise<ServerMsg> {
+    const { chatId } = msg;
+    const chat = this.workspaces.get(workspaceId)?.chats.get(chatId);
+    if (!chat) throw new Error("채팅이 열려 있지 않습니다");
+    if (chat.harness !== "claude") throw new Error("실행 기록은 Claude 채팅에서만 볼 수 있습니다");
+    const history = this.deps.history;
+    if (!history?.raw) throw new Error("실행 기록을 읽을 수 없는 서버입니다");
+    const goal = typeof msg.goalId === "string" ? await this.goals?.find(msg.goalId).catch(() => undefined) : undefined;
+    const relay = goal && goal.workspaceId === workspaceId && goal.chatId === chatId ? goal.relay : undefined;
+    const own = chat.session.sessionId?.() ?? chat.sessionId;
+    // 회차마다의 기록 위치. 이어달리기가 아니면 이 채팅의 세션 하나.
+    const sources = relay
+      ? relay.runs.map((r, i) => ({ label: `${relay.stages[r.stage]!.name} ${r.round}회차`, cwd: goal!.cwd, id: this.stages.sessionId(goal!.id, i) ?? r.sessionId }))
+      : [{ label: undefined, cwd: chat.cwd, id: own }];
+    if (msg.type === "runlog.result") {
+      if (typeof msg.id !== "string") throw new Error("도구가 올바르지 않습니다");
+      const source = sources[msg.run ?? 0];
+      if (!source) throw new Error("없는 단계입니다");
+      // 그 도구의 줄만 파싱한다(긴 세션은 수백 MB).
+      const whole = source.id ? await history.raw(source.cwd, source.id, 0) : null;
+      const found = whole && toolDetail(parseTranscript(whole.text.split("\n").filter((l) => l.includes(msg.id)).join("\n")).items, msg.id);
+      const { input: _, ...detail } = found ?? {};
+      return { type: "runlog.result", workspaceId, chatId, id: msg.id, ...(msg.run === undefined ? {} : { run: msg.run }), ...detail };
+    }
+    const k = this.tkey(workspaceId, chatId);
+    const sections: RunSection[] = [];
+    for (const source of sources) {
+      const steps = source.id ? await this.runSteps(source.cwd, source.id) : null;
+      const label = source.label === undefined ? {} : { label: source.label };
+      sections.push(steps === null ? { ...label, missing: true, steps: [] } : { ...label, steps: finishSteps(steps, this.waits.get(k), this.openedAt.get(k)) });
+    }
+    return { type: "runlog", workspaceId, chatId, sections };
+  }
+
+  private async runSteps(cwd: string, id: string): Promise<RunStep[] | null> {
+    const key = `${cwd}\0${id}`;
+    const from = this.runParsers.get(key)?.next ?? 0;
+    const read = await this.deps.history!.raw!(cwd, id, from);
+    if (!read) return null;
+    let entry = this.runParsers.get(key);
+    if (!entry || read.from === 0) {
+      entry = { parser: runParser(MAKER_INSTRUCTION), next: 0 };
+      this.runParsers.delete(key);
+      this.runParsers.set(key, entry);
+      // 큰 기록을 여럿 쥐지 않게 오래된 것부터 버린다.
+      for (const old of this.runParsers.keys()) if (this.runParsers.size > 8) this.runParsers.delete(old);
+    } else if (read.from !== entry.next) return entry.parser.steps; // 겹쳐 온 요청이 이미 읽었다.
+    entry.parser.feed(read.text);
+    entry.next = read.next;
+    return entry.parser.steps;
+  }
+
   private lastReply(workspaceId: string, chatId: string): string {
     const items = this.transcripts.get(this.tkey(workspaceId, chatId)) ?? [];
     const from = items.map((i) => i.type).lastIndexOf("user") + 1;
@@ -2559,7 +2722,19 @@ export class Connection {
     await this.stages.interrupt(goal.id);
   }
 
+  /** 묻고 답받기까지를 적는다(비서가 판단하는 시간 포함). */
   private async askPermission(workspaceId: string, chatId: string, req: PendingPermission["req"]): Promise<PermissionReply> {
+    const k = this.tkey(workspaceId, chatId);
+    const wait: Wait = { tool: req.tool, input: JSON.stringify(req.input), at: Date.now() };
+    this.waits.set(k, [...(this.waits.get(k) ?? []), wait].slice(-MAX_TRANSCRIPT_ITEMS));
+    try {
+      return await this.decidePermission(workspaceId, chatId, req);
+    } finally {
+      wait.end = Date.now();
+    }
+  }
+
+  private async decidePermission(workspaceId: string, chatId: string, req: PendingPermission["req"]): Promise<PermissionReply> {
     if (this.goals) {
       const answer = await this.goals.permission(workspaceId, chatId, req);
       if (answer && "allow" in answer) return answer;
@@ -2692,6 +2867,7 @@ export class Connection {
 
   /** ws가 끊길 때와 앱이 끝날 때 둘 다 부른다. 나중에 부른 쪽도 같은 정리를 기다린다. */
   close(): Promise<void> {
+    this.usageAbort?.abort();
     return (this.closing ??= this.shutdown());
   }
 

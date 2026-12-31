@@ -1,5 +1,8 @@
 import type { UsageLimits } from "../../../shared/protocol";
+import { useState } from "react";
 import { usageRows } from "../usage";
+import { Button } from "./ui/button";
+import { UsageStats } from "./UsageStats";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 
 const clock = (at: number) => new Date(at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -7,6 +10,8 @@ const clock = (at: number) => new Date(at).toLocaleString("ko-KR", { month: "num
 /** 사용량 칩을 누르면 뜨는 창: Claude 요금제 창마다 막대와 리셋 시각, 이 채팅이 이번 실행에 쓴 비용. */
 export function UsageDialog({ open, onOpenChange, limits, cost }: { open: boolean; onOpenChange: (open: boolean) => void; limits?: UsageLimits; cost?: number }) {
   const rows = limits ? usageRows(limits) : [];
+  const [detail, setDetail] = useState(false);
+  if (detail) return <UsageStats open onOpenChange={(o) => (setDetail(o), onOpenChange(o))} />;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[420px]">
@@ -36,6 +41,7 @@ export function UsageDialog({ open, onOpenChange, limits, cost }: { open: boolea
           <span>이 채팅 비용 (앱을 켠 뒤)</span>
           <span>{cost ? `$${cost.toFixed(2)}` : "없음"}</span>
         </div>
+        <Button size="sm" variant="outline" onClick={() => setDetail(true)}>자세히</Button>
       </DialogContent>
     </Dialog>
   );

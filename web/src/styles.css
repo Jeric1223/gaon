@@ -196,7 +196,15 @@ input, textarea { caret-color: var(--gaon); }
 /* 빈 채팅 화면의 키 표시와 같은 키 모양. */
 .shortcuts-grid kbd { display: inline-block; padding: 0 6px; line-height: 20px; border-radius: var(--r-xs); font: 500 var(--text-caption) var(--font-mono); white-space: nowrap; background: var(--muted); color: var(--foreground); box-shadow: inset 0 -1px 0 var(--border); }
 .chat-empty kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; margin-right: 4px; border-radius: var(--r-xs); font: 500 var(--text-caption) var(--font-mono); background: var(--muted); color: var(--foreground); box-shadow: inset 0 -1px 0 var(--border); }
+.messages-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .messages { flex: 1; overflow-y: auto; padding: 20px 16px 24px; display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: var(--chat-max); margin: 0 auto; }
+/* 보낸 말 눈금: 스크롤바 왼쪽에 세로로 둔다. 눈금이 많으면 한 칸씩 낮아져 대화 높이를 넘지 않는다. */
+.chat-rail { position: absolute; top: 20px; bottom: 24px; right: 14px; width: 12px; display: flex; flex-direction: column; justify-content: center; pointer-events: none; }
+.chat-rail button { flex: 0 1 10px; min-height: 0; display: flex; align-items: center; padding: 0; border: 0; background: transparent; cursor: pointer; pointer-events: auto; }
+.chat-rail button::before { content: ""; width: 100%; height: 2px; max-height: 100%; border-radius: var(--r-xs); background: color-mix(in srgb, var(--muted-foreground) 40%, transparent); }
+.chat-rail button:hover::before, .chat-rail button:focus-visible::before { background: var(--gaon); }
+/* 눈금이 있으면 스크롤바 자리를 늘 비워 글과 겹치지 않게 한다. */
+.messages-wrap:has(> .chat-rail) > .messages { scrollbar-gutter: stable; }
 .msg { white-space: pre-wrap; position: relative; }
 /* 메시지 시각: 마우스를 올렸을 때만. 내 글은 말풍선 왼쪽, 답은 아래 간격(12px)에 오른쪽 정렬. */
 .msg-time { position: absolute; font-size: var(--text-caption); line-height: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); pointer-events: none; }
@@ -955,5 +963,6 @@ aside.side .chief-link { display: flex; align-items: center; gap: 8px; margin-bo
   .relay-link::before { left: 50%; right: auto; top: 0; bottom: 0; border-top: 0; border-left: 1px solid var(--border); }
   .relay-card { width: 100%; }
   .chat.relay .messages { width: min(var(--chat-max), calc(100% - 232px)); margin-right: max(232px, calc((100% - var(--chat-max)) / 2)); }
+  .chat.relay .chat-rail { right: calc(max(232px, (100% - var(--chat-max)) / 2) + 14px); }
   .chat.relay .composer, .chat.relay .relay-viewbar { width: min(var(--chat-max), calc(100% - 248px)); margin-right: max(232px, calc((100% - var(--chat-max)) / 2)); }
 }

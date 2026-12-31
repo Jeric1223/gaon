@@ -29,6 +29,7 @@ import { activeWorkspaceView, chatKey, relayKey, selectChat, useStore } from "..
 import { currentModel, effortKey, stepEffort } from "../effort";
 import { modesOf, useWorkModes } from "../workModes";
 import { draftFor, recall, saveDraft } from "../promptHistory";
+import { ESC_WINDOW_MS, escStop } from "../chatKeys";
 import { activityLabel, elapsedLabel } from "../activity";
 import { usageView } from "../usage";
 import { UsageDialog } from "../components/UsageDialog";
@@ -413,6 +414,25 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     setAttachError(null);
     edit("");
   };
+  // 응답 중 Esc 두 번이면 중단 단추와 같다. 값은 첫 번째를 누른 때(안내를 보이는 동안만).
+  const [escAt, setEscAt] = useState(0);
+  useEffect(() => setEscAt(0), [draftKey, streaming]);
+  useEffect(() => {
+    if (!escAt) return;
+    const t = setTimeout(() => setEscAt(0), ESC_WINDOW_MS);
+    return () => clearTimeout(t);
+  }, [escAt]);
+  const onEsc = (e: React.KeyboardEvent) => {
+    const target = e.target as Element;
+    // 초점이 이 채팅의 입력창이나 대화일 때만. 단계 보기의 Esc는 원래 채팅으로 돌아가는 것이다.
+    if (!streaming || view || (target !== textarea.current && !list.current?.contains(target)) || document.querySelector('[role="dialog"]')) return;
+    const now = Date.now();
+    const act = escStop({ key: e.key, isComposing: e.nativeEvent.isComposing, defaultPrevented: e.defaultPrevented, repeat: e.repeat }, escAt, now);
+    if (!act) return;
+    e.preventDefault();
+    setEscAt(act === "arm" ? now : 0);
+    if (act === "stop") interrupt(chatId);
+  };
   const submit = () => {
     const g = harness === "claude" ? goalQuery(text.trim()) : null;
     if (g !== null) {
@@ -436,6 +456,7 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
     <section
       ref={section}
       className={`chat${dragging ? " dragging" : ""}${relayGoal ? " relay" : ""}`}
+      onKeyDown={onEsc}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -535,6 +556,11 @@ export function Chat({ chatId }: { chatId?: string } = {}) {
           <Button variant="outline" size="sm" className="absolute bottom-2 right-3 rounded-full bg-background shadow-panel" onMouseDown={(e) => e.preventDefault()} onClick={askSelection}>
             이 부분 묻기 <kbd>⌘L</kbd>
           </Button>
+        </div>
+      )}
+      {escAt > 0 && (
+        <div className="relative z-10 h-0">
+          <span className="term-toast" role="status">Esc를 한 번 더 누르면 중단</span>
         </div>
       )}
       {away && (

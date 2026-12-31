@@ -49,6 +49,7 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
     title: "입력창",
     rows: [
       ["Enter · ⇧Enter", "보내기 · 줄바꿈"],
+      ["Esc Esc", "응답 중단 (입력창·대화에서 1초 안에 두 번)"],
       ["↑ · ↓", "보낸 프롬프트 다시 (첫 줄·끝 줄에서)"],
       ["⇧↑ · ⇧↓", "추론 강도 올리기·내리기 (빈 입력창에서)"],
       ["/", "명령·스킬 목록"],
